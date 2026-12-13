@@ -7,10 +7,11 @@ use paapeos_app::{Providers, Service};
 use paapeos_core::config::Config;
 use paapeos_core::i18n::I18n;
 use paapeos_core::ports::{
-    AlertProvider, AppProber, CheckProvider, ClusterProvider, MachineProvider, ModelProvider,
-    VaultProvider, VolumeProvider,
+    AlertProvider, AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider,
+    ModelProvider, VaultProvider, VolumeProvider,
 };
 use paapeos_providers::alertmanager::Alertmanager;
+use paapeos_providers::dns::UdpDns;
 use paapeos_providers::gatus::Gatus;
 use paapeos_providers::http;
 use paapeos_providers::kubernetes::Kubernetes;
@@ -55,7 +56,9 @@ async fn main() -> anyhow::Result<()> {
     let listen = config.server.listen.clone();
     let limit = Duration::from_secs(config.http.timeout_seconds.max(1) + 1);
     let state = AppState {
-        service: Service::new(providers, config.apps.clone(), limit),
+        service: Service::new(providers, config.apps.clone(), limit)
+            .with_agents(config.agents.clone())
+            .with_network(config.network.clone()),
         i18n: I18n::load().map_err(anyhow::Error::msg)?,
         config,
         version: env!("CARGO_PKG_VERSION"),
@@ -75,6 +78,9 @@ fn build_providers(config: &Config) -> anyhow::Result<Providers> {
     let p = &config.providers;
     let mut providers = Providers {
         prober: Some(Arc::new(HttpProber::new(client.clone())) as Arc<dyn AppProber>),
+        dns: Some(Arc::new(UdpDns::new(Duration::from_secs(
+            config.http.timeout_seconds.clamp(1, 3),
+        ))) as Arc<dyn DnsClient>),
         ..Providers::default()
     };
     if let Some(prometheus) = &p.prometheus {

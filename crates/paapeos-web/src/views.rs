@@ -4,11 +4,14 @@
 
 use maud::{html, Markup, DOCTYPE};
 use paapeos_app::{
-    Attention, AttentionKind, Infra, MachineLearning, Monitoring, Overview, Storage, Vault,
+    Attention, AttentionKind, Infra, MachineLearning, Monitoring, Network, Overview, Storage,
+    Vault,
 };
 use paapeos_core::format;
 use paapeos_core::i18n::{I18n, Lang};
-use paapeos_core::model::{App, AppSource, Check, Health, Machine, Module};
+use paapeos_core::model::{
+    Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module,
+};
 use paapeos_core::Section;
 
 pub struct Ctx<'a> {
@@ -30,6 +33,8 @@ fn module_key(module: Module) -> &'static str {
     match module {
         Module::Overview => "nav.overview",
         Module::Apps => "nav.apps",
+        Module::Agents => "nav.agents",
+        Module::Network => "nav.network",
         Module::Infra => "nav.infra",
         Module::Storage => "nav.storage",
         Module::Monitoring => "nav.monitoring",
@@ -53,6 +58,8 @@ fn attention_key(kind: AttentionKind) -> &'static str {
         AttentionKind::Check => "attention.check",
         AttentionKind::Machine => "attention.machine",
         AttentionKind::App => "attention.app",
+        AttentionKind::Agent => "attention.agent",
+        AttentionKind::Dns => "attention.dns",
         AttentionKind::Provider => "attention.provider",
     }
 }
@@ -359,6 +366,114 @@ pub fn apps(cx: &Ctx, data: &Section<Vec<App>>) -> Markup {
     layout(cx, cx.t("nav.apps"), body)
 }
 
+fn agent_card(cx: &Ctx, agent: &Agent) -> Markup {
+    html! {
+        article class="card" {
+            header class="card-head" {
+                h3 { (agent.name) }
+                (pill(cx, agent.health))
+            }
+            @if !agent.role.is_empty() {
+                p { (agent.role) }
+            }
+            @if let Some(reference) = &agent.workload_ref {
+                p class="card-foot" {
+                    (cx.t("agents.workload")) " " code { (reference) } " "
+                    @match &agent.workload {
+                        Some(workload) => { (workload.ready) "/" (workload.desired) " " (cx.t("agents.ready")) },
+                        None => { (cx.t("agents.workload_missing")) },
+                    }
+                }
+            }
+            @if let Some(url) = &agent.url {
+                p { a class="button" href=(url) rel="noopener noreferrer" { (cx.t("agents.open")) } }
+            }
+        }
+    }
+}
+
+pub fn agents(cx: &Ctx, data: &Section<Vec<Agent>>) -> Markup {
+    let body = html! {
+        (page_head(cx.t("nav.agents")))
+        section class="shelf" {
+            (section(cx, data, "[[agents]]", |agents| html! {
+                div class="grid" {
+                    @for agent in agents { (agent_card(cx, agent)) }
+                }
+            }))
+        }
+    };
+    layout(cx, cx.t("nav.agents"), body)
+}
+
+fn dns_outcome(cx: &Ctx, outcome: &DnsOutcome) -> Markup {
+    html! {
+        @match outcome {
+            DnsOutcome::Addresses(addresses) => { code { (addresses.join(", ")) } },
+            DnsOutcome::NotFound => { span class="missing" { (cx.t("network.not_found")) } },
+            DnsOutcome::Failed(reason) => { span class="missing" { (cx.t("network.no_answer")) " (" (reason) ")" } },
+        }
+    }
+}
+
+pub fn network(cx: &Ctx, data: &Network) -> Markup {
+    let body = html! {
+        (page_head(cx.t("nav.network")))
+        (section(cx, &data.dns, "[[network.resolvers]]", |dns| html! {
+            section class="shelf" aria-labelledby="resolvers-title" {
+                h2 id="resolvers-title" { (cx.t("network.resolvers")) }
+                div class="table-wrap" {
+                    table {
+                        thead { tr {
+                            th scope="col" { (cx.t("infra.name")) }
+                            th scope="col" { (cx.t("network.address")) }
+                            th scope="col" { (cx.t("infra.state")) }
+                        } }
+                        tbody {
+                            @for resolver in &dns.resolvers {
+                                tr {
+                                    th scope="row" { (resolver.name) }
+                                    td { code { (resolver.address) } }
+                                    td { (pill(cx, resolver.health)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            section class="shelf" aria-labelledby="names-title" {
+                h2 id="names-title" { (cx.t("network.names")) }
+                p class="card-foot" { (cx.t("network.note")) }
+                @if dns.names.is_empty() { (nothing(cx)) } @else {
+                    div class="table-wrap" {
+                        table {
+                            thead { tr {
+                                th scope="col" { (cx.t("infra.name")) }
+                                @for resolver in &dns.resolvers {
+                                    th scope="col" { (resolver.name) }
+                                }
+                                th scope="col" { (cx.t("infra.state")) }
+                            } }
+                            tbody {
+                                @for name in &dns.names {
+                                    tr {
+                                        th scope="row" { (name.name) }
+                                        @for answer in &name.answers {
+                                            td { (dns_outcome(cx, &answer.outcome)) }
+                                        }
+                                        td { (pill(cx, name.health)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }))
+    };
+    layout(cx, cx.t("nav.network"), body)
+}
+
 pub fn infra(cx: &Ctx, data: &Infra) -> Markup {
     let body = html! {
         (page_head(cx.t("nav.infra")))
@@ -413,7 +528,7 @@ pub fn infra(cx: &Ctx, data: &Infra) -> Markup {
                                         td { (workload.namespace) }
                                         td { (workload.kind) }
                                         td class="num" { (workload.ready) "/" (workload.desired) }
-                                        td { (pill(cx, workload_health(workload.ready, workload.desired))) }
+                                        td { (pill(cx, workload.health())) }
                                     }
                                 }
                             }
@@ -424,18 +539,6 @@ pub fn infra(cx: &Ctx, data: &Infra) -> Markup {
         }
     };
     layout(cx, cx.t("nav.infra"), body)
-}
-
-fn workload_health(ready: u64, desired: u64) -> Health {
-    if desired == 0 {
-        Health::Unknown
-    } else if ready >= desired {
-        Health::Up
-    } else if ready == 0 {
-        Health::Down
-    } else {
-        Health::Degraded
-    }
 }
 
 fn robustness_health(robustness: &str) -> Health {
@@ -708,14 +811,6 @@ mod tests {
     fn hues_are_stable_and_in_range() {
         assert_eq!(hue("plex"), hue("plex"));
         assert!(hue("anything at all") < 360);
-    }
-
-    #[test]
-    fn workload_health_follows_ready_replicas() {
-        assert_eq!(workload_health(2, 2), Health::Up);
-        assert_eq!(workload_health(1, 2), Health::Degraded);
-        assert_eq!(workload_health(0, 2), Health::Down);
-        assert_eq!(workload_health(0, 0), Health::Unknown);
     }
 
     #[test]

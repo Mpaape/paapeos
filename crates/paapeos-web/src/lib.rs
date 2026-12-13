@@ -14,10 +14,12 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use maud::Markup;
-use paapeos_app::{Infra, MachineLearning, Monitoring, Overview, Service, Storage, Vault};
+use paapeos_app::{
+    Infra, MachineLearning, Monitoring, Network, Overview, Service, Storage, Vault,
+};
 use paapeos_core::config::Config;
 use paapeos_core::i18n::{I18n, Lang};
-use paapeos_core::model::{App, Module};
+use paapeos_core::model::{Agent, App, Module};
 use paapeos_core::Section;
 use std::sync::Arc;
 use views::Ctx;
@@ -53,7 +55,9 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(overview))
         .route("/apps", get(apps))
+        .route("/agents", get(agents))
         .route("/infra", get(infra))
+        .route("/network", get(network))
         .route("/storage", get(storage))
         .route("/monitoring", get(monitoring))
         .route("/ml", get(machine_learning))
@@ -64,7 +68,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/version", get(api_version))
         .route("/api/v1/overview", get(api_overview))
         .route("/api/v1/apps", get(api_apps))
+        .route("/api/v1/agents", get(api_agents))
         .route("/api/v1/infra", get(api_infra))
+        .route("/api/v1/network", get(api_network))
         .route("/api/v1/storage", get(api_storage))
         .route("/api/v1/monitoring", get(api_monitoring))
         .route("/api/v1/ml", get(api_machine_learning))
@@ -114,6 +120,16 @@ async fn apps(State(state): State<Shared>, headers: HeaderMap) -> Response {
     page(views::apps(&state.ctx(&headers, Module::Apps), &data))
 }
 
+async fn agents(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let data = state.service.agents().await;
+    page(views::agents(&state.ctx(&headers, Module::Agents), &data))
+}
+
+async fn network(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let data = state.service.network().await;
+    page(views::network(&state.ctx(&headers, Module::Network), &data))
+}
+
 async fn infra(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let data = state.service.infra().await;
     page(views::infra(&state.ctx(&headers, Module::Infra), &data))
@@ -151,6 +167,14 @@ async fn api_overview(State(state): State<Shared>) -> Json<Overview> {
 
 async fn api_apps(State(state): State<Shared>) -> Json<Section<Vec<App>>> {
     Json(state.service.apps().await)
+}
+
+async fn api_agents(State(state): State<Shared>) -> Json<Section<Vec<Agent>>> {
+    Json(state.service.agents().await)
+}
+
+async fn api_network(State(state): State<Shared>) -> Json<Network> {
+    Json(state.service.network().await)
 }
 
 async fn api_infra(State(state): State<Shared>) -> Json<Infra> {
@@ -347,6 +371,11 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["machines"]["state"], "not_configured");
+        for path in ["/api/v1/agents", "/api/v1/network"] {
+            let (status, body) = get_page(path, "accept", "application/json").await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(body.contains("not_configured"), "{path}");
+        }
     }
 
     #[test]
@@ -359,7 +388,9 @@ mod tests {
 
     #[test]
     fn every_text_key_used_by_the_views_is_translated() {
-        const NAMESPACES: [&str; 12] = [
+        const NAMESPACES: [&str; 14] = [
+            "agents",
+            "network",
             "nav",
             "a11y",
             "lang",

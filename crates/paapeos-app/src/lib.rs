@@ -5,18 +5,19 @@
 //! interface, the JSON API and any future native client.
 
 use futures::future::join_all;
-use paapeos_core::config::AppEntry;
+use paapeos_core::config::{AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
-    Alert, App, AppSource, Check, ClusterNode, Filesystem, Health, Machine, Model, Module,
-    VaultStatus, Volume, Workload,
+    Agent, Alert, App, AppSource, Check, ClusterNode, DnsAnswer, DnsName, DnsOutcome, DnsResolver,
+    Filesystem, Health, Machine, Model, Module, VaultStatus, Volume, Workload,
 };
 use paapeos_core::ports::{
-    AlertProvider, AppProber, CheckProvider, ClusterProvider, MachineProvider, ModelProvider,
-    ProviderResult, VaultProvider, VolumeProvider,
+    AlertProvider, AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider,
+    ModelProvider, ProviderResult, VaultProvider, VolumeProvider,
 };
 use paapeos_core::Section;
 use serde::Serialize;
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -32,6 +33,7 @@ pub struct Providers {
     pub models: Vec<Arc<dyn ModelProvider>>,
     pub vault: Option<Arc<dyn VaultProvider>>,
     pub prober: Option<Arc<dyn AppProber>>,
+    pub dns: Option<Arc<dyn DnsClient>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,6 +43,8 @@ pub enum AttentionKind {
     Check,
     Machine,
     App,
+    Agent,
+    Dns,
     Provider,
 }
 
@@ -67,6 +71,18 @@ pub struct Overview {
     pub checks: Section<CheckSummary>,
     pub machines: Section<Vec<Machine>>,
     pub apps: Section<Vec<App>>,
+}
+
+/// What every configured DNS server answers for every name that matters.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Dns {
+    pub resolvers: Vec<DnsResolver>,
+    pub names: Vec<DnsName>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Network {
+    pub dns: Section<Dns>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,15 +121,53 @@ pub struct Vault {
     pub status: Section<VaultStatus>,
 }
 
-/// How long the result of probing the apps is reused. Probing sends one
-/// request per app, so it must not run once per page view.
-const APPS_TTL: Duration = Duration::from_secs(15);
+/// How long the result of probing the apps and agents is reused. Probing sends
+/// one request per app, so it must not run once per page view.
+const PROBE_TTL: Duration = Duration::from_secs(15);
+/// How long the DNS comparison is reused: one question per name per server.
+const DNS_TTL: Duration = Duration::from_secs(30);
+
+/// A value that is expensive to produce, reused for a while. The lock is held
+/// while loading, so concurrent page views share one load.
+struct Cached<T> {
+    ttl: Duration,
+    slot: Mutex<Option<(Instant, T)>>,
+}
+
+impl<T: Clone> Cached<T> {
+    fn new(ttl: Duration) -> Cached<T> {
+        Cached {
+            ttl,
+            slot: Mutex::new(None),
+        }
+    }
+
+    async fn get<F, Fut>(&self, load: F) -> T
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let mut slot = self.slot.lock().await;
+        if let Some((loaded_at, value)) = slot.as_ref() {
+            if loaded_at.elapsed() < self.ttl {
+                return value.clone();
+            }
+        }
+        let value = load().await;
+        *slot = Some((Instant::now(), value.clone()));
+        value
+    }
+}
 
 pub struct Service {
     providers: Providers,
     declared_apps: Vec<AppEntry>,
+    declared_agents: Vec<AgentEntry>,
+    network: NetworkConfig,
     limit: Duration,
-    apps_cache: Mutex<Option<(Instant, Section<Vec<App>>)>>,
+    apps_cache: Cached<Section<Vec<App>>>,
+    agents_cache: Cached<Section<Vec<Agent>>>,
+    dns_cache: Cached<Section<Dns>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -136,20 +190,39 @@ impl Service {
         Service {
             providers,
             declared_apps,
+            declared_agents: Vec::new(),
+            network: NetworkConfig::default(),
             limit,
-            apps_cache: Mutex::new(None),
+            apps_cache: Cached::new(PROBE_TTL),
+            agents_cache: Cached::new(PROBE_TTL),
+            dns_cache: Cached::new(DNS_TTL),
         }
+    }
+
+    pub fn with_agents(mut self, agents: Vec<AgentEntry>) -> Service {
+        self.declared_agents = agents;
+        self
+    }
+
+    pub fn with_network(mut self, network: NetworkConfig) -> Service {
+        self.network = network;
+        self
     }
 
     pub async fn overview(&self) -> Overview {
         let p = &self.providers;
-        let (machines, alerts, checks, apps) = tokio::join!(
+        let (machines, alerts, checks, apps, agents, network) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.machines()), self.limit),
             section(p.alerts.as_ref().map(|a| a.alerts()), self.limit),
             section(p.checks.as_ref().map(|c| c.checks()), self.limit),
             self.apps(),
+            self.agents(),
+            self.network(),
         );
-        let attention = attention(&machines, &alerts, &checks, &apps);
+        let mut attention = attention(&machines, &alerts, &checks, &apps);
+        attention.extend(agent_attention(&agents));
+        attention.extend(dns_attention(&network.dns));
+        sort_by_severity(&mut attention);
         let health = attention
             .iter()
             .fold(Health::Up, |worst, item| worst.worst(item.severity));
@@ -170,18 +243,123 @@ impl Service {
         }
     }
 
-    /// The apps and whether each answers, probed at most once every `APPS_TTL`.
+    /// The apps and whether each answers, probed at most once every `PROBE_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
-        // The lock is held while probing, so concurrent page views share one round.
-        let mut cache = self.apps_cache.lock().await;
-        if let Some((probed_at, apps)) = cache.as_ref() {
-            if probed_at.elapsed() < APPS_TTL {
-                return apps.clone();
+        self.apps_cache.get(|| self.probe_apps()).await
+    }
+
+    /// The declared agents, each with its workload and whether its URL answers.
+    pub async fn agents(&self) -> Section<Vec<Agent>> {
+        self.agents_cache.get(|| self.load_agents()).await
+    }
+
+    async fn load_agents(&self) -> Section<Vec<Agent>> {
+        if self.declared_agents.is_empty() {
+            return Section::NotConfigured;
+        }
+        let wanted = self.declared_agents.iter().any(|a| a.workload.is_some());
+        let workloads = if wanted {
+            section(
+                self.providers.cluster.as_ref().map(|c| c.workloads()),
+                self.limit,
+            )
+            .await
+        } else {
+            Section::NotConfigured
+        };
+        let agents = self.declared_agents.iter().map(|entry| {
+            let workloads = &workloads;
+            async move {
+                let workload = entry.workload.as_deref().and_then(|reference| {
+                    find_workload(workloads.ready().map(Vec::as_slice), reference)
+                });
+                let from_workload = entry.workload.as_ref().map(|_| match workloads {
+                    Section::Ready(_) => workload.as_ref().map_or(Health::Down, Workload::health),
+                    _ => Health::Unknown,
+                });
+                let from_url = match (&entry.url, &self.providers.prober) {
+                    (Some(url), Some(prober)) => Some(
+                        tokio::time::timeout(self.limit, prober.probe(url))
+                            .await
+                            .unwrap_or(Health::Down),
+                    ),
+                    _ => None,
+                };
+                let health = match (from_workload, from_url) {
+                    (Some(a), Some(b)) => a.worst(b),
+                    (Some(only), None) | (None, Some(only)) => only,
+                    (None, None) => Health::Unknown,
+                };
+                Agent {
+                    name: entry.name.clone(),
+                    role: entry.role.clone(),
+                    url: entry.url.clone(),
+                    workload_ref: entry.workload.clone(),
+                    workload,
+                    health,
+                }
+            }
+        });
+        Section::Ready(join_all(agents).await)
+    }
+
+    pub async fn network(&self) -> Network {
+        Network {
+            dns: self.dns_cache.get(|| self.compare_dns()).await,
+        }
+    }
+
+    /// Asks every configured DNS server for every name that matters.
+    async fn compare_dns(&self) -> Section<Dns> {
+        let Some(client) = &self.providers.dns else {
+            return Section::NotConfigured;
+        };
+        if self.network.resolvers.is_empty() {
+            return Section::NotConfigured;
+        }
+        let mut names: Vec<String> = self.network.names.clone();
+        if self.network.check_app_hosts {
+            let apps = self.apps().await;
+            for app in apps.ready().into_iter().flatten() {
+                names.extend(dns_name_of(&app.url));
             }
         }
-        let apps = self.probe_apps().await;
-        *cache = Some((Instant::now(), apps.clone()));
-        apps
+        for name in &mut names {
+            *name = name.trim_end_matches('.').to_ascii_lowercase();
+        }
+        names.sort_unstable();
+        names.dedup();
+        let resolvers = &self.network.resolvers;
+        let lookups = names.iter().map(|name| async move {
+            let answers = join_all(resolvers.iter().map(|resolver| async move {
+                DnsAnswer {
+                    resolver: resolver.name.clone(),
+                    outcome: tokio::time::timeout(
+                        self.limit,
+                        client.lookup(&resolver.address, name),
+                    )
+                    .await
+                    .unwrap_or_else(|_| DnsOutcome::Failed("timed out".to_string())),
+                }
+            }))
+            .await;
+            DnsName {
+                name: name.clone(),
+                health: name_health(&answers),
+                answers,
+            }
+        });
+        let names: Vec<DnsName> = join_all(lookups).await;
+        let resolvers = resolvers
+            .iter()
+            .enumerate()
+            .map(|(index, resolver)| DnsResolver {
+                name: resolver.name.clone(),
+                address: resolver.address.clone(),
+                health: resolver_health(names.iter().filter_map(|name| name.answers.get(index))),
+            })
+            .collect();
+        Section::Ready(Dns { resolvers, names })
     }
 
     /// Declared apps first, then the ones providers discover, each probed once.
@@ -285,6 +463,151 @@ impl Service {
     }
 }
 
+fn find_workload(workloads: Option<&[Workload]>, reference: &str) -> Option<Workload> {
+    let (namespace, name) = reference.split_once('/')?;
+    workloads?
+        .iter()
+        .find(|workload| workload.namespace == namespace && workload.name == name)
+        .cloned()
+}
+
+/// The host of `url` when it is a name a DNS server can be asked about.
+fn dns_name_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    if authority.starts_with('[') {
+        return None; // an IPv6 address
+    }
+    let host = authority.split(':').next().unwrap_or(authority);
+    if host.is_empty() || !host.contains('.') || host.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+/// A name is fine when every server knows it. Servers that disagree matter
+/// only for private addresses: public names often rotate between addresses.
+fn name_health(answers: &[DnsAnswer]) -> Health {
+    let mut sets: Vec<&Vec<String>> = Vec::new();
+    for answer in answers {
+        match &answer.outcome {
+            DnsOutcome::Addresses(addresses) => sets.push(addresses),
+            DnsOutcome::NotFound | DnsOutcome::Failed(_) => return Health::Down,
+        }
+    }
+    let Some(first) = sets.first() else {
+        return Health::Unknown;
+    };
+    let disagree = sets.iter().any(|set| set != first);
+    let private = sets.iter().any(|set| {
+        set.iter().any(|address| {
+            address
+                .parse::<Ipv4Addr>()
+                .is_ok_and(|ip| ip.is_private())
+        })
+    });
+    if disagree && private {
+        Health::Degraded
+    } else {
+        Health::Up
+    }
+}
+
+/// A server is down when it gave no usable answer for any name.
+fn resolver_health<'a>(answers: impl Iterator<Item = &'a DnsAnswer>) -> Health {
+    let mut asked = false;
+    for answer in answers {
+        asked = true;
+        if !matches!(answer.outcome, DnsOutcome::Failed(_)) {
+            return Health::Up;
+        }
+    }
+    if asked {
+        Health::Down
+    } else {
+        Health::Unknown
+    }
+}
+
+fn agent_attention(agents: &Section<Vec<Agent>>) -> Vec<Attention> {
+    let mut items = Vec::new();
+    if let Some(error) = agents.error() {
+        items.push(Attention {
+            kind: AttentionKind::Provider,
+            severity: Health::Degraded,
+            title: "agents".to_string(),
+            detail: error.to_string(),
+            module: Module::Agents,
+        });
+    }
+    for agent in agents.ready().into_iter().flatten() {
+        if matches!(agent.health, Health::Down | Health::Degraded) {
+            items.push(Attention {
+                kind: AttentionKind::Agent,
+                severity: agent.health,
+                title: agent.name.clone(),
+                detail: agent.workload_ref.clone().unwrap_or_default(),
+                module: Module::Agents,
+            });
+        }
+    }
+    items
+}
+
+fn dns_attention(dns: &Section<Dns>) -> Vec<Attention> {
+    let mut items = Vec::new();
+    let Some(dns) = dns.ready() else {
+        return items;
+    };
+    for resolver in dns.resolvers.iter().filter(|r| r.health == Health::Down) {
+        items.push(Attention {
+            kind: AttentionKind::Dns,
+            severity: Health::Down,
+            title: resolver.name.clone(),
+            detail: resolver.address.clone(),
+            module: Module::Network,
+        });
+    }
+    for name in &dns.names {
+        if !matches!(name.health, Health::Down | Health::Degraded) {
+            continue;
+        }
+        // A server that is down is reported once, not once per name.
+        let missing: Vec<&str> = name
+            .answers
+            .iter()
+            .filter(|answer| !matches!(answer.outcome, DnsOutcome::Addresses(_)))
+            .filter(|answer| {
+                dns.resolvers
+                    .iter()
+                    .any(|r| r.name == answer.resolver && r.health != Health::Down)
+            })
+            .map(|answer| answer.resolver.as_str())
+            .collect();
+        if name.health == Health::Down && missing.is_empty() {
+            continue;
+        }
+        items.push(Attention {
+            kind: AttentionKind::Dns,
+            severity: Health::Degraded,
+            title: name.name.clone(),
+            detail: missing.join(", "),
+            module: Module::Network,
+        });
+    }
+    items
+}
+
+fn sort_by_severity(items: &mut [Attention]) {
+    items.sort_by_key(|item| match item.severity {
+        Health::Down => 0,
+        Health::Degraded => 1,
+        Health::Unknown => 2,
+        Health::Up => 3,
+    });
+}
+
 fn same_address(a: &str, b: &str) -> bool {
     fn host(url: &str) -> &str {
         let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
@@ -361,12 +684,6 @@ fn attention(
             module: Module::Apps,
         });
     }
-    items.sort_by_key(|item| match item.severity {
-        Health::Down => 0,
-        Health::Degraded => 1,
-        Health::Unknown => 2,
-        Health::Up => 3,
-    });
     items
 }
 
@@ -555,6 +872,205 @@ mod tests {
         service.overview().await;
         service.apps().await;
         assert_eq!(prober.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    struct FixedCluster(Vec<Workload>);
+
+    #[async_trait]
+    impl ClusterProvider for FixedCluster {
+        async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
+            Ok(Vec::new())
+        }
+        async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
+            Ok(self.0.clone())
+        }
+        async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn agent_entry(name: &str, workload: &str) -> AgentEntry {
+        AgentEntry {
+            name: name.to_string(),
+            role: String::new(),
+            url: None,
+            workload: Some(workload.to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_follows_its_workload_and_a_missing_one_is_down() {
+        let providers = Providers {
+            cluster: Some(Arc::new(FixedCluster(vec![Workload {
+                namespace: "ai".to_string(),
+                name: "assistant".to_string(),
+                kind: "StatefulSet".to_string(),
+                ready: 1,
+                desired: 1,
+            }]))),
+            ..Providers::default()
+        };
+        let service = service(providers).with_agents(vec![
+            agent_entry("Assistant", "ai/assistant"),
+            agent_entry("Gone", "ai/gone"),
+        ]);
+        let agents = service.agents().await;
+        let agents = agents.ready().expect("declared agents are listed");
+        assert_eq!(agents[0].health, Health::Up);
+        assert_eq!(agents[0].workload.as_ref().map(|w| w.ready), Some(1));
+        assert_eq!(agents[1].health, Health::Down);
+        assert!(agents[1].workload.is_none());
+
+        let overview = service.overview().await;
+        assert_eq!(overview.health, Health::Down);
+        assert_eq!(overview.attention[0].kind, AttentionKind::Agent);
+        assert_eq!(overview.attention[0].title, "Gone");
+    }
+
+    #[tokio::test]
+    async fn an_agent_without_a_cluster_is_unknown_not_down() {
+        let service = service(Providers::default())
+            .with_agents(vec![agent_entry("Assistant", "ai/assistant")]);
+        let agents = service.agents().await;
+        assert_eq!(agents.ready().unwrap()[0].health, Health::Unknown);
+        assert!(service.overview().await.attention.is_empty());
+    }
+
+    /// Answers from a table of (server, name) to address; anything else is not found.
+    struct FixedDns(Vec<(&'static str, &'static str, &'static str)>);
+
+    #[async_trait]
+    impl DnsClient for FixedDns {
+        async fn lookup(&self, server: &str, name: &str) -> DnsOutcome {
+            if server == "192.0.2.99" {
+                return DnsOutcome::Failed("timed out".to_string());
+            }
+            self.0
+                .iter()
+                .find(|(s, n, _)| *s == server && *n == name)
+                .map_or(DnsOutcome::NotFound, |(_, _, address)| {
+                    DnsOutcome::Addresses(vec![address.to_string()])
+                })
+        }
+    }
+
+    fn network(names: &[&str], resolvers: &[(&str, &str)]) -> NetworkConfig {
+        NetworkConfig {
+            resolvers: resolvers
+                .iter()
+                .map(|(name, address)| paapeos_core::config::ResolverEntry {
+                    name: name.to_string(),
+                    address: address.to_string(),
+                })
+                .collect(),
+            names: names.iter().map(|name| name.to_string()).collect(),
+            check_app_hosts: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_only_one_dns_server_knows_needs_attention() {
+        let providers = Providers {
+            dns: Some(Arc::new(FixedDns(vec![
+                ("192.0.2.1", "git.home.test", "10.0.0.5"),
+                ("192.0.2.2", "git.home.test", "10.0.0.5"),
+                ("192.0.2.1", "wiki.home.test", "10.0.0.6"),
+            ]))),
+            ..Providers::default()
+        };
+        let declared = vec![AppEntry {
+            name: "Wiki".to_string(),
+            url: "http://Wiki.home.test:8080/start".to_string(),
+            category: "docs".to_string(),
+        }];
+        let service = Service::new(providers, declared, Duration::from_millis(50)).with_network(
+            network(
+                &["git.home.test"],
+                &[("Main", "192.0.2.1"), ("Backup", "192.0.2.2")],
+            ),
+        );
+        let network = service.network().await;
+        let dns = network.dns.ready().expect("dns is configured");
+        let names: Vec<(&str, Health)> = dns
+            .names
+            .iter()
+            .map(|name| (name.name.as_str(), name.health))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("git.home.test", Health::Up),
+                ("wiki.home.test", Health::Down)
+            ]
+        );
+        assert!(dns.resolvers.iter().all(|r| r.health == Health::Up));
+
+        let overview = service.overview().await;
+        let item = overview
+            .attention
+            .iter()
+            .find(|item| item.kind == AttentionKind::Dns)
+            .expect("the missing name is reported");
+        assert_eq!(item.title, "wiki.home.test");
+        assert_eq!(item.detail, "Backup");
+    }
+
+    #[tokio::test]
+    async fn a_dns_server_that_is_down_is_reported_once() {
+        let providers = Providers {
+            dns: Some(Arc::new(FixedDns(vec![
+                ("192.0.2.1", "a.home.test", "10.0.0.5"),
+                ("192.0.2.1", "b.home.test", "10.0.0.6"),
+            ]))),
+            ..Providers::default()
+        };
+        let service = service(providers).with_network(network(
+            &["a.home.test", "b.home.test"],
+            &[("Main", "192.0.2.1"), ("Backup", "192.0.2.99")],
+        ));
+        let overview = service.overview().await;
+        let titles: Vec<&str> = overview
+            .attention
+            .iter()
+            .map(|item| item.title.as_str())
+            .collect();
+        assert_eq!(titles, vec!["Backup"]);
+    }
+
+    #[test]
+    fn servers_that_disagree_matter_only_for_private_addresses() {
+        let answers = |a: &str, b: &str| {
+            vec![
+                DnsAnswer {
+                    resolver: "Main".to_string(),
+                    outcome: DnsOutcome::Addresses(vec![a.to_string()]),
+                },
+                DnsAnswer {
+                    resolver: "Backup".to_string(),
+                    outcome: DnsOutcome::Addresses(vec![b.to_string()]),
+                },
+            ]
+        };
+        assert_eq!(name_health(&answers("10.0.0.1", "10.0.0.1")), Health::Up);
+        assert_eq!(
+            name_health(&answers("10.0.0.1", "10.0.0.2")),
+            Health::Degraded
+        );
+        assert_eq!(
+            name_health(&answers("203.0.113.1", "203.0.113.2")),
+            Health::Up
+        );
+    }
+
+    #[test]
+    fn only_names_are_asked_to_dns_servers() {
+        assert_eq!(
+            dns_name_of("https://git.home.test:3000/x"),
+            Some("git.home.test".to_string())
+        );
+        assert_eq!(dns_name_of("http://192.0.2.7:8080/"), None);
+        assert_eq!(dns_name_of("http://[2001:db8::1]/"), None);
+        assert_eq!(dns_name_of("http://localhost:8080/"), None);
     }
 
     #[test]

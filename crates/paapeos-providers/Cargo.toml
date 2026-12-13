@@ -1,6 +1,6 @@
 [package]
 name = "paapeos-providers"
-description = "paapeOS outbound adapters: Prometheus, Alertmanager, Gatus, Kubernetes, Vaultwarden, model servers."
+description = "paapeOS outbound adapters: Prometheus, Alertmanager, Gatus, Kubernetes, Vaultwarden, DNS, model servers."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

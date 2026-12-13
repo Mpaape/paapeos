@@ -110,3 +110,5 @@ td.wide { min-width: 150px; }
   .meters { flex-direction: column; gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .poster { transition: none; } }
+
+.missing { color: var(--bad); font-weight: 700; }

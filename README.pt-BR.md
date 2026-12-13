@@ -18,8 +18,10 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 |---|---|---|
 | Visão geral | Saúde geral e o que precisa de atenção | todos os abaixo |
 | Aplicativos | Todos os apps web e se respondem | arquivo de configuração, Ingress do Kubernetes |
+| Agentes | Seus agentes de IA e a carga que roda cada um | arquivo de configuração, Kubernetes |
 | Infraestrutura | Máquinas, nós do cluster, cargas de trabalho | Prometheus (node_exporter), Kubernetes |
 | Armazenamento | Sistemas de arquivos, volumes replicados | Prometheus, Longhorn |
+| Rede | Cada nome, como cada servidor DNS resolve | cliente DNS embutido |
 | Monitoramento | Alertas disparando, verificações de saúde | Alertmanager, Gatus |
 | Machine learning | Modelos que você serve e publica | servidores compatíveis com OpenAI, Hugging Face |
 | Cofre | Se o cofre de senhas responde | Vaultwarden |

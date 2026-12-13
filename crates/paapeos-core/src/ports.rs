@@ -4,8 +4,8 @@
 //! whatever provider is configured; none of them is required.
 
 use crate::model::{
-    Alert, App, Check, ClusterNode, Filesystem, Health, Machine, Model, VaultStatus, Volume,
-    Workload,
+    Alert, App, Check, ClusterNode, DnsOutcome, Filesystem, Health, Machine, Model, VaultStatus,
+    Volume, Workload,
 };
 use async_trait::async_trait;
 
@@ -60,6 +60,13 @@ pub trait ModelProvider: Send + Sync {
 #[async_trait]
 pub trait VaultProvider: Send + Sync {
     async fn status(&self) -> ProviderResult<VaultStatus>;
+}
+
+#[async_trait]
+pub trait DnsClient: Send + Sync {
+    /// Asks the DNS server at `server` (an IP address, optionally with a port)
+    /// for the IPv4 addresses of `name`.
+    async fn lookup(&self, server: &str, name: &str) -> DnsOutcome;
 }
 
 #[async_trait]

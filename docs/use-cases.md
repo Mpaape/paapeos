@@ -15,6 +15,11 @@ Each module answers one question a person actually asks. A module shows data onl
 - **Source:** apps listed in the configuration file, plus every Kubernetes Ingress host. Declaring an app once is enough; an Ingress needs no declaration at all.
 - **Answering** means any response below HTTP 500: a login page is an app that works. Apps are probed at most once every 15 seconds, however many people are looking.
 
+## Agents: "Are my AI agents running?"
+
+- **Shows:** each agent you declare (an assistant, a coding agent, a memory server) with what it is for, the workload that runs it and a link to open it.
+- **Up** means its workload has every replica ready and, when a URL is given, the URL answers. A workload the cluster does not have is down; a cluster that is not configured leaves the agent unknown, never green.
+
 ## Infrastructure: "What is running, and where?"
 
 - **Shows:** each machine with CPU, memory and free space on its root filesystem; cluster nodes with readiness, roles and version; workloads with ready and desired replicas.
@@ -24,6 +29,13 @@ Each module answers one question a person actually asks. A module shows data onl
 
 - **Shows:** real filesystems per machine with free space and usage; replicated volumes with size, replica count and health.
 - **ZFS pools** appear once, not once per dataset. Used space is the sum of what each dataset holds; space held only by snapshots is not reported by node_exporter and is not counted.
+
+## Network: "Do all my DNS servers agree?"
+
+- **Why:** a home usually hands out two DNS servers. A name only one of them knows works until that server is down, and then fails in a way that is hard to trace.
+- **Shows:** each DNS server and whether it answers; every app host, plus the names you list, as each server resolves it.
+- **Needs attention:** a name a server does not know; servers that give different private addresses for the same name; a server that answers nothing (reported once, not once per name).
+- **Does not** change DNS records. Public names that rotate between addresses are not flagged.
 
 ## Monitoring: "What is wrong right now?"
 

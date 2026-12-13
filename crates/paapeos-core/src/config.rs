@@ -3,6 +3,7 @@
 
 use crate::i18n::Lang;
 use serde::Deserialize;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +25,10 @@ pub struct Config {
     pub providers: Providers,
     #[serde(default)]
     pub apps: Vec<AppEntry>,
+    #[serde(default)]
+    pub agents: Vec<AgentEntry>,
+    #[serde(default)]
+    pub network: Network,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -150,6 +155,57 @@ fn default_category() -> String {
     "apps".to_string()
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentEntry {
+    pub name: String,
+    /// What the agent is for, in your own words.
+    #[serde(default)]
+    pub role: String,
+    pub url: Option<String>,
+    /// `namespace/name` of the cluster workload that runs the agent.
+    pub workload: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Network {
+    /// DNS servers to compare.
+    pub resolvers: Vec<ResolverEntry>,
+    /// Names to resolve besides the hosts of the apps.
+    pub names: Vec<String>,
+    /// Resolve the host of every app on every DNS server.
+    pub check_app_hosts: bool,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Network {
+            resolvers: Vec::new(),
+            names: Vec::new(),
+            check_app_hosts: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolverEntry {
+    pub name: String,
+    /// IP address of the DNS server, optionally with a port (default 53).
+    pub address: String,
+}
+
+/// Parses `192.0.2.1`, `192.0.2.1:5353` or `[2001:db8::1]:53`.
+pub fn resolver_address(address: &str) -> Option<SocketAddr> {
+    address.parse::<SocketAddr>().ok().or_else(|| {
+        address
+            .parse::<IpAddr>()
+            .ok()
+            .map(|ip| SocketAddr::new(ip, 53))
+    })
+}
+
 impl Config {
     pub fn from_toml(raw: &str) -> Result<Config, ConfigError> {
         let config: Config =
@@ -192,10 +248,37 @@ impl Config {
         for app in &self.apps {
             urls.push(("apps.url", app.url.as_str()));
         }
+        for agent in &self.agents {
+            if let Some(url) = &agent.url {
+                urls.push(("agents.url", url.as_str()));
+            }
+        }
         for (key, url) in urls {
             if !(url.starts_with("http://") || url.starts_with("https://")) {
                 return Err(ConfigError::Invalid(format!(
                     "{key} \"{url}\" must start with http:// or https://"
+                )));
+            }
+        }
+        for agent in &self.agents {
+            if let Some(workload) = &agent.workload {
+                let valid = matches!(
+                    workload.split_once('/'),
+                    Some((namespace, name))
+                        if !namespace.is_empty() && !name.is_empty() && !name.contains('/')
+                );
+                if !valid {
+                    return Err(ConfigError::Invalid(format!(
+                        "agents.workload \"{workload}\" must be namespace/name"
+                    )));
+                }
+            }
+        }
+        for resolver in &self.network.resolvers {
+            if resolver_address(&resolver.address).is_none() {
+                return Err(ConfigError::Invalid(format!(
+                    "network.resolvers.address \"{}\" must be an IP address, optionally with a port",
+                    resolver.address
                 )));
             }
         }
@@ -233,6 +316,8 @@ mod tests {
         let config = Config::from_toml(raw).expect("config.example.toml must stay valid");
         assert!(config.providers.prometheus.is_some());
         assert!(!config.apps.is_empty());
+        assert!(!config.agents.is_empty());
+        assert!(!config.network.resolvers.is_empty());
     }
 
     #[test]
@@ -245,6 +330,23 @@ mod tests {
         let error = Config::from_toml("[providers.prometheus]\nurl = \"prometheus:9090\"\n")
             .expect_err("missing scheme");
         assert!(error.to_string().contains("providers.prometheus.url"));
+    }
+
+    #[test]
+    fn resolvers_are_ip_addresses_with_an_optional_port() {
+        assert_eq!(resolver_address("192.0.2.1").unwrap().port(), 53);
+        assert_eq!(resolver_address("192.0.2.1:5353").unwrap().port(), 5353);
+        assert!(resolver_address("dns.example.test").is_none());
+        let raw = "[[network.resolvers]]\nname = \"Main\"\naddress = \"dns.example.test\"\n";
+        assert!(Config::from_toml(raw).is_err());
+    }
+
+    #[test]
+    fn an_agent_workload_is_namespace_and_name() {
+        let ok = "[[agents]]\nname = \"A\"\nworkload = \"ai/assistant\"\n";
+        assert!(Config::from_toml(ok).is_ok());
+        let bad = "[[agents]]\nname = \"A\"\nworkload = \"assistant\"\n";
+        assert!(Config::from_toml(bad).is_err());
     }
 
     #[test]

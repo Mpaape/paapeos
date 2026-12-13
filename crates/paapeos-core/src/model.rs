@@ -45,19 +45,23 @@ impl Health {
 pub enum Module {
     Overview,
     Apps,
+    Agents,
     Infra,
     Storage,
+    Network,
     Monitoring,
     Ml,
     Vault,
 }
 
 impl Module {
-    pub const ALL: [Module; 7] = [
+    pub const ALL: [Module; 9] = [
         Module::Overview,
         Module::Apps,
+        Module::Agents,
         Module::Infra,
         Module::Storage,
+        Module::Network,
         Module::Monitoring,
         Module::Ml,
         Module::Vault,
@@ -67,6 +71,8 @@ impl Module {
         match self {
             Module::Overview => "overview",
             Module::Apps => "apps",
+            Module::Agents => "agents",
+            Module::Network => "network",
             Module::Infra => "infra",
             Module::Storage => "storage",
             Module::Monitoring => "monitoring",
@@ -79,6 +85,8 @@ impl Module {
         match self {
             Module::Overview => "/",
             Module::Apps => "/apps",
+            Module::Agents => "/agents",
+            Module::Network => "/network",
             Module::Infra => "/infra",
             Module::Storage => "/storage",
             Module::Monitoring => "/monitoring",
@@ -146,6 +154,20 @@ pub struct Workload {
     pub desired: u64,
 }
 
+impl Workload {
+    pub fn health(&self) -> Health {
+        if self.desired == 0 {
+            Health::Unknown
+        } else if self.ready >= self.desired {
+            Health::Up
+        } else if self.ready == 0 {
+            Health::Down
+        } else {
+            Health::Degraded
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Volume {
     pub name: String,
@@ -189,6 +211,52 @@ pub struct VaultStatus {
     pub version: Option<String>,
 }
 
+/// A long-running AI agent: an assistant, a coding agent, a memory server.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Agent {
+    pub name: String,
+    pub role: String,
+    pub url: Option<String>,
+    /// The `namespace/name` the configuration points at.
+    pub workload_ref: Option<String>,
+    /// That workload as the cluster reports it; `None` when it was not found.
+    pub workload: Option<Workload>,
+    pub health: Health,
+}
+
+/// What one DNS server said about one name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "result", content = "detail", rename_all = "snake_case")]
+pub enum DnsOutcome {
+    /// IPv4 addresses, sorted.
+    Addresses(Vec<String>),
+    /// The server answered that the name has no address.
+    NotFound,
+    /// The server did not give a usable answer.
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DnsAnswer {
+    pub resolver: String,
+    pub outcome: DnsOutcome,
+}
+
+/// One name, as every configured DNS server resolves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DnsName {
+    pub name: String,
+    pub answers: Vec<DnsAnswer>,
+    pub health: Health,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DnsResolver {
+    pub name: String,
+    pub address: String,
+    pub health: Health,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +267,21 @@ mod tests {
         assert_eq!(Health::Down.worst(Health::Degraded), Health::Down);
         assert_eq!(Health::Up.worst(Health::Unknown), Health::Unknown);
         assert_eq!(Health::Up.worst(Health::Up), Health::Up);
+    }
+
+    #[test]
+    fn workload_health_follows_ready_replicas() {
+        let workload = |ready, desired| Workload {
+            namespace: "n".to_string(),
+            name: "w".to_string(),
+            kind: "Deployment".to_string(),
+            ready,
+            desired,
+        };
+        assert_eq!(workload(2, 2).health(), Health::Up);
+        assert_eq!(workload(1, 2).health(), Health::Degraded);
+        assert_eq!(workload(0, 2).health(), Health::Down);
+        assert_eq!(workload(0, 0).health(), Health::Unknown);
     }
 
     #[test]

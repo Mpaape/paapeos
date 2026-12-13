@@ -3,6 +3,7 @@
 //! so it is tested without a network.
 
 pub mod alertmanager;
+pub mod dns;
 pub mod gatus;
 pub mod http;
 pub mod kubernetes;

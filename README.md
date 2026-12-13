@@ -18,8 +18,10 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 |---|---|---|
 | Overview | Overall health and what needs attention | all of the below |
 | Apps | Every web app, with whether it answers | configuration file, Kubernetes Ingress |
+| Agents | Your AI agents, with the workload that runs each | configuration file, Kubernetes |
 | Infrastructure | Machines, cluster nodes, workloads | Prometheus (node_exporter), Kubernetes |
 | Storage | Filesystems, replicated volumes | Prometheus, Longhorn |
+| Network | Every name, as each DNS server resolves it | built-in DNS client |
 | Monitoring | Firing alerts, health checks | Alertmanager, Gatus |
 | Machine learning | Models you serve and publish | OpenAI-compatible servers, Hugging Face |
 | Vault | Whether the password vault answers | Vaultwarden |

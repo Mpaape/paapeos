@@ -53,3 +53,25 @@ url = "https://vault.example.internal"
 name = "Media server"
 url = "http://media.example.internal:8096"
 category = "media"
+
+# Long-running AI agents: an assistant, a coding agent, a memory server.
+# Each one is up when its workload is ready and, when given, its URL answers.
+[[agents]]
+name = "Assistant"
+role = "Household assistant"
+workload = "ai/assistant"                    # namespace/name; needs [providers.kubernetes]
+url = "http://assistant.example.internal"
+
+# DNS servers to compare. Every app host, plus the names listed here, is
+# resolved on each of them; a name one server does not know needs attention.
+[network]
+names = ["nas.example.internal"]
+check_app_hosts = true
+
+[[network.resolvers]]
+name = "Main DNS"
+address = "192.0.2.53"
+
+[[network.resolvers]]
+name = "Backup DNS"
+address = "192.0.2.54:53"
