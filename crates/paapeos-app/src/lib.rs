@@ -501,11 +501,8 @@ fn name_health(answers: &[DnsAnswer]) -> Health {
     };
     let disagree = sets.iter().any(|set| set != first);
     let private = sets.iter().any(|set| {
-        set.iter().any(|address| {
-            address
-                .parse::<Ipv4Addr>()
-                .is_ok_and(|ip| ip.is_private())
-        })
+        set.iter()
+            .any(|address| address.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private()))
     });
     if disagree && private {
         Health::Degraded
@@ -983,12 +980,11 @@ mod tests {
             url: "http://Wiki.home.test:8080/start".to_string(),
             category: "docs".to_string(),
         }];
-        let service = Service::new(providers, declared, Duration::from_millis(50)).with_network(
-            network(
+        let service =
+            Service::new(providers, declared, Duration::from_millis(50)).with_network(network(
                 &["git.home.test"],
                 &[("Main", "192.0.2.1"), ("Backup", "192.0.2.2")],
-            ),
-        );
+            ));
         let network = service.network().await;
         let dns = network.dns.ready().expect("dns is configured");
         let names: Vec<(&str, Health)> = dns

@@ -14,9 +14,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use maud::Markup;
-use paapeos_app::{
-    Infra, MachineLearning, Monitoring, Network, Overview, Service, Storage, Vault,
-};
+use paapeos_app::{Infra, MachineLearning, Monitoring, Network, Overview, Service, Storage, Vault};
 use paapeos_core::config::Config;
 use paapeos_core::i18n::{I18n, Lang};
 use paapeos_core::model::{Agent, App, Module};

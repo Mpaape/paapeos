@@ -4,14 +4,11 @@
 
 use maud::{html, Markup, DOCTYPE};
 use paapeos_app::{
-    Attention, AttentionKind, Infra, MachineLearning, Monitoring, Network, Overview, Storage,
-    Vault,
+    Attention, AttentionKind, Infra, MachineLearning, Monitoring, Network, Overview, Storage, Vault,
 };
 use paapeos_core::format;
 use paapeos_core::i18n::{I18n, Lang};
-use paapeos_core::model::{
-    Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module,
-};
+use paapeos_core::model::{Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module};
 use paapeos_core::Section;
 
 pub struct Ctx<'a> {
