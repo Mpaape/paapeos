@@ -44,7 +44,10 @@ pub fn parse_checks(body: &Value) -> ProviderResult<Vec<Check>> {
             Some(Check {
                 group: text(item, "/group").unwrap_or_default(),
                 name,
-                healthy: latest.get("success").and_then(Value::as_bool).unwrap_or(false),
+                healthy: latest
+                    .get("success")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 response_ms: latest
                     .get("duration")
                     .and_then(Value::as_u64)
@@ -72,9 +75,16 @@ mod tests {
             {"name": "never-ran", "group": "apps", "key": "apps_never", "results": []}
         ]);
         let checks = parse_checks(&body).unwrap();
-        assert_eq!(checks.len(), 1, "an endpoint without results is not reported");
+        assert_eq!(
+            checks.len(),
+            1,
+            "an endpoint without results is not reported"
+        );
         assert!(checks[0].healthy);
         assert_eq!(checks[0].response_ms, Some(8));
-        assert_eq!(checks[0].checked_at.as_deref(), Some("2026-01-01T00:01:00Z"));
+        assert_eq!(
+            checks[0].checked_at.as_deref(),
+            Some("2026-01-01T00:01:00Z")
+        );
     }
 }

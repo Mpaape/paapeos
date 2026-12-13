@@ -1,0 +1,41 @@
+# Use cases
+
+Each module answers one question a person actually asks. A module shows data only when a provider supplies it.
+
+## Overview: "Is everything fine?"
+
+- **Who and when:** anyone in the house, glancing at a phone or a TV.
+- **Shows:** one headline (everything is running, or something needs you), how many health checks pass, how many machines are up.
+- **Needs attention:** firing alerts, failing health checks, machines down, apps that do not answer, and providers paapeOS itself could not reach. Each item links to the module where it is explained.
+- **Never:** a green screen because a provider is unreachable. A provider failure is itself an item that needs attention.
+
+## Apps: "Where is that thing?"
+
+- **Shows:** every web app as a tile that opens it, with whether it answers right now.
+- **Source:** apps listed in the configuration file, plus every Kubernetes Ingress host. Declaring an app once is enough; an Ingress needs no declaration at all.
+- **Answering** means any response below HTTP 500: a login page is an app that works.
+
+## Infrastructure: "What is running, and where?"
+
+- **Shows:** each machine with CPU, memory and free space on its root filesystem; cluster nodes with readiness, roles and version; workloads with ready and desired replicas.
+- **A machine that stops reporting** stays listed for a day, marked down, instead of disappearing.
+
+## Storage: "How much space is left, and is my data safe?"
+
+- **Shows:** real filesystems per machine with free space and usage; replicated volumes with size, replica count and health.
+- **ZFS pools** appear once, not once per dataset.
+
+## Monitoring: "What is wrong right now?"
+
+- **Shows:** firing alerts (not silenced, not inhibited), most severe first, and every health check grouped as the provider groups them, with response time.
+- **Does not** send notifications. That stays with Alertmanager.
+
+## Machine learning: "Which models do I have?"
+
+- **Shows:** the models each configured server offers (any OpenAI-compatible server) and the public models of a Hugging Face account.
+- **Does not** run inference or download models in 0.1.
+
+## Vault: "Is the password vault up?"
+
+- **Shows:** that the vault answers, its version, and a link to open it.
+- **Never** reads, lists or proxies secrets. paapeOS holds no vault credential.

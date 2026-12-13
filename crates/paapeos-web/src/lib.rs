@@ -86,7 +86,10 @@ fn page(markup: Markup) -> Response {
 
 async fn overview(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let data = state.service.overview().await;
-    page(views::overview(&state.ctx(&headers, Module::Overview), &data))
+    page(views::overview(
+        &state.ctx(&headers, Module::Overview),
+        &data,
+    ))
 }
 
 async fn apps(State(state): State<Shared>, headers: HeaderMap) -> Response {
@@ -333,8 +336,18 @@ mod tests {
     #[test]
     fn every_text_key_used_by_the_views_is_translated() {
         const NAMESPACES: [&str; 12] = [
-            "nav", "a11y", "lang", "state", "health", "overview", "attention", "infra", "storage",
-            "monitoring", "ml", "vault",
+            "nav",
+            "a11y",
+            "lang",
+            "state",
+            "health",
+            "overview",
+            "attention",
+            "infra",
+            "storage",
+            "monitoring",
+            "ml",
+            "vault",
         ];
         let i18n = I18n::load().unwrap();
         let source = include_str!("views.rs");
@@ -351,7 +364,11 @@ mod tests {
             if is_key {
                 found += 1;
                 for lang in Lang::ALL {
-                    assert!(i18n.has(lang, literal), "{literal} missing in {}", lang.code());
+                    assert!(
+                        i18n.has(lang, literal),
+                        "{literal} missing in {}",
+                        lang.code()
+                    );
                 }
             }
         }

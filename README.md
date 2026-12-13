@@ -1,0 +1,51 @@
+# paapeOS
+
+One panel for a homelab: apps, infrastructure, storage, monitoring, machine learning and the password vault, in one place.
+
+[Português](README.pt-BR.md) · [Español](README.es.md)
+
+paapeOS does not replace the tools you already run. It reads them (Prometheus, Alertmanager, Gatus, Kubernetes, Longhorn, Vaultwarden, any OpenAI-compatible model server, Hugging Face) and shows one coherent picture.
+
+- **Nothing is made up.** Every number comes from a provider. A module whose provider is missing says "not configured"; one whose provider fails shows the error.
+- **Agnostic.** Nothing about any particular network is in the code. Everything lives in one configuration file, and every provider is optional.
+- **Read-only.** Version 0.1 changes nothing in your lab and never reads secrets.
+- **One static binary**, written in Rust. No database, no client-side script.
+- **English, Spanish and Portuguese**, chosen from the browser or with one click.
+
+## Modules
+
+| Module | Shows | Provider |
+|---|---|---|
+| Overview | Overall health and what needs attention | all of the below |
+| Apps | Every web app, with whether it answers | configuration file, Kubernetes Ingress |
+| Infrastructure | Machines, cluster nodes, workloads | Prometheus (node_exporter), Kubernetes |
+| Storage | Filesystems, replicated volumes | Prometheus, Longhorn |
+| Monitoring | Firing alerts, health checks | Alertmanager, Gatus |
+| Machine learning | Models you serve and publish | OpenAI-compatible servers, Hugging Face |
+| Vault | Whether the password vault answers | Vaultwarden |
+
+Each module is a page and a JSON endpoint under `/api/v1/`, so native clients can use the same data.
+
+## Run it
+
+```sh
+cp config.example.toml config.toml     # keep only the providers you have
+paaped --config config.toml            # http://localhost:8080
+```
+
+With a container, Kubernetes or systemd: see [docs/deploy.md](docs/deploy.md), which also covers updates.
+
+## Documentation
+
+- [Use cases](docs/use-cases.md): what each module is for
+- [Architecture](docs/architecture.md): how the code is organized and how to add a provider
+- [Deploy and update](docs/deploy.md)
+- [Security](SECURITY.md)
+
+## Status
+
+Version 0.1 is read-only. Actions (restart a workload, read logs) arrive together with sign-in, never before it. See the [roadmap](docs/roadmap.md).
+
+## License
+
+Apache-2.0.

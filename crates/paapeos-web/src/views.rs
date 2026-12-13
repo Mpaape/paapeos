@@ -179,9 +179,9 @@ fn meter(label: &str, percent: Option<f64>) -> Markup {
 }
 
 fn hue(name: &str) -> u32 {
-    name.bytes()
-        .fold(7u32, |acc, byte| acc.wrapping_mul(31).wrapping_add(u32::from(byte)))
-        % 360
+    name.bytes().fold(7u32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(u32::from(byte))
+    }) % 360
 }
 
 fn monogram(name: &str) -> String {

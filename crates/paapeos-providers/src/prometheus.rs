@@ -10,7 +10,8 @@ use std::collections::HashMap;
 
 const NAMES: &str = "last_over_time(node_uname_info[1d])";
 const UP: &str = "up";
-const CPU: &str = r#"100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))"#;
+const CPU: &str =
+    r#"100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))"#;
 const MEMORY: &str = "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)";
 const MEMORY_TOTAL: &str = "node_memory_MemTotal_bytes";
 const ROOT_AVAIL: &str = r#"max by (instance) (node_filesystem_avail_bytes{mountpoint="/"})"#;
@@ -249,8 +250,22 @@ mod tests {
     fn builds_machines_and_marks_missing_targets_as_down() {
         let samples = MachineSamples {
             names: vec![
-                sample(&[("instance", "b:9100"), ("job", "node"), ("nodename", "beta")], 1.0),
-                sample(&[("instance", "a:9100"), ("job", "node"), ("nodename", "alpha")], 1.0),
+                sample(
+                    &[
+                        ("instance", "b:9100"),
+                        ("job", "node"),
+                        ("nodename", "beta"),
+                    ],
+                    1.0,
+                ),
+                sample(
+                    &[
+                        ("instance", "a:9100"),
+                        ("job", "node"),
+                        ("nodename", "alpha"),
+                    ],
+                    1.0,
+                ),
             ],
             up: vec![
                 sample(&[("instance", "a:9100"), ("job", "node")], 1.0),

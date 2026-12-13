@@ -109,7 +109,10 @@ mod tests {
         let names: Vec<&str> = alerts.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, vec!["HostDown", "DiskFull"]);
         assert_eq!(alerts[0].summary, "host is down");
-        assert_eq!(alerts[1].summary, "disk is filling", "falls back to the description");
+        assert_eq!(
+            alerts[1].summary, "disk is filling",
+            "falls back to the description"
+        );
     }
 
     #[test]

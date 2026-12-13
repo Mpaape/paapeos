@@ -75,7 +75,10 @@ mod tests {
 
     #[test]
     fn timestamps_are_shortened() {
-        assert_eq!(timestamp("2026-12-13T03:20:59.625Z"), "2026-12-13 03:20 UTC");
+        assert_eq!(
+            timestamp("2026-12-13T03:20:59.625Z"),
+            "2026-12-13 03:20 UTC"
+        );
         assert_eq!(timestamp("garbage"), "garbage");
     }
 }

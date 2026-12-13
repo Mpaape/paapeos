@@ -131,7 +131,11 @@ mod tests {
         let i18n = I18n::load().unwrap();
         for lang in Lang::ALL {
             for key in i18n.keys(lang) {
-                assert!(!i18n.t(lang, key).trim().is_empty(), "{key} in {}", lang.code());
+                assert!(
+                    !i18n.t(lang, key).trim().is_empty(),
+                    "{key} in {}",
+                    lang.code()
+                );
             }
         }
     }

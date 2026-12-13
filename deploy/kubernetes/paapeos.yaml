@@ -1,0 +1,122 @@
+# paapeOS on Kubernetes. Read-only access to the cluster; no secrets are read.
+# Edit the ConfigMap, then: kubectl apply -k deploy/kubernetes
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: paapeos
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: paapeos
+  namespace: paapeos
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: paapeos-read
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list]
+  - apiGroups: [longhorn.io]
+    resources: [volumes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: paapeos-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paapeos-read
+subjects:
+  - kind: ServiceAccount
+    name: paapeos
+    namespace: paapeos
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: paapeos
+  namespace: paapeos
+  labels:
+    app.kubernetes.io/name: paapeos
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: paapeos
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: paapeos
+    spec:
+      serviceAccountName: paapeos
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: paaped
+          image: ghcr.io/mpaape/paapeos:0.1.0
+          imagePullPolicy: IfNotPresent
+          args: ["--config", "/etc/paapeos/config.toml"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/paapeos
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: paapeos-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: paapeos
+  namespace: paapeos
+spec:
+  selector:
+    app.kubernetes.io/name: paapeos
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -12,12 +12,12 @@ use paapeos_core::ports::{
 };
 use paapeos_providers::alertmanager::Alertmanager;
 use paapeos_providers::gatus::Gatus;
+use paapeos_providers::http;
 use paapeos_providers::kubernetes::Kubernetes;
 use paapeos_providers::models::{HuggingFace, OpenAiCompatible};
 use paapeos_providers::probe::HttpProber;
 use paapeos_providers::prometheus::Prometheus;
 use paapeos_providers::vaultwarden::Vaultwarden;
-use paapeos_providers::http;
 use paapeos_web::AppState;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,7 +27,12 @@ use std::time::Duration;
 #[command(name = "paaped", version, about = "paapeOS server")]
 struct Cli {
     /// Path of the configuration file.
-    #[arg(long, short, env = "PAAPEOS_CONFIG", default_value = "/etc/paapeos/config.toml")]
+    #[arg(
+        long,
+        short,
+        env = "PAAPEOS_CONFIG",
+        default_value = "/etc/paapeos/config.toml"
+    )]
     config: PathBuf,
     /// Validate the configuration file and exit.
     #[arg(long)]
@@ -74,7 +79,8 @@ fn build_providers(config: &Config) -> anyhow::Result<Providers> {
     };
     if let Some(prometheus) = &p.prometheus {
         providers.machines =
-            Some(Arc::new(Prometheus::new(client.clone(), &prometheus.url)) as Arc<dyn MachineProvider>);
+            Some(Arc::new(Prometheus::new(client.clone(), &prometheus.url))
+                as Arc<dyn MachineProvider>);
     }
     if let Some(am) = &p.alertmanager {
         providers.alerts = Some(Arc::new(Alertmanager::new(

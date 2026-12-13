@@ -447,7 +447,11 @@ mod tests {
         };
         let overview = service(providers).overview().await;
         assert_eq!(overview.health, Health::Down);
-        let titles: Vec<&str> = overview.attention.iter().map(|a| a.title.as_str()).collect();
+        let titles: Vec<&str> = overview
+            .attention
+            .iter()
+            .map(|a| a.title.as_str())
+            .collect();
         assert_eq!(titles, vec!["b", "bad"]);
         assert_eq!(
             overview.checks,

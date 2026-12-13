@@ -1,0 +1,19 @@
+# paapeOS as a systemd service. Install the binary at /usr/local/bin/paaped
+# and the configuration at /etc/paapeos/config.toml.
+[Unit]
+Description=paapeOS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/paaped --config /etc/paapeos/config.toml
+Restart=on-failure
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

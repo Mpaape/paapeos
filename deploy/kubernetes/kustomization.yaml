@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - paapeos.yaml
+# The configuration is hashed into the ConfigMap name, so changing it rolls the pod.
+configMapGenerator:
+  - name: paapeos-config
+    namespace: paapeos
+    files:
+      - config.toml

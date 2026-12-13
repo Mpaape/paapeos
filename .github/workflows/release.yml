@@ -1,0 +1,71 @@
+name: release
+
+# Pushing a tag vX.Y.Z builds the binaries, the container image and the
+# GitHub release. Nothing is published from branches.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the crate version
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build amd64
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p paaped
+      - name: Build arm64
+        run: cross build --release --locked --target aarch64-unknown-linux-musl -p paaped
+      - name: Collect binaries
+        run: |
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/paaped dist/paaped-amd64
+          cp target/aarch64-unknown-linux-musl/release/paaped dist/paaped-arm64
+          cp config.example.toml dist/
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the multi-architecture image
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" --push .
+      - name: Export image archives for offline installs
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" -t "$IMAGE:$VERSION" \
+              --output "type=docker,dest=dist/paapeos-image-$VERSION-$arch.tar" .
+          done
+          cd dist && sha256sum paaped-* paapeos-image-* > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/paaped-amd64
+            dist/paaped-arm64
+            dist/paapeos-image-*.tar
+            dist/config.example.toml
+            dist/SHA256SUMS

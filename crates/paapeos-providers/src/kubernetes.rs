@@ -214,12 +214,15 @@ pub fn parse_longhorn_volumes(items: &[Value]) -> Vec<Volume> {
         .filter_map(|item| {
             Some(Volume {
                 name: text(item, "/metadata/name")?,
-                namespace: text(item, "/status/kubernetesStatus/namespace").filter(|s| !s.is_empty()),
+                namespace: text(item, "/status/kubernetesStatus/namespace")
+                    .filter(|s| !s.is_empty()),
                 claim: text(item, "/status/kubernetesStatus/pvcName").filter(|s| !s.is_empty()),
                 size_bytes: text(item, "/spec/size").and_then(|size| size.parse::<f64>().ok()),
                 state: text(item, "/status/state").unwrap_or_default(),
                 robustness: text(item, "/status/robustness").unwrap_or_default(),
-                replicas: item.pointer("/spec/numberOfReplicas").and_then(Value::as_u64),
+                replicas: item
+                    .pointer("/spec/numberOfReplicas")
+                    .and_then(Value::as_u64),
             })
         })
         .collect();
@@ -234,13 +237,16 @@ mod tests {
 
     #[test]
     fn reads_node_readiness_and_roles() {
-        let items = vec![json!({
-            "metadata": {"name": "n1", "labels": {"node-role.kubernetes.io/control-plane": "true", "node-role.kubernetes.io/etcd": "true", "kubernetes.io/os": "linux"}},
-            "status": {"conditions": [{"type": "MemoryPressure", "status": "False"}, {"type": "Ready", "status": "True"}], "nodeInfo": {"kubeletVersion": "v1.35.0"}}
-        }), json!({
-            "metadata": {"name": "n0"},
-            "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}
-        })];
+        let items = vec![
+            json!({
+                "metadata": {"name": "n1", "labels": {"node-role.kubernetes.io/control-plane": "true", "node-role.kubernetes.io/etcd": "true", "kubernetes.io/os": "linux"}},
+                "status": {"conditions": [{"type": "MemoryPressure", "status": "False"}, {"type": "Ready", "status": "True"}], "nodeInfo": {"kubeletVersion": "v1.35.0"}}
+            }),
+            json!({
+                "metadata": {"name": "n0"},
+                "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}
+            }),
+        ];
         let nodes = parse_nodes(&items);
         assert_eq!(nodes[0].name, "n0");
         assert!(!nodes[0].ready);
@@ -251,7 +257,9 @@ mod tests {
 
     #[test]
     fn reads_workload_replicas() {
-        let items = vec![json!({"metadata": {"namespace": "web", "name": "site"}, "spec": {"replicas": 2}, "status": {"readyReplicas": 1}})];
+        let items = vec![
+            json!({"metadata": {"namespace": "web", "name": "site"}, "spec": {"replicas": 2}, "status": {"readyReplicas": 1}}),
+        ];
         let workloads = parse_workloads(&items, "Deployment");
         assert_eq!((workloads[0].ready, workloads[0].desired), (1, 2));
     }
@@ -264,8 +272,15 @@ mod tests {
         })];
         let apps = parse_ingresses(&items);
         let urls: Vec<&str> = apps.iter().map(|a| a.url.as_str()).collect();
-        assert_eq!(urls, vec!["http://plain.example.test", "https://secure.example.test"]);
-        assert_eq!(apps[0].health, Health::Unknown, "health is decided by the prober");
+        assert_eq!(
+            urls,
+            vec!["http://plain.example.test", "https://secure.example.test"]
+        );
+        assert_eq!(
+            apps[0].health,
+            Health::Unknown,
+            "health is decided by the prober"
+        );
     }
 
     #[test]

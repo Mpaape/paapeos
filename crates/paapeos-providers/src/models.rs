@@ -17,7 +17,12 @@ pub struct OpenAiCompatible {
 }
 
 impl OpenAiCompatible {
-    pub fn new(client: Client, url: &str, name: Option<&str>, api_key_file: Option<PathBuf>) -> OpenAiCompatible {
+    pub fn new(
+        client: Client,
+        url: &str,
+        name: Option<&str>,
+        api_key_file: Option<PathBuf>,
+    ) -> OpenAiCompatible {
         let url = base(url);
         OpenAiCompatible {
             name: name.map(str::to_string).unwrap_or_else(|| url.clone()),
@@ -139,6 +144,9 @@ mod tests {
         let body = json!([{"id": "someone/tiny-model", "private": false}]);
         let models = parse_huggingface_models(&body);
         assert_eq!(models[0].owner.as_deref(), Some("someone"));
-        assert_eq!(models[0].url.as_deref(), Some("https://huggingface.co/someone/tiny-model"));
+        assert_eq!(
+            models[0].url.as_deref(),
+            Some("https://huggingface.co/someone/tiny-model")
+        );
     }
 }
