@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: ['**']   # every branch, so main only receives commits that already passed
   pull_request:
 
 permissions:
