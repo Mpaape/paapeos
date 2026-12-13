@@ -690,9 +690,18 @@ mod tests {
             source,
             health: Health::Unknown,
         };
-        assert_eq!(display_name(&app("git.example.test", AppSource::Discovered)), "git");
-        assert_eq!(display_name(&app("My Wiki", AppSource::Declared)), "My Wiki");
-        assert_eq!(host_of(&app("git.example.test", AppSource::Discovered).url), "git.example.test");
+        assert_eq!(
+            display_name(&app("git.example.test", AppSource::Discovered)),
+            "git"
+        );
+        assert_eq!(
+            display_name(&app("My Wiki", AppSource::Declared)),
+            "My Wiki"
+        );
+        assert_eq!(
+            host_of(&app("git.example.test", AppSource::Discovered).url),
+            "git.example.test"
+        );
     }
 
     #[test]

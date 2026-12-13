@@ -365,6 +365,9 @@ mod tests {
         assert_eq!(mountpoints, vec!["/", "/tank"]);
         assert_eq!(filesystems[0].machine, "nas-1");
         assert_eq!(filesystems[1].avail_bytes, 900.0);
-        assert_eq!(filesystems[1].size_bytes, 1050.0, "free space plus 100 + 50 of data");
+        assert_eq!(
+            filesystems[1].size_bytes, 1050.0,
+            "free space plus 100 + 50 of data"
+        );
     }
 }
