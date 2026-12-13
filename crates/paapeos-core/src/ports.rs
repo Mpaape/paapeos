@@ -1,0 +1,69 @@
+//! Ports: what paapeOS needs from the outside world.
+//!
+//! Each trait is implemented by one or more providers. A module works with
+//! whatever provider is configured; none of them is required.
+
+use crate::model::{
+    Alert, App, Check, ClusterNode, Filesystem, Health, Machine, Model, VaultStatus, Volume,
+    Workload,
+};
+use async_trait::async_trait;
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ProviderError {
+    /// The provider could not be reached or refused the request.
+    #[error("{0}")]
+    Unreachable(String),
+    /// The provider answered with something paapeOS cannot read.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+pub type ProviderResult<T> = Result<T, ProviderError>;
+
+#[async_trait]
+pub trait MachineProvider: Send + Sync {
+    async fn machines(&self) -> ProviderResult<Vec<Machine>>;
+    async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>>;
+}
+
+#[async_trait]
+pub trait AlertProvider: Send + Sync {
+    async fn alerts(&self) -> ProviderResult<Vec<Alert>>;
+}
+
+#[async_trait]
+pub trait CheckProvider: Send + Sync {
+    async fn checks(&self) -> ProviderResult<Vec<Check>>;
+}
+
+#[async_trait]
+pub trait ClusterProvider: Send + Sync {
+    async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>>;
+    async fn workloads(&self) -> ProviderResult<Vec<Workload>>;
+    /// Web apps the cluster exposes. Health is left as `Unknown`.
+    async fn exposed_apps(&self) -> ProviderResult<Vec<App>>;
+}
+
+#[async_trait]
+pub trait VolumeProvider: Send + Sync {
+    async fn volumes(&self) -> ProviderResult<Vec<Volume>>;
+}
+
+#[async_trait]
+pub trait ModelProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the list heading.
+    fn name(&self) -> String;
+    async fn models(&self) -> ProviderResult<Vec<Model>>;
+}
+
+#[async_trait]
+pub trait VaultProvider: Send + Sync {
+    async fn status(&self) -> ProviderResult<VaultStatus>;
+}
+
+#[async_trait]
+pub trait AppProber: Send + Sync {
+    /// Whether the app at `url` answers.
+    async fn probe(&self, url: &str) -> Health;
+}

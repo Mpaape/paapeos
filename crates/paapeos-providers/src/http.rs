@@ -1,0 +1,67 @@
+use paapeos_core::config::Http;
+use paapeos_core::ports::{ProviderError, ProviderResult};
+use reqwest::{Client, RequestBuilder};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Builds the HTTP client shared by the providers.
+pub fn client(config: &Http, extra_ca: Option<&PathBuf>) -> ProviderResult<Client> {
+    let mut builder = Client::builder()
+        .timeout(Duration::from_secs(config.timeout_seconds.max(1)))
+        .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
+    for path in config.extra_ca_files.iter().chain(extra_ca) {
+        let pem = std::fs::read(path).map_err(|error| {
+            ProviderError::Invalid(format!("cannot read CA file {}: {error}", path.display()))
+        })?;
+        let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| {
+            ProviderError::Invalid(format!("invalid CA file {}: {error}", path.display()))
+        })?;
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder
+        .build()
+        .map_err(|error| ProviderError::Invalid(format!("cannot build HTTP client: {error}")))
+}
+
+/// Sends a request and reads a JSON body, naming the provider in any error.
+pub(crate) async fn json(request: RequestBuilder, provider: &str) -> ProviderResult<Value> {
+    let response = request
+        .send()
+        .await
+        .map_err(|error| ProviderError::Unreachable(format!("{provider}: {}", describe(&error))))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(ProviderError::Unreachable(format!(
+            "{provider}: HTTP {}",
+            status.as_u16()
+        )));
+    }
+    response
+        .json::<Value>()
+        .await
+        .map_err(|error| ProviderError::Invalid(format!("{provider}: {}", describe(&error))))
+}
+
+/// A short reason, without the URL (which may carry credentials in its query).
+fn describe(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        "timed out".to_string()
+    } else if error.is_connect() {
+        "connection failed".to_string()
+    } else if error.is_decode() {
+        "response is not valid JSON".to_string()
+    } else {
+        "request failed".to_string()
+    }
+}
+
+pub(crate) fn base(url: &str) -> String {
+    url.trim_end_matches('/').to_string()
+}
+
+pub(crate) fn text(value: &Value, pointer: &str) -> Option<String> {
+    value.pointer(pointer).and_then(Value::as_str).map(str::to_string)
+}

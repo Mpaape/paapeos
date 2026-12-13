@@ -1,0 +1,17 @@
+[package]
+name = "paapeos-app"
+description = "paapeOS use cases: what each module shows, built from the configured providers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+futures.workspace = true
+paapeos-core.workspace = true
+serde.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true

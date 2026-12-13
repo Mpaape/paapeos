@@ -1,0 +1,20 @@
+[package]
+name = "paaped"
+description = "paapeOS server: one binary that serves the web interface and the JSON API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+paapeos-app.workspace = true
+paapeos-core.workspace = true
+paapeos-providers.workspace = true
+paapeos-web.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

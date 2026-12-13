@@ -1,0 +1,55 @@
+# paapeOS configuration. Every section is optional: a module whose provider
+# is missing says "not configured" instead of showing made-up data.
+
+[server]
+listen = "0.0.0.0:8080"
+title = "paapeOS"
+default_lang = "en"        # en, es or pt; the browser's language wins when supported
+refresh_seconds = 30       # 0 turns automatic refresh off
+
+[http]
+timeout_seconds = 5
+# extra_ca_files = ["/etc/paapeos/internal-ca.crt"]   # trust an internal certificate authority
+
+# Machines and filesystems, from node_exporter metrics.
+[providers.prometheus]
+url = "http://prometheus.example.internal:9090"
+
+# Firing alerts.
+[providers.alertmanager]
+url = "http://alertmanager.example.internal:9093"
+# filter = ['severity=~"warning|critical"']
+# ignore = ["Watchdog", "InfoInhibitor"]
+
+# Health checks.
+[providers.gatus]
+url = "http://gatus.example.internal:8080"
+
+# Cluster nodes, workloads and apps exposed by Ingress. Read-only.
+# Inside a cluster no further setting is needed.
+[providers.kubernetes]
+discover_ingresses = true
+longhorn = false
+# url = "https://kubernetes.example.internal:6443"
+# token_file = "/etc/paapeos/kubernetes-token"
+# ca_file = "/etc/paapeos/kubernetes-ca.crt"
+
+# Password vault status. paapeOS never reads secrets.
+[providers.vaultwarden]
+url = "https://vault.example.internal"
+
+# Models served by any OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs...).
+# [providers.openai]
+# url = "http://ollama.example.internal:11434"
+# name = "Ollama"
+# api_key_file = "/etc/paapeos/model-server-key"
+
+# Public models of a Hugging Face user or organization.
+# [providers.huggingface]
+# user = "your-user"
+
+# Apps that are not discovered automatically.
+[[apps]]
+name = "Media server"
+url = "http://media.example.internal:8096"
+category = "media"

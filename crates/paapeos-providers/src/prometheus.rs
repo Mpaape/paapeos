@@ -1,0 +1,303 @@
+//! Machines and filesystems from node_exporter metrics in Prometheus.
+
+use crate::http::{base, json};
+use async_trait::async_trait;
+use paapeos_core::model::{Filesystem, Machine};
+use paapeos_core::ports::{MachineProvider, ProviderError, ProviderResult};
+use reqwest::Client;
+use serde_json::Value;
+use std::collections::HashMap;
+
+const NAMES: &str = "last_over_time(node_uname_info[1d])";
+const UP: &str = "up";
+const CPU: &str = r#"100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))"#;
+const MEMORY: &str = "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)";
+const MEMORY_TOTAL: &str = "node_memory_MemTotal_bytes";
+const ROOT_AVAIL: &str = r#"max by (instance) (node_filesystem_avail_bytes{mountpoint="/"})"#;
+const ROOT_SIZE: &str = r#"max by (instance) (node_filesystem_size_bytes{mountpoint="/"})"#;
+const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|autofs|fuse.*|nfs.*|vfat|efivarfs",mountpoint!~"/var/lib/(kubelet|docker|containers|rancher)/.*|/run/.*|/boot.*"}"#;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub labels: HashMap<String, String>,
+    pub value: f64,
+}
+
+impl Sample {
+    fn label(&self, name: &str) -> &str {
+        self.labels.get(name).map(String::as_str).unwrap_or("")
+    }
+}
+
+pub struct Prometheus {
+    client: Client,
+    url: String,
+}
+
+impl Prometheus {
+    pub fn new(client: Client, url: &str) -> Prometheus {
+        Prometheus {
+            client,
+            url: base(url),
+        }
+    }
+
+    async fn query(&self, expression: &str) -> ProviderResult<Vec<Sample>> {
+        let request = self
+            .client
+            .get(format!("{}/api/v1/query", self.url))
+            .query(&[("query", expression)]);
+        parse_vector(&json(request, "prometheus").await?)
+    }
+}
+
+#[async_trait]
+impl MachineProvider for Prometheus {
+    async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+        let (names, up, cpu, memory, memory_total, root_avail, root_size) = futures::try_join!(
+            self.query(NAMES),
+            self.query(UP),
+            self.query(CPU),
+            self.query(MEMORY),
+            self.query(MEMORY_TOTAL),
+            self.query(ROOT_AVAIL),
+            self.query(ROOT_SIZE),
+        )?;
+        Ok(build_machines(&MachineSamples {
+            names,
+            up,
+            cpu,
+            memory,
+            memory_total,
+            root_avail,
+            root_size,
+        }))
+    }
+
+    async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>> {
+        let size_query = format!("node_filesystem_size_bytes{FS_FILTER}");
+        let avail_query = format!("node_filesystem_avail_bytes{FS_FILTER}");
+        let (names, size, avail) = futures::try_join!(
+            self.query(NAMES),
+            self.query(&size_query),
+            self.query(&avail_query),
+        )?;
+        Ok(build_filesystems(&names, &size, &avail))
+    }
+}
+
+pub struct MachineSamples {
+    pub names: Vec<Sample>,
+    pub up: Vec<Sample>,
+    pub cpu: Vec<Sample>,
+    pub memory: Vec<Sample>,
+    pub memory_total: Vec<Sample>,
+    pub root_avail: Vec<Sample>,
+    pub root_size: Vec<Sample>,
+}
+
+/// Reads an instant-vector response of the Prometheus HTTP API.
+pub fn parse_vector(body: &Value) -> ProviderResult<Vec<Sample>> {
+    if body.get("status").and_then(Value::as_str) != Some("success") {
+        let reason = body
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("unexpected response");
+        return Err(ProviderError::Invalid(format!("prometheus: {reason}")));
+    }
+    let result = body
+        .pointer("/data/result")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProviderError::Invalid("prometheus: response has no result".to_string()))?;
+    let mut samples = Vec::with_capacity(result.len());
+    for item in result {
+        let labels: HashMap<String, String> = item
+            .get("metric")
+            .and_then(Value::as_object)
+            .map(|metric| {
+                metric
+                    .iter()
+                    .filter_map(|(key, value)| value.as_str().map(|v| (key.clone(), v.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let value = item
+            .pointer("/value/1")
+            .and_then(Value::as_str)
+            .and_then(|raw| raw.parse::<f64>().ok())
+            .filter(|number| number.is_finite());
+        if let Some(value) = value {
+            samples.push(Sample { labels, value });
+        }
+    }
+    Ok(samples)
+}
+
+fn value_for(samples: &[Sample], instance: &str) -> Option<f64> {
+    samples
+        .iter()
+        .find(|sample| sample.label("instance") == instance)
+        .map(|sample| sample.value)
+}
+
+pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
+    let mut machines: Vec<Machine> = samples
+        .names
+        .iter()
+        .filter(|sample| !sample.label("instance").is_empty())
+        .map(|sample| {
+            let instance = sample.label("instance");
+            let job = sample.label("job");
+            let up = samples
+                .up
+                .iter()
+                .find(|s| s.label("instance") == instance && s.label("job") == job)
+                .map(|s| s.value >= 1.0)
+                .unwrap_or(false);
+            let name = match sample.label("nodename") {
+                "" => instance,
+                nodename => nodename,
+            };
+            Machine {
+                name: name.to_string(),
+                instance: instance.to_string(),
+                up,
+                cpu_percent: value_for(&samples.cpu, instance),
+                memory_percent: value_for(&samples.memory, instance),
+                memory_total_bytes: value_for(&samples.memory_total, instance),
+                root_avail_bytes: value_for(&samples.root_avail, instance),
+                root_size_bytes: value_for(&samples.root_size, instance),
+            }
+        })
+        .collect();
+    machines.sort_by(|a, b| a.name.cmp(&b.name));
+    machines.dedup_by(|a, b| a.instance == b.instance);
+    machines
+}
+
+pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) -> Vec<Filesystem> {
+    let mut filesystems: Vec<Filesystem> = size
+        .iter()
+        // A ZFS pool reports every dataset with the same free space: keep the pool root.
+        .filter(|sample| !(sample.label("fstype") == "zfs" && sample.label("device").contains('/')))
+        .filter_map(|sample| {
+            let instance = sample.label("instance");
+            let mountpoint = sample.label("mountpoint");
+            let avail_bytes = avail
+                .iter()
+                .find(|a| a.label("instance") == instance && a.label("mountpoint") == mountpoint)
+                .map(|a| a.value)?;
+            let machine = names
+                .iter()
+                .find(|n| n.label("instance") == instance)
+                .map(|n| n.label("nodename"))
+                .filter(|nodename| !nodename.is_empty())
+                .unwrap_or(instance);
+            Some(Filesystem {
+                machine: machine.to_string(),
+                mountpoint: mountpoint.to_string(),
+                fstype: sample.label("fstype").to_string(),
+                size_bytes: sample.value,
+                avail_bytes,
+            })
+        })
+        .collect();
+    filesystems.sort_by(|a, b| {
+        a.machine
+            .cmp(&b.machine)
+            .then(a.mountpoint.cmp(&b.mountpoint))
+    });
+    filesystems.dedup_by(|a, b| a.machine == b.machine && a.mountpoint == b.mountpoint);
+    filesystems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample(labels: &[(&str, &str)], value: f64) -> Sample {
+        Sample {
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            value,
+        }
+    }
+
+    #[test]
+    fn parses_an_instant_vector() {
+        let body = json!({"status": "success", "data": {"resultType": "vector", "result": [
+            {"metric": {"instance": "10.0.0.1:9100", "nodename": "alpha"}, "value": [1765652000.1, "1"]},
+            {"metric": {"instance": "10.0.0.2:9100"}, "value": [1765652000.1, "NaN"]}
+        ]}});
+        let samples = parse_vector(&body).unwrap();
+        assert_eq!(samples.len(), 1, "NaN samples are dropped");
+        assert_eq!(samples[0].label("nodename"), "alpha");
+        assert_eq!(samples[0].value, 1.0);
+    }
+
+    #[test]
+    fn rejects_an_error_response() {
+        let body = json!({"status": "error", "errorType": "bad_data", "error": "parse error"});
+        let error = parse_vector(&body).unwrap_err();
+        assert!(error.to_string().contains("parse error"));
+    }
+
+    #[test]
+    fn builds_machines_and_marks_missing_targets_as_down() {
+        let samples = MachineSamples {
+            names: vec![
+                sample(&[("instance", "b:9100"), ("job", "node"), ("nodename", "beta")], 1.0),
+                sample(&[("instance", "a:9100"), ("job", "node"), ("nodename", "alpha")], 1.0),
+            ],
+            up: vec![
+                sample(&[("instance", "a:9100"), ("job", "node")], 1.0),
+                sample(&[("instance", "b:9100"), ("job", "node")], 0.0),
+                sample(&[("instance", "a:9100"), ("job", "other")], 0.0),
+            ],
+            cpu: vec![sample(&[("instance", "a:9100")], 42.0)],
+            memory: vec![sample(&[("instance", "a:9100")], 80.5)],
+            memory_total: vec![],
+            root_avail: vec![sample(&[("instance", "a:9100")], 10.0)],
+            root_size: vec![sample(&[("instance", "a:9100")], 100.0)],
+        };
+        let machines = build_machines(&samples);
+        assert_eq!(machines.len(), 2);
+        assert_eq!(machines[0].name, "alpha");
+        assert!(machines[0].up);
+        assert_eq!(machines[0].cpu_percent, Some(42.0));
+        assert_eq!(machines[1].name, "beta");
+        assert!(!machines[1].up);
+        assert_eq!(machines[1].cpu_percent, None, "no metric means no number");
+    }
+
+    #[test]
+    fn zfs_datasets_collapse_to_the_pool() {
+        let names = vec![sample(&[("instance", "nas"), ("nodename", "nas-1")], 1.0)];
+        let labels = |device: &'static str, mountpoint: &'static str, fstype: &'static str| {
+            vec![
+                ("instance", "nas"),
+                ("device", device),
+                ("mountpoint", mountpoint),
+                ("fstype", fstype),
+            ]
+        };
+        let size = vec![
+            sample(&labels("tank", "/tank", "zfs"), 1000.0),
+            sample(&labels("tank/media", "/tank/media", "zfs"), 1000.0),
+            sample(&labels("/dev/sda1", "/", "ext4"), 100.0),
+        ];
+        let avail = vec![
+            sample(&labels("tank", "/tank", "zfs"), 900.0),
+            sample(&labels("tank/media", "/tank/media", "zfs"), 900.0),
+            sample(&labels("/dev/sda1", "/", "ext4"), 40.0),
+        ];
+        let filesystems = build_filesystems(&names, &size, &avail);
+        let mountpoints: Vec<&str> = filesystems.iter().map(|f| f.mountpoint.as_str()).collect();
+        assert_eq!(mountpoints, vec!["/", "/tank"]);
+        assert_eq!(filesystems[0].machine, "nas-1");
+        assert_eq!(filesystems[1].avail_bytes, 900.0);
+    }
+}
