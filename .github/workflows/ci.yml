@@ -25,7 +25,18 @@ jobs:
       - name: Install musl tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Format
-        run: cargo fmt --all -- --check
+        run: |
+          if ! cargo fmt --all -- --check; then
+            cargo fmt --all && git diff > fmt.patch
+            echo "::error::Formatting differs. Apply the fmt-patch artifact or run cargo fmt --all."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fmt-patch
+          path: fmt.patch
+          if-no-files-found: ignore
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
