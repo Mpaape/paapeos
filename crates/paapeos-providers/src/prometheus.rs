@@ -6,7 +6,7 @@ use paapeos_core::model::{Filesystem, Machine};
 use paapeos_core::ports::{MachineProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const NAMES: &str = "last_over_time(node_uname_info[1d])";
 const UP: &str = "up";
@@ -176,33 +176,79 @@ pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
     machines
 }
 
+/// One row per filesystem. A ZFS pool reports every dataset separately, each
+/// with the pool's free space and only its own data, so the datasets of a pool
+/// are folded into one row: free space of the pool, used space summed over the
+/// datasets (space held only by snapshots is not reported by node_exporter).
 pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) -> Vec<Filesystem> {
-    let mut filesystems: Vec<Filesystem> = size
-        .iter()
-        // A ZFS pool reports every dataset with the same free space: keep the pool root.
-        .filter(|sample| !(sample.label("fstype") == "zfs" && sample.label("device").contains('/')))
-        .filter_map(|sample| {
-            let instance = sample.label("instance");
-            let mountpoint = sample.label("mountpoint");
-            let avail_bytes = avail
-                .iter()
-                .find(|a| a.label("instance") == instance && a.label("mountpoint") == mountpoint)
-                .map(|a| a.value)?;
-            let machine = names
-                .iter()
-                .find(|n| n.label("instance") == instance)
-                .map(|n| n.label("nodename"))
-                .filter(|nodename| !nodename.is_empty())
-                .unwrap_or(instance);
-            Some(Filesystem {
-                machine: machine.to_string(),
+    struct Pool {
+        devices: Vec<String>,
+        used: f64,
+        avail: f64,
+        root_mountpoint: Option<String>,
+    }
+    let machine_for = |instance: &str| -> String {
+        names
+            .iter()
+            .find(|n| n.label("instance") == instance)
+            .map(|n| n.label("nodename"))
+            .filter(|nodename| !nodename.is_empty())
+            .unwrap_or(instance)
+            .to_string()
+    };
+    let mut filesystems: Vec<Filesystem> = Vec::new();
+    let mut pools: BTreeMap<(String, String), Pool> = BTreeMap::new();
+    for sample in size {
+        let instance = sample.label("instance");
+        let mountpoint = sample.label("mountpoint");
+        let Some(avail_bytes) = avail
+            .iter()
+            .find(|a| a.label("instance") == instance && a.label("mountpoint") == mountpoint)
+            .map(|a| a.value)
+        else {
+            continue;
+        };
+        if sample.label("fstype") != "zfs" {
+            filesystems.push(Filesystem {
+                machine: machine_for(instance),
                 mountpoint: mountpoint.to_string(),
                 fstype: sample.label("fstype").to_string(),
                 size_bytes: sample.value,
                 avail_bytes,
-            })
-        })
-        .collect();
+            });
+            continue;
+        }
+        let device = sample.label("device");
+        let pool_name = device.split('/').next().unwrap_or(device);
+        let pool = pools
+            .entry((instance.to_string(), pool_name.to_string()))
+            .or_insert(Pool {
+                devices: Vec::new(),
+                used: 0.0,
+                avail: 0.0,
+                root_mountpoint: None,
+            });
+        // The same dataset can be mounted twice; count its data once.
+        if !pool.devices.iter().any(|seen| seen == device) {
+            pool.devices.push(device.to_string());
+            pool.used += (sample.value - avail_bytes).max(0.0);
+        }
+        if device == pool_name {
+            pool.root_mountpoint = Some(mountpoint.to_string());
+            pool.avail = avail_bytes;
+        } else if pool.root_mountpoint.is_none() {
+            pool.avail = pool.avail.max(avail_bytes);
+        }
+    }
+    for ((instance, pool_name), pool) in pools {
+        filesystems.push(Filesystem {
+            machine: machine_for(&instance),
+            mountpoint: pool.root_mountpoint.unwrap_or(pool_name),
+            fstype: "zfs".to_string(),
+            size_bytes: pool.avail + pool.used,
+            avail_bytes: pool.avail,
+        });
+    }
     filesystems.sort_by(|a, b| {
         a.machine
             .cmp(&b.machine)
@@ -289,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn zfs_datasets_collapse_to_the_pool() {
+    fn zfs_datasets_fold_into_one_pool_row() {
         let names = vec![sample(&[("instance", "nas"), ("nodename", "nas-1")], 1.0)];
         let labels = |device: &'static str, mountpoint: &'static str, fstype: &'static str| {
             vec![
@@ -299,14 +345,19 @@ mod tests {
                 ("fstype", fstype),
             ]
         };
+        // Pool with 900 free; the root holds 0, media holds 100, and k8s (mounted twice) holds 50.
         let size = vec![
-            sample(&labels("tank", "/tank", "zfs"), 1000.0),
+            sample(&labels("tank", "/tank", "zfs"), 900.0),
             sample(&labels("tank/media", "/tank/media", "zfs"), 1000.0),
+            sample(&labels("tank/k8s", "/tank/k8s", "zfs"), 950.0),
+            sample(&labels("tank/k8s", "/export/k8s", "zfs"), 950.0),
             sample(&labels("/dev/sda1", "/", "ext4"), 100.0),
         ];
         let avail = vec![
             sample(&labels("tank", "/tank", "zfs"), 900.0),
             sample(&labels("tank/media", "/tank/media", "zfs"), 900.0),
+            sample(&labels("tank/k8s", "/tank/k8s", "zfs"), 900.0),
+            sample(&labels("tank/k8s", "/export/k8s", "zfs"), 900.0),
             sample(&labels("/dev/sda1", "/", "ext4"), 40.0),
         ];
         let filesystems = build_filesystems(&names, &size, &avail);
@@ -314,5 +365,6 @@ mod tests {
         assert_eq!(mountpoints, vec!["/", "/tank"]);
         assert_eq!(filesystems[0].machine, "nas-1");
         assert_eq!(filesystems[1].avail_bytes, 900.0);
+        assert_eq!(filesystems[1].size_bytes, 1050.0, "free space plus 100 + 50 of data");
     }
 }

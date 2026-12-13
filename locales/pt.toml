@@ -20,7 +20,7 @@
 "overview.needs_you" = "Algo precisa de você"
 "overview.checks_ok" = "verificações passando"
 "overview.machines_up" = "máquinas no ar"
-"overview.attention_count" = "itens precisam de atenção"
+"overview.attention_count" = "precisando de atenção"
 "overview.attention" = "Precisa de atenção"
 "attention.alert" = "Alerta"
 "attention.check" = "Verificação falhando"

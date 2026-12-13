@@ -8,7 +8,7 @@ use paapeos_app::{
 };
 use paapeos_core::format;
 use paapeos_core::i18n::{I18n, Lang};
-use paapeos_core::model::{App, Check, Health, Machine, Module};
+use paapeos_core::model::{App, AppSource, Check, Health, Machine, Module};
 use paapeos_core::Section;
 
 pub struct Ctx<'a> {
@@ -178,6 +178,23 @@ fn meter(label: &str, percent: Option<f64>) -> Markup {
     }
 }
 
+/// A meter for a table cell: the column header already names it.
+fn usage_bar(label: &str, percent: Option<f64>) -> Markup {
+    html! {
+        @match percent {
+            Some(value) => {
+                div class="usage" {
+                    div class=(format!("meter-track {}", load_class(value))) role="img" aria-label=(format!("{label} {}", format::percent(value))) {
+                        div class="meter-fill" style=(format!("width:{:.0}%", value.clamp(0.0, 100.0))) {}
+                    }
+                    span class="meter-value" { (format::percent(value)) }
+                }
+            },
+            None => { "–" },
+        }
+    }
+}
+
 fn hue(name: &str) -> u32 {
     name.bytes().fold(7u32, |acc, byte| {
         acc.wrapping_mul(31).wrapping_add(u32::from(byte))
@@ -199,12 +216,28 @@ fn monogram(name: &str) -> String {
         .collect()
 }
 
+/// `https://git.example.test/path` becomes `git.example.test`.
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// Discovered apps are named after their host; show its first label as the title.
+fn display_name(app: &App) -> &str {
+    match app.source {
+        AppSource::Declared => &app.name,
+        AppSource::Discovered => app.name.split('.').next().unwrap_or(&app.name),
+    }
+}
+
 fn poster(cx: &Ctx, app: &App) -> Markup {
+    let name = display_name(app);
     html! {
         a class="poster" href=(app.url) rel="noopener noreferrer" style=(format!("--hue:{}", hue(&app.name))) {
-            span class="poster-mono" aria-hidden="true" { (monogram(&app.name)) }
+            span class="poster-mono" aria-hidden="true" { (monogram(name)) }
             span class="poster-kind" { (app.category) }
-            span class="poster-name" { (app.name) }
+            span class="poster-name" { (name) }
+            span class="poster-host" { (host_of(&app.url)) }
             (pill(cx, app.health))
         }
     }
@@ -439,7 +472,7 @@ pub fn storage(cx: &Ctx, data: &Storage) -> Markup {
                                         td { (fs.fstype) }
                                         td class="num" { (format::bytes(cx.lang, fs.avail_bytes)) }
                                         td class="num" { (format::bytes(cx.lang, fs.size_bytes)) }
-                                        td class="wide" { (meter(cx.t("storage.used"), used_percent(fs.size_bytes, fs.avail_bytes))) }
+                                        td class="wide" { (usage_bar(cx.t("storage.used"), used_percent(fs.size_bytes, fs.avail_bytes))) }
                                     }
                                 }
                             }
@@ -646,6 +679,20 @@ mod tests {
         assert_eq!(monogram("grafana"), "Gr");
         assert_eq!(monogram("git.example.test"), "Gi");
         assert_eq!(monogram("Q"), "Q");
+    }
+
+    #[test]
+    fn discovered_apps_show_the_first_label_of_their_host() {
+        let app = |name: &str, source: AppSource| App {
+            name: name.to_string(),
+            url: format!("https://{name}/path?x=1"),
+            category: String::new(),
+            source,
+            health: Health::Unknown,
+        };
+        assert_eq!(display_name(&app("git.example.test", AppSource::Discovered)), "git");
+        assert_eq!(display_name(&app("My Wiki", AppSource::Declared)), "My Wiki");
+        assert_eq!(host_of(&app("git.example.test", AppSource::Discovered).url), "git.example.test");
     }
 
     #[test]

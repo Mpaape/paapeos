@@ -23,7 +23,7 @@ Each module answers one question a person actually asks. A module shows data onl
 ## Storage: "How much space is left, and is my data safe?"
 
 - **Shows:** real filesystems per machine with free space and usage; replicated volumes with size, replica count and health.
-- **ZFS pools** appear once, not once per dataset.
+- **ZFS pools** appear once, not once per dataset. Used space is the sum of what each dataset holds; space held only by snapshots is not reported by node_exporter and is not counted.
 
 ## Monitoring: "What is wrong right now?"
 

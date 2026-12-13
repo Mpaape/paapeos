@@ -20,7 +20,7 @@
 "overview.needs_you" = "Algo necesita tu atención"
 "overview.checks_ok" = "comprobaciones correctas"
 "overview.machines_up" = "máquinas activas"
-"overview.attention_count" = "elementos requieren atención"
+"overview.attention_count" = "por atender"
 "overview.attention" = "Requiere atención"
 "attention.alert" = "Alerta"
 "attention.check" = "Comprobación fallida"

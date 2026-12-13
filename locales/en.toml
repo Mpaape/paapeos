@@ -20,7 +20,7 @@
 "overview.needs_you" = "Something needs you"
 "overview.checks_ok" = "health checks passing"
 "overview.machines_up" = "machines up"
-"overview.attention_count" = "items need attention"
+"overview.attention_count" = "needing attention"
 "overview.attention" = "Needs attention"
 "attention.alert" = "Alert"
 "attention.check" = "Health check failing"
