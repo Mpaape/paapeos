@@ -18,7 +18,8 @@ use paapeos_core::Section;
 use serde::Serialize;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
 /// The providers that are configured. `None` means "not configured".
 #[derive(Clone, Default)]
@@ -104,10 +105,15 @@ pub struct Vault {
     pub status: Section<VaultStatus>,
 }
 
+/// How long the result of probing the apps is reused. Probing sends one
+/// request per app, so it must not run once per page view.
+const APPS_TTL: Duration = Duration::from_secs(15);
+
 pub struct Service {
     providers: Providers,
     declared_apps: Vec<AppEntry>,
     limit: Duration,
+    apps_cache: Mutex<Option<(Instant, Section<Vec<App>>)>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -131,6 +137,7 @@ impl Service {
             providers,
             declared_apps,
             limit,
+            apps_cache: Mutex::new(None),
         }
     }
 
@@ -163,8 +170,22 @@ impl Service {
         }
     }
 
-    /// Declared apps first, then the ones providers discover, each probed once.
+    /// The apps and whether each answers, probed at most once every `APPS_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
+        // The lock is held while probing, so concurrent page views share one round.
+        let mut cache = self.apps_cache.lock().await;
+        if let Some((probed_at, apps)) = cache.as_ref() {
+            if probed_at.elapsed() < APPS_TTL {
+                return apps.clone();
+            }
+        }
+        let apps = self.probe_apps().await;
+        *cache = Some((Instant::now(), apps.clone()));
+        apps
+    }
+
+    /// Declared apps first, then the ones providers discover, each probed once.
+    async fn probe_apps(&self) -> Section<Vec<App>> {
         let mut apps: Vec<App> = self
             .declared_apps
             .iter()
@@ -505,6 +526,35 @@ mod tests {
         let apps = apps.ready().expect("declared apps are listed");
         assert_eq!(apps[0].health, Health::Down);
         assert_eq!(apps[0].source, AppSource::Declared);
+    }
+
+    #[tokio::test]
+    async fn apps_are_not_probed_again_within_the_cache_time() {
+        struct CountingProber(std::sync::atomic::AtomicUsize);
+
+        #[async_trait]
+        impl AppProber for CountingProber {
+            async fn probe(&self, _url: &str) -> Health {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Health::Up
+            }
+        }
+
+        let prober = Arc::new(CountingProber(std::sync::atomic::AtomicUsize::new(0)));
+        let providers = Providers {
+            prober: Some(prober.clone()),
+            ..Providers::default()
+        };
+        let declared = vec![AppEntry {
+            name: "Wiki".to_string(),
+            url: "http://wiki.example.test".to_string(),
+            category: "docs".to_string(),
+        }];
+        let service = Service::new(providers, declared, Duration::from_millis(50));
+        service.apps().await;
+        service.overview().await;
+        service.apps().await;
+        assert_eq!(prober.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -13,7 +13,7 @@ Each module answers one question a person actually asks. A module shows data onl
 
 - **Shows:** every web app as a tile that opens it, with whether it answers right now.
 - **Source:** apps listed in the configuration file, plus every Kubernetes Ingress host. Declaring an app once is enough; an Ingress needs no declaration at all.
-- **Answering** means any response below HTTP 500: a login page is an app that works.
+- **Answering** means any response below HTTP 500: a login page is an app that works. Apps are probed at most once every 15 seconds, however many people are looking.
 
 ## Infrastructure: "What is running, and where?"
 

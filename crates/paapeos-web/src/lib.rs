@@ -7,8 +7,9 @@
 
 mod views;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -69,6 +70,22 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/ml", get(api_machine_learning))
         .route("/api/v1/vault", get(api_vault))
         .with_state(Arc::new(state))
+        .layer(middleware::from_fn(answer_own_probes))
+}
+
+/// paapeOS may be listed among the apps it probes. Its own probe (recognised by
+/// the user agent every provider request carries) gets a bare answer, so a
+/// probe never renders a page that would probe again.
+async fn answer_own_probes(request: Request, next: Next) -> Response {
+    let own = request
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|agent| agent.starts_with("paapeos/"));
+    if own {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    next.run(request).await
 }
 
 fn page(markup: Markup) -> Response {
@@ -309,6 +326,13 @@ mod tests {
         assert_eq!(response.headers()[header::LOCATION], "/storage?x=1");
         let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
         assert!(cookie.starts_with("paapeos_lang=es;"));
+    }
+
+    #[tokio::test]
+    async fn its_own_probe_gets_a_bare_answer() {
+        let (status, body) = get_page("/", "user-agent", "paapeos/0.1.1").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
     }
 
     #[tokio::test]
