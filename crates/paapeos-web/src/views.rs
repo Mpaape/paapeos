@@ -35,7 +35,7 @@ fn account(cx: &Ctx) -> Markup {
         div class="account" {
             @match (&cx.caller.principal, cx.csrf()) {
                 (Some(principal), Some(csrf)) => {
-                    span { (cx.t("auth.signed_in_as")) " " strong { (principal.name) } " · " (principal.role.slug()) }
+                    span { (cx.t("auth.signed_in_as")) " " strong { (principal.name) } " · " (cx.t(&format!("role.{}", principal.role.slug()))) }
                     form method="post" action="/logout" class="inline" {
                         input type="hidden" name="csrf" value=(csrf);
                         button type="submit" class="link" { (cx.t("auth.sign_out")) }

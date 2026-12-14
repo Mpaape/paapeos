@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Counts are written in the singular or the plural (`1 title`, `12 titles`) through `I18n::count`, which reads `key.one` and `key.other`; the media screen no longer says "1 títulos".
+- Library kinds (`movie`, `show`, `artist`, `photo`), playback states and alert severities reported by providers are translated through `I18n::known`, which keeps any code it does not know as it came. The signed-in role is translated too.
 - The language switch no longer follows a `Referer` whose path starts with `/\`, which browsers treat as another host.
 
 - `format::percent` shows `–` for `NaN` instead of `NaN%`, and the Prometheus adapter treats `NaN` and infinite samples as missing values.

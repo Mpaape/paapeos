@@ -195,6 +195,53 @@ impl I18n {
             .unwrap_or(key)
     }
 
+    /// The text for `count` things: `key.one` when `count` is 1, else
+    /// `key.other`, with `{count}` replaced by the number.
+    ///
+    /// English, Spanish and Portuguese all use the singular for exactly one,
+    /// so two forms are enough for every supported language.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::presentation::i18n::{I18n, Lang};
+    ///
+    /// let i18n = I18n::load().unwrap();
+    /// assert_eq!(i18n.count(Lang::Pt, "media.items", 1), "1 título");
+    /// assert_eq!(i18n.count(Lang::Pt, "media.items", 3), "3 títulos");
+    /// ```
+    #[must_use]
+    pub fn count(&self, lang: Lang, key: &str, count: u64) -> String {
+        let form = if count == 1 { "one" } else { "other" };
+        let key = format!("{key}.{form}");
+        self.t(lang, &key).replace("{count}", &count.to_string())
+    }
+
+    /// The name of a value a provider reports as a code (`movie`,
+    /// `critical`...), translated from `prefix.value` when that key exists,
+    /// otherwise the value as it came.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::presentation::i18n::{I18n, Lang};
+    ///
+    /// let i18n = I18n::load().unwrap();
+    /// assert_eq!(i18n.known(Lang::Es, "media.library", "movie"), "Películas");
+    /// assert_eq!(i18n.known(Lang::Es, "media.library", "podcasts"), "podcasts");
+    /// ```
+    #[must_use]
+    pub fn known<'a>(&'a self, lang: Lang, prefix: &str, value: &'a str) -> &'a str {
+        let key = format!("{prefix}.{}", value.trim().to_ascii_lowercase());
+        match self
+            .lookup(lang, &key)
+            .or_else(|| self.lookup(Lang::En, &key))
+        {
+            Some(text) => text,
+            None => value,
+        }
+    }
+
     /// Whether `lang` has its own text for `key` (no fallback).
     #[must_use]
     pub fn has(&self, lang: Lang, key: &str) -> bool {

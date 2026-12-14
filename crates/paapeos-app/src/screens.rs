@@ -45,6 +45,17 @@ impl Texts<'_> {
         self.i18n.t(self.lang, key).to_string()
     }
 
+    /// The text for `count` things, singular or plural (see [`I18n::count`]).
+    pub fn count(&self, key: &str, count: u64) -> String {
+        self.i18n.count(self.lang, key, count)
+    }
+
+    /// A code a provider reported (`movie`, `critical`), translated when
+    /// `prefix.code` is a known key (see [`I18n::known`]).
+    pub fn known(&self, prefix: &str, code: &str) -> String {
+        self.i18n.known(self.lang, prefix, code).to_string()
+    }
+
     fn status(&self, health: Health) -> Status {
         Status {
             health,
@@ -391,7 +402,7 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
                             title: item.title.clone(),
                             status: item.state.as_ref().map(|state| Status {
                                 health: Health::Up,
-                                label: state.clone(),
+                                label: tx.known("playback", state),
                             }),
                             footer: Some(format!(
                                 "{} · {}",
@@ -419,9 +430,9 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
                         .iter()
                         .map(|library| Card {
                             title: library.title.clone(),
-                            eyebrow: Some(library.kind.clone()),
+                            eyebrow: Some(tx.known("media.library", &library.kind)),
                             subtitle: Some(match library.items {
-                                Some(items) => format!("{items} {}", tx.t("media.items")),
+                                Some(items) => tx.count("media.items", items),
                                 None => tx.t("common.no_data"),
                             }),
                             ..Card::default()
@@ -1296,7 +1307,7 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
                             format::timestamp(&alert.since)
                         ));
                         Card {
-                            eyebrow: Some(alert.severity.clone()),
+                            eyebrow: Some(tx.known("severity", &alert.severity)),
                             title: alert.name.clone(),
                             lines,
                             status: Some(Status {
@@ -1305,7 +1316,7 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
                                 } else {
                                     Health::Degraded
                                 },
-                                label: alert.severity.clone(),
+                                label: tx.known("severity", &alert.severity),
                             }),
                             ..Card::default()
                         }
@@ -1819,8 +1830,11 @@ mod tests {
             if is_key {
                 found += 1;
                 for lang in Lang::ALL {
+                    // A key, or the prefix of counted forms and known codes.
+                    let prefix = format!("{literal}.");
                     assert!(
-                        i18n.has(lang, literal),
+                        i18n.has(lang, literal)
+                            || i18n.keys(lang).iter().any(|key| key.starts_with(&prefix)),
                         "{literal} missing in {}",
                         lang.code()
                     );
@@ -2058,6 +2072,45 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn libraries_are_counted_and_named_in_the_readers_language() {
+        use crate::MediaServer;
+        use paapeos_core::model::{Library, Playback};
+        let library = |title: &str, kind: &str, items| Library {
+            title: title.to_string(),
+            kind: kind.to_string(),
+            items: Some(items),
+        };
+        let data = Media {
+            servers: vec![MediaServer {
+                name: "Films".to_string(),
+                libraries: Section::Ready(vec![
+                    library("A", "movie", 1),
+                    library("B", "show", 12),
+                    library("C", "audiobook", 0),
+                ]),
+                playing: Section::Ready(vec![Playback {
+                    title: "Something".to_string(),
+                    user: None,
+                    player: None,
+                    state: Some("paused".to_string()),
+                }]),
+            }],
+            downloads: Vec::new(),
+            wanted: Vec::new(),
+            requests: Vec::new(),
+        };
+        let screen = with(Lang::Pt, &[], |tx| media(tx, &data));
+        let json = serde_json::to_string(&screen).unwrap();
+        assert!(json.contains("\"1 título\""), "{json}");
+        assert!(json.contains("\"12 títulos\""), "{json}");
+        assert!(json.contains("\"0 títulos\""), "{json}");
+        assert!(json.contains("\"Filmes\""), "{json}");
+        assert!(json.contains("\"Séries\""), "{json}");
+        assert!(json.contains("\"audiobook\""), "an unknown kind is kept");
+        assert!(json.contains("\"Pausado\""), "{json}");
     }
 
     #[test]
