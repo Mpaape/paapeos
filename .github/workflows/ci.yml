@@ -55,6 +55,30 @@ jobs:
           name: paaped-x86_64-linux-musl
           path: target/x86_64-unknown-linux-musl/release/paaped
 
+  client:
+    # The paapeos command runs on Linux, macOS and Windows: build and test
+    # it, and the client it uses, on each.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --locked -p paapeos-client -p paapeos-cli
+      - name: Build
+        run: cargo build --release --locked -p paapeos-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paapeos-${{ matrix.os }}
+          path: |
+            target/release/paapeos
+            target/release/paapeos.exe
+          if-no-files-found: error
+
   msrv:
     # The oldest Rust that builds the locked dependencies; keep in step with
     # `rust-version` in Cargo.toml.
