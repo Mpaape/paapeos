@@ -1,11 +1,11 @@
 //! Pages: every module as server-rendered HTML.
 
-use crate::{page, views, Shared, LANG_COOKIE};
+use crate::{page, render, views, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use paapeos_core::i18n::Lang;
 use paapeos_app::screens::{self, Texts};
+use paapeos_core::i18n::Lang;
 use paapeos_core::model::Module;
 
 pub(crate) async fn overview(State(state): State<Shared>, headers: HeaderMap) -> Response {
@@ -81,7 +81,7 @@ pub(crate) async fn services(State(state): State<Shared>, headers: HeaderMap) ->
         lang: cx.lang,
     };
     let screen = screens::services(&texts, &data, &state.adapters);
-    page(views::screen(&cx, &screen))
+    page(render::screen(&cx, &screen))
 }
 
 /// Remembers the chosen language and returns to the page the person was on.

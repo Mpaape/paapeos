@@ -382,9 +382,10 @@ impl Config {
                 "discover_ingresses".to_string(),
                 toml::Value::Boolean(cluster.discover_ingresses),
             );
-            entry
-                .options
-                .insert("longhorn".to_string(), toml::Value::Boolean(cluster.longhorn));
+            entry.options.insert(
+                "longhorn".to_string(),
+                toml::Value::Boolean(cluster.longhorn),
+            );
             services.push(entry);
         }
         if let Some(vault) = &p.vaultwarden {
@@ -478,7 +479,11 @@ impl Config {
                     service.id
                 )));
             }
-            if service.health_path.as_ref().is_some_and(|path| !path.starts_with('/')) {
+            if service
+                .health_path
+                .as_ref()
+                .is_some_and(|path| !path.starts_with('/'))
+            {
                 return Err(ConfigError::Invalid(format!(
                     "services \"{}\": health_path must start with /",
                     service.id

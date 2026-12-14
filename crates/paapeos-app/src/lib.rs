@@ -802,7 +802,10 @@ fn attention(
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use paapeos_core::ports::{AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, VaultProvider, ProviderError};
+    use paapeos_core::ports::{
+        AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, ProviderError,
+        VaultProvider,
+    };
     use std::sync::Arc;
 
     struct FixedMachines(ProviderResult<Vec<Machine>>);

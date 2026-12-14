@@ -11,6 +11,7 @@
 mod context;
 mod controllers;
 mod mcp;
+mod render;
 pub mod routes;
 mod views;
 
@@ -278,7 +279,10 @@ mod tests {
     async fn the_service_map_is_a_page_an_endpoint_and_a_tool() {
         let (status, body) = get_page("/services", "accept-language", "en").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("[[services]]"), "an empty map says how to add one");
+        assert!(
+            body.contains("[[services]]"),
+            "an empty map says how to add one"
+        );
         let (status, body) = get_page("/api/v1/services", "accept", "application/json").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body.trim(), "[]");

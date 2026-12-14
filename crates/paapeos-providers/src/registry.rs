@@ -421,7 +421,10 @@ mod tests {
         assert_eq!(services.len(), 3);
         assert_eq!(services[0].capabilities, vec![Capability::Machines]);
         assert_eq!(services[0].runs_on.as_deref(), Some("rack"));
-        assert_eq!(services[1].health_url.as_deref(), Some("http://h:8080/readyz"));
+        assert_eq!(
+            services[1].health_url.as_deref(),
+            Some("http://h:8080/readyz")
+        );
         assert!(services[2].capabilities.is_empty());
     }
 
@@ -448,7 +451,8 @@ mod tests {
 
     #[test]
     fn the_older_providers_form_still_builds() {
-        let raw = "[providers.gatus]\nurl = \"http://g\"\n[providers.huggingface]\nuser = \"someone\"\n";
+        let raw =
+            "[providers.gatus]\nurl = \"http://g\"\n[providers.huggingface]\nuser = \"someone\"\n";
         let (providers, services) = built(raw).expect("builds");
         assert!(providers.checks.is_some());
         assert_eq!(providers.models.len(), 1);

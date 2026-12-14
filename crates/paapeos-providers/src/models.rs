@@ -124,7 +124,10 @@ impl ModelProvider for Hub {
         if let Some(path) = &self.token_file {
             request = request.bearer_auth(secret(path, "hub token").await?);
         }
-        Ok(parse_hub_models(&json(request, "model hub").await?, &self.url))
+        Ok(parse_hub_models(
+            &json(request, "model hub").await?,
+            &self.url,
+        ))
     }
 }
 
