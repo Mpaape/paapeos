@@ -14,8 +14,20 @@ pub struct ServerSettings {
     pub title: String,
     /// Language used when the browser asks for none of the supported ones.
     pub default_lang: Lang,
-    /// Seconds between automatic page refreshes. 0 turns it off.
+    /// Seconds between automatic page refreshes. 0 turns it off. Readers
+    /// can turn it off for themselves.
     pub refresh_seconds: u64,
+    /// Seconds a page waits for its data. When they take longer, the page
+    /// says it is still loading and asks again; the load goes on meanwhile.
+    pub deadline_seconds: u64,
+}
+
+impl ServerSettings {
+    /// How long a page waits for its data, at least one second.
+    #[must_use]
+    pub fn deadline(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.deadline_seconds.max(1))
+    }
 }
 
 impl Default for ServerSettings {
@@ -25,6 +37,7 @@ impl Default for ServerSettings {
             title: "paapeOS".to_string(),
             default_lang: Lang::En,
             refresh_seconds: 30,
+            deadline_seconds: 3,
         }
     }
 }
@@ -43,6 +56,11 @@ mod tests {
         assert_eq!(settings.title, "Home");
         assert_eq!(settings.listen, "0.0.0.0:8080");
         assert_eq!(settings.default_lang, Lang::En);
+        assert_eq!(settings.deadline(), std::time::Duration::from_secs(3));
+        assert_eq!(
+            parse("deadline_seconds = 0\n").unwrap().deadline(),
+            std::time::Duration::from_secs(1)
+        );
     }
 
     #[test]

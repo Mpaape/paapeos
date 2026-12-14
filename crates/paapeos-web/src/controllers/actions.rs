@@ -114,7 +114,7 @@ pub(crate) async fn form_restart(
     headers: HeaderMap,
     Form(form): Form<RestartForm>,
 ) -> Response {
-    let cx = state.ctx(&headers, &caller, Module::Infra);
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
     let tx = state.texts(cx.lang, caller.principal.as_ref());
     let notice = |status: StatusCode, tone: Tone, text: String, detail: Option<String>| {
         let screen = Screen {

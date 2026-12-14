@@ -31,6 +31,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |
 | `GET` | `/services` | `paapeos services` | TUI | module **services** |
 | `GET` | `/lang/{code}` | `--lang` | Gap | chosen once with --lang when the interface starts |
+| `GET` | `/theme/{mode}` | `--no-color` | Gap | the terminal's own colours |
+| `GET` | `/refresh/{state}` | `paapeos tui` | Gap | paapeos tui --interval sets how often it refreshes |
 | `GET` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
@@ -60,7 +62,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
-| `GET` | `/assets/app.css` | — | Gap | the web interface's stylesheet |
+| `GET` | `/assets/{file}` | — | Gap | the web interface's files |
+| `GET` | `/manifest.webmanifest` | — | Gap | installs the web interface as an app |
+| `GET` | `/sw.js` | — | Gap | the web interface's service worker |
+| `GET` | `/offline` | — | Gap | the web interface's offline page |
 
 ## Terminal interface keys and their commands
 

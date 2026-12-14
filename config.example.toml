@@ -5,7 +5,8 @@
 listen = "0.0.0.0:8080"
 title = "paapeOS"
 default_lang = "en"        # en, es or pt; the browser's language wins when supported
-refresh_seconds = 30       # 0 turns automatic refresh off
+refresh_seconds = 30       # 0 turns automatic refresh off; readers can turn it off too
+deadline_seconds = 3       # a page still waiting for its data after this says so and asks again
 
 [http]
 timeout_seconds = 5

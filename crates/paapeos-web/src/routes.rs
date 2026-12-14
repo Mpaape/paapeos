@@ -34,7 +34,8 @@ impl Kind {
 /// Who may call a route. See `docs/api.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Anyone, in every mode: the liveness probe, the stylesheet, signing in.
+    /// Anyone, in every mode: the liveness probe, the interface's files,
+    /// signing in, and the reader's preferences.
     Public,
     /// Anyone in open mode; a token or a session in token mode.
     Read,
@@ -197,6 +198,22 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Choose the interface language (en, es, pt) and go back",
             || get(pages::set_lang),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/theme/{mode}",
+            Page,
+            "Choose the theme (auto, light, dark) and go back",
+            || get(pages::set_theme),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/refresh/{state}",
+            Page,
+            "Turn the automatic refresh of pages on or off for this browser, and go back",
+            || get(pages::set_refresh),
         )
         .with(Access::Public),
         route(
@@ -400,9 +417,34 @@ pub fn catalog() -> Vec<Route> {
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)
         }),
-        route("GET", "/assets/app.css", System, "Stylesheet", || {
-            get(system::stylesheet)
-        }),
+        route(
+            "GET",
+            "/assets/{file}",
+            System,
+            "Files of the web interface: app.css, pwa.js, icon.svg and the app icons",
+            || get(system::asset),
+        ),
+        route(
+            "GET",
+            "/manifest.webmanifest",
+            System,
+            "Web app manifest, to install the interface as an app",
+            || get(system::manifest),
+        ),
+        route(
+            "GET",
+            "/sw.js",
+            System,
+            "Service worker: keeps the offline page and the interface's files, never data",
+            || get(system::service_worker),
+        ),
+        route(
+            "GET",
+            "/offline",
+            System,
+            "What the installed app shows when the server cannot be reached",
+            || get(pages::offline),
+        ),
     ]
 }
 

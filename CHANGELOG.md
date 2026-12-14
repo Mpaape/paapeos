@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A design system for the web interface: colours, type, space, radius and shadows as CSS custom properties; a light and a dark theme that follow the device, with a choice kept per browser (`/theme/{auto|light|dark}`); the paapeOS mark (`/assets/icon.svg`) as logo and favicon; system fonts; a line icon for every module, drawn inline as SVG with no external dependency.
+- A responsive layout: a side rail of modules on wide screens; on phones a top bar, a bottom tab bar (Overview, Apps, Infrastructure, Monitoring and "More", a sheet with every other module, the preferences and the account) and touch targets of at least 44 px. Tables become one card per row below 640 px, each value labelled with its column.
+- The interface installs as an app on Android and other platforms: `/manifest.webmanifest` (name, icons of 192 and 512 px, a maskable icon, shortcuts, theme colour), an Apple touch icon, `theme-color` for each theme, and a minimal service worker (`/sw.js`) that keeps only the offline page (`/offline`), the stylesheet and the icons, never data ([ADR 5](docs/adr/0005-installable-app-and-service-worker.md)).
+- Pages for every state: a loading page when the data takes longer than `[server] deadline_seconds` (3), which asks again in 2 s while the load goes on in the background; a 404 page of its own (and `{"error": "not_found"}` for clients); a sign-in page on its own card; icons and clear titles for empty, not configured and failed sections.
+- A restart asks for confirmation first, in a panel that says what is restarted and that the action is audited, without script.
+- The automatic refresh can be turned off per browser (`/refresh/{on|off}`, and a link at the foot of every page), and is off for browsers that report a preference for reduced motion (the `Sec-CH-Prefers-Reduced-Motion` client hint, asked for with `Accept-CH`).
 - `Cell::Trend`, a screen cell with values over time (from 0 to 1, oldest first) and a label in words. The service map has a "Last checks" column with the latest 60 health samples of each service when health history is kept (`Service::trends`), drawn as a sparkline on the web and as block characters (`▁▅█`) in the terminal.
 - CI tests and builds `paapeos-client` and `paapeos-cli` on macOS and Windows, and keeps the `paapeos` binaries as artifacts.
 - `paapeos`, a command line and terminal interface for Linux, macOS and Windows (crate `paapeos-cli`, [docs/cli.md](docs/cli.md)). A command for every route of the server: `status`, `apps`, `infra`, `storage`, `monitoring`, `media`, `code`, `ml`, `vault`, `agents`, `dns`, `services`, `inventory`, `adapters`, `context`, `alerts`, `audit`, `history <service>`, `whoami`, `routes`, `version`, `ping`, `restart <ns>/<kind>/<name>` (asks first, `--yes` to skip; audited by the server), `call [tool] [json]` (a bridge to the MCP tools), `login`/`logout`, `ui <module>`, `tui` and `completions bash|zsh|fish|powershell`. Module commands draw the module's screen as text; `--json` prints the server's JSON as sent. Options come from flags, `PAAPEOS_*` variables and a user configuration file (`~/.config/paapeos/config.toml` and its macOS and Windows equivalents), with the token given directly, in a file or by a command (for password managers); `login` checks the token and writes the file with mode 600 on Unix. `--lang en|es|pt`, `--no-color`, `NO_COLOR` and `TERM=dumb` are honoured, and exit codes tell errors apart.
@@ -54,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The content security policy no longer allows inline styles (`'unsafe-inline'` is gone): bars and sparklines are SVG with attributes, poster colours are one of 24 classes. It names `script-src 'self'`, `object-src 'none'`, `img-src`, `worker-src` and `manifest-src`.
+- `/assets/app.css` is now one of the files served by `/assets/{file}`, kept for a day and asked for with the version.
+- Meters show the value once for screen readers (the bar is hidden from them) and write the band (`elevated`, `high`) next to the value, so colour is never the only sign.
+- The context for agents reads the notes file without blocking the server's threads.
 - Every module's data is reused for a short while (10 s for overview, infra, storage, network and monitoring; 30 s for media, code, models and the vault), so pages, the JSON API, the context for agents and the MCP tools share one load instead of asking every provider on each request. While a load runs, other readers get the previous value (stale while revalidate) instead of waiting; a successful restart clears the infra and overview data.
 - Probes of apps, agents and services and DNS lookups run at most 16 at a time.
 - `screens::services` takes the health samples of each service as a third argument.
@@ -73,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `nosniff`, `no-store`, `Referrer-Policy` and the content security policy are set on every answer (JSON, Markdown, errors), not only on pages; files of the interface keep their own cache rule.
+- The language cookie is `Secure`, like the session cookie, and so are the new theme and refresh cookies.
+- An unknown address answered 404 with an empty body; it now gets a page with the navigation, or JSON under `/api/` and for clients that ask for JSON.
 - Counts are written in the singular or the plural (`1 title`, `12 titles`) through `I18n::count`, which reads `key.one` and `key.other`; the media screen no longer says "1 títulos".
 - Library kinds (`movie`, `show`, `artist`, `photo`), playback states and alert severities reported by providers are translated through `I18n::known`, which keeps any code it does not know as it came. The signed-in role is translated too.
 - The language switch no longer follows a `Referer` whose path starts with `/\`, which browsers treat as another host.

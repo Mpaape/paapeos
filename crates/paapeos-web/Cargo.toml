@@ -17,6 +17,7 @@ paapeos-app.workspace = true
 paapeos-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 sha2 = "0.11"
 subtle = "2.6"
 getrandom = "0.4"

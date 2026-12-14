@@ -256,6 +256,7 @@
 "services.history_label.one" = "Up in {percent} of the last check"
 "services.history_label.other" = "Up in {percent} of the last {count} checks"
 "auth.login_lead" = "This installation needs an API token. Signing in keeps a session in this browser."
+"app.description" = "The state of a home lab: machines, apps, storage and alerts, in one place."
 "common.version" = "Version"
 
 # The paapeos command line and terminal interface.

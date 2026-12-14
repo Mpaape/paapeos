@@ -1,21 +1,173 @@
-//! Routes the server needs for itself: the liveness probe and the stylesheet.
+//! Routes the server needs for itself: the liveness probe, the files of the
+//! interface (stylesheet, icons, the script that installs the service
+//! worker), the service worker and the web app manifest.
 
-use axum::http::header;
+use crate::Shared;
+use axum::extract::{Path, State};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 const STYLESHEET: &str = include_str!("../../assets/app.css");
+/// Installs the service worker; the only script a page loads (ADR 5).
+const INSTALLER: &str = include_str!("../../assets/pwa.js");
+/// The service worker. `{version}` is replaced by the server's version, so
+/// a new release installs a new worker and drops the old copies.
+const SERVICE_WORKER: &str = include_str!("../../assets/sw.js");
+
+/// One file of the interface: its name, type and bytes.
+struct Asset {
+    name: &'static str,
+    content_type: &'static str,
+    bytes: &'static [u8],
+}
+
+const ASSETS: &[Asset] = &[
+    Asset {
+        name: "app.css",
+        content_type: "text/css; charset=utf-8",
+        bytes: STYLESHEET.as_bytes(),
+    },
+    Asset {
+        name: "pwa.js",
+        content_type: "text/javascript; charset=utf-8",
+        bytes: INSTALLER.as_bytes(),
+    },
+    Asset {
+        name: "icon.svg",
+        content_type: "image/svg+xml",
+        bytes: crate::icons::LOGO.as_bytes(),
+    },
+    Asset {
+        name: "icon-maskable.svg",
+        content_type: "image/svg+xml",
+        bytes: crate::icons::LOGO_MASKABLE.as_bytes(),
+    },
+    Asset {
+        name: "icon-192.png",
+        content_type: "image/png",
+        bytes: include_bytes!("../../assets/icon-192.png"),
+    },
+    Asset {
+        name: "icon-512.png",
+        content_type: "image/png",
+        bytes: include_bytes!("../../assets/icon-512.png"),
+    },
+    Asset {
+        name: "icon-maskable-512.png",
+        content_type: "image/png",
+        bytes: include_bytes!("../../assets/icon-maskable-512.png"),
+    },
+    Asset {
+        name: "apple-touch-icon.png",
+        content_type: "image/png",
+        bytes: include_bytes!("../../assets/apple-touch-icon.png"),
+    },
+];
 
 pub(crate) async fn healthz() -> &'static str {
     "ok"
 }
 
-pub(crate) async fn stylesheet() -> Response {
+/// A file of the interface. Pages ask for them with `?v=<version>`, so they
+/// can be kept for a day.
+pub(crate) async fn asset(Path(name): Path<String>) -> Response {
+    match ASSETS.iter().find(|asset| asset.name == name) {
+        Some(asset) => (
+            [
+                (header::CONTENT_TYPE, asset.content_type),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            asset.bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// The service worker, at the root so that its scope is the whole site.
+/// Browsers must check it for updates on every visit.
+pub(crate) async fn service_worker(State(state): State<Shared>) -> Response {
     (
         [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
         ],
-        STYLESHEET,
+        SERVICE_WORKER.replace("{version}", state.version),
     )
         .into_response()
+}
+
+/// The web app manifest: what a phone needs to install paapeOS as an app.
+pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
+    let title = state.server.title.as_str();
+    let short: String = title.chars().take(12).collect();
+    let i18n = &state.i18n;
+    let lang = state.server.default_lang;
+    let shortcut = |module: paapeos_core::model::Module| {
+        use paapeos_core::presentation::i18n::TextKey;
+        serde_json::json!({
+            "name": i18n.t(lang, module.text_key()),
+            "url": crate::routes::page_path(module),
+            "icons": [{ "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png" }],
+        })
+    };
+    let manifest = serde_json::json!({
+        "id": "/",
+        "name": title,
+        "short_name": short,
+        "description": i18n.t(lang, "app.description"),
+        "lang": lang.code(),
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "any",
+        "background_color": "#0b1114",
+        "theme_color": "#0b1114",
+        "categories": ["utilities", "productivity"],
+        "icons": [
+            { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+            { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+            { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+            { "src": "/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+        ],
+        "shortcuts": [
+            shortcut(paapeos_core::model::Module::Infra),
+            shortcut(paapeos_core::model::Module::Monitoring),
+            shortcut(paapeos_core::model::Module::Apps),
+        ],
+    });
+    (
+        [
+            (header::CONTENT_TYPE, "application/manifest+json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        manifest.to_string(),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_service_worker_names_every_file_it_keeps() {
+        for name in ["/offline", "/assets/app.css", "/assets/icon.svg"] {
+            assert!(SERVICE_WORKER.contains(name), "{name}");
+        }
+        assert!(SERVICE_WORKER.contains("{version}"));
+    }
+
+    #[test]
+    fn every_asset_is_served_with_a_type() {
+        for asset in ASSETS {
+            assert!(!asset.bytes.is_empty(), "{}", asset.name);
+            assert!(!asset.content_type.is_empty());
+        }
+        let png = ASSETS
+            .iter()
+            .find(|asset| asset.name == "icon-512.png")
+            .unwrap();
+        assert!(png.bytes.starts_with(b"\x89PNG"));
+    }
 }

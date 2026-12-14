@@ -1,19 +1,41 @@
 //! The page shell and the few drawing helpers the renderer shares. Nothing
 //! here knows a module's content: screens arrive as blocks (see `render`).
+//!
+//! The markup carries no inline style and no inline script, so the content
+//! security policy can forbid both. Sizes that depend on data (a bar's
+//! length, a line's points) are SVG attributes; colours are classes.
 
 use crate::auth::Caller;
+use crate::icons::{icon, logo, module as module_icon};
+use crate::prefs::{Prefs, Theme};
 use maud::{html, Markup, DOCTYPE};
 use paapeos_core::model::Module;
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use std::fmt::Write as _;
+
+/// The modules the phone's tab bar shows; the others are under "More".
+const PRIMARY: [Module; 4] = [
+    Module::Overview,
+    Module::Apps,
+    Module::Infra,
+    Module::Monitoring,
+];
+
+/// Seconds before a page that is still loading asks again.
+pub(crate) const LOADING_RETRY_SECONDS: u64 = 2;
 
 pub struct Ctx<'a> {
     pub lang: Lang,
     pub i18n: &'a I18n,
     pub title: &'a str,
     pub version: &'a str,
+    /// Seconds between refreshes the configuration asks for.
     pub refresh_seconds: u64,
-    pub active: Module,
+    /// The reader's theme and refresh choices.
+    pub(crate) prefs: Prefs,
+    /// The module whose page this is, if any.
+    pub active: Option<Module>,
     /// Who is looking at the page.
     pub caller: &'a Caller,
 }
@@ -27,6 +49,11 @@ impl Ctx<'_> {
     pub(crate) fn csrf(&self) -> Option<&str> {
         self.caller.csrf.as_deref()
     }
+
+    /// Seconds between refreshes for this reader; 0 for none.
+    fn refresh(&self) -> u64 {
+        self.prefs.refresh_seconds(self.refresh_seconds)
+    }
 }
 
 /// Who is signed in, with a sign-out form; or a link to sign in.
@@ -34,20 +61,228 @@ fn account(cx: &Ctx) -> Markup {
     html! {
         div class="account" {
             @match (&cx.caller.principal, cx.csrf()) {
-                (Some(principal), Some(csrf)) => {
-                    span { (cx.t("auth.signed_in_as")) " " strong { (principal.name) } " · " (cx.t(&format!("role.{}", principal.role.slug()))) }
-                    form method="post" action="/logout" class="inline" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        button type="submit" class="link" { (cx.t("auth.sign_out")) }
+                (Some(principal), csrf) => {
+                    p class="who" {
+                        (icon("user"))
+                        span {
+                            span class="sr-only" { (cx.t("auth.signed_in_as")) " " }
+                            strong { (principal.name) }
+                            span class="role" { (cx.t(&format!("role.{}", principal.role.slug()))) }
+                        }
+                    }
+                    @if let Some(csrf) = csrf {
+                        form method="post" action="/logout" class="inline" {
+                            input type="hidden" name="csrf" value=(csrf);
+                            button type="submit" class="chip" { (icon("logout")) span { (cx.t("auth.sign_out")) } }
+                        }
                     }
                 },
-                (Some(principal), None) => {
-                    span { (cx.t("auth.signed_in_as")) " " strong { (principal.name) } }
-                },
                 (None, _) => {
-                    a href="/login" { (cx.t("auth.sign_in")) }
+                    a class="chip" href="/login" { (icon("key")) span { (cx.t("auth.sign_in")) } }
                 },
             }
+        }
+    }
+}
+
+/// One row of choices drawn as a segmented control of links.
+fn segmented(label: &str, options: Markup) -> Markup {
+    html! {
+        div class="pref" {
+            span class="pref-label" { (label) }
+            div class="seg" role="group" aria-label=(label) { (options) }
+        }
+    }
+}
+
+/// Theme, language and refresh: links that set a cookie and come back.
+fn preferences(cx: &Ctx) -> Markup {
+    let refresh_on = !cx.prefs.refresh_off;
+    html! {
+        div class="prefs" {
+            (segmented(cx.t("theme.label"), html! {
+                @for theme in Theme::ALL {
+                    a href=(format!("/theme/{}", theme.slug()))
+                        aria-current=[(theme == cx.prefs.theme).then_some("true")]
+                        title=(cx.t(&format!("theme.{}", theme.slug()))) {
+                        (icon(theme.icon()))
+                        span class="sr-only" { (cx.t(&format!("theme.{}", theme.slug()))) }
+                    }
+                }
+            }))
+            (segmented(cx.t("lang.label"), html! {
+                @for lang in Lang::ALL {
+                    a href=(format!("/lang/{}", lang.code())) hreflang=(lang.code()) lang=(lang.code())
+                        aria-current=[(lang == cx.lang).then_some("true")] {
+                        (lang.code().to_uppercase())
+                    }
+                }
+            }))
+            @if cx.refresh_seconds > 0 {
+                (segmented(cx.t("refresh.label"), html! {
+                    a href="/refresh/on" aria-current=[refresh_on.then_some("true")] title=(cx.t("refresh.on")) {
+                        (icon("refresh")) span class="sr-only" { (cx.t("refresh.on")) }
+                    }
+                    a href="/refresh/off" aria-current=[(!refresh_on).then_some("true")] title=(cx.t("refresh.off")) {
+                        (icon("pause")) span class="sr-only" { (cx.t("refresh.off")) }
+                    }
+                }))
+            }
+        }
+    }
+}
+
+fn nav_link(cx: &Ctx, module: Module) -> Markup {
+    html! {
+        a class="nav-link" href=(crate::routes::page_path(module))
+            aria-current=[(Some(module) == cx.active).then_some("page")] {
+            (module_icon(module))
+            span { (cx.t(module.text_key())) }
+        }
+    }
+}
+
+fn brand(cx: &Ctx) -> Markup {
+    html! {
+        a class="brand" href="/" {
+            (logo(cx.version))
+            span { (cx.title) }
+        }
+    }
+}
+
+/// `<head>` and `<body>` around any content.
+fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &Markup) -> Markup {
+    let scheme = match cx.prefs.theme {
+        Theme::Auto => "light dark",
+        Theme::Light => "light",
+        Theme::Dark => "dark",
+    };
+    html! {
+        (DOCTYPE)
+        html lang=(cx.lang.code()) data-theme=[(cx.prefs.theme != Theme::Auto).then_some(cx.prefs.theme.slug())] {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                meta name="color-scheme" content=(scheme);
+                @match cx.prefs.theme {
+                    Theme::Auto => {
+                        meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f6";
+                        meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1114";
+                    },
+                    Theme::Light => { meta name="theme-color" content="#f3f6f6"; },
+                    Theme::Dark => { meta name="theme-color" content="#0b1114"; },
+                }
+                @if refresh > 0 {
+                    meta http-equiv="refresh" content=(refresh);
+                }
+                title { (heading) " · " (cx.title) }
+                link rel="stylesheet" href=(format!("/assets/app.css?v={}", cx.version));
+                link rel="icon" href=(format!("/assets/icon.svg?v={}", cx.version)) type="image/svg+xml";
+                link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
+                link rel="manifest" href="/manifest.webmanifest";
+                meta name="apple-mobile-web-app-capable" content="yes";
+                meta name="mobile-web-app-capable" content="yes";
+                meta name="application-name" content=(cx.title);
+                script src=(format!("/assets/pwa.js?v={}", cx.version)) defer {}
+            }
+            body class=(body_class) { (content) }
+        }
+    }
+}
+
+/// The page of a module: navigation, then the content.
+pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+    layout_with(cx, heading, cx.refresh(), body)
+}
+
+fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
+    let more_active = cx.active.is_some_and(|active| !PRIMARY.contains(&active));
+    let content = html! {
+        a class="skip" href="#main" { (cx.t("a11y.skip")) }
+        header class="topbar" { (brand(cx)) }
+        div class="shell" {
+            nav class="rail" aria-label=(cx.t("nav.label")) {
+                (brand(cx))
+                ul class="nav-list" {
+                    @for module in Module::ALL { li { (nav_link(cx, module)) } }
+                }
+                div class="rail-foot" {
+                    (preferences(cx))
+                    (account(cx))
+                }
+            }
+            main id="main" tabindex="-1" {
+                @if crate::is_open(cx.caller) {
+                    p class="banner warn" role="note" { (icon("alert")) span { (cx.t("auth.open_warning")) } }
+                }
+                (body)
+                footer class="page-foot" {
+                    @if refresh > 0 {
+                        span { (cx.t("refresh.every").replace("{seconds}", &refresh.to_string())) }
+                        " "
+                        @if cx.refresh_seconds > 0 && !cx.prefs.reduced_motion {
+                            a href="/refresh/off" { (cx.t("refresh.off")) }
+                        }
+                    } @else if cx.refresh_seconds > 0 {
+                        span { (cx.t("refresh.paused")) }
+                        " "
+                        @if !cx.prefs.reduced_motion {
+                            a href="/refresh/on" { (cx.t("refresh.on")) }
+                        }
+                    }
+                    span class="version" { (cx.title) " " (cx.version) }
+                }
+            }
+        }
+        nav class="tabbar" aria-label=(cx.t("nav.primary")) {
+            ul {
+                @for module in PRIMARY { li { (nav_link(cx, module)) } }
+                li {
+                    details class="more" {
+                        summary class=(if more_active { "nav-link current" } else { "nav-link" }) {
+                            span class="when-closed" { (icon("more")) span { (cx.t("nav.more")) } }
+                            span class="when-open" { (icon("close")) span { (cx.t("nav.close")) } }
+                        }
+                        div class="sheet" {
+                            ul class="sheet-grid" aria-label=(cx.t("nav.label")) {
+                                @for module in Module::ALL {
+                                    @if !PRIMARY.contains(&module) { li { (nav_link(cx, module)) } }
+                                }
+                            }
+                            (preferences(cx))
+                            (account(cx))
+                        }
+                    }
+                }
+            }
+        }
+    };
+    document(cx, heading, refresh, "app", &content)
+}
+
+/// A page with no navigation: a single card in the middle, for signing in
+/// and for the offline page.
+fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+    let content = html! {
+        main id="main" class="bare" {
+            div class="bare-card" {
+                (brand(cx))
+                (body)
+            }
+            footer class="page-foot" {
+                (preferences(cx))
+            }
+        }
+    };
+    document(cx, heading, 0, "bare-page", &content)
+}
+
+pub(crate) fn page_head(title: &str, module: Option<Module>) -> Markup {
+    html! {
+        header class="page-head" {
+            @if let Some(module) = module { span class="page-icon" { (module_icon(module)) } }
+            h1 { (title) }
         }
     }
 }
@@ -56,83 +291,78 @@ fn account(cx: &Ctx) -> Markup {
 pub(crate) fn login(cx: &Ctx, next: &str, failed: bool) -> Markup {
     let title = cx.t("auth.sign_in");
     let body = html! {
-        (page_head(title))
-        section class="shelf" {
-            @if failed {
-                div class="empty failed" role="alert" { p class="empty-title" { (cx.t("auth.login_failed")) } }
+        h1 { (title) }
+        p class="lead" { (cx.t("auth.login_lead")) }
+        @if failed {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("auth.login_failed")) } }
+        }
+        form method="post" action="/login" class="login" {
+            label for="token" { (cx.t("auth.token")) }
+            input id="token" name="token" type="password" autocomplete="current-password"
+                required autofocus[failed] aria-describedby="token-hint"
+                aria-invalid=[failed.then_some("true")];
+            input type="hidden" name="next" value=(next);
+            p id="token-hint" class="hint" { (cx.t("auth.login_hint")) }
+            button type="submit" class="button primary wide" { (icon("key")) span { (title) } }
+        }
+    };
+    bare(cx, title, body)
+}
+
+/// What a page shows while its data takes longer than the request's time
+/// limit: the load goes on in the background, and the page asks again.
+pub(crate) fn loading(cx: &Ctx, heading: &str) -> Markup {
+    let body = html! {
+        (page_head(heading, cx.active))
+        section class="shelf" aria-busy="true" {
+            div class="state loading" role="status" {
+                span class="spinner" aria-hidden="true" {}
+                div {
+                    p class="state-title" { (cx.t("loading.title")) }
+                    p { (cx.t("loading.text")) }
+                    p { a class="button" href="" { (icon("refresh")) span { (cx.t("loading.reload")) } } }
+                }
             }
-            form method="post" action="/login" class="login" {
-                label for="token" { (cx.t("auth.token")) }
-                input id="token" name="token" type="password" autocomplete="current-password" required;
-                input type="hidden" name="next" value=(next);
-                p class="card-foot" { (cx.t("auth.login_hint")) }
-                button type="submit" class="button" { (title) }
+            div class="grid skeletons" aria-hidden="true" {
+                @for _ in 0..3 { div class="skeleton" {} }
             }
         }
     };
-    layout(cx, title, body)
+    layout_with(cx, heading, LOADING_RETRY_SECONDS, body)
 }
 
-pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
-    html! {
-        (DOCTYPE)
-        html lang=(cx.lang.code()) {
-            head {
-                meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1";
-                meta name="color-scheme" content="dark";
-                @if cx.refresh_seconds > 0 {
-                    meta http-equiv="refresh" content=(cx.refresh_seconds);
-                }
-                title { (heading) " · " (cx.title) }
-                link rel="stylesheet" href=(format!("/assets/app.css?v={}", cx.version));
-            }
-            body {
-                a class="skip" href="#main" { (cx.t("a11y.skip")) }
-                div class="shell" {
-                    nav class="rail" aria-label=(cx.t("nav.label")) {
-                        a class="brand" href="/" { (cx.title) }
-                        ul class="rail-links" {
-                            @for module in Module::ALL {
-                                li {
-                                    a href=(crate::routes::page_path(module)) aria-current=[(module == cx.active).then_some("page")] {
-                                        (cx.t(module.text_key()))
-                                    }
-                                }
-                            }
-                        }
-                        div class="rail-foot" {
-                            ul class="langs" aria-label=(cx.t("lang.label")) {
-                                @for lang in Lang::ALL {
-                                    li {
-                                        a href=(format!("/lang/{}", lang.code())) hreflang=(lang.code()) aria-current=[(lang == cx.lang).then_some("true")] {
-                                            (lang.code().to_uppercase())
-                                        }
-                                    }
-                                }
-                            }
-                            (account(cx))
-                            span class="version" { "v" (cx.version) }
-                        }
-                    }
-                    main id="main" {
-                        @if crate::is_open(cx.caller) {
-                            p class="banner warn" role="note" { (cx.t("auth.open_warning")) }
-                        }
-                        (body)
-                    }
+/// The page for an address that leads nowhere.
+pub(crate) fn not_found(cx: &Ctx) -> Markup {
+    let title = cx.t("notfound.title");
+    let body = html! {
+        section class="shelf" {
+            div class="state lost" {
+                span class="state-icon" { (icon("compass")) }
+                div {
+                    p class="eyebrow" { "404" }
+                    h1 { (title) }
+                    p { (cx.t("notfound.text")) }
+                    p { a class="button primary" href="/" { (module_icon(Module::Overview)) span { (cx.t("notfound.home")) } } }
                 }
             }
         }
-    }
+    };
+    layout_with(cx, title, 0, body)
 }
 
-pub(crate) fn page_head(title: &str) -> Markup {
-    html! {
-        header class="page-head" { h1 { (title) } }
-    }
+/// What the service worker shows when the server cannot be reached.
+pub(crate) fn offline(cx: &Ctx) -> Markup {
+    let title = cx.t("offline.title");
+    let body = html! {
+        div class="state-icon big" { (icon("offline")) }
+        h1 { (title) }
+        p class="lead" { (cx.t("offline.text")) }
+        a class="button primary wide" href="/" { (icon("refresh")) span { (cx.t("offline.retry")) } }
+    };
+    bare(cx, title, body)
 }
 
+/// How full something is, in three bands.
 fn load_class(percent: f64) -> &'static str {
     if percent >= 90.0 {
         "high"
@@ -143,48 +373,137 @@ fn load_class(percent: f64) -> &'static str {
     }
 }
 
-pub(crate) fn meter(label: &str, percent: Option<f64>) -> Markup {
+/// A bar as SVG: its length is an attribute, not a style.
+fn bar(percent: f64) -> Markup {
+    let width = format!("{:.1}", percent.clamp(0.0, 100.0));
     html! {
-        div class="meter" {
-            div class="meter-head" {
-                span { (label) }
-                span class="meter-value" {
-                    @match percent {
-                        Some(value) => { (format::percent(value)) },
-                        None => { "–" },
-                    }
-                }
-            }
-            @if let Some(value) = percent {
-                div class=(format!("meter-track {}", load_class(value))) role="img" aria-label=(format!("{label} {}", format::percent(value))) {
-                    div class="meter-fill" style=(format!("width:{:.0}%", value.clamp(0.0, 100.0))) {}
-                }
+        svg class=(format!("bar {}", load_class(percent))) viewBox="0 0 100 8" preserveAspectRatio="none"
+            aria-hidden="true" focusable="false" {
+            rect class="track" width="100" height="8" {}
+            rect class="fill" width=(width) height="8" {}
+        }
+    }
+}
+
+/// The value as text, with the band in words when it is not low, so colour
+/// is never the only sign.
+fn meter_value(cx: &Ctx, percent: f64) -> Markup {
+    let band = load_class(percent);
+    html! {
+        span class="meter-value" {
+            (format::percent(percent))
+            @if band != "low" {
+                " " span class=(format!("band {band}")) { (cx.t(&format!("meter.{band}"))) }
             }
         }
     }
 }
 
-/// A meter for a table cell: the column header already names it.
-pub(crate) fn usage_bar(label: &str, percent: Option<f64>) -> Markup {
+pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>) -> Markup {
+    html! {
+        div class="meter" {
+            div class="meter-head" {
+                span { (label) }
+                @match percent {
+                    Some(value) => { (meter_value(cx, value)) },
+                    None => { span class="meter-value" { "–" } },
+                }
+            }
+            @if let Some(value) = percent { (bar(value)) }
+        }
+    }
+}
+
+/// A meter for a table cell: the column header already names it, and the
+/// bar is hidden from screen readers, which read the value once.
+pub(crate) fn usage_bar(cx: &Ctx, percent: Option<f64>) -> Markup {
     html! {
         @match percent {
             Some(value) => {
-                div class="usage" {
-                    div class=(format!("meter-track {}", load_class(value))) role="img" aria-label=(format!("{label} {}", format::percent(value))) {
-                        div class="meter-fill" style=(format!("width:{:.0}%", value.clamp(0.0, 100.0))) {}
-                    }
-                    span class="meter-value" { (format::percent(value)) }
-                }
+                div class="usage" { (bar(value)) (meter_value(cx, value)) }
             },
             None => { "–" },
         }
     }
 }
 
-pub(crate) fn hue(name: &str) -> u32 {
-    name.bytes().fold(7u32, |acc, byte| {
+const SPARK_WIDTH: f64 = 120.0;
+const SPARK_HEIGHT: f64 = 28.0;
+const SPARK_PAD: f64 = 3.0;
+
+/// The `points` attribute of each unbroken run of known values.
+fn spark_runs(points: &[Option<f64>]) -> Vec<String> {
+    let step = if points.len() > 1 {
+        // A few dozen points: exact in an f64.
+        #[allow(clippy::cast_precision_loss)]
+        let gaps = (points.len() - 1) as f64;
+        SPARK_WIDTH / gaps
+    } else {
+        0.0
+    };
+    let mut runs = Vec::new();
+    let mut run = String::new();
+    for (index, point) in points.iter().enumerate() {
+        match point.filter(|value| value.is_finite()) {
+            Some(value) => {
+                #[allow(clippy::cast_precision_loss)]
+                let x = index as f64 * step;
+                let y =
+                    SPARK_PAD + (1.0 - value.clamp(0.0, 1.0)) * (SPARK_HEIGHT - 2.0 * SPARK_PAD);
+                if !run.is_empty() {
+                    run.push(' ');
+                }
+                let _ = write!(run, "{x:.1},{y:.1}");
+            }
+            None => {
+                if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
+        }
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    runs
+}
+
+/// Values from 0 to 1 over time as a small line, drawn on the server. The
+/// label names it for screen readers and shows as a tooltip.
+pub(crate) fn sparkline(points: &[Option<f64>], label: &str) -> Markup {
+    let last = points.iter().rev().flatten().next().copied();
+    let class = match last {
+        Some(value) if value >= 1.0 => "spark up",
+        Some(value) if value > 0.0 => "spark degraded",
+        Some(_) => "spark down",
+        None => "spark",
+    };
+    let runs = spark_runs(points);
+    html! {
+        svg class=(class) role="img" viewBox=(format!("0 0 {SPARK_WIDTH} {SPARK_HEIGHT}"))
+            width="120" height="28" preserveAspectRatio="none" focusable="false" {
+            title { (label) }
+            line class="baseline" x1="0" y1=(SPARK_HEIGHT - SPARK_PAD) x2=(SPARK_WIDTH) y2=(SPARK_HEIGHT - SPARK_PAD) {}
+            @for run in &runs {
+                @if run.contains(' ') {
+                    polyline points=(run) {}
+                } @else {
+                    // A single point: a dot, since a line needs two.
+                    @let (x, y) = run.split_once(',').unwrap_or(("0", "0"));
+                    circle cx=(x) cy=(y) r="1.8" {}
+                }
+            }
+        }
+    }
+}
+
+/// The poster's colour: one of 24 hues, chosen by the name so it never
+/// changes. A class, since the policy allows no inline style.
+pub(crate) fn hue_class(name: &str) -> String {
+    let hue = name.bytes().fold(7u32, |acc, byte| {
         acc.wrapping_mul(31).wrapping_add(u32::from(byte))
-    }) % 360
+    }) % 360;
+    format!("hue-{}", hue / 15)
 }
 
 pub(crate) fn monogram(name: &str) -> String {
@@ -214,9 +533,12 @@ mod tests {
     }
 
     #[test]
-    fn hues_are_stable_and_in_range() {
-        assert_eq!(hue("plex"), hue("plex"));
-        assert!(hue("anything at all") < 360);
+    fn hues_are_stable_and_one_of_24() {
+        assert_eq!(hue_class("plex"), hue_class("plex"));
+        for name in ["a", "anything at all", "zz", ""] {
+            let n: u32 = hue_class(name).trim_start_matches("hue-").parse().unwrap();
+            assert!(n < 24);
+        }
     }
 
     #[test]
@@ -224,5 +546,25 @@ mod tests {
         assert_eq!(load_class(10.0), "low");
         assert_eq!(load_class(80.0), "medium");
         assert_eq!(load_class(95.0), "high");
+    }
+
+    #[test]
+    fn a_bar_is_an_svg_with_no_style() {
+        let html = bar(54.0).into_string();
+        assert!(html.contains("width=\"54.0\""));
+        assert!(html.contains("aria-hidden=\"true\""));
+        assert!(!html.contains("style="));
+        assert!(bar(250.0).into_string().contains("width=\"100.0\""));
+    }
+
+    #[test]
+    fn a_sparkline_breaks_where_nothing_is_known() {
+        let runs = spark_runs(&[Some(1.0), Some(0.0), None, Some(1.0)]);
+        assert_eq!(runs, vec!["0.0,3.0 40.0,25.0", "120.0,3.0"]);
+        let html = sparkline(&[Some(1.0), None, Some(0.5)], "Up in 50%").into_string();
+        assert!(html.contains("<title>Up in 50%</title>"));
+        assert!(html.contains("role=\"img\""));
+        assert!(html.contains("spark degraded"));
+        assert!(html.contains("<circle"));
     }
 }

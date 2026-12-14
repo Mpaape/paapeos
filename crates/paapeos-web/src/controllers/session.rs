@@ -7,7 +7,6 @@ use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
-use paapeos_core::model::Module;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -36,7 +35,7 @@ pub(crate) async fn login_page(
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
-    let cx = state.ctx(&headers, &caller, Module::Overview);
+    let cx = state.ctx(&headers, &caller, None);
     page(views::login(&cx, &next, false))
 }
 
@@ -52,7 +51,7 @@ pub(crate) async fn login(
     }
     let next = safe_local_path(&form.next);
     let Some(principal) = state.auth.verify(&form.token) else {
-        let cx = state.ctx(&headers, &caller, Module::Overview);
+        let cx = state.ctx(&headers, &caller, None);
         return (
             StatusCode::UNAUTHORIZED,
             page(views::login(&cx, &next, true)),

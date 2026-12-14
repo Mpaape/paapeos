@@ -1,8 +1,10 @@
 //! Inbound adapter: the web interface, the JSON API and the MCP endpoint.
 //!
-//! Pages are rendered on the server as plain HTML and CSS. There is no
-//! client-side script, so the same pages work on a phone, a desktop browser
-//! and a TV browser. Every module is also available as JSON under `/api/v1/`
+//! Pages are rendered on the server as plain HTML and CSS. The only script
+//! is the one that installs the service worker for the installable app
+//! ([ADR 5](../../docs/adr/0005-installable-app-and-service-worker.md));
+//! every page works without it, on a phone, a desktop browser and a TV
+//! browser. Every module is also available as JSON under `/api/v1/`
 //! for native clients, and as tools under `/mcp` for AI agents.
 //!
 //! No page knows a module's content. The kernel builds each screen as generic
@@ -18,7 +20,9 @@
 pub mod auth;
 mod context;
 mod controllers;
+mod icons;
 mod mcp;
+mod prefs;
 mod render;
 pub mod routes;
 pub mod settings;
@@ -43,8 +47,12 @@ use std::sync::Arc;
 use views::Ctx;
 
 pub(crate) const LANG_COOKIE: &str = "paapeos_lang";
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
-     frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+/// No inline style and no inline script: the markup carries neither. The
+/// only scripts are the service worker and the file that installs it, both
+/// served by this server.
+pub(crate) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+     style-src 'self'; img-src 'self'; object-src 'none'; worker-src 'self'; \
+     manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub struct AppState {
     /// The use cases. Shared, so the composition root can also sample
@@ -69,7 +77,7 @@ impl AppState {
         &'a self,
         headers: &HeaderMap,
         caller: &'a Caller,
-        active: Module,
+        active: Option<Module>,
     ) -> Ctx<'a> {
         Ctx {
             lang: lang_from(headers, self.server.default_lang),
@@ -77,6 +85,7 @@ impl AppState {
             title: &self.server.title,
             version: self.version,
             refresh_seconds: self.server.refresh_seconds,
+            prefs: prefs::Prefs::from_headers(headers),
             active,
             caller,
         }
@@ -96,16 +105,16 @@ impl AppState {
     /// The document for agents: the owner's notes, then the live state.
     pub(crate) async fn context_document(&self) -> String {
         let snapshot = self.service.snapshot().await;
-        let notes =
-            self.config.context.notes_file.as_ref().map(|path| {
-                match std::fs::read_to_string(path) {
-                    Ok(notes) => notes,
-                    Err(error) => format!(
-                        "The notes file {} could not be read: {error}",
-                        path.display()
-                    ),
-                }
-            });
+        let notes = match &self.config.context.notes_file {
+            Some(path) => Some(match tokio::fs::read_to_string(path).await {
+                Ok(notes) => notes,
+                Err(error) => format!(
+                    "The notes file {} could not be read: {error}",
+                    path.display()
+                ),
+            }),
+            None => None,
+        };
         let mut document = context::render(
             &self.server.title,
             self.version,
@@ -128,9 +137,34 @@ pub fn router(state: AppState) -> Router {
         router = router.route(route.path, handler);
     }
     router
+        .fallback(controllers::pages::not_found)
         .layer(middleware::from_fn_with_state(shared.clone(), identify))
         .with_state(shared)
+        .layer(middleware::from_fn(secure_headers))
         .layer(middleware::from_fn(answer_own_probes))
+}
+
+/// Headers every answer carries, whatever made it: pages, JSON, Markdown,
+/// errors. An answer that sets its own cache rule (the stylesheet, icons)
+/// keeps it; everything else is never stored.
+async fn secure_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Finds out who is calling: a bearer token, else a session cookie, else
@@ -295,13 +329,21 @@ async fn answer_own_probes(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+/// An HTML page. It asks Chromium browsers for the reader's motion
+/// preference, so a reader who wants less motion gets no automatic refresh;
+/// the security headers are added to every answer by `secure_headers`.
 pub(crate) fn page(markup: Markup) -> Response {
     (
         [
-            (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "same-origin"),
             (header::CACHE_CONTROL, "no-store"),
+            (
+                header::HeaderName::from_static("accept-ch"),
+                "Sec-CH-Prefers-Reduced-Motion",
+            ),
+            (
+                header::VARY,
+                "Sec-CH-Prefers-Reduced-Motion, Cookie, Accept-Language",
+            ),
         ],
         Html(markup.into_string()),
     )
@@ -663,6 +705,201 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(json["title"], i18n.t(lang, "nav.vault"));
         }
+    }
+
+    async fn get_full(
+        app: Router,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, String) {
+        let mut request = Request::builder().uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = app
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn an_unknown_address_gets_a_page_for_people_and_json_for_clients() {
+        let (status, headers, body) =
+            get_full(app(), "/nowhere", &[("accept-language", "pt")]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html"));
+        assert!(body.contains("Página não encontrada"));
+        assert!(body.contains("class=\"rail\""), "the navigation is there");
+        let (status, headers, body) = get_full(app(), "/api/v1/nowhere", &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("application/json"));
+        assert!(body.contains("\"not_found\""));
+    }
+
+    #[tokio::test]
+    async fn every_answer_carries_the_security_headers() {
+        for path in [
+            "/",
+            "/api/v1/overview",
+            "/context.md",
+            "/nowhere",
+            "/api/v1/ui/x",
+        ] {
+            let (_, headers, _) = get_full(app(), path, &[]).await;
+            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{path}");
+            let policy = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+            assert!(!policy.contains("unsafe-inline"), "{path}");
+            assert!(policy.contains("script-src 'self'"), "{path}");
+            assert!(policy.contains("object-src 'none'"), "{path}");
+        }
+        let (_, headers, _) = get_full(app(), "/assets/app.css", &[]).await;
+        assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=86400");
+    }
+
+    #[tokio::test]
+    async fn pages_carry_no_inline_style_or_script() {
+        for module in Module::ALL {
+            let (_, _, body) = get_full(app(), routes::page_path(module), &[]).await;
+            assert!(!body.contains("style="), "{}", routes::page_path(module));
+            assert!(!body.contains("<script>"), "{}", routes::page_path(module));
+            assert!(body.contains("<script src=\"/assets/pwa.js?v=test\" defer>"));
+        }
+        let (_, _, body) = get_full(app(), "/login", &[]).await;
+        assert!(!body.contains("style="));
+    }
+
+    #[tokio::test]
+    async fn the_reader_chooses_the_theme_and_the_refresh() {
+        let request = Request::builder()
+            .uri("/theme/dark")
+            .header("referer", "http://example.test/infra")
+            .body(Body::empty())
+            .unwrap();
+        let response = app().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/infra");
+        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.starts_with("paapeos_theme=dark;") && cookie.contains("Secure"));
+
+        let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_theme=dark")]).await;
+        assert!(body.contains("data-theme=\"dark\""));
+        assert!(body.contains("http-equiv=\"refresh\""));
+        let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_refresh=off")]).await;
+        assert!(!body.contains("http-equiv=\"refresh\""));
+        assert!(body.contains("href=\"/refresh/on\""));
+        let (_, headers, body) =
+            get_full(app(), "/", &[("sec-ch-prefers-reduced-motion", "reduce")]).await;
+        assert!(!body.contains("http-equiv=\"refresh\""));
+        assert!(headers["accept-ch"]
+            .to_str()
+            .unwrap()
+            .contains("Sec-CH-Prefers-Reduced-Motion"));
+        let (status, _, _) = get_full(app(), "/theme/pink", &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn the_language_cookie_is_secure() {
+        let (_, headers, _) = get_full(app(), "/lang/pt", &[]).await;
+        assert!(headers[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("; Secure"));
+    }
+
+    #[tokio::test]
+    async fn the_interface_can_be_installed_as_an_app() {
+        let (status, headers, body) = get_full(app(), "/manifest.webmanifest", &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "application/manifest+json");
+        let manifest: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(manifest["start_url"], "/");
+        assert_eq!(manifest["display"], "standalone");
+        let icons = manifest["icons"].as_array().unwrap();
+        for size in ["192x192", "512x512"] {
+            assert!(icons.iter().any(|icon| icon["sizes"] == size), "{size}");
+        }
+        assert!(icons.iter().any(|icon| icon["purpose"] == "maskable"));
+        for icon in icons {
+            let (status, _, _) = get_full(app(), icon["src"].as_str().unwrap(), &[]).await;
+            assert_eq!(status, StatusCode::OK, "{icon}");
+        }
+        let (status, headers, body) = get_full(app(), "/sw.js", &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/javascript"));
+        assert!(
+            body.contains("paapeos-test"),
+            "the cache is named by version"
+        );
+        let (status, _, body) = get_full(app(), "/offline", &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("No connection"));
+        let (_, _, body) = get_full(app(), "/", &[]).await;
+        assert!(body.contains("rel=\"manifest\""));
+        assert!(body.contains("name=\"theme-color\""));
+    }
+
+    struct Slow;
+
+    #[paapeos_core::async_trait]
+    impl paapeos_core::ports::MachineProvider for Slow {
+        async fn machines(
+            &self,
+        ) -> paapeos_core::ports::ProviderResult<Vec<paapeos_core::model::Machine>> {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Ok(Vec::new())
+        }
+        async fn filesystems(
+            &self,
+        ) -> paapeos_core::ports::ProviderResult<Vec<paapeos_core::model::Filesystem>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_page_says_it_is_loading_and_asks_again() {
+        let providers = Providers {
+            machines: Some(Arc::new(Slow)),
+            ..Providers::default()
+        };
+        let app = router(AppState {
+            service: Arc::new(Service::new(providers, Vec::new(), Duration::from_secs(10))),
+            adapters: Vec::new(),
+            config: Config::default(),
+            server: ServerSettings {
+                deadline_seconds: 1,
+                ..ServerSettings::default()
+            },
+            auth: Auth::default(),
+            i18n: I18n::load().expect("locales"),
+            version: "test",
+        });
+        let started = std::time::Instant::now();
+        let (status, _, body) = get_full(app, "/infra", &[("accept-language", "en")]).await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Still loading"));
+        assert!(body.contains("content=\"2\""), "asks again soon");
     }
 
     #[test]

@@ -66,6 +66,18 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/theme/{mode}",
+        "--no-color",
+        Tui::Gap("the terminal's own colours"),
+    ),
+    entry(
+        "GET",
+        "/refresh/{state}",
+        "tui",
+        Tui::Gap("paapeos tui --interval sets how often it refreshes"),
+    ),
+    entry(
+        "GET",
         "/login",
         "login",
         Tui::Gap("sign in with paapeos login"),
@@ -160,9 +172,27 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/healthz", "ping", Tui::Header),
     entry(
         "GET",
-        "/assets/app.css",
+        "/assets/{file}",
         "--",
-        Tui::Gap("the web interface's stylesheet"),
+        Tui::Gap("the web interface's files"),
+    ),
+    entry(
+        "GET",
+        "/manifest.webmanifest",
+        "--",
+        Tui::Gap("installs the web interface as an app"),
+    ),
+    entry(
+        "GET",
+        "/sw.js",
+        "--",
+        Tui::Gap("the web interface's service worker"),
+    ),
+    entry(
+        "GET",
+        "/offline",
+        "--",
+        Tui::Gap("the web interface's offline page"),
     ),
 ];
 
