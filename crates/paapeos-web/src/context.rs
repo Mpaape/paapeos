@@ -378,8 +378,52 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
     );
 
     out.push_str("\n## Media\n\n");
-    if snapshot.media.servers.is_empty() {
+    let media = &snapshot.media;
+    if media.servers.is_empty()
+        && media.downloads.is_empty()
+        && media.wanted.is_empty()
+        && media.requests.is_empty()
+    {
         out.push_str("Not configured.\n");
+    }
+    for source in &media.downloads {
+        match &source.data {
+            Section::Ready(downloads) => {
+                out.push_str(&format!(
+                    "- {}: {} downloading",
+                    source.name, downloads.total
+                ));
+                if let Some(transfer) = downloads.transfer {
+                    out.push_str(&format!(
+                        ", {}/s down, {}/s up",
+                        format::bytes(LANG, transfer.download_bytes_per_second),
+                        format::bytes(LANG, transfer.upload_bytes_per_second)
+                    ));
+                }
+                let stuck = downloads.items.iter().filter(|d| d.issue.is_some()).count();
+                if stuck > 0 {
+                    out.push_str(&format!(", {stuck} with a problem"));
+                }
+                out.push('\n');
+            }
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.push_str(&format!("- {}: failed to load ({error})\n", source.name));
+            }
+        }
+    }
+    for source in &media.wanted {
+        if let Section::Ready(wanted) = &source.data {
+            out.push_str(&format!("- {}: {} missing\n", source.name, wanted.total));
+        }
+    }
+    for source in &media.requests {
+        if let Section::Ready(requests) = &source.data {
+            out.push_str(&format!(
+                "- {}: {} request(s) waiting for approval\n",
+                source.name, requests.pending
+            ));
+        }
     }
     for server in &snapshot.media.servers {
         match &server.libraries {

@@ -37,11 +37,17 @@ pub enum Capability {
     Code,
     /// Libraries and playback of a media server.
     Media,
+    /// What a download client or a media manager is fetching.
+    Downloads,
+    /// What a media manager monitors and does not have yet.
+    Wanted,
+    /// Requests for films and series waiting for approval.
+    Requests,
 }
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 9] = [
+    pub const ALL: [Capability; 12] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -51,6 +57,9 @@ impl Capability {
         Capability::Vault,
         Capability::Code,
         Capability::Media,
+        Capability::Downloads,
+        Capability::Wanted,
+        Capability::Requests,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -66,6 +75,9 @@ impl Capability {
             Capability::Vault => "vault",
             Capability::Code => "code",
             Capability::Media => "media",
+            Capability::Downloads => "downloads",
+            Capability::Wanted => "wanted",
+            Capability::Requests => "requests",
         }
     }
 
@@ -89,19 +101,27 @@ impl Capability {
             Capability::Models => &[Module::Ml],
             Capability::Vault => &[Module::Vault],
             Capability::Code => &[Module::Code],
-            Capability::Media => &[Module::Media],
+            Capability::Media
+            | Capability::Downloads
+            | Capability::Wanted
+            | Capability::Requests => &[Module::Media],
         }
     }
 
     /// Whether several services may provide it at the same time.
     ///
-    /// Models, code and media are lists of sources; the others describe one
-    /// installation and take a single provider.
+    /// Models, code and the media capabilities are lists of sources; the
+    /// others describe one installation and take a single provider.
     #[must_use]
     pub fn many(self) -> bool {
         matches!(
             self,
-            Capability::Models | Capability::Code | Capability::Media
+            Capability::Models
+                | Capability::Code
+                | Capability::Media
+                | Capability::Downloads
+                | Capability::Wanted
+                | Capability::Requests
         )
     }
 }

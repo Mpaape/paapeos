@@ -6,6 +6,7 @@
 //! a new file of this crate, then add one entry here. Nothing else changes.
 
 use crate::alertmanager::Alertmanager;
+use crate::arr::{Arr, Flavour};
 use crate::dns::UdpDns;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
@@ -15,12 +16,14 @@ use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
+use crate::qbittorrent::{Login, QBittorrent};
+use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    MachineProvider, MediaProvider, ModelProvider, Providers, VaultProvider, VolumeProvider,
-    WorkloadControl,
+    DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
+    VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -48,6 +51,9 @@ pub struct Plug {
     pub vault: Option<Arc<dyn VaultProvider>>,
     pub code: Option<Arc<dyn CodeProvider>>,
     pub media: Option<Arc<dyn MediaProvider>>,
+    pub downloads: Option<Arc<dyn DownloadProvider>>,
+    pub wanted: Option<Arc<dyn WantedProvider>>,
+    pub requests: Option<Arc<dyn RequestProvider>>,
 }
 
 impl Plug {
@@ -62,6 +68,9 @@ impl Plug {
             (Capability::Vault, self.vault.is_some()),
             (Capability::Code, self.code.is_some()),
             (Capability::Media, self.media.is_some()),
+            (Capability::Downloads, self.downloads.is_some()),
+            (Capability::Wanted, self.wanted.is_some()),
+            (Capability::Requests, self.requests.is_some()),
         ];
         present
             .into_iter()
@@ -173,6 +182,42 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: plex,
+    },
+    Adapter {
+        name: "sonarr",
+        summary: "Download queue and missing episodes of a Sonarr server (API v3)",
+        capabilities: &[Capability::Downloads, Capability::Wanted],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: sonarr,
+    },
+    Adapter {
+        name: "radarr",
+        summary: "Download queue and missing films of a Radarr server (API v3)",
+        capabilities: &[Capability::Downloads, Capability::Wanted],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: radarr,
+    },
+    Adapter {
+        name: "qbittorrent",
+        summary: "Speeds and active torrents of a qBittorrent client (Web API v2)",
+        capabilities: &[Capability::Downloads],
+        needs_url: true,
+        options: &["username"],
+        token: TokenUse::Optional,
+        build: qbittorrent,
+    },
+    Adapter {
+        name: "seerr",
+        summary: "Requests waiting for approval in Overseerr, Jellyseerr or Seerr",
+        capabilities: &[Capability::Requests],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: seerr,
     },
     Adapter {
         name: "web",
@@ -358,6 +403,65 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn arr(entry: &ServiceEntry, cx: &Build<'_>, flavour: Flavour) -> Result<Plug, String> {
+    let arr = Arc::new(Arr::new(
+        cx.client.clone(),
+        flavour,
+        url(entry),
+        entry.name.as_deref(),
+        required_token(entry)?,
+    ));
+    Ok(Plug {
+        downloads: Some(arr.clone()),
+        wanted: Some(arr),
+        ..Plug::default()
+    })
+}
+
+fn sonarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    arr(entry, cx, Flavour::Sonarr)
+}
+
+fn radarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    arr(entry, cx, Flavour::Radarr)
+}
+
+fn qbittorrent(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    let login = match (username, entry.token_file.clone()) {
+        (Some(username), Some(password_file)) => Some(Login {
+            username,
+            password_file,
+        }),
+        (None, None) => None,
+        (Some(_), None) => {
+            return Err("options.username needs a token_file with the password".into())
+        }
+        (None, Some(_)) => return Err("token_file (the password) needs options.username".into()),
+    };
+    Ok(Plug {
+        downloads: Some(Arc::new(QBittorrent::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            login,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        requests: Some(Arc::new(Seerr::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -481,6 +585,9 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.models.extend(plug.models);
     providers.code.extend(plug.code);
     providers.media.extend(plug.media);
+    providers.downloads.extend(plug.downloads);
+    providers.wanted.extend(plug.wanted);
+    providers.requests.extend(plug.requests);
     Ok(())
 }
 
@@ -552,6 +659,55 @@ mod tests {
             built(metrics).is_ok(),
             "prometheus sends it as a bearer token"
         );
+    }
+
+    #[test]
+    fn media_managers_plug_into_the_media_module() {
+        let raw = "[[services]]\nid = \"series\"\nadapter = \"sonarr\"\nurl = \"http://s:8989\"\ntoken_file = \"/run/k\"\n\
+                   [[services]]\nid = \"films\"\nadapter = \"radarr\"\nurl = \"http://r:7878\"\ntoken_file = \"/run/k\"\n\
+                   [[services]]\nid = \"torrents\"\nadapter = \"qbittorrent\"\nurl = \"http://q:8080\"\n\
+                   [[services]]\nid = \"asks\"\nadapter = \"seerr\"\nurl = \"http://o:5055\"\ntoken_file = \"/run/k\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.downloads.len(), 3);
+        assert_eq!(providers.wanted.len(), 2);
+        assert_eq!(providers.requests.len(), 1);
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Downloads, Capability::Wanted]
+        );
+        assert_eq!(
+            services[3].modules,
+            vec![paapeos_core::model::Module::Media]
+        );
+        let no_key = "[[services]]\nid = \"s\"\nadapter = \"sonarr\"\nurl = \"http://s\"\n";
+        assert!(built(no_key).err().unwrap().contains("token_file"));
+        let half_login = "[[services]]\nid = \"q\"\nadapter = \"qbittorrent\"\nurl = \"http://q\"\ntoken_file = \"/run/p\"\n";
+        assert!(built(half_login).err().unwrap().contains("username"));
+    }
+
+    #[test]
+    fn every_adapter_delivers_only_what_it_declares() {
+        for adapter in ADAPTERS {
+            let mut raw = format!(
+                "[[services]]\nid = \"x\"\nadapter = \"{}\"\nurl = \"http://x\"\n",
+                adapter.name
+            );
+            if adapter.token == TokenUse::Required {
+                raw.push_str("token_file = \"/run/k\"\n");
+            }
+            if adapter.name == "kubernetes" {
+                raw.push_str("[services.options]\nlonghorn = true\n");
+            }
+            let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
+            for capability in &services[0].capabilities {
+                assert!(
+                    adapter.capabilities.contains(capability),
+                    "{} delivers {} it does not declare",
+                    adapter.name,
+                    capability.slug()
+                );
+            }
+        }
     }
 
     #[test]

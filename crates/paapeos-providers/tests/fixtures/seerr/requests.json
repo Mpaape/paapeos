@@ -1,0 +1,23 @@
+{
+  "pageInfo": { "pages": 1, "pageSize": 20, "results": 2, "page": 1 },
+  "results": [
+    {
+      "id": 31,
+      "status": 1,
+      "createdAt": "2026-01-04T20:15:00.000Z",
+      "updatedAt": "2026-01-04T20:15:00.000Z",
+      "type": "tv",
+      "is4k": false,
+      "media": { "id": 50, "mediaType": "tv", "tmdbId": 1399, "status": 2 },
+      "requestedBy": { "id": 2, "displayName": "Guest", "username": "guest", "userType": 1 }
+    },
+    {
+      "id": 30,
+      "status": 1,
+      "createdAt": "2026-01-03T10:00:00.000Z",
+      "type": "movie",
+      "media": { "id": 49, "mediaType": "movie", "tmdbId": 603, "status": 2 },
+      "requestedBy": { "id": 1, "username": "owner" }
+    }
+  ]
+}

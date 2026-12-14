@@ -1,0 +1,30 @@
+[
+  {
+    "added_on": 1767225600,
+    "amount_left": 580000000,
+    "category": "",
+    "dlspeed": 2400000,
+    "eta": 600,
+    "hash": "0123456789abcdef0123456789abcdef01234567",
+    "name": "some.linux.distro.iso",
+    "num_leechs": 3,
+    "num_seeds": 40,
+    "progress": 0.42,
+    "save_path": "/downloads/",
+    "size": 1000000000,
+    "state": "downloading",
+    "upspeed": 50000
+  },
+  {
+    "added_on": 1767139200,
+    "amount_left": 0,
+    "dlspeed": 0,
+    "eta": 8640000,
+    "hash": "89abcdef0123456789abcdef0123456789abcdef",
+    "name": "old.archive.tar",
+    "progress": 1,
+    "size": 200000000,
+    "state": "missingFiles",
+    "upspeed": 0
+  }
+]

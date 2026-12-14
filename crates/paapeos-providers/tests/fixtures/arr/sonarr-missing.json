@@ -1,0 +1,21 @@
+{
+  "page": 1,
+  "pageSize": 20,
+  "sortKey": "airDateUtc",
+  "sortDirection": "descending",
+  "totalRecords": 42,
+  "records": [
+    {
+      "seriesId": 12,
+      "seasonNumber": 2,
+      "episodeNumber": 6,
+      "title": "The Sixth",
+      "airDate": "2026-01-04",
+      "airDateUtc": "2026-01-05T02:00:00Z",
+      "hasFile": false,
+      "monitored": true,
+      "series": { "id": 12, "title": "Some Series" },
+      "id": 341
+    }
+  ]
+}

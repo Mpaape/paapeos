@@ -42,9 +42,10 @@
 //! [`Section::NotConfigured`]: crate::Section::NotConfigured
 
 use crate::model::{
-    Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Filesystem, Health, HealthSample,
-    IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback, Pool, Repository,
-    VaultStatus, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef,
+    Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Downloads, Filesystem, Health,
+    HealthSample, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback, Pool,
+    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
+    WorkloadRef,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -338,6 +339,48 @@ pub trait MediaProvider: Send + Sync {
     async fn playing(&self) -> ProviderResult<Vec<Playback>>;
 }
 
+/// A download client or a media manager's queue.
+#[async_trait]
+pub trait DownloadProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// What it is fetching now, with total speeds when it reports them.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn downloads(&self) -> ProviderResult<Downloads>;
+}
+
+/// A media manager's list of what it monitors and does not have.
+#[async_trait]
+pub trait WantedProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// What is missing, most recent first.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn wanted(&self) -> ProviderResult<Wanted>;
+}
+
+/// A request manager: what people asked for and is waiting for approval.
+#[async_trait]
+pub trait RequestProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The requests waiting for approval, newest first.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn requests(&self) -> ProviderResult<Requests>;
+}
+
 /// Asks DNS servers for names. Built in, not a capability of a service.
 #[async_trait]
 pub trait DnsClient: Send + Sync {
@@ -620,4 +663,10 @@ pub struct Providers {
     pub code: Vec<Arc<dyn CodeProvider>>,
     /// Every media server, in configuration order.
     pub media: Vec<Arc<dyn MediaProvider>>,
+    /// Every download client and media manager queue, in configuration order.
+    pub downloads: Vec<Arc<dyn DownloadProvider>>,
+    /// Every media manager's missing list, in configuration order.
+    pub wanted: Vec<Arc<dyn WantedProvider>>,
+    /// Every request manager, in configuration order.
+    pub requests: Vec<Arc<dyn RequestProvider>>,
 }

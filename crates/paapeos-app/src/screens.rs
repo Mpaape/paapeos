@@ -6,12 +6,13 @@
 //! this file names no product either.
 
 use crate::{
-    Attention, AttentionKind, Code, Infra, MachineLearning, Media, Monitoring, Network, Overview,
-    Storage, Vault,
+    Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, Monitoring,
+    Network, Overview, Storage, Vault,
 };
 use paapeos_core::model::{
-    Agent, App, AppSource, Check, Disk, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer,
-    Machine, Module, Pool, Principal, VolumeClaim, Workload, WorkloadKind,
+    Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, IngressRoute, Jobs,
+    LoadBalancer, Machine, Module, Pool, Principal, Requests, VolumeClaim, Wanted, Workload,
+    WorkloadKind,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -365,7 +366,11 @@ pub fn apps(tx: &Texts, data: &Section<Vec<App>>) -> Screen {
 
 pub fn media(tx: &Texts, data: &Media) -> Screen {
     let mut blocks = Vec::new();
-    if data.servers.is_empty() {
+    let nothing = data.servers.is_empty()
+        && data.downloads.is_empty()
+        && data.wanted.is_empty()
+        && data.requests.is_empty();
+    if nothing {
         blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Media)));
     }
     for server in &data.servers {
@@ -426,7 +431,189 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
             },
         ));
     }
+    for source in &data.downloads {
+        blocks.push(downloads_block(tx, source));
+    }
+    for source in &data.wanted {
+        blocks.push(wanted_block(tx, source));
+    }
+    for source in &data.requests {
+        blocks.push(requests_block(tx, source));
+    }
     tx.screen(Module::Media, blocks)
+}
+
+/// `3725` seconds as `1h 02m`.
+fn duration(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    match (minutes / 60 / 24, minutes / 60 % 24, minutes % 60) {
+        (0, 0, 0) => format!("{seconds}s"),
+        (0, 0, m) => format!("{m}m"),
+        (0, h, m) => format!("{h}h {m:02}m"),
+        (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
+fn speed(tx: &Texts, bytes_per_second: u64) -> String {
+    format!("{}/s", format::bytes(tx.lang, bytes_per_second))
+}
+
+fn downloads_block(tx: &Texts, source: &MediaSource<Downloads>) -> Block {
+    tx.section(
+        format!("{} · {}", source.name, tx.t("media.downloads")),
+        &source.data,
+        tx.hint_for(Capability::Downloads),
+        |title, downloads| {
+            let mut note = Vec::new();
+            if let Some(transfer) = downloads.transfer {
+                note.push(format!(
+                    "↓ {} · ↑ {}",
+                    speed(tx, transfer.download_bytes_per_second),
+                    speed(tx, transfer.upload_bytes_per_second)
+                ));
+            }
+            if downloads.total > downloads.items.len() as u64 {
+                note.push(format!(
+                    "{} {} {}",
+                    downloads.items.len(),
+                    tx.t("media.shown_of"),
+                    downloads.total
+                ));
+            }
+            if downloads.items.is_empty() {
+                return Block::Notice {
+                    title,
+                    tone: Tone::Good,
+                    text: tx.t("media.nothing_downloading"),
+                    detail: (!note.is_empty()).then(|| note.join(" · ")),
+                    code: None,
+                };
+            }
+            Block::Table {
+                title,
+                note: (!note.is_empty()).then(|| note.join(" · ")),
+                columns: vec![
+                    Column::text(tx.t("media.title")),
+                    Column::text(tx.t("media.progress")),
+                    Column::number(tx.t("storage.size")),
+                    Column::number(tx.t("media.speed")),
+                    Column::number(tx.t("media.eta")),
+                    Column::text(tx.t("infra.state")),
+                ],
+                rows: downloads
+                    .items
+                    .iter()
+                    .map(|item| {
+                        vec![
+                            Cell::text(item.title.as_str()),
+                            match item.progress_percent {
+                                Some(percent) => Cell::Meter {
+                                    percent,
+                                    label: tx.t("media.progress"),
+                                },
+                                None => Cell::Empty,
+                            },
+                            match item.size_bytes {
+                                Some(size) => Cell::text(format::bytes(tx.lang, size)),
+                                None => Cell::Empty,
+                            },
+                            match item.download_bytes_per_second {
+                                Some(rate) => Cell::text(speed(tx, rate)),
+                                None => Cell::Empty,
+                            },
+                            match item.eta_seconds {
+                                Some(eta) => Cell::text(duration(eta)),
+                                None => Cell::Empty,
+                            },
+                            match &item.issue {
+                                Some(issue) => Cell::Status {
+                                    health: item.health(),
+                                    label: issue.clone(),
+                                },
+                                None => Cell::text(item.state.as_str()),
+                            },
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    )
+}
+
+fn wanted_block(tx: &Texts, source: &MediaSource<Wanted>) -> Block {
+    tx.section(
+        format!("{} · {}", source.name, tx.t("media.missing")),
+        &source.data,
+        tx.hint_for(Capability::Wanted),
+        |title, wanted| {
+            if wanted.items.is_empty() {
+                return tx.note(title, Tone::Good, "media.nothing_missing");
+            }
+            Block::Table {
+                title,
+                note: Some(format!("{} {}", wanted.total, tx.t("media.missing_total"))),
+                columns: vec![
+                    Column::text(tx.t("media.title")),
+                    Column::text(tx.t("media.detail")),
+                    Column::text(tx.t("media.released")),
+                ],
+                rows: wanted
+                    .items
+                    .iter()
+                    .map(|item| {
+                        vec![
+                            Cell::text(item.title.as_str()),
+                            Cell::optional(item.detail.as_deref()),
+                            when(item.released.as_ref()),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    )
+}
+
+fn requests_block(tx: &Texts, source: &MediaSource<Requests>) -> Block {
+    tx.section(
+        format!("{} · {}", source.name, tx.t("media.requests")),
+        &source.data,
+        tx.hint_for(Capability::Requests),
+        |title, requests| {
+            if requests.items.is_empty() {
+                return tx.note(title, Tone::Good, "media.no_requests");
+            }
+            Block::Table {
+                title,
+                note: Some(format!(
+                    "{} {}",
+                    requests.pending,
+                    tx.t("media.pending_total")
+                )),
+                columns: vec![
+                    Column::text(tx.t("media.title")),
+                    Column::text(tx.t("media.kind")),
+                    Column::text(tx.t("media.requested_by")),
+                    Column::text(tx.t("media.requested_at")),
+                ],
+                rows: requests
+                    .items
+                    .iter()
+                    .map(|item| {
+                        vec![
+                            Cell::text(item.title.as_str()),
+                            Cell::text(match item.kind.as_str() {
+                                "movie" => tx.t("media.kind_movie"),
+                                "tv" => tx.t("media.kind_tv"),
+                                other => other.to_string(),
+                            }),
+                            Cell::optional(item.requested_by.as_deref()),
+                            when(item.requested_at.as_ref()),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    )
 }
 
 pub fn code(tx: &Texts, data: &Code) -> Screen {
@@ -1412,6 +1599,9 @@ mod tests {
                     tx,
                     &Media {
                         servers: Vec::new(),
+                        downloads: Vec::new(),
+                        wanted: Vec::new(),
+                        requests: Vec::new(),
                     },
                 ),
                 code(tx, &Code { hosts: Vec::new() }),
@@ -1797,5 +1987,84 @@ mod tests {
         assert!(titles.contains(&"Ingress routes"), "a failure is shown");
         let json = serde_json::to_string(&screen).unwrap();
         assert!(json.contains("waiting for an address"));
+    }
+
+    #[test]
+    fn media_shows_downloads_missing_items_and_requests() {
+        use paapeos_core::model::{Download, MediaRequest, Transfer, WantedItem};
+        let data = Media {
+            servers: Vec::new(),
+            downloads: vec![MediaSource {
+                name: "Torrents".to_string(),
+                data: Section::Ready(Downloads {
+                    transfer: Some(Transfer {
+                        download_bytes_per_second: 2_000_000,
+                        upload_bytes_per_second: 0,
+                    }),
+                    items: vec![Download {
+                        title: "some.distro.iso".to_string(),
+                        progress_percent: Some(50.0),
+                        state: "downloading".to_string(),
+                        size_bytes: Some(1_000_000_000),
+                        eta_seconds: Some(3725),
+                        download_bytes_per_second: Some(2_000_000),
+                        issue: None,
+                    }],
+                    total: 1,
+                }),
+            }],
+            wanted: vec![MediaSource {
+                name: "Series".to_string(),
+                data: Section::Ready(Wanted {
+                    items: vec![WantedItem {
+                        title: "Some Series".to_string(),
+                        detail: Some("S01E02".to_string()),
+                        released: None,
+                    }],
+                    total: 7,
+                }),
+            }],
+            requests: vec![MediaSource {
+                name: "Requests".to_string(),
+                data: Section::Ready(Requests {
+                    items: vec![MediaRequest {
+                        title: "A Film".to_string(),
+                        kind: "movie".to_string(),
+                        requested_by: Some("guest".to_string()),
+                        requested_at: None,
+                    }],
+                    pending: 1,
+                }),
+            }],
+        };
+        let screen = with(Lang::En, &[], |tx| media(tx, &data));
+        let titles = table_titles(&screen);
+        assert_eq!(
+            titles,
+            vec![
+                "Torrents · Downloads",
+                "Series · Missing",
+                "Requests · Requests"
+            ]
+        );
+        let json = serde_json::to_string(&screen).unwrap();
+        assert!(json.contains("1h 02m"), "{json}");
+        assert!(json.contains("7 missing in all"));
+        assert!(json.contains("\"Film\""));
+        assert!(!screen.blocks.iter().any(|block| matches!(
+            block,
+            Block::Notice {
+                tone: Tone::NotConfigured,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn durations_are_short() {
+        assert_eq!(duration(42), "42s");
+        assert_eq!(duration(600), "10m");
+        assert_eq!(duration(3725), "1h 02m");
+        assert_eq!(duration(90_000), "1d 1h");
     }
 }

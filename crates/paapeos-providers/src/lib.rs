@@ -6,6 +6,7 @@
 #![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 pub mod alertmanager;
+pub mod arr;
 pub mod dns;
 pub mod forgejo;
 pub mod gatus;
@@ -16,5 +17,7 @@ pub mod models;
 pub mod plex;
 pub mod probe;
 pub mod prometheus;
+pub mod qbittorrent;
 pub mod registry;
+pub mod seerr;
 pub mod vaultwarden;

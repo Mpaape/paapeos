@@ -630,6 +630,99 @@ pub struct Playback {
     pub state: Option<String>,
 }
 
+/// One item a download client or a media manager is fetching.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Download {
+    /// What is being fetched: a series episode, a film, a torrent's name.
+    pub title: String,
+    /// How much is done, from 0 to 100, when known.
+    pub progress_percent: Option<f64>,
+    /// The source's own word for its state, such as `downloading` or `stalledDL`.
+    pub state: String,
+    /// Its full size.
+    pub size_bytes: Option<u64>,
+    /// Estimated time left, in seconds.
+    pub eta_seconds: Option<u64>,
+    /// Current download speed.
+    pub download_bytes_per_second: Option<u64>,
+    /// What the source says is wrong with it, when something is.
+    pub issue: Option<String>,
+}
+
+impl Download {
+    /// Degraded when the source reports a problem, up otherwise.
+    #[must_use]
+    pub fn health(&self) -> Health {
+        if self.issue.is_some() {
+            Health::Degraded
+        } else {
+            Health::Up
+        }
+    }
+}
+
+/// Total transfer speed of a download client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transfer {
+    /// Download speed of everything together.
+    pub download_bytes_per_second: u64,
+    /// Upload speed of everything together.
+    pub upload_bytes_per_second: u64,
+}
+
+/// What a download client or a media manager is fetching.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Downloads {
+    /// Total speeds, when the source reports them.
+    pub transfer: Option<Transfer>,
+    /// The items, as many as were read.
+    pub items: Vec<Download>,
+    /// How many items there are in all; may be more than `items` holds.
+    pub total: u64,
+}
+
+/// Something a media manager monitors and does not have yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedItem {
+    /// The series or film.
+    pub title: String,
+    /// The episode (`S01E02 · Title`) or the year, when there is one.
+    pub detail: Option<String>,
+    /// When it aired or was released, RFC 3339.
+    pub released: Option<String>,
+}
+
+/// What a media manager is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wanted {
+    /// The first items, most recent first.
+    pub items: Vec<WantedItem>,
+    /// How many are missing in all.
+    pub total: u64,
+}
+
+/// A request someone made for a film or a series.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaRequest {
+    /// What was asked for.
+    pub title: String,
+    /// `movie` or `tv`.
+    pub kind: String,
+    /// Who asked, by display name.
+    pub requested_by: Option<String>,
+    /// When, RFC 3339.
+    pub requested_at: Option<String>,
+}
+
+/// The requests waiting for approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requests {
+    /// The newest pending requests.
+    pub items: Vec<MediaRequest>,
+    /// How many are pending in all.
+    pub pending: u64,
+}
+
 /// A long-running AI agent: an assistant, a coding agent, a memory server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {

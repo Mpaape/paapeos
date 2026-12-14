@@ -11,9 +11,10 @@ use futures::future::join_all;
 use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
     time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, ClusterNode, Disk,
-    DnsAnswer, DnsName, DnsOutcome, DnsResolver, Filesystem, Health, HealthSample, IngressRoute,
-    Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool, Principal, Repository,
-    VaultStatus, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef,
+    DnsAnswer, DnsName, DnsOutcome, DnsResolver, Downloads, Filesystem, Health, HealthSample,
+    IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool, Principal,
+    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
+    WorkloadRef,
 };
 use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::Screen;
@@ -162,10 +163,24 @@ pub struct MediaServer {
     pub playing: Section<Vec<Playback>>,
 }
 
+/// One source of a media list (downloads, missing items, requests) and what
+/// it said.
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaSource<T> {
+    pub name: String,
+    pub data: Section<T>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Media {
     /// Empty when no media server is configured.
     pub servers: Vec<MediaServer>,
+    /// Download clients and media manager queues.
+    pub downloads: Vec<MediaSource<Downloads>>,
+    /// What media managers are missing.
+    pub wanted: Vec<MediaSource<Wanted>>,
+    /// Requests waiting for approval.
+    pub requests: Vec<MediaSource<Requests>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -827,9 +842,11 @@ impl Service {
     }
 
     pub async fn media(&self) -> Media {
-        // Counting the items of every library takes several requests.
+        // Counting the items of every library takes several requests, and so
+        // does naming the media of every request.
         let limit = self.limit * 2;
-        let servers = join_all(self.providers.media.iter().map(|provider| async move {
+        let p = &self.providers;
+        let servers = join_all(p.media.iter().map(|provider| async move {
             let (libraries, playing) = tokio::join!(
                 section(Some(provider.libraries()), limit),
                 section(Some(provider.playing()), limit),
@@ -839,9 +856,33 @@ impl Service {
                 libraries,
                 playing,
             }
-        }))
-        .await;
-        Media { servers }
+        }));
+        let downloads = join_all(p.downloads.iter().map(|provider| async move {
+            MediaSource {
+                name: provider.name(),
+                data: section(Some(provider.downloads()), limit).await,
+            }
+        }));
+        let wanted = join_all(p.wanted.iter().map(|provider| async move {
+            MediaSource {
+                name: provider.name(),
+                data: section(Some(provider.wanted()), limit).await,
+            }
+        }));
+        let requests = join_all(p.requests.iter().map(|provider| async move {
+            MediaSource {
+                name: provider.name(),
+                data: section(Some(provider.requests()), limit).await,
+            }
+        }));
+        let (servers, downloads, wanted, requests) =
+            tokio::join!(servers, downloads, wanted, requests);
+        Media {
+            servers,
+            downloads,
+            wanted,
+            requests,
+        }
     }
 
     pub async fn vault(&self) -> Vault {

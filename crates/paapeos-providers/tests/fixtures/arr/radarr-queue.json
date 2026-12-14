@@ -1,0 +1,21 @@
+{
+  "page": 1,
+  "pageSize": 50,
+  "totalRecords": 1,
+  "records": [
+    {
+      "movieId": 7,
+      "movie": { "id": 7, "title": "A Film", "year": 2025 },
+      "size": 8000000000,
+      "title": "A.Film.2025.2160p",
+      "sizeleft": 8000000000,
+      "timeleft": "1.02:03:04",
+      "status": "queued",
+      "trackedDownloadStatus": "ok",
+      "trackedDownloadState": "downloading",
+      "statusMessages": [],
+      "protocol": "torrent",
+      "id": 9
+    }
+  ]
+}
