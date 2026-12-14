@@ -24,7 +24,8 @@ paapeOS is a small hexagonal application: a domain with ports in the middle, ada
 | `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit and returns what a screen shows. | core |
 | `paapeos-providers` | Outbound adapters. One module per external service. Reads `[http]`, and migrates the deprecated `[providers]` section into services. | core |
-| `paapeos-web` | Inbound adapter. A route catalog, controllers (pages, JSON API, MCP, system) and views. Reads `[server]`. | core, app |
+| `paapeos-store` | paapeOS's own state: the audit log, the health history and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
+| `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, and views. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | Splits the configuration file between the layers, builds the configured providers, serves. | all |
 
 `paapeos-web` and `paapeos-app` never name a concrete provider, and `paapeos-providers` knows nothing about HTTP serving or HTML. Inside `paapeos-core`, the domain never uses `presentation`, and nothing in the core knows about routes, HTTP headers or product names ([ADR 3](adr/0003-core-as-a-stable-api.md)).
@@ -49,6 +50,10 @@ There is no fourth state and no default value. A view cannot render a number tha
 ## Adding a module
 
 Add the variant to `Module` and its translation key to `presentation::i18n::TextKey`, a use case to `paapeos-app`, two controllers (page and JSON), their two lines in the route catalog and the page path (`routes.rs`) to `paapeos-web`, an MCP tool, and the navigation text to the three files in `locales/`. Tests fail if a text key used by a view is missing in any language.
+
+## Access and actions
+
+The `identify` middleware of `paapeos-web` finds the caller (a bearer token, else a session cookie) and each route's guard applies its rule from the catalog: `public`, `read` (anyone in open mode, a signed-in caller in token mode) or `act` (a signed-in caller). Whether the caller may carry out an action is decided by the use case in `paapeos-app`, which also writes the audit log; the web layer never calls a write port itself. See [ADR 4](adr/0004-actions-with-tokens-and-audit.md).
 
 ## Interface
 

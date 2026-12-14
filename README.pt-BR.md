@@ -8,8 +8,8 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 
 - **Nada é inventado.** Todo número vem de um provedor. Módulo sem provedor aparece como "não configurado"; se o provedor falha, o erro aparece.
 - **Agnóstico.** Nada de uma rede específica está no código. Tudo fica em um arquivo de configuração, e todo provedor é opcional.
-- **Somente leitura.** A versão 0.1 não altera nada no seu lab e nunca lê segredos.
-- **Um binário estático**, escrito em Rust. Sem banco de dados e sem script no navegador.
+- **Primeiro lê; só age quando permitido.** Nunca lê segredos. A única ação, reiniciar uma carga de trabalho, exige um token de operador, fica desligada até você listar os namespaces permitidos e cada tentativa vai para um registro de auditoria.
+- **Um binário estático**, escrito em Rust. Um pequeno banco embutido próprio (auditoria, histórico de saúde), nenhum externo, e sem script no navegador.
 - **Inglês, espanhol e português**, escolhidos pelo navegador ou com um clique.
 
 ## Módulos

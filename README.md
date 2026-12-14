@@ -8,8 +8,8 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 
 - **Nothing is made up.** Every number comes from a provider. A module whose provider is missing says "not configured"; one whose provider fails shows the error.
 - **Agnostic.** Nothing about any particular network is in the code. Everything lives in one configuration file, and every provider is optional.
-- **Read-only.** Version 0.1 changes nothing in your lab and never reads secrets.
-- **One static binary**, written in Rust. No database, no client-side script.
+- **Reads first, acts only when allowed.** It never reads secrets. The one action, a rolling restart of a workload, needs an operator token, is off until you list the namespaces it may touch, and every attempt is recorded in an audit log.
+- **One static binary**, written in Rust. Its own small embedded database (audit log, health history), no external one, and no client-side script.
 - **English, Spanish and Portuguese**, chosen from the browser or with one click.
 
 ## Modules
@@ -48,7 +48,7 @@ With a container, Kubernetes or systemd: see [docs/deploy.md](docs/deploy.md), w
 
 ## Status
 
-Version 0.1 is read-only. Actions (restart a workload, read logs) arrive together with sign-in, never before it. See the [roadmap](docs/roadmap.md).
+Reading works without sign-in by default (`[auth] mode = "open"`, with a warning); `mode = "token"` closes everything behind API tokens and browser sessions. Actions need an operator token and are audited ([ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)). See the [roadmap](docs/roadmap.md).
 
 ## License
 

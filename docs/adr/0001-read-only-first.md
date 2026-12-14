@@ -1,6 +1,6 @@
 # 1. Read-only first; actions only with sign-in
 
-Date: 2026-12-13. Status: accepted.
+Date: 2026-12-13. Status: superseded by [ADR 4](0004-actions-with-tokens-and-audit.md).
 
 ## Context
 

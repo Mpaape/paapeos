@@ -8,8 +8,8 @@ paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertman
 
 - **Nada es inventado.** Cada número viene de un proveedor. Un módulo sin proveedor dice "sin configurar"; si el proveedor falla, se muestra el error.
 - **Agnóstico.** Nada de una red concreta está en el código. Todo vive en un archivo de configuración y cada proveedor es opcional.
-- **Solo lectura.** La versión 0.1 no cambia nada en tu lab y nunca lee secretos.
-- **Un binario estático**, escrito en Rust. Sin base de datos y sin scripts en el navegador.
+- **Primero lee; actúa solo si se permite.** Nunca lee secretos. La única acción, reiniciar una carga de trabajo, necesita un token de operador, está apagada hasta que listes los namespaces permitidos y cada intento queda en un registro de auditoría.
+- **Un binario estático**, escrito en Rust. Una pequeña base de datos embebida propia (auditoría, historial de salud), ninguna externa, y sin scripts en el navegador.
 - **Inglés, español y portugués**, elegidos por el navegador o con un clic.
 
 ## Módulos
