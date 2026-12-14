@@ -1,6 +1,6 @@
 # 2. Server-rendered HTML, no client-side script
 
-Date: 2026-12-13. Status: accepted.
+Date: 2026-12-13. Status: accepted, amended by [ADR 5](0005-installable-app-and-service-worker.md) (a service worker for the installable app).
 
 ## Context
 

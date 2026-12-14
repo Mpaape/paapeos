@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [ADR 5](docs/adr/0005-installable-app-and-service-worker.md): the service worker of the installable app is the one exception to "no script" in ADR 2.
 - A design system for the web interface: colours, type, space, radius and shadows as CSS custom properties; a light and a dark theme that follow the device, with a choice kept per browser (`/theme/{auto|light|dark}`); the paapeOS mark (`/assets/icon.svg`) as logo and favicon; system fonts; a line icon for every module, drawn inline as SVG with no external dependency.
 - A responsive layout: a side rail of modules on wide screens; on phones a top bar, a bottom tab bar (Overview, Apps, Infrastructure, Monitoring and "More", a sheet with every other module, the preferences and the account) and touch targets of at least 44 px. Tables become one card per row below 640 px, each value labelled with its column.
 - The interface installs as an app on Android and other platforms: `/manifest.webmanifest` (name, icons of 192 and 512 px, a maskable icon, shortcuts, theme colour), an Apple touch icon, `theme-color` for each theme, and a minimal service worker (`/sw.js`) that keeps only the offline page (`/offline`), the stylesheet and the icons, never data ([ADR 5](docs/adr/0005-installable-app-and-service-worker.md)).
@@ -83,6 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On phones, the restart confirmation opens inside the row's card instead of past the screen's edge, error details scroll inside their box, and the danger button keeps AA contrast in the dark theme; the footer's grey text is AA on the light background.
 - The deployment files ran the previous image with a configuration it refuses: `deploy/kubernetes/paapeos.yaml`, `deploy/compose/compose.yaml` and the image archive in `docs/deploy.md` now name 0.9.0, and a test fails when any of them names another version than the crate.
 - The Kubernetes deployment updates with `strategy: Recreate` instead of a rolling update. With `[state] path` on a volume, a surge pod waited for the old pod's lock on the state file (and for a ReadWriteOnce attachment) while the old pod waited for it, so the rollout never finished. A test keeps it that way.
 

@@ -4,7 +4,7 @@ paapeOS answers three kinds of client from one process:
 
 | Client | Entry | Format |
 |---|---|---|
-| People | pages such as `/` and `/infra` | HTML, no script |
+| People | pages such as `/` and `/infra` | HTML; no script but the service worker |
 | Native clients and scripts | `/api/v1/*` | JSON |
 | Other front ends (phone, TV, desktop) | `/api/v1/ui/{module}` | JSON: the screen as generic blocks, translated |
 | AI agents | `/api/v1/context` and `/mcp` | Markdown, Model Context Protocol |

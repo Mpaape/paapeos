@@ -9,7 +9,7 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 - **Nothing is made up.** Every number comes from a provider. A module whose provider is missing says "not configured"; one whose provider fails shows the error.
 - **Agnostic.** Nothing about any particular network is in the code. Everything lives in one configuration file, and every provider is optional.
 - **Reads first, acts only when allowed.** It never reads secrets. The one action, a rolling restart of a workload, needs an operator token, is off until you list the namespaces it may touch, and every attempt is recorded in an audit log.
-- **One static binary**, written in Rust. Its own small embedded database (audit log, health history), no external one, and no client-side script.
+- **One static binary**, written in Rust. Its own small embedded database (audit log, health history), no external one. Server-rendered pages that install on a phone as an app, with no framework and a single small service worker.
 - **English, Spanish and Portuguese**, chosen from the browser or with one click.
 
 ## Modules

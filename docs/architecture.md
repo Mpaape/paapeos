@@ -59,7 +59,9 @@ The `identify` middleware of `paapeos-web` finds the caller (a bearer token, els
 
 ## Interface
 
-Pages are rendered on the server. There is no client-side script: the same HTML works on a phone, a desktop and a TV browser, and the content security policy forbids scripts entirely. Pages refresh on a timer set in the configuration.
+Pages are rendered on the server: the same HTML works on a phone, a desktop and a TV browser. The only scripts are the service worker that makes the interface installable as an app, and the one line that installs it ([ADR 5](adr/0005-installable-app-and-service-worker.md)); every page works without them. The content security policy allows scripts from this server only and no inline script or style. Pages refresh on a timer set in the configuration, which each reader can turn off; a page whose data takes longer than `[server] deadline_seconds` says it is still loading and asks again, while the load finishes in the background. The use cases reuse each module's data for 10 to 30 seconds, so pages, the JSON API and the MCP tools share one load.
+
+The interface's look is one stylesheet of design tokens (CSS custom properties) with a light and a dark theme, system fonts and inline SVG icons; phones get a bottom tab bar and tables that become cards. See `crates/paapeos-web/assets/app.css`.
 
 Native clients (desktop, mobile, TV) are meant to consume `/api/v1/`, which returns exactly what the pages render. AI agents use `/api/v1/context` and the MCP endpoint at `/mcp`. See [api.md](api.md).
 

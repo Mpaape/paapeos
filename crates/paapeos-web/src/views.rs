@@ -96,7 +96,7 @@ fn segmented(label: &str, options: Markup) -> Markup {
 }
 
 /// Theme, language and refresh: links that set a cookie and come back.
-fn preferences(cx: &Ctx) -> Markup {
+fn preferences(cx: &Ctx, with_refresh: bool) -> Markup {
     let refresh_on = !cx.prefs.refresh_off;
     html! {
         div class="prefs" {
@@ -118,7 +118,7 @@ fn preferences(cx: &Ctx) -> Markup {
                     }
                 }
             }))
-            @if cx.refresh_seconds > 0 {
+            @if with_refresh && cx.refresh_seconds > 0 {
                 (segmented(cx.t("refresh.label"), html! {
                     a href="/refresh/on" aria-current=[refresh_on.then_some("true")] title=(cx.t("refresh.on")) {
                         (icon("refresh")) span class="sr-only" { (cx.t("refresh.on")) }
@@ -208,7 +208,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
                     @for module in Module::ALL { li { (nav_link(cx, module)) } }
                 }
                 div class="rail-foot" {
-                    (preferences(cx))
+                    (preferences(cx, true))
                     (account(cx))
                 }
             }
@@ -218,7 +218,10 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
                 }
                 (body)
                 footer class="page-foot" {
-                    @if refresh > 0 {
+                    // Pages with a refresh of their own (loading, not found)
+                    // say nothing about the reader's setting.
+                    @if refresh != cx.refresh() {
+                    } @else if refresh > 0 {
                         span { (cx.t("refresh.every").replace("{seconds}", &refresh.to_string())) }
                         " "
                         @if cx.refresh_seconds > 0 && !cx.prefs.reduced_motion {
@@ -250,7 +253,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
                                     @if !PRIMARY.contains(&module) { li { (nav_link(cx, module)) } }
                                 }
                             }
-                            (preferences(cx))
+                            (preferences(cx, true))
                             (account(cx))
                         }
                     }
@@ -271,7 +274,7 @@ fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
                 (body)
             }
             footer class="page-foot" {
-                (preferences(cx))
+                (preferences(cx, false))
             }
         }
     };

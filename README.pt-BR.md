@@ -9,7 +9,7 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 - **Nada é inventado.** Todo número vem de um provedor. Módulo sem provedor aparece como "não configurado"; se o provedor falha, o erro aparece.
 - **Agnóstico.** Nada de uma rede específica está no código. Tudo fica em um arquivo de configuração, e todo provedor é opcional.
 - **Primeiro lê; só age quando permitido.** Nunca lê segredos. A única ação, reiniciar uma carga de trabalho, exige um token de operador, fica desligada até você listar os namespaces permitidos e cada tentativa vai para um registro de auditoria.
-- **Um binário estático**, escrito em Rust. Um pequeno banco embutido próprio (auditoria, histórico de saúde), nenhum externo, e sem script no navegador.
+- **Um binário estático**, escrito em Rust. Um pequeno banco embutido próprio (auditoria, histórico de saúde), nenhum externo. Páginas geradas no servidor que se instalam no celular como app, sem framework e com um único service worker pequeno.
 - **Inglês, espanhol e português**, escolhidos pelo navegador ou com um clique.
 
 ## Módulos
