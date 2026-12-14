@@ -1,0 +1,673 @@
+//! Draws a [`Screen`] as lines of styled text: one layout for the command
+//! line and the terminal interface.
+//!
+//! Each piece of text carries a [`Role`] (what it is), not a colour. The
+//! command line turns roles into ANSI colours, or into nothing under
+//! `NO_COLOR`; the terminal interface turns them into its theme. A state is
+//! never told by colour alone: every one has its symbol (`●` up, `▲`
+//! degraded, `✖` down, `○` unknown or empty).
+//!
+//! Every text that came from the server goes through [`clean`], so a
+//! provider cannot move the cursor or recolour the terminal.
+
+use crate::text::{clean, pad, truncate, width};
+use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
+
+/// What a piece of text is, which decides how it looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Ordinary text.
+    Plain,
+    /// Secondary text: notes, footers, column headings.
+    Muted,
+    /// The title of a block.
+    Heading,
+    /// A headline or a card title.
+    Strong,
+    /// Up, healthy, nothing to do.
+    Good,
+    /// Degraded, a warning.
+    Warn,
+    /// Down, failed.
+    Bad,
+    /// Something that can be pressed or opened.
+    Accent,
+    /// An address, a path, an identifier.
+    Code,
+}
+
+/// A run of text in one role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    /// The text, already cleaned.
+    pub text: String,
+    /// How it looks.
+    pub role: Role,
+}
+
+impl Span {
+    /// A span.
+    #[must_use]
+    pub fn new(text: impl Into<String>, role: Role) -> Span {
+        Span {
+            text: text.into(),
+            role,
+        }
+    }
+}
+
+/// What a line leads to, in the terminal interface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineAction {
+    /// Restart this workload (after a confirmation).
+    Restart {
+        /// Its kind.
+        kind: WorkloadKind,
+        /// Its namespace and name.
+        workload: WorkloadRef,
+    },
+    /// Open another module.
+    Open(Module),
+}
+
+/// One line of output.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Line {
+    /// Its pieces, left to right.
+    pub spans: Vec<Span>,
+    /// What pressing Enter on it does in the terminal interface.
+    pub action: Option<LineAction>,
+}
+
+impl Line {
+    /// A line of one span.
+    #[must_use]
+    pub fn of(text: impl Into<String>, role: Role) -> Line {
+        Line {
+            spans: vec![Span::new(text, role)],
+            action: None,
+        }
+    }
+
+    /// An empty line.
+    #[must_use]
+    pub fn blank() -> Line {
+        Line::default()
+    }
+
+    /// The line's text without styles.
+    #[must_use]
+    pub fn plain(&self) -> String {
+        self.spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    /// Whether the line has no text.
+    #[must_use]
+    pub fn is_blank(&self) -> bool {
+        self.spans.iter().all(|span| span.text.trim().is_empty())
+    }
+}
+
+/// The widest a table column grows before its cells are cut.
+pub const MAX_COLUMN: usize = 48;
+/// The width of a meter's bar.
+const BAR: usize = 10;
+
+/// The symbol and role of a state.
+#[must_use]
+pub fn health_mark(health: Health) -> (&'static str, Role) {
+    match health {
+        Health::Up => ("●", Role::Good),
+        Health::Degraded => ("▲", Role::Warn),
+        Health::Down => ("✖", Role::Bad),
+        Health::Unknown => ("○", Role::Muted),
+    }
+}
+
+/// The symbol and role of a notice.
+#[must_use]
+pub fn tone_mark(tone: Tone) -> (&'static str, Role) {
+    match tone {
+        Tone::Good => ("●", Role::Good),
+        Tone::Failed => ("✖", Role::Bad),
+        _ => ("○", Role::Muted),
+    }
+}
+
+/// A bar such as `███░░░░░░░  30%`, from 0 to 100; `None` draws `–`.
+#[must_use]
+pub fn meter(percent: Option<f64>) -> (String, Role) {
+    let Some(percent) = percent.filter(|p| p.is_finite()) else {
+        return ("–".to_string(), Role::Muted);
+    };
+    let percent = percent.clamp(0.0, 100.0);
+    // Rounded to whole tenths of the bar; the value is between 0 and 10.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let filled = ((percent / 100.0) * BAR as f64).round() as usize;
+    let role = if percent >= 90.0 {
+        Role::Bad
+    } else if percent >= 75.0 {
+        Role::Warn
+    } else {
+        Role::Good
+    };
+    let bar = format!(
+        "{}{} {:>3.0}%",
+        "█".repeat(filled),
+        "░".repeat(BAR - filled),
+        percent
+    );
+    (bar, role)
+}
+
+/// One table cell as spans, and the action it carries.
+fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
+    let one = |text: String, role| (vec![Span::new(text, role)], None);
+    match cell {
+        Cell::Text { text } => one(clean(text), Role::Plain),
+        Cell::Code { text } => one(clean(text), Role::Code),
+        Cell::Link { text, .. } => one(clean(text), Role::Accent),
+        Cell::Status { health, label } => {
+            let (symbol, role) = health_mark(*health);
+            one(format!("{symbol} {}", clean(label)), role)
+        }
+        Cell::Meter { percent, .. } => {
+            let (bar, role) = meter(Some(*percent));
+            one(bar, role)
+        }
+        Cell::Tags { tags } => one(
+            tags.iter().map(|t| clean(t)).collect::<Vec<_>>().join(", "),
+            Role::Muted,
+        ),
+        Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
+        Cell::Command { label, command } => {
+            let action = match command {
+                Command::RestartWorkload {
+                    kind,
+                    namespace,
+                    name,
+                } => Some(LineAction::Restart {
+                    kind: *kind,
+                    workload: WorkloadRef {
+                        namespace: namespace.clone(),
+                        name: name.clone(),
+                    },
+                }),
+                _ => None,
+            };
+            (
+                vec![Span::new(format!("↻ {}", clean(label)), Role::Accent)],
+                action,
+            )
+        }
+        _ => one("–".to_string(), Role::Muted),
+    }
+}
+
+fn heading(title: &str, out: &mut Vec<Line>) {
+    if !title.trim().is_empty() {
+        out.push(Line::of(clean(title), Role::Heading));
+    }
+}
+
+fn table(
+    title: &str,
+    note: Option<&str>,
+    columns: &[paapeos_core::presentation::ui::Column],
+    rows: &[Vec<Cell>],
+    out: &mut Vec<Line>,
+) {
+    heading(title, out);
+    if let Some(note) = note {
+        out.push(Line::of(clean(note), Role::Muted));
+    }
+    let rendered: Vec<Vec<(Vec<Span>, Option<LineAction>)>> = rows
+        .iter()
+        .map(|row| row.iter().map(cell).collect())
+        .collect();
+    let count = columns
+        .len()
+        .max(rendered.iter().map(Vec::len).max().unwrap_or(0));
+    let mut widths = vec![0usize; count];
+    for (index, column) in columns.iter().enumerate() {
+        widths[index] = width(&clean(&column.label)).min(MAX_COLUMN);
+    }
+    for row in &rendered {
+        for (index, (spans, _)) in row.iter().enumerate() {
+            let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+            // The last column is never cut: nothing comes after it.
+            let cap = if index + 1 == count {
+                usize::MAX
+            } else {
+                MAX_COLUMN
+            };
+            widths[index] = widths[index].max(width(&text).min(cap));
+        }
+    }
+    let numeric = |index: usize| columns.get(index).is_some_and(|c| c.numeric);
+    if !columns.is_empty() {
+        let mut header = Line::default();
+        for (index, column) in columns.iter().enumerate() {
+            if index > 0 {
+                header.spans.push(Span::new("  ", Role::Muted));
+            }
+            let label = truncate(&clean(&column.label), widths[index]);
+            let last = index + 1 == count;
+            let text = if last && !numeric(index) {
+                label
+            } else {
+                pad(&label, widths[index], numeric(index))
+            };
+            header.spans.push(Span::new(text, Role::Muted));
+        }
+        out.push(header);
+    }
+    for row in rendered {
+        let mut line = Line::default();
+        let cells = row.len();
+        for (index, (spans, action)) in row.into_iter().enumerate() {
+            if index > 0 {
+                line.spans.push(Span::new("  ", Role::Plain));
+            }
+            if line.action.is_none() {
+                line.action = action;
+            }
+            let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+            let role = spans.first().map_or(Role::Plain, |s| s.role);
+            let cut = truncate(&text, widths[index]);
+            let last = index + 1 == cells;
+            let text = if last && !numeric(index) {
+                cut
+            } else {
+                pad(&cut, widths[index], numeric(index))
+            };
+            line.spans.push(Span::new(text, role));
+        }
+        out.push(line);
+    }
+}
+
+fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
+    let mut title = Line::default();
+    let (symbol, role) = match (&card.status, style) {
+        (Some(status), _) => health_mark(status.health),
+        (None, CardStyle::Alert) => ("▲", Role::Warn),
+        (None, _) => ("•", Role::Muted),
+    };
+    title.spans.push(Span::new(format!("{symbol} "), role));
+    title
+        .spans
+        .push(Span::new(clean(&card.title), Role::Strong));
+    if let Some(eyebrow) = &card.eyebrow {
+        title
+            .spans
+            .push(Span::new(format!("  {}", clean(eyebrow)), Role::Muted));
+    }
+    if let Some(status) = &card.status {
+        title
+            .spans
+            .push(Span::new(format!("  {}", clean(&status.label)), role));
+    }
+    if card.url.is_none() {
+        title.action = card.module.map(LineAction::Open);
+    }
+    out.push(title);
+    if let Some(subtitle) = &card.subtitle {
+        out.push(Line::of(format!("  {}", clean(subtitle)), Role::Plain));
+    }
+    for line in &card.lines {
+        out.push(Line::of(format!("  {}", clean(line)), Role::Plain));
+    }
+    let label_width = card
+        .meters
+        .iter()
+        .map(|m| width(&clean(&m.label)))
+        .max()
+        .unwrap_or(0);
+    for m in &card.meters {
+        let (bar, role) = meter(m.percent);
+        out.push(Line {
+            spans: vec![
+                Span::new(
+                    format!("  {}  ", pad(&clean(&m.label), label_width, false)),
+                    Role::Muted,
+                ),
+                Span::new(bar, role),
+            ],
+            action: None,
+        });
+    }
+    if let Some(footer) = &card.footer {
+        out.push(Line::of(format!("  {}", clean(footer)), Role::Muted));
+    }
+    if let Some(url) = &card.url {
+        out.push(Line::of(format!("  {}", clean(url)), Role::Code));
+    }
+    if let Some(action) = &card.action {
+        out.push(Line::of(
+            format!("  ↗ {}: {}", clean(&action.label), clean(&action.url)),
+            Role::Accent,
+        ));
+    }
+}
+
+/// The lines of some blocks, with a blank line between blocks.
+#[must_use]
+pub fn blocks(blocks: &[Block]) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    for block in blocks {
+        let separated = !out.is_empty();
+        if separated {
+            out.push(Line::blank());
+        }
+        let before = out.len();
+        match block {
+            Block::Hero {
+                eyebrow,
+                headline,
+                health,
+                facts,
+            } => {
+                if !eyebrow.is_empty() {
+                    out.push(Line::of(clean(eyebrow), Role::Muted));
+                }
+                let (symbol, role) = health_mark(*health);
+                out.push(Line {
+                    spans: vec![
+                        Span::new(format!("{symbol} "), role),
+                        Span::new(clean(headline), Role::Strong),
+                    ],
+                    action: None,
+                });
+                if !facts.is_empty() {
+                    let mut line = Line::default();
+                    for (index, fact) in facts.iter().enumerate() {
+                        if index > 0 {
+                            line.spans.push(Span::new(" · ", Role::Muted));
+                        }
+                        line.spans.push(Span::new(clean(&fact.value), Role::Strong));
+                        line.spans
+                            .push(Span::new(format!(" {}", clean(&fact.label)), Role::Muted));
+                    }
+                    out.push(line);
+                }
+            }
+            Block::Table {
+                title,
+                note,
+                columns,
+                rows,
+            } => table(title, note.as_deref(), columns, rows, &mut out),
+            Block::Cards {
+                title,
+                style,
+                cards,
+            } => {
+                heading(title, &mut out);
+                for (index, item) in cards.iter().enumerate() {
+                    if index > 0 && *style != CardStyle::Poster {
+                        out.push(Line::blank());
+                    }
+                    card(item, *style, &mut out);
+                }
+            }
+            Block::Notice {
+                title,
+                tone,
+                text,
+                detail,
+                code,
+            } => {
+                heading(title, &mut out);
+                let (symbol, role) = tone_mark(*tone);
+                out.push(Line {
+                    spans: vec![
+                        Span::new(format!("{symbol} "), role),
+                        Span::new(clean(text), Role::Plain),
+                    ],
+                    action: None,
+                });
+                if let Some(detail) = detail {
+                    out.push(Line::of(format!("  {}", clean(detail)), Role::Muted));
+                }
+                if let Some(code) = code {
+                    for line in code.lines() {
+                        out.push(Line::of(format!("    {}", clean(line)), Role::Code));
+                    }
+                }
+            }
+            _ => {}
+        }
+        if separated && out.len() == before {
+            // A block that drew nothing leaves no blank line behind.
+            out.pop();
+        }
+    }
+    out
+}
+
+/// The lines of a whole screen: its title, then its blocks.
+#[must_use]
+pub fn screen(screen: &Screen) -> Vec<Line> {
+    let mut out = vec![Line::of(clean(&screen.title), Role::Heading), Line::blank()];
+    out.extend(blocks(&screen.blocks));
+    out
+}
+
+/// How lines are written to a terminal or a pipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Paint {
+    /// Whether to use ANSI colours.
+    pub color: bool,
+}
+
+impl Paint {
+    fn code(self, role: Role) -> &'static str {
+        match role {
+            Role::Plain => "",
+            Role::Muted => "\x1b[2m",
+            Role::Heading => "\x1b[1;4m",
+            Role::Strong => "\x1b[1m",
+            Role::Good => "\x1b[32m",
+            Role::Warn => "\x1b[33m",
+            Role::Bad => "\x1b[1;31m",
+            Role::Accent => "\x1b[36m",
+            Role::Code => "\x1b[35m",
+        }
+    }
+
+    /// One line as text, with trailing spaces removed.
+    #[must_use]
+    pub fn line(self, line: &Line) -> String {
+        let mut out = String::new();
+        for span in &line.spans {
+            let code = self.code(span.role);
+            if self.color && !code.is_empty() {
+                out.push_str(code);
+                out.push_str(&span.text);
+                out.push_str("\x1b[0m");
+            } else {
+                out.push_str(&span.text);
+            }
+        }
+        if self.color {
+            out
+        } else {
+            out.trim_end().to_string()
+        }
+    }
+
+    /// Every line, each ending in a line break.
+    #[must_use]
+    pub fn lines(self, lines: &[Line]) -> String {
+        let mut out = String::new();
+        for line in lines {
+            out.push_str(&self.line(line));
+            out.push('\n');
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
+
+    fn sample() -> Screen {
+        Screen {
+            module: Module::Infra,
+            title: "Infrastructure".into(),
+            blocks: vec![
+                Block::Hero {
+                    eyebrow: "Home lab".into(),
+                    headline: "Every machine is up".into(),
+                    health: Health::Up,
+                    facts: vec![
+                        Fact {
+                            value: "3".into(),
+                            label: "machines".into(),
+                        },
+                        Fact {
+                            value: "12".into(),
+                            label: "workloads".into(),
+                        },
+                    ],
+                },
+                Block::Table {
+                    title: "Workloads".into(),
+                    note: None,
+                    columns: vec![
+                        Column::text("Name"),
+                        Column::number("Ready"),
+                        Column::text("State"),
+                        Column::text(""),
+                    ],
+                    rows: vec![
+                        vec![
+                            Cell::code("web/site"),
+                            Cell::text("1/1"),
+                            Cell::Status {
+                                health: Health::Up,
+                                label: "Up".into(),
+                            },
+                            Cell::Command {
+                                label: "Restart".into(),
+                                command: Command::RestartWorkload {
+                                    kind: WorkloadKind::Deployment,
+                                    namespace: "web".into(),
+                                    name: "site".into(),
+                                },
+                            },
+                        ],
+                        vec![
+                            Cell::code("ai/assistente"),
+                            Cell::text("0/1"),
+                            Cell::Status {
+                                health: Health::Down,
+                                label: "Down".into(),
+                            },
+                            Cell::Empty,
+                        ],
+                    ],
+                },
+                Block::Cards {
+                    title: "Machines".into(),
+                    style: CardStyle::Panel,
+                    cards: vec![Card {
+                        title: "node-1".into(),
+                        status: Some(Status {
+                            health: Health::Degraded,
+                            label: "Degraded".into(),
+                        }),
+                        meters: vec![Meter {
+                            label: "CPU".into(),
+                            percent: Some(42.0),
+                        }],
+                        module: Some(Module::Storage),
+                        ..Card::default()
+                    }],
+                },
+                Block::Notice {
+                    title: "Vault".into(),
+                    tone: Tone::NotConfigured,
+                    text: "Not configured".into(),
+                    detail: None,
+                    code: Some("[[services]]\nadapter = \"vaultwarden\"".into()),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_screen_renders_as_aligned_plain_text() {
+        let text = Paint { color: false }.lines(&screen(&sample()));
+        let expected = "\
+Infrastructure
+
+Home lab
+● Every machine is up
+3 machines · 12 workloads
+
+Workloads
+Name           Ready  State
+web/site         1/1  ● Up    ↻ Restart
+ai/assistente    0/1  ✖ Down  –
+
+Machines
+▲ node-1  Degraded
+  CPU  ████░░░░░░  42%
+
+Vault
+○ Not configured
+    [[services]]
+    adapter = \"vaultwarden\"
+";
+        assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn rows_and_cards_carry_their_actions() {
+        let lines = screen(&sample());
+        let restart = lines
+            .iter()
+            .find_map(|line| match &line.action {
+                Some(LineAction::Restart { kind, workload }) => Some((*kind, workload.clone())),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(restart.0, WorkloadKind::Deployment);
+        assert_eq!(restart.1.to_string(), "web/site");
+        assert!(lines
+            .iter()
+            .any(|line| line.action == Some(LineAction::Open(Module::Storage))));
+    }
+
+    #[test]
+    fn colour_is_added_only_when_asked_and_the_symbol_stays() {
+        let line = Line::of("● Up", Role::Good);
+        assert_eq!(Paint { color: true }.line(&line), "\x1b[32m● Up\x1b[0m");
+        assert_eq!(Paint { color: false }.line(&line), "● Up");
+    }
+
+    #[test]
+    fn text_from_a_provider_cannot_drive_the_terminal() {
+        let screen = Screen {
+            module: Module::Apps,
+            title: "x\x1b]0;owned\x07".into(),
+            blocks: vec![],
+        };
+        let text = Paint { color: false }.lines(&self::screen(&screen));
+        assert!(!text.contains('\x1b'));
+        assert!(text.contains("\\x1B]0;owned\\x07"));
+    }
+
+    #[test]
+    fn meters_are_clamped_and_coloured_by_level() {
+        assert_eq!(meter(Some(150.0)).0, "██████████ 100%");
+        assert_eq!(meter(Some(80.0)).1, Role::Warn);
+        assert_eq!(meter(None).0, "–");
+        assert_eq!(meter(Some(f64::NAN)).0, "–");
+    }
+}

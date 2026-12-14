@@ -1,0 +1,168 @@
+//! The interactive terminal interface (`paapeos tui`).
+//!
+//! Keys: `q` `Esc` `Ctrl-C` quit · `↑↓` `j k` move · `←→` `h l` focus ·
+//! `Tab` `Shift-Tab` module · `Enter` open or act · `PgUp` `PgDn` `g` `G`
+//! scroll · `r` refresh · `R` refresh all · `/` filter · `y` copy the
+//! equivalent command · `?` help. See `docs/TUI_DESIGN.md`.
+//!
+//! The interface never waits on the network: every request runs in its own
+//! task and comes back as a message on a channel, and keys are read on a
+//! thread of their own.
+
+pub mod app;
+pub mod theme;
+pub mod view;
+
+use crate::{CliError, Texts};
+use app::{App, Effect, Msg};
+use paapeos_client::Client;
+use paapeos_core::model::Module;
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::execute;
+use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+/// How the interface starts.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The server's address, for the header.
+    pub server: String,
+    /// Time between refreshes of the open module.
+    pub interval: Duration,
+    /// Whether to read the mouse.
+    pub mouse: bool,
+    /// Whether to use colours.
+    pub color: bool,
+    /// The module to open first.
+    pub first: Module,
+}
+
+/// Whether this terminal can hold the interface: a terminal on both ends,
+/// and not `TERM=dumb`.
+#[must_use]
+pub fn terminal_is_capable() -> bool {
+    let dumb = std::env::var("TERM").is_ok_and(|term| term == "dumb");
+    !dumb && std::io::stdout().is_terminal() && std::io::stdin().is_terminal()
+}
+
+/// Runs the interface until the person leaves.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] when the terminal cannot hold it, and
+/// [`CliError::Io`] when drawing fails.
+pub async fn run(client: Client, texts: Texts, options: Options) -> Result<(), CliError> {
+    if !terminal_is_capable() {
+        return Err(CliError::Usage(texts.t("tui.no_tty")));
+    }
+    let mut terminal = ratatui::try_init()?;
+    if options.mouse {
+        execute!(std::io::stdout(), event::EnableMouseCapture)?;
+    }
+    let result = event_loop(&mut terminal, client, texts, &options).await;
+    if options.mouse {
+        let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
+    }
+    ratatui::restore();
+    result
+}
+
+/// Reads keys, the mouse and resizes on a thread, until `stop` is set.
+fn read_input(sender: UnboundedSender<Msg>, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match event::poll(Duration::from_millis(200)) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => break,
+            }
+            let message = match event::read() {
+                Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => Msg::Key(key),
+                Ok(Event::Mouse(mouse)) => Msg::Mouse(mouse),
+                Ok(Event::Resize(..)) => Msg::Tick,
+                Ok(_) => continue,
+                Err(_) => break,
+            };
+            if sender.send(message).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+async fn event_loop(
+    terminal: &mut ratatui::DefaultTerminal,
+    client: Client,
+    texts: Texts,
+    options: &Options,
+) -> Result<(), CliError> {
+    let (sender, mut receiver) = unbounded_channel::<Msg>();
+    let stop = Arc::new(AtomicBool::new(false));
+    read_input(sender.clone(), stop.clone());
+    let theme = theme::Theme::new(options.color);
+    let mut app = App::new(texts, options.server.clone(), options.first);
+    let mut pending: Vec<Effect> = app.start();
+    let mut refresh = tokio::time::interval(options.interval);
+    refresh.tick().await;
+    let mut clock = tokio::time::interval(Duration::from_secs(1));
+    let outcome = loop {
+        let mut quit = false;
+        for effect in pending.drain(..) {
+            match effect {
+                Effect::Quit => quit = true,
+                Effect::Load(module) => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    tokio::spawn(async move {
+                        let result = client.screen(module).await.map_err(|e| e.to_string());
+                        let _ = sender.send(Msg::Screen(module, result));
+                    });
+                }
+                Effect::Who => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    tokio::spawn(async move {
+                        let result = client.whoami().await.map_err(|e| e.to_string());
+                        let _ = sender.send(Msg::Who(result));
+                    });
+                }
+                Effect::Restart(dialog) => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    tokio::spawn(async move {
+                        let result = client
+                            .restart(dialog.kind, &dialog.workload)
+                            .await
+                            .map_err(|e| e.to_string());
+                        let _ = sender.send(Msg::Restarted(dialog, result));
+                    });
+                }
+                Effect::Copy(command) => {
+                    let copied = execute!(
+                        std::io::stdout(),
+                        crossterm::clipboard::CopyToClipboard::to_clipboard_from(command.as_str())
+                    );
+                    let text = app.texts.fill("tui.copied", &[("command", &command)]);
+                    app.status = Some(match copied {
+                        Ok(()) => (text, crate::render::Role::Good),
+                        Err(_) => (command, crate::render::Role::Plain),
+                    });
+                }
+            }
+        }
+        if quit {
+            break Ok(());
+        }
+        if let Err(error) = terminal.draw(|frame| view::draw(frame, &mut app, &theme)) {
+            break Err(CliError::from(error));
+        }
+        let message = tokio::select! {
+            Some(message) = receiver.recv() => message,
+            _ = refresh.tick() => Msg::Refresh,
+            _ = clock.tick() => Msg::Tick,
+        };
+        pending = app.update(message);
+    };
+    stop.store(true, Ordering::Relaxed);
+    outcome
+}

@@ -1,0 +1,825 @@
+//! What each command does.
+
+use crate::args::{module_api_path, Cli, Command, Global, Target};
+use crate::config::{self, Settings, TokenSource};
+use crate::render::{self, Line, Paint, Role, Span};
+use crate::text::{clean, clean_document};
+use crate::{CliError, Texts};
+use clap::CommandFactory;
+use paapeos_client::{Client, ClientConfig, ClientError, RestartOutcome, ToolInfo};
+use paapeos_core::model::{AuditOutcome, Health, Module};
+use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
+use paapeos_core::Section;
+use serde_json::{json, Value};
+use std::io::{IsTerminal, Write};
+
+/// Runs the command line of this process and returns its exit code.
+pub async fn main() -> std::process::ExitCode {
+    let cli = match <Cli as clap::Parser>::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
+    let json = cli.global.json;
+    let mut stdout = std::io::stdout();
+    match run(&cli, &mut stdout).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(CliError::OutputClosed) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            if json {
+                let body =
+                    json!({ "error": { "kind": error.kind(), "message": error.to_string() } });
+                let _ = writeln!(stdout, "{}", pretty(&body));
+            } else {
+                eprintln!("paapeos: {}", clean(&error.to_string()));
+            }
+            std::process::ExitCode::from(error.exit_code())
+        }
+    }
+}
+
+/// Runs one command line, writing what it prints to `out`.
+///
+/// # Errors
+///
+/// Any [`CliError`]; the caller prints it and exits with its code.
+pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
+    if let Command::Completions { shell } = &cli.command {
+        let mut command = Cli::command();
+        let mut script = Vec::new();
+        clap_complete::generate(*shell, &mut command, "paapeos", &mut script);
+        out.write_all(&script)?;
+        out.flush()?;
+        return Ok(());
+    }
+    let settings = Settings::resolve(&cli.global)?;
+    execute(cli, &settings, out).await
+}
+
+/// Runs one command with settings already resolved.
+///
+/// # Errors
+///
+/// Any [`CliError`].
+pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Result<(), CliError> {
+    let texts = Texts::new(settings.lang);
+    let paint = Paint {
+        color: settings.color,
+    };
+    let mut ctx = Ctx {
+        texts: &texts,
+        paint,
+        json: settings.json,
+        out,
+    };
+    match &cli.command {
+        Command::Login => return login(&cli.global, settings, &mut ctx).await,
+        Command::Logout => return logout(settings, &mut ctx),
+        _ => {}
+    }
+    let client = client(settings, &texts)?;
+    let command = &cli.command;
+    if let Some(module) = command.module() {
+        return module_view(&client, module, &module_api_path(module), &mut ctx).await;
+    }
+    match command {
+        Command::Ui { module } => {
+            let path = format!("api/v1/ui/{}", module.slug());
+            module_view(&client, *module, &path, &mut ctx).await
+        }
+        Command::Inventory => inventory(&client, &mut ctx).await,
+        Command::Adapters => adapters(&client, &mut ctx).await,
+        Command::Routes => routes(&client, &mut ctx).await,
+        Command::Context => {
+            let document = client.context().await?;
+            if ctx.json {
+                ctx.json_value(&json!({ "context": document }))
+            } else {
+                ctx.write(&clean_document(&document))
+            }
+        }
+        Command::Alerts => alerts(&client, &mut ctx).await,
+        Command::Audit { limit } => audit(&client, *limit, &mut ctx).await,
+        Command::History { service, limit } => history(&client, service, *limit, &mut ctx).await,
+        Command::Whoami => whoami(&client, settings, &mut ctx).await,
+        Command::Version => version(&client, &mut ctx).await,
+        Command::Ping => {
+            let body = client.health().await?;
+            if ctx.json {
+                ctx.json_value(&json!({ "ok": true, "answer": body }))
+            } else {
+                ctx.lines(&[Line::of(format!("● {}", clean(&body)), Role::Good)])
+            }
+        }
+        Command::Restart { target, yes } => restart(&client, target, *yes, &mut ctx).await,
+        Command::Call { tool, arguments } => {
+            call(&client, tool.as_deref(), arguments.as_deref(), &mut ctx).await
+        }
+        Command::Tui {
+            interval,
+            mouse,
+            module,
+        } => {
+            let options = crate::tui::Options {
+                server: client.base().to_string(),
+                interval: std::time::Duration::from_secs(
+                    interval
+                        .or(settings.file.refresh_seconds)
+                        .unwrap_or(15)
+                        .max(2),
+                ),
+                mouse: *mouse || settings.file.mouse.unwrap_or(false),
+                color: !cli.global.no_color
+                    && !config::Environment::current().no_color
+                    && settings.file.color.unwrap_or(true),
+                first: module.unwrap_or(Module::Overview),
+            };
+            crate::tui::run(client, texts.clone(), options).await
+        }
+        _ => Err(CliError::Usage("this command needs no server".into())),
+    }
+}
+
+/// Builds the client from the settings.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] without a server address, and any error reading the
+/// token or the CA file.
+pub fn client(settings: &Settings, texts: &Texts) -> Result<Client, CliError> {
+    let url = settings
+        .url
+        .as_deref()
+        .ok_or_else(|| CliError::Usage(texts.t("cli.no_server")))?;
+    let mut config = ClientConfig::new(url)?
+        .with_timeout(settings.timeout)
+        .with_lang(settings.lang);
+    if let Some(source) = &settings.token {
+        config = config.with_token(source.read()?);
+    }
+    if let Some(path) = &settings.ca_cert {
+        let pem = std::fs::read(path).map_err(|error| {
+            ClientError::Config(format!("cannot read {}: {error}", path.display()))
+        })?;
+        config = config.extra_ca_pem(pem);
+    }
+    Ok(Client::new(config)?)
+}
+
+/// Where a command writes, and how.
+struct Ctx<'a> {
+    texts: &'a Texts,
+    paint: Paint,
+    json: bool,
+    out: &'a mut dyn Write,
+}
+
+impl Ctx<'_> {
+    fn write(&mut self, text: &str) -> Result<(), CliError> {
+        self.out.write_all(text.as_bytes())?;
+        if !text.ends_with('\n') {
+            self.out.write_all(b"\n")?;
+        }
+        self.out.flush()?;
+        Ok(())
+    }
+
+    fn lines(&mut self, lines: &[Line]) -> Result<(), CliError> {
+        let text = self.paint.lines(lines);
+        self.write(&text)
+    }
+
+    fn json_value(&mut self, value: &Value) -> Result<(), CliError> {
+        let text = pretty(value);
+        self.write(&text)
+    }
+
+    fn blocks(&mut self, blocks: &[Block]) -> Result<(), CliError> {
+        self.lines(&render::blocks(blocks))
+    }
+
+    fn t(&self, key: &str) -> String {
+        self.texts.t(key)
+    }
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+}
+
+async fn module_view(
+    client: &Client,
+    module: Module,
+    api_path: &str,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json(api_path).await?;
+        return ctx.json_value(&value);
+    }
+    let screen = client.screen(module).await?;
+    ctx.lines(&render::screen(&screen))
+}
+
+/// A table block with translated headings.
+fn table(ctx: &Ctx<'_>, title: &str, headings: &[(&str, bool)], rows: Vec<Vec<Cell>>) -> Block {
+    Block::Table {
+        title: ctx.t(title),
+        note: None,
+        columns: headings
+            .iter()
+            .map(|(key, numeric)| Column {
+                label: ctx.t(key),
+                numeric: *numeric,
+            })
+            .collect(),
+        rows,
+    }
+}
+
+/// The notice for a section that holds no data.
+fn section_notice<T>(ctx: &Ctx<'_>, title: &str, section: &Section<T>) -> Option<Block> {
+    match section {
+        Section::Ready(_) => None,
+        Section::NotConfigured => Some(Block::Notice {
+            title: ctx.t(title),
+            tone: Tone::NotConfigured,
+            text: ctx.t("state.not_configured"),
+            detail: None,
+            code: None,
+        }),
+        Section::Failed(error) => Some(Block::Notice {
+            title: ctx.t(title),
+            tone: Tone::Failed,
+            text: ctx.t("state.failed"),
+            detail: Some(error.clone()),
+            code: None,
+        }),
+    }
+}
+
+fn status(ctx: &Ctx<'_>, health: Health) -> Cell {
+    use paapeos_core::presentation::i18n::TextKey;
+    Cell::Status {
+        health,
+        label: ctx.t(health.text_key()),
+    }
+}
+
+fn empty_or(ctx: &Ctx<'_>, block: Block, empty: bool) -> Block {
+    if empty {
+        Block::Notice {
+            title: match &block {
+                Block::Table { title, .. } => title.clone(),
+                _ => String::new(),
+            },
+            tone: Tone::Empty,
+            text: ctx.t("cli.empty"),
+            detail: None,
+            code: None,
+        }
+    } else {
+        block
+    }
+}
+
+async fn inventory(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json("api/v1/inventory").await?;
+        return ctx.json_value(&value);
+    }
+    let hosts = client.inventory().await?;
+    let rows: Vec<Vec<Cell>> = hosts
+        .iter()
+        .map(|host| {
+            vec![
+                Cell::text(&host.name),
+                Cell::Code {
+                    text: host.address.clone().unwrap_or_default(),
+                },
+                Cell::optional(host.role.as_deref()),
+                Cell::optional(host.os.as_deref()),
+                Cell::Tags {
+                    tags: host.runs.clone(),
+                },
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.inventory",
+        &[
+            ("cli.col.name", false),
+            ("cli.col.address", false),
+            ("cli.col.role", false),
+            ("cli.col.os", false),
+            ("cli.col.capabilities", false),
+        ],
+        rows,
+    );
+    let block = empty_or(ctx, block, hosts.is_empty());
+    ctx.blocks(&[block])
+}
+
+async fn adapters(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json("api/v1/adapters").await?;
+        return ctx.json_value(&value);
+    }
+    let adapters = client.adapters().await?;
+    let rows = adapters
+        .iter()
+        .map(|adapter| {
+            vec![
+                Cell::code(&adapter.name),
+                Cell::Tags {
+                    tags: adapter
+                        .capabilities
+                        .iter()
+                        .map(|c| c.slug().to_string())
+                        .collect(),
+                },
+                Cell::text(&adapter.summary),
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.adapters",
+        &[
+            ("cli.col.adapter", false),
+            ("cli.col.capabilities", false),
+            ("cli.col.summary", false),
+        ],
+        rows,
+    );
+    let block = empty_or(ctx, block, adapters.is_empty());
+    ctx.blocks(&[block])
+}
+
+async fn routes(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json("api/v1/routes").await?;
+        return ctx.json_value(&value);
+    }
+    let routes = client.routes().await?;
+    let rows = routes
+        .iter()
+        .map(|route| {
+            vec![
+                Cell::text(&route.method),
+                Cell::code(&route.path),
+                Cell::text(&route.kind),
+                Cell::text(&route.access),
+                Cell::text(&route.summary),
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.routes",
+        &[
+            ("cli.col.method", false),
+            ("cli.col.path", false),
+            ("cli.col.kind", false),
+            ("cli.col.access", false),
+            ("cli.col.summary", false),
+        ],
+        rows,
+    );
+    ctx.blocks(&[block])
+}
+
+async fn alerts(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json("api/v1/monitoring").await?;
+        return ctx.json_value(value.get("alerts").unwrap_or(&Value::Null));
+    }
+    let monitoring = client.monitoring().await?;
+    if let Some(notice) = section_notice(ctx, "cli.alerts", &monitoring.alerts) {
+        return ctx.blocks(&[notice]);
+    }
+    let alerts = monitoring.alerts.ready().cloned().unwrap_or_default();
+    if alerts.is_empty() {
+        return ctx.blocks(&[Block::Notice {
+            title: ctx.t("cli.alerts"),
+            tone: Tone::Good,
+            text: ctx.t("cli.no_alerts"),
+            detail: None,
+            code: None,
+        }]);
+    }
+    let rows = alerts
+        .iter()
+        .map(|alert| {
+            let health = match alert.severity.to_ascii_lowercase().as_str() {
+                "critical" | "error" | "page" => Health::Down,
+                "warning" | "warn" => Health::Degraded,
+                _ => Health::Unknown,
+            };
+            vec![
+                Cell::Status {
+                    health,
+                    label: alert.severity.clone(),
+                },
+                Cell::text(&alert.name),
+                Cell::text(&alert.summary),
+                Cell::code(&alert.since),
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.alerts",
+        &[
+            ("cli.col.severity", false),
+            ("cli.col.name", false),
+            ("cli.col.summary", false),
+            ("cli.col.since", false),
+        ],
+        rows,
+    );
+    ctx.blocks(&[block])
+}
+
+fn outcome_cell(ctx: &Ctx<'_>, outcome: &AuditOutcome) -> Cell {
+    let health = match outcome {
+        AuditOutcome::Succeeded => Health::Up,
+        AuditOutcome::Refused(_) => Health::Degraded,
+        AuditOutcome::Failed(_) => Health::Down,
+        _ => Health::Unknown,
+    };
+    let mut label = ctx.t(&format!("cli.outcome.{}", outcome.slug()));
+    if let AuditOutcome::Refused(reason) | AuditOutcome::Failed(reason) = outcome {
+        label = format!("{label}: {reason}");
+    }
+    Cell::Status { health, label }
+}
+
+async fn audit(client: &Client, limit: usize, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client
+            .get_json(&format!("api/v1/audit?limit={limit}"))
+            .await?;
+        return ctx.json_value(&value);
+    }
+    let events = client.audit(limit).await?;
+    if let Some(notice) = section_notice(ctx, "cli.audit", &events) {
+        return ctx.blocks(&[notice]);
+    }
+    let events = events.ready().cloned().unwrap_or_default();
+    let rows = events
+        .iter()
+        .map(|event| {
+            vec![
+                Cell::code(&event.at),
+                Cell::text(&event.actor),
+                Cell::text(&event.action),
+                Cell::code(&event.target),
+                outcome_cell(ctx, &event.outcome),
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.audit",
+        &[
+            ("cli.col.when", false),
+            ("cli.col.actor", false),
+            ("cli.col.action", false),
+            ("cli.col.target", false),
+            ("cli.col.outcome", false),
+        ],
+        rows,
+    );
+    let block = empty_or(ctx, block, events.is_empty());
+    ctx.blocks(&[block])
+}
+
+async fn history(
+    client: &Client,
+    service: &str,
+    limit: usize,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client
+            .get_json(&format!(
+                "api/v1/history/{}?limit={limit}",
+                escape_segment(service)
+            ))
+            .await?;
+        return ctx.json_value(&value);
+    }
+    let samples = client.history(service, limit).await?;
+    if let Some(notice) = section_notice(ctx, "cli.history", &samples) {
+        return ctx.blocks(&[notice]);
+    }
+    let samples = samples.ready().cloned().unwrap_or_default();
+    let rows = samples
+        .iter()
+        .map(|sample| vec![Cell::code(&sample.at), status(ctx, sample.health)])
+        .collect();
+    let mut block = table(
+        ctx,
+        "cli.history",
+        &[("cli.col.when", false), ("cli.col.health", false)],
+        rows,
+    );
+    if let Block::Table { title, .. } = &mut block {
+        *title = format!("{title}: {service}");
+    }
+    let block = empty_or(ctx, block, samples.is_empty());
+    ctx.blocks(&[block])
+}
+
+fn escape_segment(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+async fn whoami(client: &Client, settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json("api/v1/whoami").await?;
+        return ctx.json_value(&value);
+    }
+    let me = client.whoami().await?;
+    let who = match (&me.name, &me.role) {
+        (Some(name), Some(role)) => format!("{name} ({role})"),
+        (Some(name), None) => name.clone(),
+        _ => ctx.t("cli.anonymous"),
+    };
+    let (symbol, role) = if me.signed_in {
+        ("●", Role::Good)
+    } else {
+        ("○", Role::Muted)
+    };
+    let lines = vec![
+        Line {
+            spans: vec![
+                Span::new(format!("{symbol} "), role),
+                Span::new(clean(&who), Role::Strong),
+            ],
+            action: None,
+        },
+        Line::of(
+            format!("{}: {}", ctx.t("cli.col.mode"), clean(&me.mode)),
+            Role::Muted,
+        ),
+        Line::of(
+            format!(
+                "{}: {}",
+                ctx.t("cli.col.server"),
+                settings.url.as_deref().unwrap_or_default()
+            ),
+            Role::Muted,
+        ),
+    ];
+    ctx.lines(&lines)
+}
+
+async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let mut value = client.get_json("api/v1/version").await?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("client".into(), json!(env!("CARGO_PKG_VERSION")));
+        }
+        return ctx.json_value(&value);
+    }
+    let server = client.version().await?;
+    ctx.lines(&[
+        Line::of(
+            format!("{} {}", clean(&server.name), clean(&server.version)),
+            Role::Strong,
+        ),
+        Line::of(
+            format!("paapeos {} · {}", env!("CARGO_PKG_VERSION"), client.base()),
+            Role::Muted,
+        ),
+    ])
+}
+
+/// Asks a yes-or-no question on the terminal; anything but yes is no.
+fn confirm(question: &str) -> Result<bool, CliError> {
+    eprint!("{question}");
+    std::io::stderr().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    let answer = answer.trim().to_lowercase();
+    Ok(matches!(
+        answer.as_str(),
+        "y" | "yes" | "s" | "sim" | "si" | "sí"
+    ))
+}
+
+async fn restart(
+    client: &Client,
+    target: &Target,
+    yes: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(CliError::Usage(ctx.t("cli.confirm.needs_tty")));
+        }
+        let question = ctx.texts.fill(
+            "cli.confirm.restart",
+            &[("target", &format!("{} {}", target.kind, target.workload))],
+        );
+        if !confirm(&question)? {
+            return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+        }
+    }
+    let outcome = client.restart(target.kind, &target.workload).await?;
+    report_restart(&outcome, ctx)
+}
+
+fn report_restart(outcome: &RestartOutcome, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let event = &outcome.event;
+    if ctx.json {
+        ctx.json_value(&serde_json::to_value(outcome).unwrap_or(Value::Null))?;
+    } else {
+        let Cell::Status { health, label } = outcome_cell(ctx, &event.outcome) else {
+            unreachable!("outcome_cell makes a status");
+        };
+        let (symbol, role) = render::health_mark(health);
+        ctx.lines(&[Line {
+            spans: vec![
+                Span::new(format!("{symbol} "), role),
+                Span::new(clean(&label), role),
+                Span::new(format!("  {}", clean(&event.target)), Role::Code),
+            ],
+            action: None,
+        }])?;
+    }
+    match &event.outcome {
+        AuditOutcome::Refused(reason) | AuditOutcome::Failed(reason) => {
+            Err(CliError::NotDone(format!("{}: {reason}", event.target)))
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn call(
+    client: &Client,
+    tool: Option<&str>,
+    arguments: Option<&str>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let Some(tool) = tool else {
+        let tools = client.tools().await?;
+        if ctx.json {
+            return ctx.json_value(&serde_json::to_value(&tools).unwrap_or(Value::Null));
+        }
+        return ctx.blocks(&[tools_table(ctx, &tools)]);
+    };
+    let arguments: Value = match arguments {
+        None => json!({}),
+        Some(text) => serde_json::from_str(text)
+            .ok()
+            .filter(Value::is_object)
+            .ok_or_else(|| CliError::Usage(ctx.t("cli.call.not_json")))?,
+    };
+    let result = client.call_tool(tool, arguments).await?;
+    if ctx.json {
+        ctx.json_value(&serde_json::to_value(&result).unwrap_or(Value::Null))?;
+    } else {
+        ctx.write(&clean_document(&result.text))?;
+    }
+    if result.is_error {
+        return Err(CliError::NotDone(format!("{tool} reported a failure")));
+    }
+    Ok(())
+}
+
+fn tools_table(ctx: &Ctx<'_>, tools: &[ToolInfo]) -> Block {
+    let rows = tools
+        .iter()
+        .map(|tool| {
+            let mut description = tool.description.clone();
+            if tool.is_destructive() {
+                description = format!("{} ({})", description, ctx.t("cli.destructive"));
+            }
+            vec![
+                if tool.is_destructive() {
+                    Cell::Warning {
+                        text: tool.name.clone(),
+                    }
+                } else {
+                    Cell::code(&tool.name)
+                },
+                Cell::text(description),
+            ]
+        })
+        .collect();
+    table(
+        ctx,
+        "cli.tools",
+        &[("cli.col.tool", false), ("cli.col.description", false)],
+        rows,
+    )
+}
+
+/// Reads the token to log in with: from the command line, the environment
+/// or a prompt; never from the file being written.
+fn login_token(global: &Global, texts: &Texts) -> Result<(TokenSource, String), CliError> {
+    let source = if let Some(token) = &global.token {
+        TokenSource::Literal(token.clone())
+    } else if let Some(path) = &global.token_file {
+        TokenSource::File(path.clone())
+    } else if let Some(command) = &global.token_cmd {
+        TokenSource::Command(command.clone())
+    } else if std::io::stdin().is_terminal() {
+        let token = rpassword::prompt_password(texts.t("cli.login.prompt"))?;
+        TokenSource::Literal(token)
+    } else {
+        let mut token = String::new();
+        std::io::stdin().read_line(&mut token)?;
+        TokenSource::Literal(token)
+    };
+    let token = source.read()?;
+    Ok((source, token))
+}
+
+async fn login(global: &Global, settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let url = settings
+        .url
+        .clone()
+        .ok_or_else(|| CliError::Usage(ctx.t("cli.no_server")))?;
+    let (source, token) = login_token(global, ctx.texts)?;
+    let mut config = ClientConfig::new(&url)?
+        .with_timeout(settings.timeout)
+        .with_token(token.clone());
+    if let Some(path) = &settings.ca_cert {
+        let pem = std::fs::read(path).map_err(|error| {
+            ClientError::Config(format!("cannot read {}: {error}", path.display()))
+        })?;
+        config = config.extra_ca_pem(pem);
+    }
+    let me = Client::new(config)?.whoami().await?;
+    if !me.signed_in {
+        return Err(CliError::Client(ClientError::Unauthorized(
+            ctx.t("cli.login.not_recognised"),
+        )));
+    }
+    config::update_file(&settings.path, |table| {
+        table.insert("url".into(), url.clone().into());
+        for key in ["token", "token_file", "token_cmd"] {
+            table.remove(key);
+        }
+        match &source {
+            TokenSource::Literal(_) => {
+                table.insert("token".into(), token.clone().into());
+            }
+            TokenSource::File(path) => {
+                table.insert("token_file".into(), path.display().to_string().into());
+            }
+            TokenSource::Command(command) => {
+                table.insert("token_cmd".into(), command.clone().into());
+            }
+        }
+    })?;
+    let name = me.name.clone().unwrap_or_default();
+    let role = me.role.clone().unwrap_or_default();
+    let path = settings.path.display().to_string();
+    if ctx.json {
+        ctx.json_value(&json!({ "saved": path, "name": name, "role": role }))
+    } else {
+        let text = ctx.texts.fill(
+            "cli.login.saved",
+            &[("name", &name), ("role", &role), ("path", &path)],
+        );
+        ctx.lines(&[Line::of(format!("● {}", clean(&text)), Role::Good)])
+    }
+}
+
+fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    config::update_file(&settings.path, |table| {
+        for key in ["token", "token_file", "token_cmd"] {
+            table.remove(key);
+        }
+    })?;
+    let path = settings.path.display().to_string();
+    if ctx.json {
+        ctx.json_value(&json!({ "removed_from": path }))
+    } else {
+        let text = ctx.texts.fill("cli.logout.done", &[("path", &path)]);
+        ctx.write(&text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_id_is_one_path_segment() {
+        assert_eq!(escape_segment("a/b c"), "a%2Fb%20c");
+        assert_eq!(escape_segment("node-1.lab"), "node-1.lab");
+    }
+}

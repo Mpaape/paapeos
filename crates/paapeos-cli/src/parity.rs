@@ -1,0 +1,175 @@
+//! How every route of the server is reached from the command line and the
+//! terminal interface. `docs/CLI_TUI_PARITY.md` is the same table for
+//! people; tests fail when a route of the catalog is missing here, when a
+//! command named here does not exist, or when the document leaves a route out.
+
+/// How the terminal interface reaches a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tui {
+    /// A module in the sidebar, by its slug.
+    Module(&'static str),
+    /// The confirmation dialog of a restart (Enter on a row with ↻).
+    RestartDialog,
+    /// The header (who is signed in, the server).
+    Header,
+    /// Not in the terminal interface; the reason.
+    Gap(&'static str),
+}
+
+/// One route and how it is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// The HTTP method.
+    pub method: &'static str,
+    /// The path, as in the catalog.
+    pub path: &'static str,
+    /// The command that reaches it, as typed after `paapeos` (its first word
+    /// is a subcommand); or a global option, starting with `--`.
+    pub cli: &'static str,
+    /// How the terminal interface reaches it.
+    pub tui: Tui,
+}
+
+const fn entry(method: &'static str, path: &'static str, cli: &'static str, tui: Tui) -> Entry {
+    Entry {
+        method,
+        path,
+        cli,
+        tui,
+    }
+}
+
+/// Every route of the server's catalog.
+pub const ROUTES: &[Entry] = &[
+    entry("GET", "/", "status", Tui::Module("overview")),
+    entry("GET", "/apps", "apps", Tui::Module("apps")),
+    entry("GET", "/media", "media", Tui::Module("media")),
+    entry("GET", "/code", "code", Tui::Module("code")),
+    entry("GET", "/agents", "agents", Tui::Module("agents")),
+    entry("GET", "/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/storage", "storage", Tui::Module("storage")),
+    entry("GET", "/network", "dns", Tui::Module("network")),
+    entry(
+        "GET",
+        "/monitoring",
+        "monitoring",
+        Tui::Module("monitoring"),
+    ),
+    entry("GET", "/ml", "ml", Tui::Module("ml")),
+    entry("GET", "/vault", "vault", Tui::Module("vault")),
+    entry("GET", "/services", "services", Tui::Module("services")),
+    entry(
+        "GET",
+        "/lang/{code}",
+        "--lang",
+        Tui::Gap("chosen once with --lang when the interface starts"),
+    ),
+    entry(
+        "GET",
+        "/login",
+        "login",
+        Tui::Gap("sign in with paapeos login"),
+    ),
+    entry(
+        "POST",
+        "/login",
+        "login",
+        Tui::Gap("sign in with paapeos login"),
+    ),
+    entry(
+        "POST",
+        "/logout",
+        "logout",
+        Tui::Gap("sign out with paapeos logout"),
+    ),
+    entry("POST", "/actions/restart", "restart", Tui::RestartDialog),
+    entry(
+        "GET",
+        "/api/v1/context",
+        "context",
+        Tui::Gap("a long Markdown document, for a pager"),
+    ),
+    entry(
+        "GET",
+        "/context.md",
+        "context",
+        Tui::Gap("a long Markdown document, for a pager"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/routes",
+        "routes",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
+    entry(
+        "GET",
+        "/api/v1/audit",
+        "audit",
+        Tui::Gap("no screen yet; paapeos audit"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/history/{service}",
+        "history",
+        Tui::Gap("no screen yet; paapeos history"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/actions/restart",
+        "restart",
+        Tui::RestartDialog,
+    ),
+    entry("GET", "/api/v1/overview", "status", Tui::Module("overview")),
+    entry("GET", "/api/v1/apps", "apps", Tui::Module("apps")),
+    entry("GET", "/api/v1/media", "media", Tui::Module("media")),
+    entry("GET", "/api/v1/code", "code", Tui::Module("code")),
+    entry("GET", "/api/v1/agents", "agents", Tui::Module("agents")),
+    entry("GET", "/api/v1/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/api/v1/storage", "storage", Tui::Module("storage")),
+    entry("GET", "/api/v1/network", "dns", Tui::Module("network")),
+    entry(
+        "GET",
+        "/api/v1/monitoring",
+        "monitoring",
+        Tui::Module("monitoring"),
+    ),
+    entry("GET", "/api/v1/ml", "ml", Tui::Module("ml")),
+    entry("GET", "/api/v1/vault", "vault", Tui::Module("vault")),
+    entry(
+        "GET",
+        "/api/v1/services",
+        "services",
+        Tui::Module("services"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/inventory",
+        "inventory",
+        Tui::Gap("no screen yet; paapeos inventory"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/adapters",
+        "adapters",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry("GET", "/api/v1/ui/{module}", "ui", Tui::Module("*")),
+    entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
+    entry("GET", "/healthz", "ping", Tui::Header),
+    entry(
+        "GET",
+        "/assets/app.css",
+        "--",
+        Tui::Gap("the web interface's stylesheet"),
+    ),
+];
+
+/// The entry of one route.
+#[must_use]
+pub fn find(method: &str, path: &str) -> Option<&'static Entry> {
+    ROUTES
+        .iter()
+        .find(|entry| entry.method == method && entry.path == path)
+}

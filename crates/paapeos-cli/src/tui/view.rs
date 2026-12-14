@@ -1,0 +1,472 @@
+//! Draws the [`App`] on a ratatui frame. See `docs/TUI_DESIGN.md`.
+
+use super::app::{App, Focus};
+use super::theme::Theme;
+use crate::render::{Line as TextLine, Role};
+use crate::text::{truncate, width};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::Frame;
+
+/// The smallest terminal the interface draws in.
+pub const MIN_WIDTH: u16 = 60;
+/// The smallest terminal height the interface draws in.
+pub const MIN_HEIGHT: u16 = 15;
+/// From this width on, modules are a sidebar; below it, tabs.
+pub const WIDE_WIDTH: u16 = 96;
+/// The width of the sidebar.
+const SIDEBAR_WIDTH: u16 = 24;
+
+/// The keys of the footer, as (key, text key).
+pub const FOOTER_KEYS: &[(&str, &str)] = &[
+    ("q", "tui.key.quit"),
+    ("↑↓", "tui.key.move"),
+    ("tab", "tui.key.module"),
+    ("enter", "tui.key.open"),
+    ("r", "tui.key.refresh"),
+    ("/", "tui.key.filter"),
+    ("y", "tui.key.copy"),
+    ("?", "tui.key.help"),
+];
+
+/// Every key, for the help.
+pub const ALL_KEYS: &[(&str, &str)] = &[
+    ("q  esc  ctrl-c", "tui.key.quit"),
+    ("↑ ↓  j k", "tui.key.move"),
+    ("← →  h l", "tui.key.focus"),
+    ("tab  shift-tab", "tui.key.module"),
+    ("enter", "tui.key.open"),
+    ("pgup pgdn  g G", "tui.key.scroll"),
+    ("r", "tui.key.refresh"),
+    ("R", "tui.key.refresh_all"),
+    ("/", "tui.key.filter"),
+    ("y", "tui.key.copy"),
+    ("?", "tui.key.help"),
+];
+
+fn spans(line: &TextLine, theme: &Theme) -> Vec<Span<'static>> {
+    line.spans
+        .iter()
+        .map(|span| Span::styled(span.text.clone(), theme.role(span.role)))
+        .collect()
+}
+
+/// Draws everything.
+pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    let area = frame.area();
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        let text = app.texts.fill(
+            "tui.too_small",
+            &[
+                ("need", &format!("{MIN_WIDTH}×{MIN_HEIGHT}")),
+                ("have", &format!("{}×{}", area.width, area.height)),
+            ],
+        );
+        let paragraph = Paragraph::new(text)
+            .style(theme.role(Role::Warn))
+            .wrap(Wrap { trim: true });
+        frame.render_widget(paragraph, area);
+        return;
+    }
+    let [header, body, status, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    draw_header(frame, app, theme, header);
+    let panel = if area.width >= WIDE_WIDTH {
+        let [side, panel] =
+            Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(10)])
+                .areas(body);
+        draw_sidebar(frame, app, theme, side);
+        app.hits.tabs.clear();
+        panel
+    } else {
+        let [tabs, panel] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(2)]).areas(body);
+        draw_tabs(frame, app, theme, tabs);
+        app.hits.sidebar = None;
+        panel
+    };
+    draw_panel(frame, app, theme, panel);
+    if let Some((text, role)) = &app.status {
+        let line = Line::styled(truncate(text, usize::from(status.width)), theme.role(*role));
+        frame.render_widget(Paragraph::new(line), status);
+    }
+    draw_footer(frame, app, theme, footer);
+    if app.help {
+        draw_help(frame, app, theme, area);
+    }
+    if app.dialog.is_some() {
+        draw_dialog(frame, app, theme, area);
+    }
+}
+
+fn draw_header(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let mut parts = vec![
+        Span::styled(" paapeOS ", theme.title()),
+        Span::styled(
+            format!("▸ {}", app.server.trim_end_matches('/')),
+            theme.role(Role::Muted),
+        ),
+    ];
+    if let Some(who) = &app.who {
+        parts.push(Span::styled("  │  ", theme.role(Role::Muted)));
+        parts.push(Span::styled(who.clone(), theme.role(Role::Plain)));
+    }
+    let updated = if app.loading.contains(&app.module()) {
+        app.texts.t("tui.loading")
+    } else if let Some(at) = app.page().and_then(|page| page.loaded_at) {
+        let seconds = at.elapsed().as_secs().to_string();
+        app.texts.fill("tui.updated", &[("seconds", &seconds)])
+    } else {
+        String::new()
+    };
+    if !updated.is_empty() {
+        parts.push(Span::styled("  │  ", theme.role(Role::Muted)));
+        parts.push(Span::styled(updated, theme.role(Role::Muted)));
+    }
+    frame.render_widget(Paragraph::new(Line::from(parts)), area);
+}
+
+fn module_name(app: &App, index: usize) -> String {
+    app.texts.t(&format!("nav.{}", app.modules[index].slug()))
+}
+
+fn draw_sidebar(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    let focused = app.focus == Focus::Sidebar && app.dialog.is_none();
+    let block = Block::bordered()
+        .title(Span::styled(
+            format!(" {} ", app.texts.t("nav.label")),
+            theme.title(),
+        ))
+        .border_style(theme.border(focused));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.hits.sidebar = Some(inner);
+    let lines: Vec<Line> = (0..app.modules.len())
+        .map(|index| {
+            let name = module_name(app, index);
+            let width = usize::from(inner.width);
+            if index == app.selected {
+                Line::styled(truncate(&format!("▸ {name}"), width), theme.selected())
+            } else {
+                Line::styled(
+                    truncate(&format!("  {name}"), width),
+                    theme.role(Role::Plain),
+                )
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_tabs(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    app.hits.tabs.clear();
+    let mut spans = Vec::new();
+    let mut x = area.x;
+    let end = area.x + area.width;
+    for index in 0..app.modules.len() {
+        let name = module_name(app, index);
+        let text = if index == app.selected {
+            format!("[{name}]")
+        } else {
+            format!(" {name} ")
+        };
+        let w = u16::try_from(width(&text)).unwrap_or(u16::MAX);
+        if x.saturating_add(w) > end {
+            break;
+        }
+        app.hits.tabs.push((Rect::new(x, area.y, w, 1), index));
+        let style = if index == app.selected {
+            theme.selected()
+        } else {
+            theme.role(Role::Muted)
+        };
+        spans.push(Span::styled(text, style));
+        x += w;
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_panel(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    let focused = app.focus == Focus::Panel && app.dialog.is_none();
+    let title = app
+        .page()
+        .map(|page| page.title.clone())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| module_name(app, app.selected));
+    let block = Block::bordered()
+        .title(Span::styled(format!(" {title} "), theme.title()))
+        .border_style(theme.border(focused));
+    let mut inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if app.editing_filter || !app.filter.is_empty() {
+        let cursor = if app.editing_filter { "▏" } else { "" };
+        let line = Line::from(vec![
+            Span::styled(
+                format!("/ {}: ", app.texts.t("tui.filter")),
+                theme.role(Role::Accent),
+            ),
+            Span::styled(format!("{}{cursor}", app.filter), theme.role(Role::Strong)),
+        ]);
+        frame.render_widget(Paragraph::new(line), Rect { height: 1, ..inner });
+        inner.y += 1;
+        inner.height = inner.height.saturating_sub(1);
+    }
+    app.hits.panel = inner;
+
+    let height = usize::from(inner.height);
+    let visible: Vec<TextLine> = app.visible().into_iter().cloned().collect();
+    if visible.is_empty() {
+        let text = if app.page().is_none() {
+            app.texts.t("tui.loading")
+        } else {
+            app.texts.t("cli.empty")
+        };
+        frame.render_widget(
+            Paragraph::new(Line::styled(text, theme.role(Role::Muted))),
+            inner,
+        );
+        return;
+    }
+    app.cursor = app.cursor.min(visible.len() - 1);
+    if app.cursor < app.offset {
+        app.offset = app.cursor;
+    } else if height > 0 && app.cursor >= app.offset + height {
+        app.offset = app.cursor + 1 - height;
+    }
+    let lines: Vec<Line> = visible
+        .iter()
+        .enumerate()
+        .skip(app.offset)
+        .take(height)
+        .map(|(index, line)| {
+            let current = index == app.cursor && app.focus == Focus::Panel;
+            let marker = if current { "▸ " } else { "  " };
+            let mut parts = vec![Span::styled(marker, theme.role(Role::Accent))];
+            parts.extend(spans(line, theme));
+            let line = Line::from(parts);
+            if current {
+                line.style(theme.selected())
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let mut spans = Vec::new();
+    let mut used = 0usize;
+    let limit = usize::from(area.width);
+    for (index, (key, text)) in FOOTER_KEYS.iter().enumerate() {
+        let description = app.texts.t(text);
+        let separator = if index == 0 { " " } else { " • " };
+        let piece = width(separator) + width(key) + 1 + width(&description);
+        if used + piece > limit {
+            break;
+        }
+        used += piece;
+        spans.push(Span::styled(separator, theme.role(Role::Muted)));
+        spans.push(Span::styled((*key).to_string(), theme.key()));
+        spans.push(Span::styled(
+            format!(" {description}"),
+            theme.key_description(),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn centered(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+fn draw_help(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let rows = u16::try_from(ALL_KEYS.len()).unwrap_or(u16::MAX);
+    let rect = centered(area, 48, rows + 2);
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .title(Span::styled(
+            format!(" {} ", app.texts.t("tui.help.title")),
+            theme.title(),
+        ))
+        .border_style(theme.border(true));
+    let lines: Vec<Line> = ALL_KEYS
+        .iter()
+        .map(|(key, text)| {
+            Line::from(vec![
+                Span::styled(format!(" {key:<16}"), theme.key()),
+                Span::styled(app.texts.t(text), theme.key_description()),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
+fn draw_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let Some(dialog) = &app.dialog else {
+        return;
+    };
+    let rect = centered(area, 56, 7);
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .title(Span::styled(
+            format!(" ▲ {} ", app.texts.t("tui.confirm.title")),
+            theme.role(Role::Warn),
+        ))
+        .border_style(theme.role(Role::Warn));
+    let question = app
+        .texts
+        .fill("tui.confirm.question", &[("target", &dialog.target())]);
+    let text = vec![
+        Line::styled(question, theme.role(Role::Strong)),
+        Line::default(),
+        Line::styled(app.texts.t("tui.confirm.keys"), theme.key()),
+    ];
+    frame.render_widget(
+        Paragraph::new(text).block(block).wrap(Wrap { trim: true }),
+        rect,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::app::{Dialog, Msg};
+    use crate::Texts;
+    use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
+    use paapeos_core::presentation::i18n::Lang;
+    use paapeos_core::presentation::ui::{Block as UiBlock, Fact, Screen};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn app() -> App {
+        let mut app = App::new(
+            Texts::new(Lang::En),
+            "https://lab.example".into(),
+            Module::Overview,
+        );
+        app.start();
+        app.update(Msg::Screen(
+            Module::Overview,
+            Ok(Screen {
+                module: Module::Overview,
+                title: "Overview".into(),
+                blocks: vec![UiBlock::Hero {
+                    eyebrow: "Home lab".into(),
+                    headline: "Everything is running".into(),
+                    health: Health::Up,
+                    facts: vec![Fact {
+                        value: "3".into(),
+                        label: "machines up".into(),
+                    }],
+                }],
+            }),
+        ));
+        app
+    }
+
+    fn render(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, app, &Theme::new(false)))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let mut out = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                out.push_str(buffer[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn a_wide_terminal_has_a_sidebar_header_panel_and_footer() {
+        let mut app = app();
+        let screen = render(&mut app, 100, 20);
+        let lines: Vec<&str> = screen.lines().collect();
+        assert!(
+            lines[0].starts_with(" paapeOS ▸ https://lab.example"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains("updated 0s ago"), "{}", lines[0]);
+        assert!(screen.contains("▸ Overview"));
+        assert!(screen.contains("Infrastructure"));
+        assert!(screen.contains("● Everything is running"));
+        assert!(screen.contains("3 machines up"));
+        assert!(
+            lines[19].starts_with(" q quit • ↑↓ move • tab module"),
+            "{}",
+            lines[19]
+        );
+        assert!(app.hits.sidebar.is_some());
+    }
+
+    #[test]
+    fn a_narrow_terminal_has_tabs_instead() {
+        let mut app = app();
+        let screen = render(&mut app, 70, 20);
+        let lines: Vec<&str> = screen.lines().collect();
+        assert!(lines[1].starts_with("[Overview] Apps"), "{}", lines[1]);
+        assert!(app.hits.sidebar.is_none());
+        assert!(!app.hits.tabs.is_empty());
+    }
+
+    #[test]
+    fn a_tiny_terminal_says_so() {
+        let mut app = app();
+        let screen = render(&mut app, 40, 10);
+        assert!(screen.contains("too small"), "{screen}");
+    }
+
+    #[test]
+    fn the_restart_dialog_and_the_help_draw_over_the_panel() {
+        let mut app = app();
+        app.dialog = Some(Dialog {
+            kind: WorkloadKind::Deployment,
+            workload: WorkloadRef {
+                namespace: "web".into(),
+                name: "site".into(),
+            },
+        });
+        let screen = render(&mut app, 100, 24);
+        assert!(screen.contains("Restart workload"), "{screen}");
+        assert!(screen.contains("Deployment web/site"), "{screen}");
+        app.dialog = None;
+        app.help = true;
+        let screen = render(&mut app, 100, 24);
+        assert!(screen.contains("refresh all"), "{screen}");
+    }
+
+    #[test]
+    fn a_click_on_the_sidebar_opens_a_module() {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut app = app();
+        render(&mut app, 100, 20);
+        let sidebar = app.hits.sidebar.unwrap();
+        let effects = app.update(Msg::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: sidebar.x + 1,
+            row: sidebar.y + 5,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(app.module(), Module::Infra);
+        assert_eq!(effects, vec![crate::tui::app::Effect::Load(Module::Infra)]);
+    }
+}

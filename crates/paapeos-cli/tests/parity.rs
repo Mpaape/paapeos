@@ -1,0 +1,97 @@
+//! Every route of the server is reachable from the command line, and the
+//! documents say so. See `docs/CLI_TUI_PARITY.md`.
+
+use clap::CommandFactory;
+use paapeos_cli::args::Cli;
+use paapeos_cli::parity::{self, Tui};
+use paapeos_core::model::Module;
+
+fn document(name: &str) -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/");
+    std::fs::read_to_string(format!("{path}{name}")).expect("the document exists")
+}
+
+#[test]
+fn every_route_of_the_catalog_has_a_command() {
+    let catalog = paapeos_web::routes::catalog();
+    for route in &catalog {
+        assert!(
+            parity::find(route.method, route.path).is_some(),
+            "{} {} has no entry in paapeos_cli::parity::ROUTES; add the command that reaches it",
+            route.method,
+            route.path
+        );
+    }
+    for entry in parity::ROUTES {
+        assert!(
+            catalog
+                .iter()
+                .any(|route| route.method == entry.method && route.path == entry.path),
+            "{} {} is not in the catalog any more",
+            entry.method,
+            entry.path
+        );
+    }
+}
+
+#[test]
+fn every_command_named_exists() {
+    let cli = Cli::command();
+    for entry in parity::ROUTES {
+        let first = entry.cli.split_whitespace().next().unwrap_or_default();
+        if let Some(option) = first.strip_prefix("--") {
+            if option.is_empty() {
+                continue; // Nothing to reach, such as the stylesheet.
+            }
+            assert!(
+                cli.get_arguments()
+                    .any(|arg| arg.get_long() == Some(option)),
+                "--{option} is not an option"
+            );
+        } else {
+            assert!(
+                cli.find_subcommand(first).is_some(),
+                "{first} is not a command ({} {})",
+                entry.method,
+                entry.path
+            );
+        }
+        if let Tui::Module(slug) = entry.tui {
+            assert!(slug == "*" || Module::from_slug(slug).is_some(), "{slug}");
+        }
+    }
+}
+
+#[test]
+fn the_parity_document_lists_every_route() {
+    let text = document("CLI_TUI_PARITY.md");
+    for entry in parity::ROUTES {
+        let row = format!("| `{}` | `{}` |", entry.method, entry.path);
+        assert!(
+            text.contains(&row),
+            "CLI_TUI_PARITY.md has no row starting {row}"
+        );
+    }
+}
+
+#[test]
+fn the_reference_documents_every_command() {
+    let text = document("cli.md");
+    for command in Cli::command().get_subcommands() {
+        let heading = format!("### `paapeos {}", command.get_name());
+        assert!(text.contains(&heading), "docs/cli.md has no {heading}");
+    }
+}
+
+#[test]
+fn every_module_is_in_the_terminal_interface() {
+    for module in Module::ALL {
+        assert!(
+            parity::ROUTES
+                .iter()
+                .any(|entry| entry.tui == Tui::Module(module.slug())),
+            "{} has no module in the terminal interface",
+            module.slug()
+        );
+    }
+}
