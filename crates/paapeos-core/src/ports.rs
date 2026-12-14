@@ -8,6 +8,7 @@ use crate::model::{
     Playback, Repository, VaultStatus, Volume, Workload,
 };
 use async_trait::async_trait;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ProviderError {
@@ -89,4 +90,20 @@ pub trait DnsClient: Send + Sync {
 pub trait AppProber: Send + Sync {
     /// Whether the app at `url` answers.
     async fn probe(&self, url: &str) -> Health;
+}
+
+/// The providers that are plugged in. `None` or empty means "not configured".
+#[derive(Clone, Default)]
+pub struct Providers {
+    pub machines: Option<Arc<dyn MachineProvider>>,
+    pub alerts: Option<Arc<dyn AlertProvider>>,
+    pub checks: Option<Arc<dyn CheckProvider>>,
+    pub cluster: Option<Arc<dyn ClusterProvider>>,
+    pub volumes: Option<Arc<dyn VolumeProvider>>,
+    pub models: Vec<Arc<dyn ModelProvider>>,
+    pub vault: Option<Arc<dyn VaultProvider>>,
+    pub prober: Option<Arc<dyn AppProber>>,
+    pub dns: Option<Arc<dyn DnsClient>>,
+    pub code: Vec<Arc<dyn CodeProvider>>,
+    pub media: Vec<Arc<dyn MediaProvider>>,
 }

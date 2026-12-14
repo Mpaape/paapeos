@@ -112,3 +112,7 @@ td.wide { min-width: 150px; }
 @media (prefers-reduced-motion: reduce) { .poster { transition: none; } }
 
 .missing { color: var(--bad); font-weight: 700; }
+
+.tags { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.tag { padding: 2px 9px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--soft); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.empty pre { margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: rgba(0,0,0,.28); overflow-x: auto; font-size: 13px; line-height: 1.5; }

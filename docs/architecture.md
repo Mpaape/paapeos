@@ -55,6 +55,8 @@ Pages are rendered on the server. There is no client-side script: the same HTML 
 
 Native clients (desktop, mobile, TV) are meant to consume `/api/v1/`, which returns exactly what the pages render. AI agents use `/api/v1/context` and the MCP endpoint at `/mcp`. See [api.md](api.md).
 
+How services, adapters, capabilities and screens fit together, and what to touch to add each, is in [services.md](services.md).
+
 ## Decisions
 
 See [docs/adr](adr/).

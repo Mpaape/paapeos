@@ -21,7 +21,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
     }
 }
 
-pub const TOOLS: [Tool; 13] = [
+pub const TOOLS: [Tool; 15] = [
     tool(
         "lab_context",
         "Lab context",
@@ -77,6 +77,16 @@ pub const TOOLS: [Tool; 13] = [
         "vault",
         "Vault",
         "Whether the password vault answers. Never returns secrets.",
+    ),
+    tool(
+        "services",
+        "Service map",
+        "Every registered service: its adapter, what it provides, the modules it feeds, where it runs and whether it answers.",
+    ),
+    tool(
+        "adapters",
+        "Adapters",
+        "The kinds of service that can be registered, with the options each accepts.",
     ),
     tool(
         "routes",
@@ -173,6 +183,11 @@ async fn call_tool(state: &AppState, params: Option<&Value>) -> Result<Value, (i
         "code" => serde_json::to_value(service.code().await),
         "machine_learning" => serde_json::to_value(service.machine_learning().await),
         "vault" => serde_json::to_value(service.vault().await),
+        "services" => serde_json::to_value(service.services().await)
+            .map(|services| json!({ "services": services })),
+        "adapters" => {
+            serde_json::to_value(&state.adapters).map(|adapters| json!({ "adapters": adapters }))
+        }
         "routes" => Ok(json!({ "routes": routes::as_json() })),
         _ => return Err((-32602, format!("Unknown tool: {name}"))),
     };

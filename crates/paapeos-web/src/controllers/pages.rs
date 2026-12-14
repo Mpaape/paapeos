@@ -5,6 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use paapeos_core::i18n::Lang;
+use paapeos_app::screens::{self, Texts};
 use paapeos_core::model::Module;
 
 pub(crate) async fn overview(State(state): State<Shared>, headers: HeaderMap) -> Response {
@@ -69,6 +70,18 @@ pub(crate) async fn machine_learning(State(state): State<Shared>, headers: Heade
 pub(crate) async fn vault(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let data = state.service.vault().await;
     page(views::vault(&state.ctx(&headers, Module::Vault), &data))
+}
+
+/// The service map, drawn from a screen the kernel built.
+pub(crate) async fn services(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let cx = state.ctx(&headers, Module::Services);
+    let data = state.service.services().await;
+    let texts = Texts {
+        i18n: &state.i18n,
+        lang: cx.lang,
+    };
+    let screen = screens::services(&texts, &data, &state.adapters);
+    page(views::screen(&cx, &screen))
 }
 
 /// Remembers the chosen language and returns to the page the person was on.

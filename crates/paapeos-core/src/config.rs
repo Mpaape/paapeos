@@ -24,6 +24,8 @@ pub struct Config {
     #[serde(default)]
     pub providers: Providers,
     #[serde(default)]
+    pub services: Vec<ServiceEntry>,
+    #[serde(default)]
     pub apps: Vec<AppEntry>,
     #[serde(default)]
     pub agents: Vec<AgentEntry>,
@@ -178,6 +180,95 @@ fn default_category() -> String {
     "apps".to_string()
 }
 
+/// One service of the homelab: what it is, where it answers and which adapter
+/// talks to it. See `docs/services.md`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceEntry {
+    /// Short, unique, lowercase: it names the service in the API.
+    pub id: String,
+    /// The kind of service. `paaped --adapters` lists the ones available.
+    pub adapter: String,
+    pub name: Option<String>,
+    pub url: Option<String>,
+    /// File holding the token or key the adapter needs, when it needs one.
+    pub token_file: Option<PathBuf>,
+    /// Where it runs, in your own words.
+    pub runs_on: Option<String>,
+    /// When set, the service is also listed among the apps, in this category.
+    pub category: Option<String>,
+    /// Path asked to learn whether the service answers. Defaults to `url` itself.
+    pub health_path: Option<String>,
+    /// Settings only this adapter understands.
+    #[serde(default)]
+    pub options: toml::Table,
+}
+
+impl ServiceEntry {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+
+    /// The address asked to learn whether the service answers.
+    pub fn health_url(&self) -> Option<String> {
+        let url = self.url.as_deref()?;
+        Some(match &self.health_path {
+            Some(path) => format!("{}{path}", url.trim_end_matches('/')),
+            None => url.to_string(),
+        })
+    }
+
+    pub fn string(&self, key: &str) -> Result<Option<String>, String> {
+        match self.options.get(key) {
+            None => Ok(None),
+            Some(toml::Value::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(self.wrong(key, "a string")),
+        }
+    }
+
+    pub fn boolean(&self, key: &str) -> Result<Option<bool>, String> {
+        match self.options.get(key) {
+            None => Ok(None),
+            Some(toml::Value::Boolean(value)) => Ok(Some(*value)),
+            Some(_) => Err(self.wrong(key, "true or false")),
+        }
+    }
+
+    pub fn strings(&self, key: &str) -> Result<Option<Vec<String>>, String> {
+        let Some(value) = self.options.get(key) else {
+            return Ok(None);
+        };
+        let toml::Value::Array(items) = value else {
+            return Err(self.wrong(key, "a list of strings"));
+        };
+        let mut texts = Vec::with_capacity(items.len());
+        for item in items {
+            match item {
+                toml::Value::String(text) => texts.push(text.clone()),
+                _ => return Err(self.wrong(key, "a list of strings")),
+            }
+        }
+        Ok(Some(texts))
+    }
+
+    /// The option keys the adapter does not know.
+    pub fn unknown_options(&self, known: &[&str]) -> Vec<String> {
+        self.options
+            .keys()
+            .filter(|key| !known.contains(&key.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    fn wrong(&self, key: &str, expected: &str) -> String {
+        format!("options.{key} must be {expected}")
+    }
+}
+
+fn strings_value(items: &[String]) -> toml::Value {
+    toml::Value::Array(items.iter().cloned().map(toml::Value::String).collect())
+}
+
 /// What `/api/v1/context` adds to the live state.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -246,6 +337,92 @@ impl Config {
         Ok(config)
     }
 
+    /// Every service: the ones under `[providers]` (the older, one-of-each
+    /// form) followed by the `[[services]]` list.
+    pub fn all_services(&self) -> Vec<ServiceEntry> {
+        let p = &self.providers;
+        let mut services = Vec::new();
+        let simple = |id: &str, adapter: &str, url: &str| ServiceEntry {
+            id: id.to_string(),
+            adapter: adapter.to_string(),
+            url: Some(url.to_string()),
+            ..ServiceEntry::default()
+        };
+        if let Some(prometheus) = &p.prometheus {
+            services.push(simple("prometheus", "prometheus", &prometheus.url));
+        }
+        if let Some(alertmanager) = &p.alertmanager {
+            let mut entry = simple("alertmanager", "alertmanager", &alertmanager.url);
+            entry
+                .options
+                .insert("filter".to_string(), strings_value(&alertmanager.filter));
+            entry
+                .options
+                .insert("ignore".to_string(), strings_value(&alertmanager.ignore));
+            services.push(entry);
+        }
+        if let Some(gatus) = &p.gatus {
+            services.push(simple("gatus", "gatus", &gatus.url));
+        }
+        if let Some(cluster) = &p.kubernetes {
+            let mut entry = ServiceEntry {
+                id: "kubernetes".to_string(),
+                adapter: "kubernetes".to_string(),
+                url: cluster.url.clone(),
+                token_file: cluster.token_file.clone(),
+                ..ServiceEntry::default()
+            };
+            if let Some(path) = &cluster.ca_file {
+                entry.options.insert(
+                    "ca_file".to_string(),
+                    toml::Value::String(path.display().to_string()),
+                );
+            }
+            entry.options.insert(
+                "discover_ingresses".to_string(),
+                toml::Value::Boolean(cluster.discover_ingresses),
+            );
+            entry
+                .options
+                .insert("longhorn".to_string(), toml::Value::Boolean(cluster.longhorn));
+            services.push(entry);
+        }
+        if let Some(vault) = &p.vaultwarden {
+            services.push(simple("vaultwarden", "vaultwarden", &vault.url));
+        }
+        if let Some(server) = &p.openai {
+            let mut entry = simple("openai", "openai", &server.url);
+            entry.name = server.name.clone();
+            entry.token_file = server.api_key_file.clone();
+            services.push(entry);
+        }
+        if let Some(hub) = &p.huggingface {
+            let mut entry = ServiceEntry {
+                id: "huggingface".to_string(),
+                adapter: "hf-hub".to_string(),
+                ..ServiceEntry::default()
+            };
+            entry
+                .options
+                .insert("author".to_string(), toml::Value::String(hub.user.clone()));
+            services.push(entry);
+        }
+        if let Some(host) = &p.forgejo {
+            let mut entry = simple("forgejo", "forgejo", &host.url);
+            entry.name = host.name.clone();
+            entry.token_file = host.token_file.clone();
+            services.push(entry);
+        }
+        if let Some(plex) = &p.plex {
+            let mut entry = simple("plex", "plex", &plex.url);
+            entry.name = plex.name.clone();
+            entry.token_file = Some(plex.token_file.clone());
+            services.push(entry);
+        }
+        services.extend(self.services.iter().cloned());
+        services
+    }
+
     pub fn default_lang(&self) -> Lang {
         Lang::parse(&self.server.default_lang).unwrap_or(Lang::En)
     }
@@ -285,6 +462,36 @@ impl Config {
         }
         for app in &self.apps {
             urls.push(("apps.url", app.url.as_str()));
+        }
+        for service in &self.services {
+            if let Some(url) = &service.url {
+                urls.push(("services.url", url.as_str()));
+            }
+            let valid_id = !service.id.is_empty()
+                && service
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !valid_id {
+                return Err(ConfigError::Invalid(format!(
+                    "services.id \"{}\" must be lowercase letters, digits and hyphens",
+                    service.id
+                )));
+            }
+            if service.health_path.as_ref().is_some_and(|path| !path.starts_with('/')) {
+                return Err(ConfigError::Invalid(format!(
+                    "services \"{}\": health_path must start with /",
+                    service.id
+                )));
+            }
+        }
+        let mut ids: Vec<String> = self.all_services().into_iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        if let Some(pair) = ids.windows(2).find(|pair| pair[0] == pair[1]) {
+            return Err(ConfigError::Invalid(format!(
+                "services.id \"{}\" is used more than once",
+                pair[0]
+            )));
         }
         for agent in &self.agents {
             if let Some(url) = &agent.url {
@@ -356,6 +563,43 @@ mod tests {
         assert!(!config.apps.is_empty());
         assert!(!config.agents.is_empty());
         assert!(!config.network.resolvers.is_empty());
+    }
+
+    #[test]
+    fn the_older_providers_form_becomes_services() {
+        let raw = "[providers.prometheus]\nurl = \"http://p:9090\"\n\
+                   [providers.alertmanager]\nurl = \"http://a:9093\"\nfilter = [\"x=\\\"y\\\"\"]\n\
+                   [[services]]\nid = \"films\"\nadapter = \"plex\"\nurl = \"http://m:32400\"\nhealth_path = \"/identity\"\n";
+        let services = Config::from_toml(raw).unwrap().all_services();
+        let ids: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["prometheus", "alertmanager", "films"]);
+        assert_eq!(
+            services[1].strings("filter").unwrap(),
+            Some(vec!["x=\"y\"".to_string()])
+        );
+        assert_eq!(
+            services[2].health_url().as_deref(),
+            Some("http://m:32400/identity")
+        );
+    }
+
+    #[test]
+    fn a_service_id_is_a_unique_slug() {
+        let twice = "[[services]]\nid = \"a\"\nadapter = \"web\"\n[[services]]\nid = \"a\"\nadapter = \"web\"\n";
+        assert!(Config::from_toml(twice).is_err());
+        let clash = "[providers.gatus]\nurl = \"http://g\"\n[[services]]\nid = \"gatus\"\nadapter = \"web\"\n";
+        assert!(Config::from_toml(clash).is_err());
+        let shouting = "[[services]]\nid = \"My Plex\"\nadapter = \"plex\"\n";
+        assert!(Config::from_toml(shouting).is_err());
+    }
+
+    #[test]
+    fn options_are_typed_when_read() {
+        let raw = "[[services]]\nid = \"k\"\nadapter = \"kubernetes\"\n[services.options]\nlonghorn = \"yes\"\nextra = 1\n";
+        let service = Config::from_toml(raw).unwrap().services.remove(0);
+        assert!(service.boolean("longhorn").is_err());
+        assert_eq!(service.boolean("missing"), Ok(None));
+        assert_eq!(service.unknown_options(&["longhorn"]), vec!["extra"]);
     }
 
     #[test]

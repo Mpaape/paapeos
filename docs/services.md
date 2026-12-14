@@ -1,0 +1,85 @@
+# Services: how paapeOS grows
+
+paapeOS is a kernel and a registry. The kernel is the Rust code that knows what a homelab *has* (machines, alerts, repositories, media libraries, models). The registry is the list of the services of one particular homelab. Growing means adding to the registry, not changing the kernel.
+
+## The three layers
+
+```
+ front ends          web pages · phone · TV · desktop · AI agents
+                     draw blocks, call the API, know no service
+        ▲  screens (blocks) · JSON · MCP
+ kernel              use cases · screens · service registry
+                     knows capabilities, not products
+        ▲  ports (one trait per capability)
+ adapters            prometheus · kubernetes · plex · forgejo · hf-hub · web · ...
+                     one file per kind of service
+        ▲
+ your services       declared in the configuration file
+```
+
+- **A capability** is something a service can give: `machines`, `alerts`, `checks`, `cluster`, `volumes`, `models`, `vault`, `code`, `media`. Each one is a trait in `paapeos-core::ports`.
+- **An adapter** is the code that gets one or more capabilities out of one kind of service. All of them are listed in one table, `crates/paapeos-providers/src/registry.rs`.
+- **A service** is one entry in your configuration: an id, an adapter and an address.
+- **A module** is a screen. It shows capabilities, whoever provides them: the Media screen has no idea whether the libraries come from Plex or from something else.
+
+## Adding a service of a kind paapeOS already knows
+
+One block in the configuration file. Nothing is compiled.
+
+```toml
+[[services]]
+id = "hub"
+name = "Model hub"
+adapter = "hf-hub"
+url = "http://hub.example.internal:8080"
+token_file = "/etc/paapeos/secrets/hub-token"
+runs_on = "nas"
+category = "ai"
+health_path = "/readyz"
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | Short, unique, lowercase letters, digits and hyphens |
+| `adapter` | The kind of service; `paaped --adapters` or `GET /api/v1/adapters` lists them |
+| `name` | What people see; defaults to the id |
+| `url` | Where it answers; a few adapters have a default |
+| `token_file` | File with the token or key, when the adapter needs one. Never the token itself |
+| `runs_on` | Where it runs, in your words; shown on the map |
+| `category` | When set, the service is also a tile on the Apps screen |
+| `health_path` | Path asked to learn whether it answers; defaults to `url` |
+| `[services.options]` | Settings only that adapter understands; an unknown key is an error |
+
+`paaped --check` validates the file and refuses to start half-working: an unknown adapter, a missing address or a second provider for a one-at-a-time capability is an error that names the service.
+
+Services that paapeOS has no adapter for still belong on the map: use `adapter = "web"`. They are listed and checked, and nothing is read from them.
+
+## Seeing the map
+
+- The **Services** screen.
+- `GET /api/v1/services`: every service with its adapter, capabilities, the modules it feeds, where it runs and whether it answers.
+- `GET /api/v1/adapters`: the kinds of service this build can talk to.
+- The `services` and `adapters` MCP tools, and the "Services" section of `/api/v1/context`, so an agent starts with the map.
+
+## Adding a kind of service (a new adapter)
+
+1. A new file in `crates/paapeos-providers/src/` that implements a port from `paapeos-core::ports`. Keep parsing in pure functions and test it without a network.
+2. One entry in `ADAPTERS` in `registry.rs`: name, summary, capabilities, options and the function that builds it.
+3. A line with its description in each file of `locales/` (`adapter.<name>`).
+
+No module, screen, route or front end changes: the data shows up where the capability is already shown.
+
+## Adding a capability (a new kind of data)
+
+This is the only change that touches the kernel: a trait in `ports`, a variant in `Capability`, a use case in `paapeos-app` and a screen built from generic blocks in `paapeos-app::screens`. Front ends still do not change, because they draw blocks.
+
+## Screens and front ends
+
+A screen is a list of blocks (`paapeos-core::ui`): a hero, tables, cards and notices, with text already translated. The built-in web pages are one renderer of those blocks; a phone, TV or desktop app is another. A front end never names a service and never needs a release when a service or an adapter is added.
+
+In this version the Services screen is built this way. The other screens are still drawn by the web layer directly from the use-case data and move to blocks next; see the roadmap.
+
+## Limits in this version
+
+- `machines`, `alerts`, `checks`, `cluster`, `volumes` and `vault` take one service each. `models`, `code` and `media` take any number.
+- The health shown on the map is "the address answered". It does not yet say whether the adapter could read data; the module screens show that.

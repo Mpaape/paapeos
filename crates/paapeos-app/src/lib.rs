@@ -11,33 +11,18 @@ use paapeos_core::model::{
     Filesystem, Health, Library, Machine, Model, Module, Playback, Repository, VaultStatus, Volume,
     Workload,
 };
-use paapeos_core::ports::{
-    AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    MachineProvider, MediaProvider, ModelProvider, ProviderResult, VaultProvider, VolumeProvider,
-};
+use paapeos_core::ports::ProviderResult;
+use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
 use serde::Serialize;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-/// The providers that are configured. `None` means "not configured".
-#[derive(Clone, Default)]
-pub struct Providers {
-    pub machines: Option<Arc<dyn MachineProvider>>,
-    pub alerts: Option<Arc<dyn AlertProvider>>,
-    pub checks: Option<Arc<dyn CheckProvider>>,
-    pub cluster: Option<Arc<dyn ClusterProvider>>,
-    pub volumes: Option<Arc<dyn VolumeProvider>>,
-    pub models: Vec<Arc<dyn ModelProvider>>,
-    pub vault: Option<Arc<dyn VaultProvider>>,
-    pub prober: Option<Arc<dyn AppProber>>,
-    pub dns: Option<Arc<dyn DnsClient>>,
-    pub code: Vec<Arc<dyn CodeProvider>>,
-    pub media: Vec<Arc<dyn MediaProvider>>,
-}
+pub mod screens;
+
+pub use paapeos_core::ports::Providers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,6 +146,7 @@ pub struct Snapshot {
     pub media: Media,
     pub code: Code,
     pub vault: Vault,
+    pub services: Vec<ServiceStatus>,
 }
 
 /// How long the result of probing the apps and agents is reused. Probing sends
@@ -210,6 +196,8 @@ pub struct Service {
     apps_cache: Cached<Section<Vec<App>>>,
     agents_cache: Cached<Section<Vec<Agent>>>,
     dns_cache: Cached<Section<Dns>>,
+    services: Vec<ServiceInfo>,
+    services_cache: Cached<Vec<ServiceStatus>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -238,7 +226,14 @@ impl Service {
             apps_cache: Cached::new(PROBE_TTL),
             agents_cache: Cached::new(PROBE_TTL),
             dns_cache: Cached::new(DNS_TTL),
+            services: Vec::new(),
+            services_cache: Cached::new(PROBE_TTL),
         }
+    }
+
+    pub fn with_services(mut self, services: Vec<ServiceInfo>) -> Service {
+        self.services = services;
+        self
     }
 
     pub fn with_agents(mut self, agents: Vec<AgentEntry>) -> Service {
@@ -494,8 +489,29 @@ impl Service {
         MachineLearning { sources }
     }
 
+    /// The service map: every registered service and whether it answers.
+    pub async fn services(&self) -> Vec<ServiceStatus> {
+        self.services_cache.get(|| self.probe_services()).await
+    }
+
+    async fn probe_services(&self) -> Vec<ServiceStatus> {
+        let probes = self.services.iter().map(|service| async move {
+            let health = match (&service.health_url, &self.providers.prober) {
+                (Some(url), Some(prober)) => tokio::time::timeout(self.limit, prober.probe(url))
+                    .await
+                    .unwrap_or(Health::Down),
+                _ => Health::Unknown,
+            };
+            ServiceStatus {
+                service: service.clone(),
+                health,
+            }
+        });
+        join_all(probes).await
+    }
+
     pub async fn snapshot(&self) -> Snapshot {
-        let (overview, infra, storage, network, monitoring, agents, media, code, vault) = tokio::join!(
+        let (overview, infra, storage, network, monitoring, agents, media, code, vault, services) = tokio::join!(
             self.overview(),
             self.infra(),
             self.storage(),
@@ -505,6 +521,7 @@ impl Service {
             self.media(),
             self.code(),
             self.vault(),
+            self.services(),
         );
         Snapshot {
             overview,
@@ -516,6 +533,7 @@ impl Service {
             media,
             code,
             vault,
+            services,
         }
     }
 
@@ -784,7 +802,8 @@ fn attention(
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use paapeos_core::ports::ProviderError;
+    use paapeos_core::ports::{AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, VaultProvider, ProviderError};
+    use std::sync::Arc;
 
     struct FixedMachines(ProviderResult<Vec<Machine>>);
 

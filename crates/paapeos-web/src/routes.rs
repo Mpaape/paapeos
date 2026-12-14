@@ -132,6 +132,13 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/services",
+            Page,
+            "The service map: every registered service, what it feeds and whether it answers",
+            || get(pages::services),
+        ),
+        route(
+            "GET",
             "/lang/{code}",
             Page,
             "Choose the interface language (en, es, pt) and go back",
@@ -237,6 +244,20 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Vault status; never secrets",
             || get(api::api_vault),
+        ),
+        route(
+            "GET",
+            "/api/v1/services",
+            Api,
+            "Registered services: adapter, capabilities, modules fed, where each runs, health",
+            || get(api::api_services),
+        ),
+        route(
+            "GET",
+            "/api/v1/adapters",
+            Api,
+            "Kinds of service this build can talk to, with the options each accepts",
+            || get(api::api_adapters),
         ),
         route(
             "POST",

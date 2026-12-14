@@ -1,0 +1,457 @@
+//! The adapter registry. Every kind of service paapeOS can talk to is one
+//! entry in [`ADAPTERS`]; [`build`] turns the configured services into the
+//! providers the use cases ask.
+//!
+//! To support a new kind of service: implement a port from `paapeos-core` in
+//! a new file of this crate, then add one entry here. Nothing else changes.
+
+use crate::alertmanager::Alertmanager;
+use crate::dns::UdpDns;
+use crate::forgejo::Forgejo;
+use crate::gatus::Gatus;
+use crate::http;
+use crate::kubernetes::Kubernetes;
+use crate::models::{Hub, OpenAiCompatible};
+use crate::plex::Plex;
+use crate::probe::HttpProber;
+use crate::prometheus::Prometheus;
+use crate::vaultwarden::Vaultwarden;
+use paapeos_core::config::{self, Config, Http, ServiceEntry};
+use paapeos_core::ports::{
+    AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
+    MachineProvider, MediaProvider, ModelProvider, Providers, VaultProvider, VolumeProvider,
+};
+use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo};
+use reqwest::Client;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What every adapter gets to build itself.
+pub struct Build<'a> {
+    pub client: &'a Client,
+    pub http: &'a Http,
+}
+
+/// What one service plugs into paapeOS.
+#[derive(Default)]
+pub struct Plug {
+    pub machines: Option<Arc<dyn MachineProvider>>,
+    pub alerts: Option<Arc<dyn AlertProvider>>,
+    pub checks: Option<Arc<dyn CheckProvider>>,
+    pub cluster: Option<Arc<dyn ClusterProvider>>,
+    pub volumes: Option<Arc<dyn VolumeProvider>>,
+    pub models: Option<Arc<dyn ModelProvider>>,
+    pub vault: Option<Arc<dyn VaultProvider>>,
+    pub code: Option<Arc<dyn CodeProvider>>,
+    pub media: Option<Arc<dyn MediaProvider>>,
+}
+
+impl Plug {
+    pub fn capabilities(&self) -> Vec<Capability> {
+        let present = [
+            (Capability::Machines, self.machines.is_some()),
+            (Capability::Alerts, self.alerts.is_some()),
+            (Capability::Checks, self.checks.is_some()),
+            (Capability::Cluster, self.cluster.is_some()),
+            (Capability::Volumes, self.volumes.is_some()),
+            (Capability::Models, self.models.is_some()),
+            (Capability::Vault, self.vault.is_some()),
+            (Capability::Code, self.code.is_some()),
+            (Capability::Media, self.media.is_some()),
+        ];
+        present
+            .into_iter()
+            .filter_map(|(capability, yes)| yes.then_some(capability))
+            .collect()
+    }
+}
+
+pub struct Adapter {
+    pub name: &'static str,
+    pub summary: &'static str,
+    /// Everything it can provide; a service may enable only part of it.
+    pub capabilities: &'static [Capability],
+    pub needs_url: bool,
+    /// The keys it accepts under `options`.
+    pub options: &'static [&'static str],
+    build: fn(&ServiceEntry, &Build<'_>) -> Result<Plug, String>,
+}
+
+pub const ADAPTERS: &[Adapter] = &[
+    Adapter {
+        name: "prometheus",
+        summary: "Machines and filesystems from node_exporter metrics in Prometheus",
+        capabilities: &[Capability::Machines],
+        needs_url: true,
+        options: &[],
+        build: prometheus,
+    },
+    Adapter {
+        name: "alertmanager",
+        summary: "Alerts that are firing in Alertmanager",
+        capabilities: &[Capability::Alerts],
+        needs_url: true,
+        options: &["filter", "ignore"],
+        build: alertmanager,
+    },
+    Adapter {
+        name: "gatus",
+        summary: "Health checks from Gatus",
+        capabilities: &[Capability::Checks],
+        needs_url: true,
+        options: &[],
+        build: gatus,
+    },
+    Adapter {
+        name: "kubernetes",
+        summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes",
+        capabilities: &[Capability::Cluster, Capability::Volumes],
+        needs_url: false,
+        options: &["ca_file", "discover_ingresses", "longhorn"],
+        build: kubernetes,
+    },
+    Adapter {
+        name: "vaultwarden",
+        summary: "Status of a Vaultwarden or Bitwarden-compatible vault; never secrets",
+        capabilities: &[Capability::Vault],
+        needs_url: true,
+        options: &[],
+        build: vaultwarden,
+    },
+    Adapter {
+        name: "openai",
+        summary: "Models of an OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs)",
+        capabilities: &[Capability::Models],
+        needs_url: true,
+        options: &[],
+        build: openai,
+    },
+    Adapter {
+        name: "hf-hub",
+        summary: "Models of a Hugging Face-compatible hub (huggingface.co, Hangar, KohakuHub)",
+        capabilities: &[Capability::Models],
+        needs_url: false,
+        options: &["author"],
+        build: hub,
+    },
+    Adapter {
+        name: "forgejo",
+        summary: "Repositories of a Forgejo or Gitea server",
+        capabilities: &[Capability::Code],
+        needs_url: true,
+        options: &[],
+        build: forgejo,
+    },
+    Adapter {
+        name: "plex",
+        summary: "Libraries and current playback of a Plex server",
+        capabilities: &[Capability::Media],
+        needs_url: true,
+        options: &[],
+        build: plex,
+    },
+    Adapter {
+        name: "web",
+        summary: "Any service with an address: it is mapped and checked, nothing is read from it",
+        capabilities: &[],
+        needs_url: true,
+        options: &[],
+        build: web,
+    },
+];
+
+fn url(entry: &ServiceEntry) -> &str {
+    // `build` refuses an adapter that needs a URL before calling it.
+    entry.url.as_deref().unwrap_or_default()
+}
+
+fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        machines: Some(Arc::new(Prometheus::new(cx.client.clone(), url(entry)))),
+        ..Plug::default()
+    })
+}
+
+fn alertmanager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let filter = entry.strings("filter")?.unwrap_or_default();
+    let ignore = entry
+        .strings("ignore")?
+        .unwrap_or_else(|| vec!["Watchdog".to_string(), "InfoInhibitor".to_string()]);
+    Ok(Plug {
+        alerts: Some(Arc::new(Alertmanager::new(
+            cx.client.clone(),
+            url(entry),
+            &filter,
+            &ignore,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn gatus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        checks: Some(Arc::new(Gatus::new(cx.client.clone(), url(entry)))),
+        ..Plug::default()
+    })
+}
+
+fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let cluster = config::Kubernetes {
+        url: entry.url.clone(),
+        token_file: entry.token_file.clone(),
+        ca_file: entry.string("ca_file")?.map(PathBuf::from),
+        discover_ingresses: entry.boolean("discover_ingresses")?.unwrap_or(true),
+        longhorn: entry.boolean("longhorn")?.unwrap_or(false),
+    };
+    let kubernetes =
+        Arc::new(Kubernetes::from_config(&cluster, cx.http).map_err(|error| error.to_string())?);
+    let volumes = cluster
+        .longhorn
+        .then(|| kubernetes.clone() as Arc<dyn VolumeProvider>);
+    Ok(Plug {
+        cluster: Some(kubernetes),
+        volumes,
+        ..Plug::default()
+    })
+}
+
+fn vaultwarden(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        vault: Some(Arc::new(Vaultwarden::new(cx.client.clone(), url(entry)))),
+        ..Plug::default()
+    })
+}
+
+fn openai(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        models: Some(Arc::new(OpenAiCompatible::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            entry.token_file.clone(),
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn hub(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let author = entry.string("author")?;
+    if let Some(author) = &author {
+        let valid = !author.is_empty()
+            && author
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+        if !valid {
+            return Err("options.author is not a valid user or organization name".to_string());
+        }
+    }
+    Ok(Plug {
+        models: Some(Arc::new(Hub::new(
+            cx.client.clone(),
+            entry.url.as_deref(),
+            entry.name.as_deref(),
+            author.as_deref(),
+            entry.token_file.clone(),
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn forgejo(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        code: Some(Arc::new(Forgejo::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            entry.token_file.clone(),
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = entry
+        .token_file
+        .clone()
+        .ok_or_else(|| "token_file is required".to_string())?;
+    Ok(Plug {
+        media: Some(Arc::new(Plex::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            token_file,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug::default())
+}
+
+pub fn find(name: &str) -> Option<&'static Adapter> {
+    ADAPTERS.iter().find(|adapter| adapter.name == name)
+}
+
+/// The adapters this build of paapeOS ships, for people and agents to read.
+pub fn adapters() -> Vec<AdapterInfo> {
+    ADAPTERS
+        .iter()
+        .map(|adapter| AdapterInfo {
+            name: adapter.name,
+            summary: adapter.summary,
+            capabilities: adapter.capabilities.to_vec(),
+            needs_url: adapter.needs_url,
+            options: adapter.options.to_vec(),
+        })
+        .collect()
+}
+
+/// Builds every configured service. Fails on the first service that is wrong,
+/// naming it, so a bad configuration never starts half-working.
+pub fn build(config: &Config) -> Result<(Providers, Vec<ServiceInfo>), String> {
+    let client = http::client(&config.http, None).map_err(|error| error.to_string())?;
+    let cx = Build {
+        client: &client,
+        http: &config.http,
+    };
+    let mut providers = Providers {
+        prober: Some(Arc::new(HttpProber::new(client.clone())) as Arc<dyn AppProber>),
+        dns: Some(Arc::new(UdpDns::new(Duration::from_secs(
+            config.http.timeout_seconds.clamp(1, 3),
+        ))) as Arc<dyn DnsClient>),
+        ..Providers::default()
+    };
+    let mut services = Vec::new();
+    for entry in config.all_services() {
+        let fail = |reason: String| format!("services \"{}\": {reason}", entry.id);
+        let Some(adapter) = find(&entry.adapter) else {
+            let known: Vec<&str> = ADAPTERS.iter().map(|adapter| adapter.name).collect();
+            return Err(fail(format!(
+                "unknown adapter \"{}\". Known adapters: {}",
+                entry.adapter,
+                known.join(", ")
+            )));
+        };
+        if adapter.needs_url && entry.url.is_none() {
+            return Err(fail(format!("the {} adapter needs a url", adapter.name)));
+        }
+        let unknown = entry.unknown_options(adapter.options);
+        if !unknown.is_empty() {
+            return Err(fail(format!(
+                "the {} adapter has no option {}",
+                adapter.name,
+                unknown.join(", ")
+            )));
+        }
+        let plug = (adapter.build)(&entry, &cx).map_err(&fail)?;
+        let capabilities = plug.capabilities();
+        plug_in(&mut providers, plug).map_err(&fail)?;
+        services.push(ServiceInfo {
+            name: entry.display_name().to_string(),
+            adapter: adapter.name.to_string(),
+            modules: modules_of(&capabilities),
+            capabilities,
+            health_url: entry.health_url(),
+            url: entry.url.clone(),
+            runs_on: entry.runs_on.clone(),
+            id: entry.id.clone(),
+        });
+    }
+    Ok((providers, services))
+}
+
+fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
+    fn one<T: ?Sized>(
+        slot: &mut Option<Arc<T>>,
+        value: Option<Arc<T>>,
+        capability: Capability,
+    ) -> Result<(), String> {
+        match (slot.is_some(), value) {
+            (_, None) => Ok(()),
+            (false, value) => {
+                *slot = value;
+                Ok(())
+            }
+            (true, Some(_)) => Err(format!(
+                "another service already provides {}; one at a time is supported for it",
+                capability.slug()
+            )),
+        }
+    }
+    one(&mut providers.machines, plug.machines, Capability::Machines)?;
+    one(&mut providers.alerts, plug.alerts, Capability::Alerts)?;
+    one(&mut providers.checks, plug.checks, Capability::Checks)?;
+    one(&mut providers.cluster, plug.cluster, Capability::Cluster)?;
+    one(&mut providers.volumes, plug.volumes, Capability::Volumes)?;
+    one(&mut providers.vault, plug.vault, Capability::Vault)?;
+    providers.models.extend(plug.models);
+    providers.code.extend(plug.code);
+    providers.media.extend(plug.media);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn built(raw: &str) -> Result<(Providers, Vec<ServiceInfo>), String> {
+        build(&Config::from_toml(raw).expect("valid file"))
+    }
+
+    #[test]
+    fn adapter_names_are_unique_and_single_capabilities_are_marked() {
+        let mut names: Vec<&str> = ADAPTERS.iter().map(|adapter| adapter.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), ADAPTERS.len());
+        assert!(Capability::Media.many());
+        assert!(!Capability::Machines.many());
+    }
+
+    #[test]
+    fn services_plug_into_the_modules_they_feed() {
+        let raw = "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://p:9090\"\nruns_on = \"rack\"\n\
+                   [[services]]\nid = \"hub\"\nadapter = \"hf-hub\"\nurl = \"http://h:8080\"\nhealth_path = \"/readyz\"\n\
+                   [[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"http://w\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert!(providers.machines.is_some());
+        assert_eq!(providers.models.len(), 1);
+        assert_eq!(services.len(), 3);
+        assert_eq!(services[0].capabilities, vec![Capability::Machines]);
+        assert_eq!(services[0].runs_on.as_deref(), Some("rack"));
+        assert_eq!(services[1].health_url.as_deref(), Some("http://h:8080/readyz"));
+        assert!(services[2].capabilities.is_empty());
+    }
+
+    #[test]
+    fn two_services_of_a_kind_work_where_it_makes_sense() {
+        let two_hubs = "[[services]]\nid = \"a\"\nadapter = \"hf-hub\"\n[[services]]\nid = \"b\"\nadapter = \"hf-hub\"\nurl = \"http://h\"\n";
+        assert_eq!(built(two_hubs).unwrap().0.models.len(), 2);
+        let two_metrics = "[[services]]\nid = \"a\"\nadapter = \"gatus\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"gatus\"\nurl = \"http://b\"\n";
+        let error = built(two_metrics).err().expect("refused");
+        assert!(error.contains("services \"b\""), "{error}");
+    }
+
+    #[test]
+    fn a_wrong_service_is_named_in_the_error() {
+        let unknown = "[[services]]\nid = \"x\"\nadapter = \"teapot\"\n";
+        assert!(built(unknown).err().unwrap().contains("Known adapters"));
+        let no_url = "[[services]]\nid = \"x\"\nadapter = \"gatus\"\n";
+        assert!(built(no_url).err().unwrap().contains("needs a url"));
+        let option = "[[services]]\nid = \"x\"\nadapter = \"gatus\"\nurl = \"http://g\"\n[services.options]\ncolour = \"red\"\n";
+        assert!(built(option).err().unwrap().contains("colour"));
+        let no_token = "[[services]]\nid = \"x\"\nadapter = \"plex\"\nurl = \"http://m\"\n";
+        assert!(built(no_token).err().unwrap().contains("token_file"));
+    }
+
+    #[test]
+    fn the_older_providers_form_still_builds() {
+        let raw = "[providers.gatus]\nurl = \"http://g\"\n[providers.huggingface]\nuser = \"someone\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert!(providers.checks.is_some());
+        assert_eq!(providers.models.len(), 1);
+        assert_eq!(services[1].adapter, "hf-hub");
+    }
+}

@@ -24,6 +24,7 @@ use paapeos_app::Service;
 use paapeos_core::config::Config;
 use paapeos_core::i18n::{I18n, Lang};
 use paapeos_core::model::Module;
+use paapeos_core::service::AdapterInfo;
 use std::sync::Arc;
 use views::Ctx;
 
@@ -33,6 +34,8 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'uns
 
 pub struct AppState {
     pub service: Service,
+    /// The kinds of service this build can talk to.
+    pub adapters: Vec<AdapterInfo>,
     pub config: Config,
     pub i18n: I18n,
     pub version: &'static str,
@@ -149,6 +152,7 @@ mod tests {
     fn app() -> Router {
         router(AppState {
             service: Service::new(Providers::default(), Vec::new(), Duration::from_millis(50)),
+            adapters: Vec::new(),
             config: Config::default(),
             i18n: I18n::load().expect("locales"),
             version: "test",
@@ -268,6 +272,21 @@ mod tests {
         assert!(json.is_null());
         let (status, _) = get_page("/mcp", "accept", "text/event-stream").await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn the_service_map_is_a_page_an_endpoint_and_a_tool() {
+        let (status, body) = get_page("/services", "accept-language", "en").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("[[services]]"), "an empty map says how to add one");
+        let (status, body) = get_page("/api/v1/services", "accept", "application/json").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.trim(), "[]");
+        let (status, body) = get_page("/api/v1/adapters", "accept", "application/json").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(serde_json::from_str::<serde_json::Value>(&body)
+            .unwrap()
+            .is_array());
     }
 
     #[tokio::test]

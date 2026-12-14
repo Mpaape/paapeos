@@ -37,6 +37,16 @@ impl Health {
             Health::Unknown => "unknown",
         }
     }
+
+    /// The translation key of the state's name.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Health::Up => "health.up",
+            Health::Degraded => "health.degraded",
+            Health::Down => "health.down",
+            Health::Unknown => "health.unknown",
+        }
+    }
 }
 
 /// The modules of paapeOS. Each one is a screen and a JSON endpoint.
@@ -54,10 +64,11 @@ pub enum Module {
     Monitoring,
     Ml,
     Vault,
+    Services,
 }
 
 impl Module {
-    pub const ALL: [Module; 11] = [
+    pub const ALL: [Module; 12] = [
         Module::Overview,
         Module::Apps,
         Module::Media,
@@ -69,6 +80,7 @@ impl Module {
         Module::Monitoring,
         Module::Ml,
         Module::Vault,
+        Module::Services,
     ];
 
     pub fn slug(self) -> &'static str {
@@ -84,6 +96,7 @@ impl Module {
             Module::Monitoring => "monitoring",
             Module::Ml => "ml",
             Module::Vault => "vault",
+            Module::Services => "services",
         }
     }
 
@@ -100,6 +113,25 @@ impl Module {
             Module::Monitoring => "/monitoring",
             Module::Ml => "/ml",
             Module::Vault => "/vault",
+            Module::Services => "/services",
+        }
+    }
+
+    /// The translation key of the module's name.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Module::Overview => "nav.overview",
+            Module::Apps => "nav.apps",
+            Module::Media => "nav.media",
+            Module::Code => "nav.code",
+            Module::Agents => "nav.agents",
+            Module::Network => "nav.network",
+            Module::Infra => "nav.infra",
+            Module::Storage => "nav.storage",
+            Module::Monitoring => "nav.monitoring",
+            Module::Ml => "nav.ml",
+            Module::Vault => "nav.vault",
+            Module::Services => "nav.services",
         }
     }
 }

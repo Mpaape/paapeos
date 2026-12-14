@@ -1,6 +1,6 @@
 //! Model sources for the machine-learning module.
 
-use crate::http::{base, json, text};
+use crate::http::{base, json, secret, text};
 use async_trait::async_trait;
 use paapeos_core::model::Model;
 use paapeos_core::ports::{ModelProvider, ProviderError, ProviderResult};
@@ -70,39 +70,65 @@ pub fn parse_openai_models(body: &Value) -> Vec<Model> {
     models
 }
 
-/// Public models of a Hugging Face user or organization.
-pub struct HuggingFace {
+const HUGGING_FACE: &str = "https://huggingface.co";
+
+/// Any hub that speaks the Hugging Face Hub API: huggingface.co itself or a
+/// self-hosted one (Hangar, KohakuHub, Olah...).
+pub struct Hub {
     client: Client,
-    user: String,
+    url: String,
+    name: String,
+    author: Option<String>,
+    token_file: Option<PathBuf>,
 }
 
-impl HuggingFace {
-    pub fn new(client: Client, user: &str) -> HuggingFace {
-        HuggingFace {
+impl Hub {
+    pub fn new(
+        client: Client,
+        url: Option<&str>,
+        name: Option<&str>,
+        author: Option<&str>,
+        token_file: Option<PathBuf>,
+    ) -> Hub {
+        let url = base(url.unwrap_or(HUGGING_FACE));
+        let name = match (name, author) {
+            (Some(name), _) => name.to_string(),
+            (None, Some(author)) if url == HUGGING_FACE => format!("Hugging Face · {author}"),
+            (None, Some(author)) => format!("{url} · {author}"),
+            (None, None) => url.clone(),
+        };
+        Hub {
             client,
-            user: user.to_string(),
+            url,
+            name,
+            author: author.map(str::to_string),
+            token_file,
         }
     }
 }
 
 #[async_trait]
-impl ModelProvider for HuggingFace {
+impl ModelProvider for Hub {
     fn name(&self) -> String {
-        format!("Hugging Face · {}", self.user)
+        self.name.clone()
     }
 
     async fn models(&self) -> ProviderResult<Vec<Model>> {
-        let request = self
+        let mut request = self
             .client
-            .get("https://huggingface.co/api/models")
-            .query(&[("author", self.user.as_str()), ("limit", "100")]);
-        Ok(parse_huggingface_models(
-            &json(request, "hugging face").await?,
-        ))
+            .get(format!("{}/api/models", self.url))
+            .query(&[("limit", "1000")]);
+        if let Some(author) = &self.author {
+            request = request.query(&[("author", author.as_str())]);
+        }
+        if let Some(path) = &self.token_file {
+            request = request.bearer_auth(secret(path, "hub token").await?);
+        }
+        Ok(parse_hub_models(&json(request, "model hub").await?, &self.url))
     }
 }
 
-pub fn parse_huggingface_models(body: &Value) -> Vec<Model> {
+pub fn parse_hub_models(body: &Value, hub_url: &str) -> Vec<Model> {
     let mut models: Vec<Model> = body
         .as_array()
         .map(Vec::as_slice)
@@ -112,7 +138,7 @@ pub fn parse_huggingface_models(body: &Value) -> Vec<Model> {
             let id = text(item, "/id").or_else(|| text(item, "/modelId"))?;
             Some(Model {
                 owner: id.split_once('/').map(|(owner, _)| owner.to_string()),
-                url: Some(format!("https://huggingface.co/{id}")),
+                url: Some(format!("{hub_url}/{id}")),
                 id,
             })
         })
@@ -140,13 +166,24 @@ mod tests {
     }
 
     #[test]
-    fn reads_hugging_face_models() {
+    fn reads_hub_models_and_links_them_to_their_own_hub() {
         let body = json!([{"id": "someone/tiny-model", "private": false}]);
-        let models = parse_huggingface_models(&body);
+        let models = parse_hub_models(&body, "http://hub.example.test");
         assert_eq!(models[0].owner.as_deref(), Some("someone"));
         assert_eq!(
             models[0].url.as_deref(),
-            Some("https://huggingface.co/someone/tiny-model")
+            Some("http://hub.example.test/someone/tiny-model")
         );
+    }
+
+    #[test]
+    fn a_hub_is_named_after_what_is_known_about_it() {
+        let client = Client::new();
+        let named = Hub::new(client.clone(), Some("http://h"), Some("Hangar"), None, None);
+        assert_eq!(named.name(), "Hangar");
+        let author = Hub::new(client.clone(), None, None, Some("someone"), None);
+        assert_eq!(author.name(), "Hugging Face · someone");
+        let bare = Hub::new(client, Some("http://h/"), None, None, None);
+        assert_eq!(bare.name(), "http://h");
     }
 }

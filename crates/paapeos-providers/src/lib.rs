@@ -12,4 +12,5 @@ pub mod models;
 pub mod plex;
 pub mod probe;
 pub mod prometheus;
+pub mod registry;
 pub mod vaultwarden;

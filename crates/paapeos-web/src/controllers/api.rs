@@ -9,6 +9,7 @@ use paapeos_app::{
     Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Storage, Vault,
 };
 use paapeos_core::model::{Agent, App};
+use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::Section;
 
 pub(crate) async fn api_overview(State(state): State<Shared>) -> Json<Overview> {
@@ -53,6 +54,14 @@ pub(crate) async fn api_machine_learning(State(state): State<Shared>) -> Json<Ma
 
 pub(crate) async fn api_vault(State(state): State<Shared>) -> Json<Vault> {
     Json(state.service.vault().await)
+}
+
+pub(crate) async fn api_services(State(state): State<Shared>) -> Json<Vec<ServiceStatus>> {
+    Json(state.service.services().await)
+}
+
+pub(crate) async fn api_adapters(State(state): State<Shared>) -> Json<Vec<AdapterInfo>> {
+    Json(state.adapters.clone())
 }
 
 pub(crate) async fn api_version(State(state): State<Shared>) -> Json<serde_json::Value> {

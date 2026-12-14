@@ -55,6 +55,7 @@ Tools, all read-only and without arguments:
 |---|---|
 | `lab_context` | the context document; call it first |
 | `overview`, `apps`, `agents`, `infra`, `storage`, `network`, `monitoring`, `media`, `code`, `machine_learning`, `vault` | one module, the same JSON as `/api/v1/<module>` |
+| `services`, `adapters` | the service map and the kinds of service that can be registered |
 | `routes` | the route catalog |
 
 Connect a client by giving it the URL. For example:

@@ -69,6 +69,29 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
         ));
     }
 
+    out.push_str("\n## Services\n\n");
+    if snapshot.services.is_empty() {
+        out.push_str("No service is registered.\n");
+    }
+    for status in &snapshot.services {
+        let service = &status.service;
+        let feeds: Vec<&str> = service.modules.iter().map(|m| m.slug()).collect();
+        out.push_str(&format!(
+            "- {} (id {}, adapter {}): {}, feeds {}, runs on {}, {}\n",
+            service.name,
+            service.id,
+            service.adapter,
+            status.health.slug(),
+            if feeds.is_empty() {
+                "no module".to_string()
+            } else {
+                feeds.join("+")
+            },
+            service.runs_on.as_deref().unwrap_or("unknown"),
+            service.url.as_deref().unwrap_or("no address")
+        ));
+    }
+
     section(
         &mut out,
         "Machines",

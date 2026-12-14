@@ -92,3 +92,24 @@ address = "192.0.2.54:53"
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]
 # notes_file = "/etc/paapeos/context.md"
+
+# ---- Services -------------------------------------------------------------
+# The registry: one block per service. `adapter` says what kind of service it
+# is (`paaped --adapters` lists them); several services of the same kind are
+# fine for models, code and media. The `[providers.*]` blocks above are the
+# older, one-of-each form of the same thing and keep working.
+#
+# [[services]]
+# id = "hub"                      # short and unique; names the service in the API
+# name = "Model hub"
+# adapter = "hf-hub"              # huggingface.co or any compatible hub
+# url = "http://hub.example.internal:8080"
+# token_file = "/etc/paapeos/secrets/hub-token"
+# runs_on = "nas"                 # where it runs, in your own words
+# category = "ai"                 # also list it among the apps, in this category
+# health_path = "/readyz"         # asked to learn whether it answers
+#
+# [[services]]
+# id = "wiki"
+# adapter = "web"                 # mapped and checked; nothing is read from it
+# url = "https://wiki.example.internal"

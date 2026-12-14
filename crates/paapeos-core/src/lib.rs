@@ -10,5 +10,7 @@ pub mod i18n;
 pub mod model;
 pub mod ports;
 pub mod section;
+pub mod service;
+pub mod ui;
 
 pub use section::Section;
