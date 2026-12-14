@@ -161,7 +161,12 @@ pub struct Hangar {
 }
 
 impl Hangar {
-    pub fn new(client: Client, url: &str, name: Option<&str>, token_file: Option<PathBuf>) -> Hangar {
+    pub fn new(
+        client: Client,
+        url: &str,
+        name: Option<&str>,
+        token_file: Option<PathBuf>,
+    ) -> Hangar {
         let url = base(url);
         Hangar {
             name: name.map(str::to_string).unwrap_or_else(|| url.clone()),

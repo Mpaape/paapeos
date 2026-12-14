@@ -392,7 +392,10 @@ mod tests {
             assert!(body.starts_with("# paapeOS: context for agents"), "{path}");
             assert!(body.contains("Nothing needs attention."), "{path}");
             assert!(body.contains("## Machines\n\nNot configured."), "{path}");
-            assert!(body.contains("## Inventory\n\nNo machine is declared."), "{path}");
+            assert!(
+                body.contains("## Inventory\n\nNo machine is declared."),
+                "{path}"
+            );
         }
     }
 
