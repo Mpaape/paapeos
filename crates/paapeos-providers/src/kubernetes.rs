@@ -77,8 +77,8 @@ impl Kubernetes {
         secret(&self.token_file, "kubernetes token").await
     }
 
-    /// Every object of a list, [`PAGE_SIZE`] at a time, following the
-    /// `continue` token the API server hands out, at most [`MAX_PAGES`] pages.
+    /// Every object of a list, `PAGE_SIZE` at a time, following the
+    /// `continue` token the API server hands out, at most `MAX_PAGES` pages.
     async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
         let token = self.token().await?;
         let mut items: Vec<Value> = Vec::new();

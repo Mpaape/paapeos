@@ -18,12 +18,12 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 |---|---|---|
 | Overview | Overall health and what needs attention | all of the below |
 | Apps | Every web app, with whether it answers | configuration file, Kubernetes Ingress |
-| Media | Libraries and what is playing | Plex |
+| Media | Libraries, what is playing, downloads, missing items, pending requests | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr |
 | Code | Repositories | Forgejo, Gitea |
 | Agents | Your AI agents, with the workload that runs each | configuration file, Kubernetes |
-| Infrastructure | Machines, cluster nodes, workloads | Prometheus (node_exporter), Kubernetes |
-| Storage | Filesystems, replicated volumes | Prometheus, Longhorn |
-| Network | Every name, as each DNS server resolves it | built-in DNS client |
+| Infrastructure | Machines, cluster nodes, workloads (DaemonSets included), scheduled jobs and failed runs | Prometheus (node_exporter), Kubernetes |
+| Storage | Filesystems, ZFS pools, disk SMART health, storage claims, replicated volumes | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
+| Network | Every name, as each DNS server resolves it; load balancer addresses and ingress routes | built-in DNS client, Kubernetes |
 | Monitoring | Firing alerts, health checks | Alertmanager, Gatus |
 | Machine learning | Models you serve and publish | OpenAI-compatible servers, Hugging Face |
 | Vault | Whether the password vault answers | Vaultwarden |
@@ -43,6 +43,7 @@ With a container, Kubernetes or systemd: see [docs/deploy.md](docs/deploy.md), w
 
 - [Use cases](docs/use-cases.md): what each module is for
 - [Architecture](docs/architecture.md): how the code is organized and how to add a provider
+- [Adapters](docs/adapters.md): every kind of service, what it reads and its options
 - [Deploy and update](docs/deploy.md)
 - [Security](SECURITY.md)
 

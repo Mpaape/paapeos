@@ -18,12 +18,12 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 |---|---|---|
 | Visão geral | Saúde geral e o que precisa de atenção | todos os abaixo |
 | Aplicativos | Todos os apps web e se respondem | arquivo de configuração, Ingress do Kubernetes |
-| Mídia | Bibliotecas e o que está tocando | Plex |
+| Mídia | Bibliotecas, o que está tocando, downloads, o que falta, pedidos pendentes | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr |
 | Código | Repositórios | Forgejo, Gitea |
 | Agentes | Seus agentes de IA e a carga que roda cada um | arquivo de configuração, Kubernetes |
-| Infraestrutura | Máquinas, nós do cluster, cargas de trabalho | Prometheus (node_exporter), Kubernetes |
-| Armazenamento | Sistemas de arquivos, volumes replicados | Prometheus, Longhorn |
-| Rede | Cada nome, como cada servidor DNS resolve | cliente DNS embutido |
+| Infraestrutura | Máquinas, nós do cluster, cargas de trabalho (DaemonSets inclusive), tarefas agendadas e execuções com falha | Prometheus (node_exporter), Kubernetes |
+| Armazenamento | Sistemas de arquivos, pools ZFS, saúde SMART dos discos, pedidos de armazenamento (PVCs), volumes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
+| Rede | Cada nome, como cada servidor DNS resolve; endereços de balanceador e rotas de entrada | cliente DNS embutido, Kubernetes |
 | Monitoramento | Alertas disparando, verificações de saúde | Alertmanager, Gatus |
 | Machine learning | Modelos que você serve e publica | servidores compatíveis com OpenAI, Hugging Face |
 | Cofre | Se o cofre de senhas responde | Vaultwarden |

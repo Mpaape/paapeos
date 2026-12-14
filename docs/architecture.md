@@ -44,7 +44,7 @@ There is no fourth state and no default value. A view cannot render a number tha
 
 1. If an existing port fits (for example `CheckProvider` for another health-check tool), implement it in a new module of `paapeos-providers`. Otherwise add a port to `paapeos-core::ports` first.
 2. Keep parsing in a pure function that takes the response body, and test it with a small fixture.
-3. Read its settings from the service's `options` (see `ServiceEntry`), and document them in `config.example.toml` (a test parses that file).
+3. Read its settings from the service's `options` (see `ServiceEntry`), and document them in `config.example.toml` (a test parses that file) and in [adapters.md](adapters.md).
 4. Add one entry to `ADAPTERS` in `paapeos-providers::registry`.
 
 ## Adding a module

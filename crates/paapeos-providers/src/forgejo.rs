@@ -37,9 +37,9 @@ impl CodeProvider for Forgejo {
         self.name.clone()
     }
 
-    /// Pages through `GET /api/v1/repos/search`, [`PAGE_SIZE`] at a time,
+    /// Pages through `GET /api/v1/repos/search`, `PAGE_SIZE` at a time,
     /// until the `X-Total-Count` the server reports is reached, a page comes
-    /// back short, or [`MAX_PAGES`] pages were read.
+    /// back short, or `MAX_PAGES` pages were read.
     async fn repositories(&self) -> ProviderResult<Vec<Repository>> {
         let token = match &self.token_file {
             Some(path) => Some(secret(path, "code host token").await?),

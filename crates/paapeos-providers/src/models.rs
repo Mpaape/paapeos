@@ -117,7 +117,7 @@ impl ModelProvider for Hub {
     }
 
     /// Pages through `GET /api/models` by its `Link` header, at most
-    /// [`MAX_PAGES`] pages, and only on the hub's own address: the token
+    /// `MAX_PAGES` pages, and only on the hub's own address: the token
     /// never goes to a host a `Link` header names.
     async fn models(&self) -> ProviderResult<Vec<Model>> {
         let first = Url::parse(&format!("{}/api/models", self.url))
@@ -203,7 +203,7 @@ impl ModelProvider for Hangar {
 
     /// Pages through `GET /api/hangar/v1/repos`: by `next_cursor` when the
     /// answer has one, else by `offset` while pages come back full. Stops at
-    /// [`MAX_PAGES`], or when a page brings nothing new (a server that ignores
+    /// `MAX_PAGES`, or when a page brings nothing new (a server that ignores
     /// the offset).
     async fn models(&self) -> ProviderResult<Vec<Model>> {
         const PAGE: usize = 200;
