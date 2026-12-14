@@ -6,7 +6,7 @@
 //!
 //! - [`ui`]: the screen contract, generic blocks already translated.
 //! - [`i18n`]: languages, the embedded translations and [`i18n::TextKey`].
-//! - [`format`]: numbers, sizes and dates written for a language.
+//! - [`format`](mod@format): numbers, sizes and dates written for a language.
 
 pub mod format;
 pub mod i18n;

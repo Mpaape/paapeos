@@ -1,26 +1,46 @@
 //! The service registry: every service of the homelab is declared once, and
 //! the modules, the apps and the map for people and agents follow from it.
+//!
+//! The types here describe the registry; building it from the configuration
+//! is the job of the adapters (`paapeos-providers`).
 
 use crate::model::{Health, Module};
 use serde::{Deserialize, Serialize};
 
-/// What a service can give paapeOS. Each capability is one port in `ports`.
+/// What a service can give paapeOS.
+///
+/// Each capability is served by one read port of [`crate::ports`]:
+/// `Machines` by [`MachineProvider`](crate::ports::MachineProvider), `Alerts`
+/// by [`AlertProvider`](crate::ports::AlertProvider), and so on. Probing apps
+/// and resolving names ([`AppProber`](crate::ports::AppProber),
+/// [`DnsClient`](crate::ports::DnsClient)) are built in and are not
+/// capabilities of a service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Capability {
+    /// Machines and their filesystems.
     Machines,
+    /// Alerts that are firing.
     Alerts,
+    /// Results of health checks.
     Checks,
+    /// Cluster nodes, workloads and the apps the cluster exposes.
     Cluster,
+    /// Replicated storage volumes.
     Volumes,
+    /// Machine-learning models a server holds or serves.
     Models,
+    /// The status of a password vault (never its secrets).
     Vault,
+    /// Repositories of a code host.
     Code,
+    /// Libraries and playback of a media server.
     Media,
 }
 
 impl Capability {
+    /// Every capability, in the order the API lists them.
     pub const ALL: [Capability; 9] = [
         Capability::Machines,
         Capability::Alerts,
@@ -33,6 +53,8 @@ impl Capability {
         Capability::Media,
     ];
 
+    /// The name of the capability in the JSON API and in error messages.
+    #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
             Capability::Machines => "machines",
@@ -48,6 +70,16 @@ impl Capability {
     }
 
     /// The modules this capability feeds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::Module;
+    /// use paapeos_core::service::Capability;
+    ///
+    /// assert_eq!(Capability::Volumes.modules(), &[Module::Storage]);
+    /// ```
+    #[must_use]
     pub fn modules(self) -> &'static [Module] {
         match self {
             Capability::Machines => &[Module::Infra, Module::Storage],
@@ -62,6 +94,10 @@ impl Capability {
     }
 
     /// Whether several services may provide it at the same time.
+    ///
+    /// Models, code and media are lists of sources; the others describe one
+    /// installation and take a single provider.
+    #[must_use]
     pub fn many(self) -> bool {
         matches!(
             self,
@@ -73,12 +109,17 @@ impl Capability {
 /// One service, as the registry knows it after its adapter was built.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServiceInfo {
+    /// The unique, lowercase id from the configuration.
     pub id: String,
+    /// The name people read; the id when none was given.
     pub name: String,
+    /// The adapter that talks to it, such as `prometheus`.
     pub adapter: String,
+    /// What it actually provides; may be part of what its adapter can.
     pub capabilities: Vec<Capability>,
     /// The modules that show data from this service.
     pub modules: Vec<Module>,
+    /// Its address, when it has one.
     pub url: Option<String>,
     /// Where it runs, in the owner's words: a machine, a cluster, a namespace.
     pub runs_on: Option<String>,
@@ -87,25 +128,44 @@ pub struct ServiceInfo {
     pub health_url: Option<String>,
 }
 
+/// A service and whether it answers right now. In JSON, the fields of
+/// [`ServiceInfo`] and `health` side by side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServiceStatus {
+    /// The service.
     #[serde(flatten)]
     pub service: ServiceInfo,
+    /// Whether it answered its health address; `unknown` without one.
     pub health: Health,
 }
 
 /// A kind of service paapeOS knows how to talk to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdapterInfo {
+    /// The value of `adapter` in the configuration, such as `hf-hub`.
     pub name: String,
+    /// One sentence on what it reads.
     pub summary: String,
+    /// Everything it can provide.
     pub capabilities: Vec<Capability>,
+    /// Whether a service of this kind must have a `url`.
     pub needs_url: bool,
     /// The keys accepted under `options`.
     pub options: Vec<String>,
 }
 
 /// The modules fed by a set of capabilities, each once, in a stable order.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Module;
+/// use paapeos_core::service::{modules_of, Capability};
+///
+/// let modules = modules_of(&[Capability::Machines, Capability::Volumes]);
+/// assert_eq!(modules, vec![Module::Infra, Module::Storage]);
+/// ```
+#[must_use]
 pub fn modules_of(capabilities: &[Capability]) -> Vec<Module> {
     let mut modules: Vec<Module> = Vec::new();
     for capability in capabilities {

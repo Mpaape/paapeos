@@ -1,12 +1,39 @@
+//! The domain model: what paapeOS knows about a homelab.
+//!
+//! Every type here is plain data that providers fill in and use cases read.
+//! All of them serialize to the JSON the API serves and deserialize back, so
+//! a client in Rust reads the API into these same types.
+//!
+//! Quantities carry their unit in the field name (`_bytes`, `_percent`,
+//! `_ms`); sizes are whole bytes in `u64`, percentages are `f64` from 0 to
+//! 100. Timestamps are RFC 3339 text, as the providers give them.
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// How something is doing.
+///
+/// Exhaustive on purpose: every screen colours these four states, and a new
+/// one must be handled everywhere.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Health;
+///
+/// assert_eq!(Health::Up.worst(Health::Degraded), Health::Degraded);
+/// assert_eq!(Health::Down.slug(), "down");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
+    /// Working as expected.
     Up,
+    /// Working, but not fully: some replicas, some checks.
     Degraded,
+    /// Not working.
     Down,
+    /// Nothing says either way.
     Unknown,
 }
 
@@ -20,7 +47,9 @@ impl Health {
         }
     }
 
-    /// The worse of two states.
+    /// The worse of two states. `Unknown` is worse than `Up` and better
+    /// than `Degraded`.
+    #[must_use]
     pub fn worst(self, other: Health) -> Health {
         if other.rank() > self.rank() {
             other
@@ -29,6 +58,8 @@ impl Health {
         }
     }
 
+    /// The state's name in the JSON API and in CSS classes.
+    #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
             Health::Up => "up",
@@ -40,24 +71,50 @@ impl Health {
 }
 
 /// The modules of paapeOS. Each one is a screen and a JSON endpoint.
+///
+/// Exhaustive on purpose: a new module needs a use case, a page and an MCP
+/// tool, and the compiler points at every place that must learn it.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Module;
+///
+/// assert_eq!(Module::from_slug("ml"), Some(Module::Ml));
+/// assert_eq!(Module::Ml.slug(), "ml");
+/// assert_eq!(Module::from_slug("nope"), None);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Module {
+    /// Overall health and what needs attention.
     Overview,
+    /// Every web app, with whether it answers.
     Apps,
+    /// Media libraries and what is playing.
     Media,
+    /// Repositories on the code hosts.
     Code,
+    /// AI agents and the workloads that run them.
     Agents,
+    /// Machines, cluster nodes and workloads.
     Infra,
+    /// Filesystems and replicated volumes.
     Storage,
+    /// Every name, as each DNS server resolves it.
     Network,
+    /// Firing alerts and health checks.
     Monitoring,
+    /// Machine-learning models.
     Ml,
+    /// The password vault's status.
     Vault,
+    /// The service registry: every service and whether it answers.
     Services,
 }
 
 impl Module {
+    /// Every module, in navigation order.
     pub const ALL: [Module; 12] = [
         Module::Overview,
         Module::Apps,
@@ -73,6 +130,8 @@ impl Module {
         Module::Services,
     ];
 
+    /// The module's name in the JSON API, in URLs and in MCP tools.
+    #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
             Module::Overview => "overview",
@@ -90,6 +149,8 @@ impl Module {
         }
     }
 
+    /// The module with this slug, if any.
+    #[must_use]
     pub fn from_slug(slug: &str) -> Option<Module> {
         Module::ALL.into_iter().find(|module| module.slug() == slug)
     }
@@ -98,62 +159,116 @@ impl Module {
 /// A physical or virtual machine that reports system metrics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Machine {
+    /// Its host name, or its metrics address when it reports none.
     pub name: String,
+    /// The address its metrics are read from, such as `10.0.0.11:9100`.
     pub instance: String,
+    /// Whether its metrics were read on the last scrape.
     pub up: bool,
+    /// Processor use, from 0 to 100.
     pub cpu_percent: Option<f64>,
+    /// Memory in use, from 0 to 100.
     pub memory_percent: Option<f64>,
+    /// Total memory.
     pub memory_total_bytes: Option<u64>,
+    /// Free space on the root filesystem.
     pub root_avail_bytes: Option<u64>,
+    /// Size of the root filesystem.
     pub root_size_bytes: Option<u64>,
 }
 
+/// A mounted filesystem of a machine. The datasets of a ZFS pool are one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filesystem {
+    /// The name of the machine it is mounted on.
     pub machine: String,
+    /// Where it is mounted.
     pub mountpoint: String,
+    /// Its type, such as `ext4` or `zfs`.
     pub fstype: String,
+    /// Its size.
     pub size_bytes: u64,
+    /// Space still free.
     pub avail_bytes: u64,
 }
 
+/// An alert that is firing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Alert {
+    /// The alert's name, such as `NodeDown`.
     pub name: String,
+    /// Its severity in the alert manager's own words, such as `critical`.
     pub severity: String,
+    /// One sentence on what is wrong.
     pub summary: String,
+    /// When it started firing, RFC 3339.
     pub since: String,
+    /// Every label of the alert.
     pub labels: BTreeMap<String, String>,
 }
 
 /// One health check, as reported by a health-check provider.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
+    /// The group the check belongs to.
     pub group: String,
+    /// The check's name.
     pub name: String,
+    /// Whether its last run passed.
     pub healthy: bool,
+    /// How long the checked service took to answer.
     pub response_ms: Option<u64>,
+    /// When it last ran, RFC 3339.
     pub checked_at: Option<String>,
 }
 
+/// A node of the container cluster.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClusterNode {
+    /// The node's name.
     pub name: String,
+    /// Whether the cluster reports it ready.
     pub ready: bool,
+    /// Its roles, such as `control-plane`.
     pub roles: Vec<String>,
+    /// The version of the cluster software it runs.
     pub version: String,
 }
 
+/// A long-running workload of the cluster.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workload {
+    /// Its namespace.
     pub namespace: String,
+    /// Its name.
     pub name: String,
+    /// Its kind, such as `Deployment` or `StatefulSet`.
     pub kind: String,
+    /// Replicas that are ready.
     pub ready: u64,
+    /// Replicas that should be.
     pub desired: u64,
 }
 
 impl Workload {
+    /// Up when every replica is ready, down when none is, degraded in
+    /// between, unknown when none is wanted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::{Health, Workload};
+    ///
+    /// let workload = Workload {
+    ///     namespace: "web".into(),
+    ///     name: "site".into(),
+    ///     kind: "Deployment".into(),
+    ///     ready: 1,
+    ///     desired: 2,
+    /// };
+    /// assert_eq!(workload.health(), Health::Degraded);
+    /// ```
+    #[must_use]
     pub fn health(&self) -> Health {
         if self.desired == 0 {
             Health::Unknown
@@ -167,17 +282,26 @@ impl Workload {
     }
 }
 
+/// A replicated storage volume.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Volume {
+    /// The volume's name.
     pub name: String,
+    /// The namespace of the claim that uses it, when it is used.
     pub namespace: Option<String>,
+    /// The claim that uses it.
     pub claim: Option<String>,
+    /// Its size.
     pub size_bytes: Option<u64>,
+    /// Its state in the storage system's own words, such as `attached`.
     pub state: String,
+    /// Its robustness in the storage system's own words, such as `healthy`.
     pub robustness: String,
+    /// How many replicas it should have.
     pub replicas: Option<u64>,
 }
 
+/// Where an app came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -191,17 +315,26 @@ pub enum AppSource {
 /// Something a person opens: a web app reachable at a URL.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct App {
+    /// Its name; a discovered app is named after its host.
     pub name: String,
+    /// Where it answers.
     pub url: String,
+    /// The group it is shown in.
     pub category: String,
+    /// Where it came from.
     pub source: AppSource,
+    /// Whether it answered the last probe.
     pub health: Health,
 }
 
+/// A machine-learning model held or served by a source.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    /// Its id on the source, such as `org/name`.
     pub id: String,
+    /// The user or organization it belongs to.
     pub owner: Option<String>,
+    /// Its page.
     pub url: Option<String>,
     /// Bytes of this model actually stored on the source. A hub may list a
     /// model it mirrors without holding its files, so this is not the size.
@@ -215,51 +348,70 @@ pub struct Model {
     pub copy_state: Option<String>,
 }
 
+/// A password vault that answered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VaultStatus {
+    /// Where it answers.
     pub url: String,
+    /// Its version, when it says.
     pub version: Option<String>,
 }
 
 /// A source code repository on a code host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Repository {
+    /// `owner/name`.
     pub full_name: String,
+    /// Its description; empty when it has none.
     pub description: String,
+    /// Its page.
     pub url: String,
+    /// Whether only some people can see it.
     pub private: bool,
+    /// When it last changed, RFC 3339.
     pub updated_at: Option<String>,
+    /// Issues still open.
     pub open_issues: u64,
 }
 
 /// A library of a media server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Library {
+    /// Its name.
     pub title: String,
     /// The server's own word for what it holds, such as `movie` or `show`.
     pub kind: String,
+    /// How many items it holds, when the server says.
     pub items: Option<u64>,
 }
 
 /// Something a media server is playing right now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Playback {
+    /// What is playing.
     pub title: String,
+    /// Who is watching or listening.
     pub user: Option<String>,
+    /// On which device or app.
     pub player: Option<String>,
+    /// The server's own word for its state, such as `playing` or `paused`.
     pub state: Option<String>,
 }
 
 /// A long-running AI agent: an assistant, a coding agent, a memory server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
+    /// Its name.
     pub name: String,
+    /// What it is for, in the owner's words.
     pub role: String,
+    /// Where it answers, when it has an address.
     pub url: Option<String>,
     /// The `namespace/name` the configuration points at.
     pub workload_ref: Option<String>,
     /// That workload as the cluster reports it; `None` when it was not found.
     pub workload: Option<Workload>,
+    /// Whether its workload is ready and its address answers.
     pub health: Health,
 }
 
@@ -275,24 +427,35 @@ pub enum DnsOutcome {
     Failed(String),
 }
 
+/// What one DNS server said, with the server's name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsAnswer {
+    /// The name of the DNS server that answered.
     pub resolver: String,
+    /// What it said.
     pub outcome: DnsOutcome,
 }
 
 /// One name, as every configured DNS server resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsName {
+    /// The name asked.
     pub name: String,
+    /// One answer per DNS server.
     pub answers: Vec<DnsAnswer>,
+    /// Down when a server does not know it, degraded when servers give
+    /// different private addresses for it, up otherwise.
     pub health: Health,
 }
 
+/// A DNS server paapeOS compares.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsResolver {
+    /// Its name, as configured.
     pub name: String,
+    /// Its address, as configured.
     pub address: String,
+    /// Down when it gave no usable answer for any name.
     pub health: Health,
 }
 
@@ -320,7 +483,7 @@ pub struct WorkloadRef {
     pub name: String,
 }
 
-/// The text is not `namespace/name`.
+/// The text is not `namespace/name`. Holds the text.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("\"{0}\" must be namespace/name")]
 pub struct WorkloadRefError(pub String);

@@ -73,7 +73,7 @@ pub fn parse_openai_models(body: &Value) -> Vec<Model> {
 const HUGGING_FACE: &str = "https://huggingface.co";
 
 /// Any hub that speaks the Hugging Face Hub API: huggingface.co itself or a
-/// self-hosted one (Hangar, KohakuHub, Olah...).
+/// self-hosted one (Hangar, `KohakuHub`, Olah...).
 pub struct Hub {
     client: Client,
     url: String,

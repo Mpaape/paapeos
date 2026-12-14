@@ -1,16 +1,45 @@
 //! The configuration file. Everything environment-specific lives here, so the
 //! same binary runs on any homelab.
+//!
+//! This module reads the kernel's part of the file: services, apps, agents,
+//! the inventory, the network checks and the context for agents. Sections
+//! that only an edge needs (`[server]`, `[http]`, the deprecated
+//! `[providers]`) are read by the crate that needs them and taken out of the
+//! file before it gets here (ADR 3).
+//!
+//! # Examples
+//!
+//! ```
+//! use paapeos_core::config::Config;
+//!
+//! let config = Config::from_toml(r#"
+//!     [[services]]
+//!     id = "metrics"
+//!     adapter = "prometheus"
+//!     url = "http://prometheus.homelab.example:9090"
+//!
+//!     [[apps]]
+//!     name = "Wiki"
+//!     url = "https://wiki.homelab.example"
+//! "#).unwrap();
+//! assert_eq!(config.services[0].display_name(), "metrics");
+//! assert_eq!(config.apps[0].category, "apps");
+//! ```
 
 use crate::model::WorkloadRef;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
+/// Why a configuration file was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
+    /// The file is not valid TOML, has an unknown key or a value of the wrong type.
     #[error("invalid configuration: {0}")]
     Parse(String),
+    /// The file parses, but a value breaks a rule (a URL without a scheme,
+    /// a service id used twice...). The message names the key.
     #[error("invalid configuration: {0}")]
     Invalid(String),
 }
@@ -24,26 +53,35 @@ pub enum ConfigError {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// `[[services]]`: the service registry.
     #[serde(default)]
     pub services: Vec<ServiceEntry>,
+    /// `[[apps]]`: web apps that are not discovered.
     #[serde(default)]
     pub apps: Vec<AppEntry>,
+    /// `[[agents]]`: long-running AI agents.
     #[serde(default)]
     pub agents: Vec<AgentEntry>,
     /// The machines and devices of the installation, as the owner describes them.
     #[serde(default)]
     pub inventory: Vec<HostEntry>,
+    /// `[network]`: the DNS servers to compare.
     #[serde(default)]
     pub network: Network,
+    /// `[context]`: what the document for agents adds.
     #[serde(default)]
     pub context: Context,
 }
 
+/// One `[[apps]]` entry: a web app that is not discovered.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppEntry {
+    /// Its name.
     pub name: String,
+    /// Where it answers; `http://` or `https://`.
     pub url: String,
+    /// The group it is shown in; `apps` when not given.
     #[serde(default = "default_category")]
     pub category: String,
 }
@@ -61,7 +99,9 @@ pub struct ServiceEntry {
     pub id: String,
     /// The kind of service. `paaped --adapters` lists the ones available.
     pub adapter: String,
+    /// The name people read; the id when not given.
     pub name: Option<String>,
+    /// Where it answers; `http://` or `https://`.
     pub url: Option<String>,
     /// File holding the token or key the adapter needs, when it needs one.
     pub token_file: Option<PathBuf>,
@@ -76,20 +116,45 @@ pub struct ServiceEntry {
     pub options: toml::Table,
 }
 
+/// A service option has a value of the wrong type.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OptionError {
     /// The option is present with a value of the wrong type.
     #[error("options.{key} must be {expected}")]
-    WrongType { key: String, expected: &'static str },
+    WrongType {
+        /// The option's key.
+        key: String,
+        /// What it should have been, such as `a string`.
+        expected: &'static str,
+    },
 }
 
 impl ServiceEntry {
+    /// The name people read: `name`, or the id.
+    #[must_use]
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
     }
 
-    /// The address asked to learn whether the service answers.
+    /// The address asked to learn whether the service answers: `url`
+    /// followed by `health_path`, or `url` alone. `None` without a `url`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::config::ServiceEntry;
+    ///
+    /// let entry = ServiceEntry {
+    ///     id: "hub".into(),
+    ///     adapter: "hf-hub".into(),
+    ///     url: Some("http://hub.homelab.example/".into()),
+    ///     health_path: Some("/readyz".into()),
+    ///     ..ServiceEntry::default()
+    /// };
+    /// assert_eq!(entry.health_url().as_deref(), Some("http://hub.homelab.example/readyz"));
+    /// ```
+    #[must_use]
     pub fn health_url(&self) -> Option<String> {
         let url = self.url.as_deref()?;
         Some(match &self.health_path {
@@ -98,6 +163,25 @@ impl ServiceEntry {
         })
     }
 
+    /// The option `key` as text; `None` when it is not set.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::WrongType`] when it is set to something else than a string.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::config::Config;
+    ///
+    /// let config = Config::from_toml(
+    ///     "[[services]]\nid = \"hub\"\nadapter = \"hf-hub\"\n[services.options]\nauthor = \"me\"\nprivate = 1\n",
+    /// ).unwrap();
+    /// let hub = &config.services[0];
+    /// assert_eq!(hub.string("author").unwrap().as_deref(), Some("me"));
+    /// assert_eq!(hub.string("missing").unwrap(), None);
+    /// assert!(hub.string("private").is_err());
+    /// ```
     pub fn string(&self, key: &str) -> Result<Option<String>, OptionError> {
         match self.options.get(key) {
             None => Ok(None),
@@ -106,6 +190,11 @@ impl ServiceEntry {
         }
     }
 
+    /// The option `key` as `true` or `false`; `None` when it is not set.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::WrongType`] when it is set to something else than a boolean.
     pub fn boolean(&self, key: &str) -> Result<Option<bool>, OptionError> {
         match self.options.get(key) {
             None => Ok(None),
@@ -114,6 +203,12 @@ impl ServiceEntry {
         }
     }
 
+    /// The option `key` as a list of text; `None` when it is not set.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::WrongType`] when it is set to something else than a
+    /// list, or the list holds something else than strings.
     pub fn strings(&self, key: &str) -> Result<Option<Vec<String>>, OptionError> {
         let Some(value) = self.options.get(key) else {
             return Ok(None);
@@ -131,7 +226,8 @@ impl ServiceEntry {
         Ok(Some(texts))
     }
 
-    /// The option keys the adapter does not know.
+    /// The option keys that are not in `known`, the keys an adapter accepts.
+    #[must_use]
     pub fn unknown_options(&self, known: &[&str]) -> Vec<String> {
         self.options
             .keys()
@@ -157,13 +253,16 @@ pub struct Context {
     pub notes_file: Option<PathBuf>,
 }
 
+/// One `[[agents]]` entry: a long-running AI agent.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentEntry {
+    /// Its name.
     pub name: String,
     /// What the agent is for, in your own words.
     #[serde(default)]
     pub role: String,
+    /// Where it answers, when it has an address.
     pub url: Option<String>,
     /// `namespace/name` of the cluster workload that runs the agent.
     pub workload: Option<String>,
@@ -175,14 +274,18 @@ pub struct AgentEntry {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostEntry {
+    /// Its name, as people call it.
     pub name: String,
+    /// Its network address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     /// What it is for: "cluster node", "NAS", "router"...
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// Its operating system.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
+    /// What it is made of: processor, memory, disks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<String>,
     /// How to reach it: "ssh by key as root", "web UI only"... Never a secret.
@@ -191,10 +294,12 @@ pub struct HostEntry {
     /// What runs on it, in the owner's words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<String>,
+    /// Anything else worth knowing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
 
+/// The `[network]` section: which names to resolve on which DNS servers.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Network {
@@ -216,15 +321,29 @@ impl Default for Network {
     }
 }
 
+/// One `[[network.resolvers]]` entry: a DNS server to compare.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolverEntry {
+    /// Its name, as shown.
     pub name: String,
     /// IP address of the DNS server, optionally with a port (default 53).
     pub address: String,
 }
 
-/// Parses `192.0.2.1`, `192.0.2.1:5353` or `[2001:db8::1]:53`.
+/// Parses `192.0.2.1`, `192.0.2.1:5353` or `[2001:db8::1]:53`; port 53
+/// when none is given. `None` for anything else, including host names.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::config::resolver_address;
+///
+/// assert_eq!(resolver_address("10.0.0.53").unwrap().port(), 53);
+/// assert_eq!(resolver_address("10.0.0.53:5353").unwrap().port(), 5353);
+/// assert!(resolver_address("dns.homelab.example").is_none());
+/// ```
+#[must_use]
 pub fn resolver_address(address: &str) -> Option<SocketAddr> {
     address.parse::<SocketAddr>().ok().or_else(|| {
         address
@@ -235,12 +354,28 @@ pub fn resolver_address(address: &str) -> Option<SocketAddr> {
 }
 
 impl Config {
+    /// Parses and checks the kernel's part of a configuration file.
+    ///
+    /// Unknown keys are refused, so a typo never goes unnoticed. A full file
+    /// with `[server]` or `[http]` must go through the composition root,
+    /// which takes those out and calls [`Config::from_table`].
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Parse`] when the text is not valid TOML or does not fit
+    /// the schema, [`ConfigError::Invalid`] when [`Config::validate`] refuses it.
     pub fn from_toml(raw: &str) -> Result<Config, ConfigError> {
         let table: toml::Table =
             toml::from_str(raw).map_err(|error| ConfigError::Parse(error.to_string()))?;
         Config::from_table(table)
     }
 
+    /// Reads and checks an already parsed table, from which the composition
+    /// root removed the sections that are not the kernel's.
+    ///
+    /// # Errors
+    ///
+    /// As [`Config::from_toml`].
     pub fn from_table(table: toml::Table) -> Result<Config, ConfigError> {
         let config: Config = toml::Value::Table(table)
             .try_into()
@@ -249,6 +384,17 @@ impl Config {
         Ok(config)
     }
 
+    /// Checks the rules the schema cannot say: URLs start with `http://` or
+    /// `https://`; service ids are unique, lowercase slugs; a `health_path`
+    /// starts with `/`; agent workloads are `namespace/name`; resolvers are
+    /// IP addresses.
+    ///
+    /// The composition root calls it again after adding services, so ids stay
+    /// unique across everything that was merged in.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Invalid`] naming the first key that breaks a rule.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let mut urls: Vec<(&str, &str)> = Vec::new();
         for app in &self.apps {
@@ -321,6 +467,8 @@ impl Config {
     }
 }
 
+/// Whether `url` starts with `http://` or `https://`.
+#[must_use]
 pub fn is_http_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }

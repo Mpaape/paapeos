@@ -12,6 +12,9 @@
 //! Every route is declared once, in [`routes`]; controllers hold one function
 //! per route and no logic.
 
+// TODO(docs): document every public item, then remove this allowance.
+#![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+
 mod context;
 mod controllers;
 mod mcp;

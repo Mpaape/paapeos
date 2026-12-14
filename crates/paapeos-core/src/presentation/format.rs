@@ -1,10 +1,28 @@
 //! Number formatting that respects the reader's language.
+//!
+//! These are the only places where a number of the model becomes text, so
+//! every front end that uses them writes sizes and percentages alike.
 
 use super::i18n::Lang;
 
 const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
 
 /// A size in bytes, in binary multiples, with one decimal below 10.
+///
+/// The decimal separator follows `lang`. Units are written `KB`, `MB`... and
+/// mean powers of 1024, as most tools for machines show them.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::bytes;
+/// use paapeos_core::presentation::i18n::Lang;
+///
+/// assert_eq!(bytes(Lang::En, 1536), "1.5 KB");
+/// assert_eq!(bytes(Lang::Pt, 1536), "1,5 KB");
+/// assert_eq!(bytes(Lang::En, 55_701_336_064), "52 GB");
+/// ```
+#[must_use]
 pub fn bytes(lang: Lang, value: u64) -> String {
     // Precision lost above 2^53 bytes (8 PiB) does not show at one decimal.
     #[allow(clippy::cast_precision_loss)]
@@ -22,6 +40,21 @@ pub fn bytes(lang: Lang, value: u64) -> String {
     format!("{number} {}", UNITS[unit])
 }
 
+/// A percentage rounded to a whole number and kept between 0 and 100.
+///
+/// `NaN`, which a metric gives when it divides by zero, is written as a dash
+/// rather than as a number.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::percent;
+///
+/// assert_eq!(percent(83.96), "84%");
+/// assert_eq!(percent(140.0), "100%");
+/// assert_eq!(percent(f64::NAN), "–");
+/// ```
+#[must_use]
 pub fn percent(value: f64) -> String {
     if value.is_nan() {
         return "–".to_string();
@@ -29,7 +62,19 @@ pub fn percent(value: f64) -> String {
     format!("{:.0}%", value.clamp(0.0, 100.0))
 }
 
-/// `2026-12-13T03:20:59.625Z` becomes `2026-12-13 03:20 UTC`.
+/// An RFC 3339 timestamp, shortened to the minute.
+///
+/// Text that is not a timestamp is returned as it is.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::timestamp;
+///
+/// assert_eq!(timestamp("2026-12-13T03:20:59.625Z"), "2026-12-13 03:20 UTC");
+/// assert_eq!(timestamp("yesterday"), "yesterday");
+/// ```
+#[must_use]
 pub fn timestamp(rfc3339: &str) -> String {
     match (rfc3339.get(0..10), rfc3339.get(11..16)) {
         (Some(date), Some(time)) if rfc3339.ends_with('Z') => format!("{date} {time} UTC"),

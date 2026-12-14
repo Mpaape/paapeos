@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every model, service-registry and screen type of `paapeos-core` (`Section`, `Machine`, `Screen`, `Block`, `Card`...) implements `Deserialize` as well as `Serialize`, so a Rust client reads the JSON API into the same types. Tests check that every screen survives a JSON round trip.
 - Write and state ports for the next release, as documented interfaces with no implementation yet: `WorkloadControl::restart`, `StateStore` (get, put, delete, keys) and `AuditLog` (record, recent), with the model types `WorkloadRef` and `AuditEvent`.
 - `paapeos_core::async_trait` re-exports the attribute the port traits use.
+- `[workspace.lints]`: `missing_docs` is denied, `unsafe_code` forbidden, and broken intra-doc links, bare URLs, invalid HTML and code-block attributes and missing crate docs are errors for rustdoc; clippy denies missing `# Errors` and `# Panics` sections. Every public item of `paapeos-core` is documented, with doc-tests for the main types and every port; the other crates allow missing docs until they are documented.
+- CI builds the documentation with warnings as errors, and checks the workspace on the minimum supported Rust.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed
@@ -24,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AdapterInfo` holds owned strings instead of `&'static str`, so it can be deserialized.
 - A card that leads to another module carries `Card::module` instead of a hard-coded path.
 - Public enums that are expected to grow are `#[non_exhaustive]`: the error types, `Block`, `Cell`, `CardStyle`, `Tone`, `Capability`, `AppSource` and `Lang`.
+- The minimum supported Rust (`rust-version`) is 1.88, what the locked dependencies require; it was wrongly 1.80.
 - `config.example.toml` and `deploy/kubernetes/config.toml` declare every service as `[[services]]`.
 
 ### Fixed

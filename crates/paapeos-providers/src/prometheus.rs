@@ -1,4 +1,4 @@
-//! Machines and filesystems from node_exporter metrics in Prometheus.
+//! Machines and filesystems from `node_exporter` metrics in Prometheus.
 
 use crate::http::{base, json};
 use async_trait::async_trait;
@@ -190,7 +190,7 @@ pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
 /// One row per filesystem. A ZFS pool reports every dataset separately, each
 /// with the pool's free space and only its own data, so the datasets of a pool
 /// are folded into one row: free space of the pool, used space summed over the
-/// datasets (space held only by snapshots is not reported by node_exporter).
+/// datasets (space held only by snapshots is not reported by `node_exporter`).
 pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) -> Vec<Filesystem> {
     struct Pool {
         devices: Vec<String>,

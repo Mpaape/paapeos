@@ -1,6 +1,9 @@
 //! Composition root: reads the configuration, builds the configured
 //! providers and serves the web interface.
 
+// TODO(docs): document every public item, then remove this allowance.
+#![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+
 mod settings;
 
 use anyhow::Context;

@@ -5,14 +5,55 @@
 //! A front end (the built-in web pages, a phone, a TV or a desktop app) only
 //! draws blocks, so it never has to learn what Plex, Forgejo or Prometheus is,
 //! and a new service, adapter or module needs no change in any front end.
+//!
+//! The same types are served as JSON at `/api/v1/ui/{module}`, and read back
+//! with `serde`: a Rust client deserializes them into these very types. In
+//! JSON, blocks and cells carry their kind in a `type` field.
+//!
+//! [`Block`], [`Cell`], [`CardStyle`] and [`Tone`] are `#[non_exhaustive]`: a
+//! front end draws a kind it does not know as nothing, or as plain text.
+//!
+//! # Examples
+//!
+//! ```
+//! use paapeos_core::model::{Health, Module};
+//! use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen};
+//!
+//! let screen = Screen {
+//!     module: Module::Infra,
+//!     title: "Infrastructure".into(),
+//!     blocks: vec![
+//!         Block::Hero {
+//!             eyebrow: "Home lab".into(),
+//!             headline: "Every machine is up".into(),
+//!             health: Health::Up,
+//!             facts: vec![Fact { value: "3".into(), label: "machines".into() }],
+//!         },
+//!         Block::Table {
+//!             title: "Machines".into(),
+//!             note: None,
+//!             columns: vec![Column::text("Name"), Column::number("CPU")],
+//!             rows: vec![vec![Cell::text("node-1"), Cell::text("12%")]],
+//!         },
+//!     ],
+//! };
+//! let json = serde_json::to_value(&screen).unwrap();
+//! assert_eq!(json["blocks"][0]["type"], "hero");
+//! let back: Screen = serde_json::from_value(json).unwrap();
+//! assert_eq!(back, screen);
+//! ```
 
 use crate::model::{Health, Module};
 use serde::{Deserialize, Serialize};
 
+/// Everything one module shows, in one language.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
+    /// The module this is the screen of.
     pub module: Module,
+    /// The title of the page, already translated.
     pub title: String,
+    /// What the screen shows, top to bottom.
     pub blocks: Vec<Block>,
 }
 
@@ -23,48 +64,71 @@ pub struct Screen {
 pub enum Block {
     /// The headline of a screen: one sentence, a state and a few numbers.
     Hero {
+        /// A short label above the headline, such as the site's name.
         eyebrow: String,
+        /// One sentence that says how things are.
         headline: String,
+        /// The overall state, which colours the hero.
         health: Health,
+        /// A few numbers worth seeing first.
         facts: Vec<Fact>,
     },
+    /// Rows and columns.
     Table {
+        /// The heading of the table.
         title: String,
         /// A sentence that explains how to read the table.
         note: Option<String>,
+        /// The columns, in order.
         columns: Vec<Column>,
+        /// The rows; each has one cell per column, the first naming the row.
         rows: Vec<Vec<Cell>>,
     },
+    /// A set of cards in one style.
     Cards {
+        /// The heading of the set.
         title: String,
+        /// How the cards look.
         style: CardStyle,
+        /// The cards, in order.
         cards: Vec<Card>,
     },
     /// Text in place of data: nothing to show, all good, not configured, failed.
     Notice {
+        /// The heading of what would have been there.
         title: String,
+        /// Which of those it is.
         tone: Tone,
+        /// The sentence to show.
         text: String,
+        /// A second sentence with more detail.
         detail: Option<String>,
         /// Something to copy or quote, such as a configuration snippet or an error.
         code: Option<String>,
     },
 }
 
+/// A number and what it counts, as in "3 machines".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fact {
+    /// The number, already formatted.
     pub value: String,
+    /// What it counts.
     pub label: String,
 }
 
+/// The heading of a table column.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Column {
+    /// The heading text.
     pub label: String,
     /// Numbers are aligned to the right.
     pub numeric: bool,
 }
 
 impl Column {
+    /// A column of text.
+    #[must_use]
     pub fn text(label: impl Into<String>) -> Column {
         Column {
             label: label.into(),
@@ -72,6 +136,8 @@ impl Column {
         }
     }
 
+    /// A column of numbers, aligned to the right.
+    #[must_use]
     pub fn number(label: impl Into<String>) -> Column {
         Column {
             label: label.into(),
@@ -80,49 +146,80 @@ impl Column {
     }
 }
 
+/// One cell of a table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Cell {
+    /// Plain text.
     Text {
+        /// The text.
         text: String,
     },
     /// A path, an address, an identifier: drawn in a fixed-width face.
     Code {
+        /// The text.
         text: String,
     },
+    /// Text that leads somewhere.
     Link {
+        /// The text.
         text: String,
+        /// Where it leads.
         url: String,
     },
+    /// A state, drawn as a coloured label.
     Status {
+        /// The state.
         health: Health,
+        /// Its name, already translated.
         label: String,
     },
+    /// How full something is, drawn as a bar.
     Meter {
+        /// From 0 to 100. Always a finite number.
         percent: f64,
+        /// What the bar measures, for people who cannot see it.
         label: String,
     },
+    /// A few short words.
     Tags {
+        /// The words, in order.
         tags: Vec<String>,
     },
     /// Something missing or wrong in this cell.
     Warning {
+        /// What is missing or wrong.
         text: String,
     },
+    /// Nothing to show; drawn as a dash.
     Empty,
 }
 
 impl Cell {
+    /// A [`Cell::Text`].
+    #[must_use]
     pub fn text(text: impl Into<String>) -> Cell {
         Cell::Text { text: text.into() }
     }
 
+    /// A [`Cell::Code`].
+    #[must_use]
     pub fn code(text: impl Into<String>) -> Cell {
         Cell::Code { text: text.into() }
     }
 
     /// A link when there is an address, plain text otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::presentation::ui::Cell;
+    ///
+    /// assert!(matches!(Cell::link("wiki", Some("https://wiki.example.com")), Cell::Link { .. }));
+    /// assert_eq!(Cell::link("wiki", None), Cell::text("wiki"));
+    /// ```
+    #[must_use]
     pub fn link(text: impl Into<String>, url: Option<&str>) -> Cell {
         match url {
             Some(url) => Cell::Link {
@@ -133,6 +230,8 @@ impl Cell {
         }
     }
 
+    /// Text when there is some, [`Cell::Empty`] for `None` or an empty string.
+    #[must_use]
     pub fn optional(text: Option<&str>) -> Cell {
         match text {
             Some(text) if !text.is_empty() => Cell::text(text),
@@ -141,6 +240,7 @@ impl Cell {
     }
 }
 
+/// How the cards of a [`Block::Cards`] look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -153,16 +253,22 @@ pub enum CardStyle {
     Alert,
 }
 
+/// One card. Only the title is required; a front end leaves out what is `None`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Card {
+    /// What the card is about.
     pub title: String,
     /// A short label above the title: a category, a kind, a severity.
     pub eyebrow: Option<String>,
     /// One line under the title.
     pub subtitle: Option<String>,
+    /// Lines of text in the body, in order.
     pub lines: Vec<String>,
+    /// A state, drawn as a coloured label.
     pub status: Option<Status>,
+    /// Bars, in order.
     pub meters: Vec<Meter>,
+    /// A last line in a smaller face.
     pub footer: Option<String>,
     /// Where the whole card leads.
     pub url: Option<String>,
@@ -173,31 +279,45 @@ pub struct Card {
     pub action: Option<Action>,
 }
 
+/// A state with its name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Status {
+    /// The state.
     pub health: Health,
+    /// Its name, already translated.
     pub label: String,
 }
 
+/// A bar in a card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Meter {
+    /// What the bar measures.
     pub label: String,
+    /// From 0 to 100; `None` when the provider did not say.
     pub percent: Option<f64>,
 }
 
+/// A button: something a person can open from a card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Action {
+    /// The button's text.
     pub label: String,
+    /// Where it leads.
     pub url: String,
 }
 
+/// What a [`Block::Notice`] stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Tone {
+    /// The provider answered with nothing to show.
     Empty,
+    /// Nothing needs attention.
     Good,
+    /// No provider is configured for this; the notice says how to add one.
     NotConfigured,
+    /// The provider failed; the notice carries its error.
     Failed,
 }
 

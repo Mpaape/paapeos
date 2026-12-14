@@ -1,4 +1,8 @@
 //! Translations. English, Spanish and Portuguese ship in the binary.
+//!
+//! The texts live in `locales/{en,es,pt}.toml`, flat tables of
+//! `key = "text"`, embedded at build time. A test makes sure the three files
+//! have exactly the same keys.
 
 use crate::model::{Health, Module};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -8,6 +12,17 @@ use std::collections::HashMap;
 ///
 /// The domain enums carry no translation keys themselves: naming things for
 /// people is presentation, so the keys are attached here.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Health;
+/// use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+///
+/// let i18n = I18n::load().unwrap();
+/// assert_eq!(Health::Up.text_key(), "health.up");
+/// assert!(i18n.has(Lang::Pt, Health::Up.text_key()));
+/// ```
 pub trait TextKey {
     /// The translation key of the value's name, such as `health.up`.
     fn text_key(&self) -> &'static str;
@@ -43,18 +58,28 @@ impl TextKey for Module {
     }
 }
 
+/// A language paapeOS speaks.
+///
+/// Serialized as its code (`"en"`); read from any tag whose primary subtag
+/// is supported (`"pt-BR"` is [`Lang::Pt`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Lang {
+    /// English, the fallback for any missing text.
     En,
+    /// Spanish.
     Es,
+    /// Portuguese.
     Pt,
 }
 
 impl Lang {
+    /// Every supported language, English first.
     pub const ALL: [Lang; 3] = [Lang::En, Lang::Es, Lang::Pt];
 
+    /// The two-letter ISO 639-1 code, as used in `locales/` and in the JSON API.
+    #[must_use]
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
@@ -63,7 +88,21 @@ impl Lang {
         }
     }
 
-    /// Accepts a language tag such as `pt`, `pt-BR` or `ES_es`.
+    /// Reads a language tag such as `pt`, `pt-BR` or `ES_es`.
+    ///
+    /// Only the primary subtag counts, in any case; `None` when it is not a
+    /// supported language.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::presentation::i18n::Lang;
+    ///
+    /// assert_eq!(Lang::parse("pt-BR"), Some(Lang::Pt));
+    /// assert_eq!(Lang::parse("EN"), Some(Lang::En));
+    /// assert_eq!(Lang::parse("de"), None);
+    /// ```
+    #[must_use]
     pub fn parse(tag: &str) -> Option<Lang> {
         let primary = tag
             .trim()
@@ -97,14 +136,31 @@ impl<'de> Deserialize<'de> for Lang {
     }
 }
 
+/// The embedded translations could not be loaded.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum I18nError {
     /// A translation file embedded in the binary is not a flat TOML table of strings.
     #[error("locales/{}.toml: {reason}", lang.code())]
-    Parse { lang: Lang, reason: String },
+    Parse {
+        /// The language whose file is wrong.
+        lang: Lang,
+        /// What the TOML parser said.
+        reason: String,
+    },
 }
 
+/// The translations of every [`Lang`], loaded once and shared.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::i18n::{I18n, Lang};
+///
+/// let i18n = I18n::load().unwrap();
+/// assert_eq!(i18n.t(Lang::Pt, "no.such.key"), "no.such.key");
+/// assert!(!i18n.keys(Lang::En).is_empty());
+/// ```
 #[derive(Debug, Clone)]
 pub struct I18n {
     tables: HashMap<Lang, HashMap<String, String>>,
@@ -112,6 +168,12 @@ pub struct I18n {
 
 impl I18n {
     /// Loads the translations embedded in the binary.
+    ///
+    /// # Errors
+    ///
+    /// [`I18nError::Parse`] when a file of `locales/` is not a flat table of
+    /// strings. The files are checked by the tests, so this only happens to
+    /// a build made from a broken tree.
     pub fn load() -> Result<I18n, I18nError> {
         let mut tables = HashMap::new();
         for lang in Lang::ALL {
@@ -126,16 +188,21 @@ impl I18n {
     }
 
     /// The text for `key`, falling back to English and then to the key itself.
+    #[must_use]
     pub fn t<'a>(&'a self, lang: Lang, key: &'a str) -> &'a str {
         self.lookup(lang, key)
             .or_else(|| self.lookup(Lang::En, key))
             .unwrap_or(key)
     }
 
+    /// Whether `lang` has its own text for `key` (no fallback).
+    #[must_use]
     pub fn has(&self, lang: Lang, key: &str) -> bool {
         self.lookup(lang, key).is_some()
     }
 
+    /// Every key `lang` has, sorted.
+    #[must_use]
     pub fn keys(&self, lang: Lang) -> Vec<&str> {
         let mut keys: Vec<&str> = self
             .tables

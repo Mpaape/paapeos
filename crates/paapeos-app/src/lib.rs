@@ -4,6 +4,9 @@
 //! Nothing here knows about HTTP or HTML, so the same use cases serve the web
 //! interface, the JSON API and any future native client.
 
+// TODO(docs): document every public item, then remove this allowance.
+#![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+
 use futures::future::join_all;
 use paapeos_core::config::{AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
