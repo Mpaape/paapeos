@@ -5,7 +5,7 @@ paapeOS is a small hexagonal application: a domain with ports in the middle, ada
 ```
                  ┌──────────────── paaped (composition root) ────────────────┐
  browser / TV ──▶│ paapeos-web      HTML pages and the JSON API              │
- native client ─▶│      │                                                    │
+ paapeos-cli ───▶│      │                                                    │
                  │      ▼                                                    │
                  │ paapeos-app      use cases: one per module                │
                  │      │                                                    │
@@ -27,6 +27,8 @@ paapeOS is a small hexagonal application: a domain with ports in the middle, ada
 | `paapeos-store` | paapeOS's own state: the audit log, the health history and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
 | `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, and views. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | Splits the configuration file between the layers, builds the configured providers, serves. | all |
+| `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types. | core, app (types only) |
+| `paapeos-cli` | The `paapeos` command: a command line and a terminal interface (ratatui) over `paapeos-client`. Draws `Screen` blocks as text. See [cli.md](cli.md). | client, core |
 
 `paapeos-web` and `paapeos-app` never name a concrete provider, and `paapeos-providers` knows nothing about HTTP serving or HTML. Inside `paapeos-core`, the domain never uses `presentation`, and nothing in the core knows about routes, HTTP headers or product names ([ADR 3](adr/0003-core-as-a-stable-api.md)).
 

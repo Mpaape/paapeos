@@ -39,6 +39,19 @@ paaped --config config.toml            # http://localhost:8080
 
 Com container, Kubernetes ou systemd, e para atualizar: [docs/deploy.md](docs/deploy.md) (em inglês).
 
+## No terminal
+
+`paapeos` é a linha de comando e a interface de terminal, para Linux, macOS e Windows:
+
+```sh
+cargo install --path crates/paapeos-cli
+paapeos login --url https://paapeos.homelab.example
+paapeos status --lang pt
+paapeos tui
+```
+
+Veja [docs/cli.md](docs/cli.md) (em inglês).
+
 ## Licença
 
 Apache-2.0.

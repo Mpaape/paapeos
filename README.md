@@ -39,11 +39,26 @@ paaped --config config.toml            # http://localhost:8080
 
 With a container, Kubernetes or systemd: see [docs/deploy.md](docs/deploy.md), which also covers updates.
 
+## From a terminal
+
+`paapeos` is the command line and terminal interface, for Linux, macOS and Windows. It reads the same screens and JSON as the web pages:
+
+```sh
+cargo install --path crates/paapeos-cli
+paapeos login --url https://paapeos.homelab.example
+paapeos status            # the overview, as text
+paapeos infra --json      # the JSON API's answer, for scripts and agents
+paapeos tui               # the interactive interface
+```
+
+See [docs/cli.md](docs/cli.md).
+
 ## Documentation
 
 - [Use cases](docs/use-cases.md): what each module is for
 - [Architecture](docs/architecture.md): how the code is organized and how to add a provider
 - [Adapters](docs/adapters.md): every kind of service, what it reads and its options
+- [Command line](docs/cli.md), [terminal interface](docs/TUI_DESIGN.md) and their [parity with the server's routes](docs/CLI_TUI_PARITY.md)
 - [Deploy and update](docs/deploy.md)
 - [Security](SECURITY.md)
 
