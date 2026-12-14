@@ -10,12 +10,13 @@ use crate::{
     Storage, Vault,
 };
 use paapeos_core::model::{
-    Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module, Workload,
+    Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module, Principal, Workload,
+    WorkloadKind,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, Column, Fact, Meter, Screen, Status, Tone,
+    Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Tone,
 };
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
@@ -29,6 +30,9 @@ pub struct Texts<'a> {
     pub site: &'a str,
     /// The kinds of service that can be registered, for the configuration hints.
     pub adapters: &'a [AdapterInfo],
+    /// Who the screen is for, when known. Commands are only put on screens
+    /// for a caller who may carry them out.
+    pub caller: Option<&'a Principal>,
 }
 
 const APPS_HINT: &str = "[[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"https://wiki.example.internal\"\ncategory = \"docs\"";
@@ -588,7 +592,10 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
     tx.screen(Module::Network, blocks)
 }
 
-pub fn infra(tx: &Texts, data: &Infra) -> Screen {
+/// The infrastructure screen. `restartable` says which workloads get a
+/// restart button; it is false for every workload when the caller may not
+/// restart any.
+pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) -> Screen {
     let nodes = tx.section(
         tx.t("infra.cluster_nodes"),
         &data.nodes,
@@ -628,26 +635,35 @@ pub fn infra(tx: &Texts, data: &Infra) -> Screen {
             if workloads.is_empty() {
                 return tx.empty(title);
             }
+            let actions = workloads.iter().any(restartable);
+            let mut columns = vec![
+                Column::text(tx.t("infra.name")),
+                Column::text(tx.t("infra.namespace")),
+                Column::text(tx.t("infra.kind")),
+                Column::number(tx.t("infra.ready")),
+                Column::text(tx.t("infra.state")),
+            ];
+            if actions {
+                columns.push(Column::text(tx.t("infra.actions")));
+            }
             Block::Table {
                 title,
                 note: None,
-                columns: vec![
-                    Column::text(tx.t("infra.name")),
-                    Column::text(tx.t("infra.namespace")),
-                    Column::text(tx.t("infra.kind")),
-                    Column::number(tx.t("infra.ready")),
-                    Column::text(tx.t("infra.state")),
-                ],
+                columns,
                 rows: workloads
                     .iter()
                     .map(|workload| {
-                        vec![
+                        let mut row = vec![
                             Cell::text(workload.name.as_str()),
                             Cell::text(workload.namespace.as_str()),
                             Cell::text(workload.kind.as_str()),
                             Cell::text(format!("{}/{}", workload.ready, workload.desired)),
                             tx.status_cell(workload.health()),
-                        ]
+                        ];
+                        if actions {
+                            row.push(restart_cell(tx, workload, restartable));
+                        }
+                        row
                     })
                     .collect(),
             }
@@ -657,6 +673,20 @@ pub fn infra(tx: &Texts, data: &Infra) -> Screen {
         Module::Infra,
         vec![machines_block(tx, &data.machines), nodes, workloads],
     )
+}
+
+fn restart_cell(tx: &Texts, workload: &Workload, restartable: &dyn Fn(&Workload) -> bool) -> Cell {
+    match workload.kind.parse::<WorkloadKind>() {
+        Ok(kind) if restartable(workload) => Cell::Command {
+            label: tx.t("action.restart"),
+            command: Command::RestartWorkload {
+                kind,
+                namespace: workload.namespace.clone(),
+                name: workload.name.clone(),
+            },
+        },
+        _ => Cell::Empty,
+    }
 }
 
 pub fn storage(tx: &Texts, data: &Storage) -> Screen {
@@ -1034,6 +1064,7 @@ mod tests {
             lang,
             site: "Home lab",
             adapters,
+            caller: None,
         })
     }
 
@@ -1088,6 +1119,7 @@ mod tests {
                         nodes: Section::NotConfigured,
                         workloads: Section::NotConfigured,
                     },
+                    &|_| false,
                 ),
                 storage(
                     tx,

@@ -1,11 +1,20 @@
-//! Nodes, workloads, exposed apps and Longhorn volumes from the Kubernetes API.
+//! Nodes, workloads, exposed apps and Longhorn volumes from the Kubernetes API,
+//! and rolling restarts of workloads.
 //!
-//! Read-only: only `get` and `list` calls are made.
+//! Reading makes only `get` and `list` calls. The one write is
+//! [`WorkloadControl::restart`]: a `patch` of the pod template's
+//! `kubectl.kubernetes.io/restartedAt` annotation, what `kubectl rollout
+//! restart` does. It needs the `patch` verb, which the read-only role does
+//! not grant (see `docs/deploy.md`).
 
 use crate::http::{self, base, json, text, HttpSettings};
 use async_trait::async_trait;
-use paapeos_core::model::{App, AppSource, ClusterNode, Health, Volume, Workload};
-use paapeos_core::ports::{ClusterProvider, ProviderError, ProviderResult, VolumeProvider};
+use paapeos_core::model::{
+    time, App, AppSource, ClusterNode, Health, Volume, Workload, WorkloadKind, WorkloadRef,
+};
+use paapeos_core::ports::{
+    ClusterProvider, ProviderError, ProviderResult, VolumeProvider, WorkloadControl,
+};
 use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -60,7 +69,7 @@ impl Kubernetes {
     }
 
     /// Service account tokens rotate, so the file is read on every request.
-    async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
+    async fn token(&self) -> ProviderResult<String> {
         let token = tokio::fs::read_to_string(&self.token_file)
             .await
             .map_err(|error| {
@@ -69,10 +78,15 @@ impl Kubernetes {
                     self.token_file.display()
                 ))
             })?;
+        Ok(token.trim().to_string())
+    }
+
+    async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
+        let token = self.token().await?;
         let request = self
             .client
             .get(format!("{}{path}", self.url))
-            .bearer_auth(token.trim());
+            .bearer_auth(token);
         let body = json(request, "kubernetes").await?;
         Ok(body
             .get("items")
@@ -107,6 +121,59 @@ impl ClusterProvider for Kubernetes {
             &self.list("/apis/networking.k8s.io/v1/ingresses").await?,
         ))
     }
+}
+
+#[async_trait]
+impl WorkloadControl for Kubernetes {
+    async fn restart(&self, kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<()> {
+        let path = restart_path(kind, workload)?;
+        let token = self.token().await?;
+        let request = self
+            .client
+            .patch(format!("{}{path}", self.url))
+            .bearer_auth(token)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/strategic-merge-patch+json",
+            )
+            .body(restart_patch(&time::rfc3339(time::now_unix())).to_string());
+        json(request, "kubernetes").await.map(|_| ())
+    }
+}
+
+/// The API path of a workload, refusing names that are not cluster names so
+/// nothing but a name ends up in the path.
+pub fn restart_path(kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<String> {
+    if !workload.is_valid() {
+        return Err(ProviderError::Invalid(format!(
+            "kubernetes: \"{workload}\" is not a valid namespace/name"
+        )));
+    }
+    let resource = match kind {
+        WorkloadKind::Deployment => "deployments",
+        WorkloadKind::StatefulSet => "statefulsets",
+        WorkloadKind::DaemonSet => "daemonsets",
+        _ => {
+            return Err(ProviderError::Unsupported(format!(
+                "kubernetes: {kind} cannot be restarted"
+            )))
+        }
+    };
+    Ok(format!(
+        "/apis/apps/v1/namespaces/{}/{resource}/{}",
+        workload.namespace, workload.name
+    ))
+}
+
+/// The patch `kubectl rollout restart` sends: a new value for the pod
+/// template's `restartedAt` annotation makes the controller replace every
+/// pod, one at a time.
+pub fn restart_patch(at: &str) -> Value {
+    serde_json::json!({
+        "spec": { "template": { "metadata": { "annotations": {
+            "kubectl.kubernetes.io/restartedAt": at
+        } } } }
+    })
 }
 
 #[async_trait]
@@ -276,6 +343,30 @@ mod tests {
         ];
         let workloads = parse_workloads(&items, "Deployment");
         assert_eq!((workloads[0].ready, workloads[0].desired), (1, 2));
+    }
+
+    #[test]
+    fn a_restart_patches_the_workload_of_its_kind() {
+        let workload: WorkloadRef = "web/site".parse().unwrap();
+        assert_eq!(
+            restart_path(WorkloadKind::Deployment, &workload).unwrap(),
+            "/apis/apps/v1/namespaces/web/deployments/site"
+        );
+        assert_eq!(
+            restart_path(WorkloadKind::DaemonSet, &workload).unwrap(),
+            "/apis/apps/v1/namespaces/web/daemonsets/site"
+        );
+        let sneaky = WorkloadRef {
+            namespace: "web".to_string(),
+            name: "site?dryRun=All".to_string(),
+        };
+        assert!(restart_path(WorkloadKind::StatefulSet, &sneaky).is_err());
+        let patch = restart_patch("2026-01-01T00:00:00Z");
+        assert_eq!(
+            patch["spec"]["template"]["metadata"]["annotations"]
+                ["kubectl.kubernetes.io/restartedAt"],
+            "2026-01-01T00:00:00Z"
+        );
     }
 
     #[test]

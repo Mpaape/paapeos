@@ -76,6 +76,7 @@ impl AppState {
             lang,
             site: &self.server.title,
             adapters: &self.adapters,
+            caller: None,
         }
     }
 

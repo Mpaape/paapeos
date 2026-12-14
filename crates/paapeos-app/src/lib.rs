@@ -8,19 +8,21 @@
 #![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 use futures::future::join_all;
-use paapeos_core::config::{AgentEntry, AppEntry, Network as NetworkConfig};
+use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
-    Agent, Alert, App, AppSource, Check, ClusterNode, DnsAnswer, DnsName, DnsOutcome, DnsResolver,
-    Filesystem, Health, Library, Machine, Model, Module, Playback, Repository, VaultStatus, Volume,
-    Workload,
+    time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, ClusterNode, DnsAnswer,
+    DnsName, DnsOutcome, DnsResolver, Filesystem, Health, HealthSample, Library, Machine, Model,
+    Module, Playback, Principal, Repository, VaultStatus, Volume, Workload, WorkloadKind,
+    WorkloadRef,
 };
-use paapeos_core::ports::ProviderResult;
+use paapeos_core::ports::{AuditLog, HealthHistory, ProviderResult};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
 use serde::Serialize;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
@@ -206,8 +208,33 @@ impl<T: Clone> Cached<T> {
     }
 }
 
+/// An action whose outcome could not be written to the audit log.
+///
+/// When the request itself cannot be recorded, nothing was done. When only
+/// the result cannot, the message says what happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAudited(pub String);
+
+impl std::fmt::Display for NotAudited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotAudited {}
+
+/// The audit name of a rolling restart.
+pub const RESTART_ACTION: &str = "workload.restart";
+
+/// Longest target text written to the audit log.
+const TARGET_LIMIT: usize = 300;
+
 pub struct Service {
     providers: Providers,
+    actions: Actions,
+    audit_log: Option<Arc<dyn AuditLog>>,
+    health_history: Option<Arc<dyn HealthHistory>>,
+    retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
     declared_agents: Vec<AgentEntry>,
     network: NetworkConfig,
@@ -238,6 +265,10 @@ impl Service {
     pub fn new(providers: Providers, declared_apps: Vec<AppEntry>, limit: Duration) -> Service {
         Service {
             providers,
+            actions: Actions::default(),
+            audit_log: None,
+            health_history: None,
+            retention: None,
             declared_apps,
             declared_agents: Vec::new(),
             network: NetworkConfig::default(),
@@ -263,6 +294,166 @@ impl Service {
     pub fn with_network(mut self, network: NetworkConfig) -> Service {
         self.network = network;
         self
+    }
+
+    /// Which actions are switched on (`[actions]`).
+    pub fn with_actions(mut self, actions: Actions) -> Service {
+        self.actions = actions;
+        self
+    }
+
+    /// Where actions are recorded. Without it, every action is refused.
+    pub fn with_audit(mut self, audit: Arc<dyn AuditLog>) -> Service {
+        self.audit_log = Some(audit);
+        self
+    }
+
+    /// Where the health of every service is sampled, and for how long the
+    /// samples are kept. `None` keeps no history.
+    pub fn with_history(
+        mut self,
+        history: Arc<dyn HealthHistory>,
+        retention: Option<Duration>,
+    ) -> Service {
+        self.health_history = Some(history);
+        self.retention = retention;
+        self
+    }
+
+    /// Whether `caller` may restart workloads of `namespace`: an operator,
+    /// a namespace in `[actions] restart_namespaces`, and a service that can.
+    pub fn may_restart(&self, caller: Option<&Principal>, namespace: &str) -> bool {
+        caller.is_some_and(|caller| caller.role.may_act())
+            && self.providers.control.is_some()
+            && self.audit_log.is_some()
+            && self.actions.may_restart_in(namespace)
+    }
+
+    /// Restarts a workload for `actor`, one replica at a time.
+    ///
+    /// Every call is audited: a refusal as one event; an attempt as a
+    /// `requested` event written before anything changes, then the result.
+    /// The returned event is the last one written; its outcome says whether
+    /// the restart was refused, failed or requested from the cluster.
+    pub async fn restart(
+        &self,
+        actor: &Principal,
+        kind: WorkloadKind,
+        workload: WorkloadRef,
+    ) -> Result<AuditEvent, NotAudited> {
+        let Some(audit) = &self.audit_log else {
+            return Err(NotAudited(
+                "no audit log is configured, so no action is carried out".to_string(),
+            ));
+        };
+        let mut target = format!("{kind} {workload}");
+        if target.len() > TARGET_LIMIT {
+            let mut end = TARGET_LIMIT;
+            while !target.is_char_boundary(end) {
+                end -= 1;
+            }
+            target.truncate(end);
+        }
+        let event = |outcome| AuditEvent {
+            at: time::rfc3339(time::now_unix()),
+            actor: actor.name.clone(),
+            action: RESTART_ACTION.to_string(),
+            target: target.clone(),
+            outcome,
+        };
+        let refusal = if !actor.role.may_act() {
+            Some("only an operator may restart workloads".to_string())
+        } else if !workload.is_valid() {
+            Some("the namespace or the name is not a valid cluster name".to_string())
+        } else if !self.actions.may_restart_in(&workload.namespace) {
+            Some(format!(
+                "restarting workloads of namespace \"{}\" is not allowed: add it to [actions] restart_namespaces",
+                workload.namespace
+            ))
+        } else if self.providers.control.is_none() {
+            Some("no configured service can restart workloads".to_string())
+        } else {
+            None
+        };
+        let control = match (refusal, &self.providers.control) {
+            (None, Some(control)) => control,
+            (refusal, _) => {
+                let refused = event(AuditOutcome::Refused(refusal.unwrap_or_default()));
+                audit.record(refused.clone()).await.map_err(|error| {
+                    NotAudited(format!("the refusal could not be recorded: {error}"))
+                })?;
+                return Ok(refused);
+            }
+        };
+        audit
+            .record(event(AuditOutcome::Requested))
+            .await
+            .map_err(|error| {
+                NotAudited(format!(
+                    "the request could not be recorded, so nothing was done: {error}"
+                ))
+            })?;
+        let outcome = match tokio::time::timeout(self.limit, control.restart(kind, &workload)).await
+        {
+            Ok(Ok(())) => AuditOutcome::Succeeded,
+            Ok(Err(error)) => AuditOutcome::Failed(error.to_string()),
+            Err(_) => AuditOutcome::Failed("timed out".to_string()),
+        };
+        let done = event(outcome);
+        audit.record(done.clone()).await.map_err(|error| {
+            NotAudited(format!(
+                "the restart {} but its result could not be recorded: {error}",
+                done.outcome.slug()
+            ))
+        })?;
+        Ok(done)
+    }
+
+    /// The last `limit` audited actions, newest first.
+    pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
+        section(
+            self.audit_log.as_ref().map(|audit| audit.recent(limit)),
+            self.limit,
+        )
+        .await
+    }
+
+    /// The last `limit` health samples of the service `id`, newest first.
+    /// `None` when no service has that id.
+    pub async fn history(&self, id: &str, limit: usize) -> Option<Section<Vec<HealthSample>>> {
+        if !self.services.iter().any(|service| service.id == id) {
+            return None;
+        }
+        let history = self
+            .health_history
+            .as_ref()
+            .filter(|_| self.retention.is_some());
+        Some(
+            section(
+                history.map(|history| history.history(id, limit)),
+                self.limit,
+            )
+            .await,
+        )
+    }
+
+    /// Takes one health sample of every service at `unix` seconds and drops
+    /// the samples older than the retention. Returns how many were taken.
+    pub async fn sample_health(&self, unix: u64) -> ProviderResult<usize> {
+        let (Some(history), Some(retention)) = (&self.health_history, self.retention) else {
+            return Ok(0);
+        };
+        let samples: Vec<(String, Health)> = self
+            .services()
+            .await
+            .into_iter()
+            .map(|status| (status.service.id, status.health))
+            .collect();
+        history.record(unix, &samples).await?;
+        history
+            .prune(unix.saturating_sub(retention.as_secs()))
+            .await?;
+        Ok(samples.len())
     }
 
     pub async fn overview(&self) -> Overview {
@@ -516,7 +707,14 @@ impl Service {
             Module::Media => screens::media(tx, &self.media().await),
             Module::Code => screens::code(tx, &self.code().await),
             Module::Agents => screens::agents(tx, &self.agents().await),
-            Module::Infra => screens::infra(tx, &self.infra().await),
+            Module::Infra => {
+                let caller = tx.caller;
+                let restartable = |workload: &Workload| {
+                    workload.kind.parse::<WorkloadKind>().is_ok()
+                        && self.may_restart(caller, &workload.namespace)
+                };
+                screens::infra(tx, &self.infra().await, &restartable)
+            }
             Module::Storage => screens::storage(tx, &self.storage().await),
             Module::Network => screens::network(tx, &self.network().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
@@ -839,11 +1037,13 @@ fn attention(
 mod tests {
     use super::*;
     use async_trait::async_trait;
+    use paapeos_core::model::Role;
     use paapeos_core::ports::{
         AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, ProviderError,
-        VaultProvider,
+        VaultProvider, WorkloadControl,
     };
-    use std::sync::Arc;
+    use paapeos_core::service::ServiceInfo;
+    use paapeos_store::MemoryStore;
 
     struct FixedMachines(ProviderResult<Vec<Machine>>);
 
@@ -1039,6 +1239,258 @@ mod tests {
         async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
             Ok(Vec::new())
         }
+    }
+
+    /// Counts restarts and answers with a fixed result.
+    struct FakeControl {
+        result: ProviderResult<()>,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeControl {
+        fn answering(result: ProviderResult<()>) -> Arc<FakeControl> {
+            Arc::new(FakeControl {
+                result,
+                calls: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl WorkloadControl for FakeControl {
+        async fn restart(&self, kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("{kind} {workload}"));
+            self.result.clone()
+        }
+    }
+
+    /// An audit log that cannot be written.
+    struct BrokenAudit;
+
+    #[async_trait]
+    impl AuditLog for BrokenAudit {
+        async fn record(&self, _event: AuditEvent) -> ProviderResult<()> {
+            Err(ProviderError::Unreachable("disk full".to_string()))
+        }
+        async fn recent(&self, _limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn principal(name: &str, role: Role) -> Principal {
+        Principal {
+            name: name.to_string(),
+            role,
+        }
+    }
+
+    fn acting_service(
+        control: &Arc<FakeControl>,
+        audit: Arc<dyn AuditLog>,
+        workloads: Vec<Workload>,
+    ) -> Service {
+        let providers = Providers {
+            cluster: Some(Arc::new(FixedCluster(workloads))),
+            control: Some(control.clone()),
+            ..Providers::default()
+        };
+        Service::new(providers, Vec::new(), Duration::from_millis(200))
+            .with_actions(Actions {
+                restart_namespaces: vec!["web".to_string()],
+            })
+            .with_audit(audit)
+    }
+
+    fn site() -> WorkloadRef {
+        "web/site".parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_operator_restarts_and_both_steps_are_audited() {
+        let control = FakeControl::answering(Ok(()));
+        let store = Arc::new(MemoryStore::default());
+        let service = acting_service(&control, store.clone(), Vec::new());
+        let event = service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::Deployment,
+                site(),
+            )
+            .await
+            .expect("audited");
+        assert_eq!(event.outcome, AuditOutcome::Succeeded);
+        assert_eq!(event.actor, "phone");
+        assert_eq!(event.action, RESTART_ACTION);
+        assert_eq!(event.target, "Deployment web/site");
+        assert_eq!(control.calls(), vec!["Deployment web/site"]);
+        let log = store.recent(10).await.unwrap();
+        let outcomes: Vec<&str> = log.iter().map(|event| event.outcome.slug()).collect();
+        assert_eq!(outcomes, vec!["succeeded", "requested"]);
+    }
+
+    #[tokio::test]
+    async fn refusals_are_audited_and_nothing_is_restarted() {
+        let control = FakeControl::answering(Ok(()));
+        let store = Arc::new(MemoryStore::default());
+        let service = acting_service(&control, store.clone(), Vec::new());
+        let viewer = service
+            .restart(
+                &principal("tv", Role::Viewer),
+                WorkloadKind::Deployment,
+                site(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(viewer.outcome, AuditOutcome::Refused(ref why) if why.contains("operator"))
+        );
+        let elsewhere = service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::StatefulSet,
+                "kube-system/coredns".parse().unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(elsewhere.outcome, AuditOutcome::Refused(ref why) if why.contains("restart_namespaces"))
+        );
+        let invalid = service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::Deployment,
+                WorkloadRef {
+                    namespace: "web".to_string(),
+                    name: "Site?x=1".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid.outcome.slug(), "refused");
+        assert!(control.calls().is_empty());
+        assert_eq!(store.recent(10).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_failed_restart_is_audited_as_failed() {
+        let control = FakeControl::answering(Err(ProviderError::Unauthorized(
+            "kubernetes: HTTP 403".into(),
+        )));
+        let store = Arc::new(MemoryStore::default());
+        let service = acting_service(&control, store.clone(), Vec::new());
+        let event = service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::Deployment,
+                site(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            event.outcome,
+            AuditOutcome::Failed("kubernetes: HTTP 403".to_string())
+        );
+        assert_eq!(store.recent(10).await.unwrap()[0], event);
+    }
+
+    #[tokio::test]
+    async fn without_a_working_audit_log_nothing_is_done() {
+        let control = FakeControl::answering(Ok(()));
+        let broken = acting_service(&control, Arc::new(BrokenAudit), Vec::new());
+        let operator = principal("phone", Role::Operator);
+        assert!(broken
+            .restart(&operator, WorkloadKind::Deployment, site())
+            .await
+            .is_err());
+        let providers = Providers {
+            control: Some(control.clone()),
+            ..Providers::default()
+        };
+        let unaudited = Service::new(providers, Vec::new(), Duration::from_millis(200))
+            .with_actions(Actions {
+                restart_namespaces: vec!["web".to_string()],
+            });
+        assert!(unaudited
+            .restart(&operator, WorkloadKind::Deployment, site())
+            .await
+            .is_err());
+        assert!(control.calls().is_empty());
+        assert!(!unaudited.may_restart(Some(&operator), "web"));
+    }
+
+    #[tokio::test]
+    async fn the_infra_screen_offers_restarts_only_to_operators() {
+        let control = FakeControl::answering(Ok(()));
+        let workload = |namespace: &str| Workload {
+            namespace: namespace.to_string(),
+            name: "site".to_string(),
+            kind: "Deployment".to_string(),
+            ready: 1,
+            desired: 1,
+        };
+        let service = acting_service(
+            &control,
+            Arc::new(MemoryStore::default()),
+            vec![workload("web"), workload("other")],
+        );
+        async fn commands(service: &Service, caller: Option<&Principal>) -> usize {
+            let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
+            let tx = screens::Texts {
+                i18n: &i18n,
+                lang: paapeos_core::presentation::i18n::Lang::En,
+                site: "Lab",
+                adapters: &[],
+                caller,
+            };
+            let screen = service.screen(Module::Infra, &tx).await;
+            let json = serde_json::to_value(&screen).unwrap();
+            json.to_string().matches("\"restart_workload\"").count()
+        }
+        assert_eq!(commands(&service, None).await, 0);
+        assert_eq!(
+            commands(&service, Some(&principal("tv", Role::Viewer))).await,
+            0
+        );
+        assert_eq!(
+            commands(&service, Some(&principal("phone", Role::Operator))).await,
+            1,
+            "only the workload in an allowed namespace"
+        );
+    }
+
+    #[tokio::test]
+    async fn health_is_sampled_kept_and_pruned() {
+        let store = Arc::new(MemoryStore::default());
+        let services = vec![ServiceInfo {
+            id: "wiki".to_string(),
+            name: "Wiki".to_string(),
+            adapter: "web".to_string(),
+            capabilities: Vec::new(),
+            modules: Vec::new(),
+            health_url: None,
+            url: None,
+            runs_on: None,
+        }];
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+            .with_services(services)
+            .with_history(store.clone(), Some(Duration::from_secs(100)));
+        assert_eq!(service.sample_health(1_000).await.unwrap(), 1);
+        assert_eq!(service.sample_health(1_060).await.unwrap(), 1);
+        assert_eq!(service.sample_health(1_150).await.unwrap(), 1);
+        let Some(Section::Ready(samples)) = service.history("wiki", 10).await else {
+            panic!("the wiki has a history");
+        };
+        assert_eq!(samples.len(), 2, "the sample at 1000 is older than 100 s");
+        assert_eq!(samples[0].health, Health::Unknown);
+        assert!(service.history("nothing", 10).await.is_none());
+        let without = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200));
+        assert_eq!(without.sample_health(1).await.unwrap(), 0);
     }
 
     fn agent_entry(name: &str, workload: &str) -> AgentEntry {
@@ -1260,6 +1712,7 @@ mod tests {
             lang: paapeos_core::presentation::i18n::Lang::En,
             site: "Lab",
             adapters: &[],
+            caller: None,
         };
         for module in Module::ALL {
             let screen = service.screen(module, &tx).await;

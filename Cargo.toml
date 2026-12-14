@@ -30,6 +30,7 @@ paapeos-core = { path = "crates/paapeos-core" }
 paapeos-app = { path = "crates/paapeos-app" }
 paapeos-providers = { path = "crates/paapeos-providers" }
 paapeos-web = { path = "crates/paapeos-web" }
+paapeos-store = { path = "crates/paapeos-store" }
 
 # Lints shared by every crate (each manifest has `lints.workspace = true`).
 # Crates other than paapeos-core allow `missing_docs` and the clippy doc

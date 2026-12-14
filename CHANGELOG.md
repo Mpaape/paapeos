@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `HealthHistory` port, and `Providers::control` for the `WorkloadControl` port.
 - `[actions] restart_namespaces`: the namespaces whose workloads an operator may restart. Empty by default, which keeps restarting off.
 - `Cell::Command`, a screen cell that asks for an action (`Command::RestartWorkload`).
+- The Kubernetes adapter restarts Deployments, StatefulSets and DaemonSets the way `kubectl rollout restart` does: it patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation. It needs the `patch` verb in the allowed namespaces.
+- `Service::restart` audits every restart: a refusal (not an operator, a namespace that is not allowed, an invalid name, nothing that can restart) as one event; an attempt as a `requested` event written before anything changes, then its result. An action that cannot be recorded is not carried out. `Service::audit` lists the log.
+- `Service::sample_health` stores the health of every service once per cycle and prunes what is older than the retention; `Service::history` reads it back.
+- The Infra screen has a restart button on each workload the caller may restart: only for an operator, and only in an allowed namespace.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed

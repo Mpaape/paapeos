@@ -790,6 +790,7 @@ dependencies = [
  "async-trait",
  "futures",
  "paapeos-core",
+ "paapeos-store",
  "serde",
  "serde_json",
  "tokio",

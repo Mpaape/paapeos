@@ -20,6 +20,7 @@ use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     MachineProvider, MediaProvider, ModelProvider, Providers, VaultProvider, VolumeProvider,
+    WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo};
 use reqwest::Client;
@@ -40,6 +41,8 @@ pub struct Plug {
     pub alerts: Option<Arc<dyn AlertProvider>>,
     pub checks: Option<Arc<dyn CheckProvider>>,
     pub cluster: Option<Arc<dyn ClusterProvider>>,
+    /// What restarts workloads; comes with the cluster it belongs to.
+    pub control: Option<Arc<dyn WorkloadControl>>,
     pub volumes: Option<Arc<dyn VolumeProvider>>,
     pub models: Option<Arc<dyn ModelProvider>>,
     pub vault: Option<Arc<dyn VaultProvider>>,
@@ -231,7 +234,8 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
         .longhorn
         .then(|| kubernetes.clone() as Arc<dyn VolumeProvider>);
     Ok(Plug {
-        cluster: Some(kubernetes),
+        cluster: Some(kubernetes.clone()),
+        control: Some(kubernetes),
         volumes,
         ..Plug::default()
     })
@@ -420,6 +424,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     one(&mut providers.alerts, plug.alerts, Capability::Alerts)?;
     one(&mut providers.checks, plug.checks, Capability::Checks)?;
     one(&mut providers.cluster, plug.cluster, Capability::Cluster)?;
+    one(&mut providers.control, plug.control, Capability::Cluster)?;
     one(&mut providers.volumes, plug.volumes, Capability::Volumes)?;
     one(&mut providers.vault, plug.vault, Capability::Vault)?;
     providers.models.extend(plug.models);
