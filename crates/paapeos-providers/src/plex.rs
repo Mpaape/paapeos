@@ -4,6 +4,7 @@ use crate::http::{base, json, secret, text};
 use async_trait::async_trait;
 use futures::future::join_all;
 use paapeos_core::model::{Library, Playback};
+use paapeos_core::ports::ProviderError;
 use paapeos_core::ports::{MediaProvider, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
@@ -45,7 +46,7 @@ impl MediaProvider for Plex {
     }
 
     async fn libraries(&self) -> ProviderResult<Vec<Library>> {
-        let sections = parse_sections(&self.get("/library/sections", &[]).await?);
+        let sections = parse_sections(&self.get("/library/sections", &[]).await?)?;
         let libraries = sections.into_iter().map(|(key, title, kind)| async move {
             // Asking for zero items returns only the total.
             let count = self
@@ -68,20 +69,33 @@ impl MediaProvider for Plex {
     }
 
     async fn playing(&self) -> ProviderResult<Vec<Playback>> {
-        Ok(parse_sessions(&self.get("/status/sessions", &[]).await?))
+        parse_sessions(&self.get("/status/sessions", &[]).await?)
     }
 }
 
-fn list<'a>(body: &'a Value, pointer: &str) -> &'a [Value] {
-    body.pointer(pointer)
+/// The list under `MediaContainer`. Plex leaves the list out when it is
+/// empty, but a body without `MediaContainer` is not a Plex answer.
+fn list<'a>(body: &'a Value, key: &str) -> ProviderResult<&'a [Value]> {
+    let container = body
+        .get("MediaContainer")
+        .filter(|container| container.is_object())
+        .ok_or_else(|| {
+            ProviderError::Invalid("plex: unexpected response, no MediaContainer".to_string())
+        })?;
+    Ok(container
+        .get(key)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// Each library as (key, title, kind), sorted by title.
-pub fn parse_sections(body: &Value) -> Vec<(String, String, String)> {
-    let mut sections: Vec<(String, String, String)> = list(body, "/MediaContainer/Directory")
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body has no `MediaContainer`.
+pub fn parse_sections(body: &Value) -> ProviderResult<Vec<(String, String, String)>> {
+    let mut sections: Vec<(String, String, String)> = list(body, "Directory")?
         .iter()
         .filter_map(|item| {
             Some((
@@ -92,7 +106,7 @@ pub fn parse_sections(body: &Value) -> Vec<(String, String, String)> {
         })
         .collect();
     sections.sort_by(|a, b| a.1.cmp(&b.1));
-    sections
+    Ok(sections)
 }
 
 pub fn parse_total(body: &Value) -> Option<u64> {
@@ -100,8 +114,13 @@ pub fn parse_total(body: &Value) -> Option<u64> {
         .and_then(Value::as_u64)
 }
 
-pub fn parse_sessions(body: &Value) -> Vec<Playback> {
-    list(body, "/MediaContainer/Metadata")
+/// What is playing, from `GET /status/sessions`.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body has no `MediaContainer`.
+pub fn parse_sessions(body: &Value) -> ProviderResult<Vec<Playback>> {
+    Ok(list(body, "Metadata")?
         .iter()
         .filter_map(|item| {
             let title = text(item, "/title")?;
@@ -117,7 +136,7 @@ pub fn parse_sessions(body: &Value) -> Vec<Playback> {
                 state: text(item, "/Player/state"),
             })
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -133,13 +152,16 @@ mod tests {
             { "title": "no key" }
         ]}});
         assert_eq!(
-            parse_sections(&body),
+            parse_sections(&body).unwrap(),
             vec![
                 ("1".to_string(), "Films".to_string(), "movie".to_string()),
                 ("2".to_string(), "Shows".to_string(), "show".to_string()),
             ]
         );
-        assert!(parse_sections(&json!({ "MediaContainer": {} })).is_empty());
+        assert!(parse_sections(&json!({ "MediaContainer": {} }))
+            .unwrap()
+            .is_empty());
+        assert!(parse_sections(&json!({ "errors": [] })).is_err());
     }
 
     #[test]
@@ -156,12 +178,14 @@ mod tests {
               "User": { "title": "ana" }, "Player": { "title": "TV", "state": "playing" } },
             { "title": "A Film" }
         ]}});
-        let sessions = parse_sessions(&body);
+        let sessions = parse_sessions(&body).unwrap();
         assert_eq!(sessions[0].title, "Some Series · Pilot");
         assert_eq!(sessions[0].user.as_deref(), Some("ana"));
         assert_eq!(sessions[0].state.as_deref(), Some("playing"));
         assert_eq!(sessions[1].title, "A Film");
         assert_eq!(sessions[1].player, None);
-        assert!(parse_sessions(&json!({ "MediaContainer": { "size": 0 } })).is_empty());
+        assert!(parse_sessions(&json!({ "MediaContainer": { "size": 0 } }))
+            .unwrap()
+            .is_empty());
     }
 }

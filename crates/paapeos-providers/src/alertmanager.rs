@@ -1,27 +1,39 @@
 //! Firing alerts from Alertmanager.
 
-use crate::http::{base, json, text};
+use crate::http::{base, bearer, json, text};
 use async_trait::async_trait;
 use paapeos_core::model::Alert;
 use paapeos_core::ports::{AlertProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 pub struct Alertmanager {
     client: Client,
     url: String,
     filter: Vec<String>,
     ignore: Vec<String>,
+    token_file: Option<PathBuf>,
 }
 
 impl Alertmanager {
-    pub fn new(client: Client, url: &str, filter: &[String], ignore: &[String]) -> Alertmanager {
+    /// An Alertmanager at `url`. `filter` matchers are passed to its API,
+    /// alerts named in `ignore` are dropped, and `token_file`, when set, is
+    /// sent as a bearer token.
+    pub fn new(
+        client: Client,
+        url: &str,
+        filter: &[String],
+        ignore: &[String],
+        token_file: Option<PathBuf>,
+    ) -> Alertmanager {
         Alertmanager {
             client,
             url: base(url),
             filter: filter.to_vec(),
             ignore: ignore.to_vec(),
+            token_file,
         }
     }
 }
@@ -41,6 +53,7 @@ impl AlertProvider for Alertmanager {
             .client
             .get(format!("{}/api/v2/alerts", self.url))
             .query(&query);
+        let request = bearer(request, self.token_file.as_deref(), "alertmanager token").await?;
         parse_alerts(&json(request, "alertmanager").await?, &self.ignore)
     }
 }

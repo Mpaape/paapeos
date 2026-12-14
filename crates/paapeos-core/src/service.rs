@@ -139,6 +139,23 @@ pub struct ServiceStatus {
     pub health: Health,
 }
 
+/// Whether an adapter reads the service's `token_file`.
+///
+/// A `token_file` set on a service whose adapter does not read one is refused
+/// when the configuration is loaded, so a token is never ignored in silence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TokenUse {
+    /// It never sends a token; `token_file` is refused.
+    #[default]
+    None,
+    /// It sends the token when `token_file` is set.
+    Optional,
+    /// It cannot work without `token_file`.
+    Required,
+}
+
 /// A kind of service paapeOS knows how to talk to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdapterInfo {
@@ -152,6 +169,9 @@ pub struct AdapterInfo {
     pub needs_url: bool,
     /// The keys accepted under `options`.
     pub options: Vec<String>,
+    /// Whether it reads `token_file`.
+    #[serde(default)]
+    pub token: TokenUse,
 }
 
 /// The modules fed by a set of capabilities, each once, in a stable order.

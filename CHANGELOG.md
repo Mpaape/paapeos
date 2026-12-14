@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The language switch no longer follows a `Referer` whose path starts with `/\`, which browsers treat as another host.
 
 - `format::percent` shows `–` for `NaN` instead of `NaN%`, and the Prometheus adapter treats `NaN` and infinite samples as missing values.
+- The shared HTTP client follows a redirect only to the same host and never from `https` to `http`, so a token in a custom header (`X-Plex-Token`) is not sent to another host. A redirect that is not followed is an `Invalid` error that says so.
+- `token_file` is no longer ignored in silence: each adapter declares whether it reads one (`AdapterInfo::token`, `TokenUse`), a service whose adapter sends no token (`vaultwarden`, `web`) is refused, and Prometheus, Alertmanager and Gatus send it as a bearer token.
+- A response without the list an API should return (`data`, `items`, `MediaContainer`) is an `Invalid` error instead of an empty list, in the Forgejo, OpenAI-compatible, hub, Hangar, Plex and Kubernetes adapters.
+- Lists are paged: Kubernetes follows `continue` (500 per page), Forgejo pages up to `X-Total-Count`, the hub follows its `Link` header only on its own host, and Hangar follows `next_cursor` or `offset`. Each stops at a fixed number of pages.
+- The `hf-hub` adapter without a `url` (huggingface.co) needs `options.author`, instead of listing a thousand public models.
+- The app prober counts 404, 410 and 421 as degraded, not up.
+- The DNS client uses a random query id, rejects packets that are not responses (QR bit), and asks again over TCP when the UDP answer is truncated (TC bit).
+- Token files are read through one helper in every adapter.
 
 ### Deprecated
 

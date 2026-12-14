@@ -1045,7 +1045,7 @@ pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
 mod tests {
     use super::*;
     use crate::{CheckSummary, Dns};
-    use paapeos_core::service::ServiceInfo;
+    use paapeos_core::service::{ServiceInfo, TokenUse};
 
     fn adapter(name: &'static str, capability: Capability) -> AdapterInfo {
         AdapterInfo {
@@ -1054,6 +1054,7 @@ mod tests {
             capabilities: vec![capability],
             needs_url: true,
             options: Vec::new(),
+            token: TokenUse::Optional,
         }
     }
 

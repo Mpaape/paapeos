@@ -2,7 +2,8 @@
 //! configuration file that tunes it.
 
 use paapeos_core::ports::{ProviderError, ProviderResult};
-use reqwest::{Client, RequestBuilder};
+use reqwest::header::HeaderMap;
+use reqwest::{redirect, Client, RequestBuilder, Url};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -27,10 +28,30 @@ impl Default for HttpSettings {
     }
 }
 
+/// Most redirects followed for one request.
+const MAX_REDIRECTS: usize = 10;
+
 /// Builds the HTTP client shared by the providers.
+///
+/// It follows a redirect only to the same host, and never from `https` down
+/// to `http` (see [`redirect_allowed`]): adapters send tokens in custom
+/// headers (`X-Plex-Token`, `X-Api-Key`) that would otherwise go along to
+/// whatever host a redirect names. A redirect that is not followed comes back
+/// as the `3xx` response itself.
 pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResult<Client> {
+    let policy = redirect::Policy::custom(|attempt| {
+        let previous = attempt.previous();
+        if previous.len() > MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        match previous.last() {
+            Some(from) if !redirect_allowed(from, attempt.url()) => attempt.stop(),
+            _ => attempt.follow(),
+        }
+    });
     let mut builder = Client::builder()
         .timeout(Duration::from_secs(config.timeout_seconds.max(1)))
+        .redirect(policy)
         .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
     for path in config.extra_ca_files.iter().chain(extra_ca) {
         let pem = std::fs::read(path).map_err(|error| {
@@ -48,8 +69,32 @@ pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResu
         .map_err(|error| ProviderError::Invalid(format!("cannot build HTTP client: {error}")))
 }
 
+/// Whether a redirect from `from` to `to` may be followed: same host, and
+/// not from `https` to `http`. A port change is allowed (`http` on 80 to
+/// `https` on 443 is the usual one).
+#[must_use]
+pub fn redirect_allowed(from: &Url, to: &Url) -> bool {
+    let same_host = match (from.host_str(), to.host_str()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    let downgrade = from.scheme() == "https" && to.scheme() != "https";
+    same_host && !downgrade
+}
+
 /// Sends a request and reads a JSON body, naming the provider in any error.
 pub(crate) async fn json(request: RequestBuilder, provider: &str) -> ProviderResult<Value> {
+    json_with_headers(request, provider)
+        .await
+        .map(|(_, body)| body)
+}
+
+/// Like [`json`], and also returns the response headers, for the APIs that
+/// page through them (`Link`, `X-Total-Count`).
+pub(crate) async fn json_with_headers(
+    request: RequestBuilder,
+    provider: &str,
+) -> ProviderResult<(HeaderMap, Value)> {
     let response = request.send().await.map_err(|error| {
         let message = format!("{provider}: {}", describe(&error));
         if error.is_timeout() {
@@ -62,10 +107,12 @@ pub(crate) async fn json(request: RequestBuilder, provider: &str) -> ProviderRes
     if !status.is_success() {
         return Err(status_error(provider, status.as_u16()));
     }
-    response
+    let headers = response.headers().clone();
+    let body = response
         .json::<Value>()
         .await
-        .map_err(|error| ProviderError::Invalid(format!("{provider}: {}", describe(&error))))
+        .map_err(|error| ProviderError::Invalid(format!("{provider}: {}", describe(&error))))?;
+    Ok((headers, body))
 }
 
 /// The error for an HTTP status that is not a success.
@@ -76,6 +123,9 @@ pub(crate) fn status_error(provider: &str, status: u16) -> ProviderError {
         404 | 410 => ProviderError::NotFound(message),
         405 | 501 => ProviderError::Unsupported(message),
         408 | 504 => ProviderError::Timeout(message),
+        300..=399 => ProviderError::Invalid(format!(
+            "{message}: a redirect to another host or to plain http was not followed"
+        )),
         _ => ProviderError::Unreachable(message),
     }
 }
@@ -99,6 +149,53 @@ pub(crate) async fn secret(path: &Path, what: &str) -> ProviderResult<String> {
         ProviderError::Invalid(format!("cannot read {what} {}: {error}", path.display()))
     })?;
     Ok(raw.trim().to_string())
+}
+
+/// Adds `Authorization: Bearer` with the token read from `token_file`, when
+/// one is configured.
+pub(crate) async fn bearer(
+    request: RequestBuilder,
+    token_file: Option<&Path>,
+    what: &str,
+) -> ProviderResult<RequestBuilder> {
+    match token_file {
+        Some(path) => Ok(request.bearer_auth(secret(path, what).await?)),
+        None => Ok(request),
+    }
+}
+
+/// The container a response must have, or an error that says the response
+/// is not what the API should answer. An API that changed, or an error page
+/// served with status 200, must not read as "nothing there".
+pub(crate) fn expect<'a>(
+    value: Option<&'a Value>,
+    provider: &str,
+    what: &str,
+) -> ProviderResult<&'a Vec<Value>> {
+    value.and_then(Value::as_array).ok_or_else(|| {
+        ProviderError::Invalid(format!("{provider}: unexpected response, no {what} list"))
+    })
+}
+
+/// The URL of the `rel="next"` entry of a `Link` header (RFC 8288), the way
+/// GitHub-style APIs page.
+#[must_use]
+pub fn next_link(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(reqwest::header::LINK)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .find_map(|entry| {
+            let (target, params) = entry.split_once(';')?;
+            let is_next = params.split(';').any(|param| {
+                let param = param.trim().replace(' ', "");
+                param == "rel=\"next\"" || param == "rel=next"
+            });
+            let target = target.trim();
+            (is_next && target.starts_with('<') && target.ends_with('>'))
+                .then(|| target[1..target.len() - 1].to_string())
+        })
 }
 
 pub(crate) fn base(url: &str) -> String {
@@ -132,8 +229,60 @@ mod tests {
             status_error("x", 501),
             ProviderError::Unsupported(_)
         ));
+        assert!(matches!(status_error("x", 302), ProviderError::Invalid(_)));
         let error = status_error("gatus", 500);
         assert!(matches!(error, ProviderError::Unreachable(_)));
         assert_eq!(error.to_string(), "gatus: HTTP 500");
+    }
+
+    #[test]
+    fn redirects_stay_on_the_same_host_and_never_downgrade() {
+        let url = |text: &str| Url::parse(text).unwrap();
+        let from = url("http://media.homelab.example:32400/library");
+        assert!(redirect_allowed(
+            &from,
+            &url("https://media.homelab.example/library")
+        ));
+        assert!(redirect_allowed(
+            &from,
+            &url("http://MEDIA.homelab.example:32400/web")
+        ));
+        assert!(!redirect_allowed(
+            &from,
+            &url("http://elsewhere.example.com/")
+        ));
+        assert!(!redirect_allowed(
+            &url("https://media.homelab.example/"),
+            &url("http://media.homelab.example/")
+        ));
+    }
+
+    #[test]
+    fn the_next_page_is_read_from_the_link_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::LINK,
+            "<https://hub.example.com/api/models?cursor=abc>; rel=\"next\", <https://hub.example.com/api/models>; rel=\"first\""
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            next_link(&headers).as_deref(),
+            Some("https://hub.example.com/api/models?cursor=abc")
+        );
+        assert_eq!(next_link(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn a_missing_list_is_an_error_not_an_empty_list() {
+        let body = serde_json::json!({ "error": "x" });
+        assert!(matches!(
+            expect(body.get("data"), "forgejo", "repository"),
+            Err(ProviderError::Invalid(_))
+        ));
+        let body = serde_json::json!({ "data": [] });
+        assert!(expect(body.get("data"), "forgejo", "repository")
+            .unwrap()
+            .is_empty());
     }
 }

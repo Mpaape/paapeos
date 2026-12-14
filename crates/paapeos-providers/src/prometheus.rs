@@ -1,12 +1,13 @@
 //! Machines and filesystems from `node_exporter` metrics in Prometheus.
 
-use crate::http::{base, json};
+use crate::http::{base, bearer, json};
 use async_trait::async_trait;
 use paapeos_core::model::{Filesystem, Machine};
 use paapeos_core::ports::{MachineProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
 const NAMES: &str = "last_over_time(node_uname_info[1d])";
 const UP: &str = "up";
@@ -33,13 +34,17 @@ impl Sample {
 pub struct Prometheus {
     client: Client,
     url: String,
+    token_file: Option<PathBuf>,
 }
 
 impl Prometheus {
-    pub fn new(client: Client, url: &str) -> Prometheus {
+    /// A Prometheus at `url`; `token_file`, when set, is sent as a bearer
+    /// token (for a Prometheus behind an authenticating proxy).
+    pub fn new(client: Client, url: &str, token_file: Option<PathBuf>) -> Prometheus {
         Prometheus {
             client,
             url: base(url),
+            token_file,
         }
     }
 
@@ -48,6 +53,7 @@ impl Prometheus {
             .client
             .get(format!("{}/api/v1/query", self.url))
             .query(&[("query", expression)]);
+        let request = bearer(request, self.token_file.as_deref(), "prometheus token").await?;
         parse_vector(&json(request, "prometheus").await?)
     }
 }

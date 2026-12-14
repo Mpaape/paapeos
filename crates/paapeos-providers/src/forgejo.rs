@@ -1,6 +1,6 @@
 //! Repositories of a Forgejo or Gitea server.
 
-use crate::http::{base, json, secret, text};
+use crate::http::{base, expect, json_with_headers, secret, text};
 use async_trait::async_trait;
 use paapeos_core::model::Repository;
 use paapeos_core::ports::{CodeProvider, ProviderResult};
@@ -37,24 +37,59 @@ impl CodeProvider for Forgejo {
         self.name.clone()
     }
 
+    /// Pages through `GET /api/v1/repos/search`, [`PAGE_SIZE`] at a time,
+    /// until the `X-Total-Count` the server reports is reached, a page comes
+    /// back short, or [`MAX_PAGES`] pages were read.
     async fn repositories(&self) -> ProviderResult<Vec<Repository>> {
-        let mut request = self
-            .client
-            .get(format!("{}/api/v1/repos/search", self.url))
-            .query(&[("limit", "50"), ("sort", "updated"), ("order", "desc")]);
-        if let Some(path) = &self.token_file {
-            let token = secret(path, "code host token").await?;
-            request = request.header("Authorization", format!("token {token}"));
+        let token = match &self.token_file {
+            Some(path) => Some(secret(path, "code host token").await?),
+            None => None,
+        };
+        let mut repositories: Vec<Repository> = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let mut request = self
+                .client
+                .get(format!("{}/api/v1/repos/search", self.url))
+                .query(&[
+                    ("limit", PAGE_SIZE.to_string()),
+                    ("page", page.to_string()),
+                    ("sort", "updated".to_string()),
+                    ("order", "desc".to_string()),
+                ]);
+            if let Some(token) = &token {
+                request = request.header("Authorization", format!("token {token}"));
+            }
+            let (headers, body) = json_with_headers(request, "code host").await?;
+            let listed = expect(body.get("data"), "code host", "repository")?.len();
+            repositories.extend(parse_repositories(&body)?);
+            let total = headers
+                .get("x-total-count")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<usize>().ok());
+            let done = listed < PAGE_SIZE || total.is_some_and(|total| repositories.len() >= total);
+            if done {
+                break;
+            }
         }
-        Ok(parse_repositories(&json(request, "code host").await?))
+        repositories.dedup_by(|a, b| a.full_name == b.full_name);
+        Ok(repositories)
     }
 }
 
-pub fn parse_repositories(body: &Value) -> Vec<Repository> {
-    body.get("data")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+/// Repositories asked per page.
+const PAGE_SIZE: usize = 50;
+/// Most pages read: 1000 repositories.
+const MAX_PAGES: usize = 20;
+
+/// Reads one page of `GET /api/v1/repos/search`. Repositories without a
+/// name or a page are skipped.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// when the body has no `data` list.
+pub fn parse_repositories(body: &Value) -> ProviderResult<Vec<Repository>> {
+    Ok(expect(body.get("data"), "code host", "repository")?
         .iter()
         .filter_map(|item| {
             Some(Repository {
@@ -72,7 +107,7 @@ pub fn parse_repositories(body: &Value) -> Vec<Repository> {
                     .unwrap_or(0),
             })
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -89,13 +124,13 @@ mod tests {
             { "full_name": "ana/empty", "html_url": "https://git.example.test/ana/empty" },
             { "description": "no name" }
         ]});
-        let repositories = parse_repositories(&body);
+        let repositories = parse_repositories(&body).unwrap();
         assert_eq!(repositories.len(), 2);
         assert_eq!(repositories[0].full_name, "ana/site");
         assert!(repositories[0].private);
         assert_eq!(repositories[0].open_issues, 3);
         assert_eq!(repositories[1].description, "");
         assert!(!repositories[1].private);
-        assert!(parse_repositories(&json!({})).is_empty());
+        assert!(parse_repositories(&json!({})).is_err());
     }
 }

@@ -1,22 +1,26 @@
 //! Health checks from Gatus.
 
-use crate::http::{base, json, text};
+use crate::http::{base, bearer, json, text};
 use async_trait::async_trait;
 use paapeos_core::model::Check;
 use paapeos_core::ports::{CheckProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
+use std::path::PathBuf;
 
 pub struct Gatus {
     client: Client,
     url: String,
+    token_file: Option<PathBuf>,
 }
 
 impl Gatus {
-    pub fn new(client: Client, url: &str) -> Gatus {
+    /// A Gatus at `url`; `token_file`, when set, is sent as a bearer token.
+    pub fn new(client: Client, url: &str, token_file: Option<PathBuf>) -> Gatus {
         Gatus {
             client,
             url: base(url),
+            token_file,
         }
     }
 }
@@ -27,6 +31,7 @@ impl CheckProvider for Gatus {
         let request = self
             .client
             .get(format!("{}/api/v1/endpoints/statuses", self.url));
+        let request = bearer(request, self.token_file.as_deref(), "gatus token").await?;
         parse_checks(&json(request, "gatus").await?)
     }
 }

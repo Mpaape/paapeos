@@ -54,6 +54,9 @@ sample_seconds = 60        # one health sample of every service per cycle
 # Optional on every service: `name`, `token_file`, `runs_on` (where it runs,
 # in your own words), `category` (also list it among the apps, in this
 # category) and `health_path` (asked to learn whether it answers).
+# `token_file` is refused on adapters that send no token (vaultwarden, web);
+# Prometheus, Alertmanager and Gatus send it as a bearer token.
+# docs/adapters.md lists every adapter's options.
 #
 # The older `[providers.*]` blocks still work but are deprecated: paaped logs
 # a warning and reads each one as the service below with the same id.
@@ -105,7 +108,8 @@ url = "https://vault.example.internal"
 # url = "http://ollama.example.internal:11434"
 # token_file = "/etc/paapeos/model-server-key"
 
-# Models of a Hugging Face-compatible hub.
+# Models of a Hugging Face-compatible hub. Without `url` it reads
+# huggingface.co, and then `author` is required.
 # [[services]]
 # id = "hub"
 # name = "Model hub"

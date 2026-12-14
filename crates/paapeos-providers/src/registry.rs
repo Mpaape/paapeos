@@ -22,7 +22,7 @@ use paapeos_core::ports::{
     MachineProvider, MediaProvider, ModelProvider, Providers, VaultProvider, VolumeProvider,
     WorkloadControl,
 };
-use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo};
+use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -78,6 +78,8 @@ pub struct Adapter {
     pub needs_url: bool,
     /// The keys it accepts under `options`.
     pub options: &'static [&'static str],
+    /// Whether it reads `token_file`: a token it would ignore is refused.
+    pub token: TokenUse,
     build: fn(&ServiceEntry, &Build<'_>) -> Result<Plug, String>,
 }
 
@@ -88,6 +90,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Machines],
         needs_url: true,
         options: &[],
+        token: TokenUse::Optional,
         build: prometheus,
     },
     Adapter {
@@ -96,6 +99,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Alerts],
         needs_url: true,
         options: &["filter", "ignore"],
+        token: TokenUse::Optional,
         build: alertmanager,
     },
     Adapter {
@@ -104,6 +108,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Checks],
         needs_url: true,
         options: &[],
+        token: TokenUse::Optional,
         build: gatus,
     },
     Adapter {
@@ -112,6 +117,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Cluster, Capability::Volumes],
         needs_url: false,
         options: &["ca_file", "discover_ingresses", "longhorn"],
+        token: TokenUse::Optional,
         build: kubernetes,
     },
     Adapter {
@@ -120,6 +126,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Vault],
         needs_url: true,
         options: &[],
+        token: TokenUse::None,
         build: vaultwarden,
     },
     Adapter {
@@ -128,6 +135,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Models],
         needs_url: true,
         options: &[],
+        token: TokenUse::Optional,
         build: openai,
     },
     Adapter {
@@ -136,6 +144,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Models],
         needs_url: false,
         options: &["author"],
+        token: TokenUse::Optional,
         build: hub,
     },
     Adapter {
@@ -144,6 +153,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Models],
         needs_url: true,
         options: &[],
+        token: TokenUse::Optional,
         build: hangar,
     },
     Adapter {
@@ -152,6 +162,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Code],
         needs_url: true,
         options: &[],
+        token: TokenUse::Optional,
         build: forgejo,
     },
     Adapter {
@@ -160,6 +171,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[Capability::Media],
         needs_url: true,
         options: &[],
+        token: TokenUse::Required,
         build: plex,
     },
     Adapter {
@@ -168,6 +180,7 @@ pub const ADAPTERS: &[Adapter] = &[
         capabilities: &[],
         needs_url: true,
         options: &[],
+        token: TokenUse::None,
         build: web,
     },
 ];
@@ -179,7 +192,11 @@ fn url(entry: &ServiceEntry) -> &str {
 
 fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
-        machines: Some(Arc::new(Prometheus::new(cx.client.clone(), url(entry)))),
+        machines: Some(Arc::new(Prometheus::new(
+            cx.client.clone(),
+            url(entry),
+            entry.token_file.clone(),
+        ))),
         ..Plug::default()
     })
 }
@@ -199,6 +216,7 @@ fn alertmanager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             url(entry),
             &filter,
             &ignore,
+            entry.token_file.clone(),
         ))),
         ..Plug::default()
     })
@@ -206,7 +224,11 @@ fn alertmanager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 
 fn gatus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
-        checks: Some(Arc::new(Gatus::new(cx.client.clone(), url(entry)))),
+        checks: Some(Arc::new(Gatus::new(
+            cx.client.clone(),
+            url(entry),
+            entry.token_file.clone(),
+        ))),
         ..Plug::default()
     })
 }
@@ -283,6 +305,13 @@ fn hub(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             return Err("options.author is not a valid user or organization name".to_string());
         }
     }
+    if entry.url.is_none() && author.is_none() {
+        // Without both, it would list the public hub's models, not yours.
+        return Err(
+            "the hf-hub adapter without a url reads huggingface.co and needs options.author"
+                .to_string(),
+        );
+    }
     Ok(Plug {
         models: Some(Arc::new(Hub::new(
             cx.client.clone(),
@@ -307,11 +336,17 @@ fn forgejo(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
-fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    let token_file = entry
+/// The token file of an adapter whose `token` is [`TokenUse::Required`];
+/// `build` refuses the service before calling it when the file is missing.
+fn required_token(entry: &ServiceEntry) -> Result<PathBuf, String> {
+    entry
         .token_file
         .clone()
-        .ok_or_else(|| "token_file is required".to_string())?;
+        .ok_or_else(|| "token_file is required".to_string())
+}
+
+fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = required_token(entry)?;
     Ok(Plug {
         media: Some(Arc::new(Plex::new(
             cx.client.clone(),
@@ -341,6 +376,7 @@ pub fn adapters() -> Vec<AdapterInfo> {
             capabilities: adapter.capabilities.to_vec(),
             needs_url: adapter.needs_url,
             options: adapter.options.iter().map(|key| key.to_string()).collect(),
+            token: adapter.token,
         })
         .collect()
 }
@@ -376,6 +412,21 @@ pub fn build(
         };
         if adapter.needs_url && entry.url.is_none() {
             return Err(fail(format!("the {} adapter needs a url", adapter.name)));
+        }
+        match (adapter.token, entry.token_file.is_some()) {
+            (TokenUse::None, true) => {
+                return Err(fail(format!(
+                    "the {} adapter sends no token; remove token_file",
+                    adapter.name
+                )))
+            }
+            (TokenUse::Required, false) => {
+                return Err(fail(format!(
+                    "the {} adapter needs a token_file",
+                    adapter.name
+                )))
+            }
+            _ => {}
         }
         let unknown = entry.unknown_options(adapter.options);
         if !unknown.is_empty() {
@@ -472,7 +523,7 @@ mod tests {
 
     #[test]
     fn two_services_of_a_kind_work_where_it_makes_sense() {
-        let two_hubs = "[[services]]\nid = \"a\"\nadapter = \"hf-hub\"\n[[services]]\nid = \"b\"\nadapter = \"hf-hub\"\nurl = \"http://h\"\n";
+        let two_hubs = "[[services]]\nid = \"a\"\nadapter = \"hf-hub\"\n[services.options]\nauthor = \"someone\"\n[[services]]\nid = \"b\"\nadapter = \"hf-hub\"\nurl = \"http://h\"\n";
         assert_eq!(built(two_hubs).unwrap().0.models.len(), 2);
         let two_metrics = "[[services]]\nid = \"a\"\nadapter = \"gatus\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"gatus\"\nurl = \"http://b\"\n";
         let error = built(two_metrics).err().expect("refused");
@@ -489,5 +540,23 @@ mod tests {
         assert!(built(option).err().unwrap().contains("colour"));
         let no_token = "[[services]]\nid = \"x\"\nadapter = \"plex\"\nurl = \"http://m\"\n";
         assert!(built(no_token).err().unwrap().contains("token_file"));
+    }
+
+    #[test]
+    fn a_token_is_never_ignored_in_silence() {
+        let vault = "[[services]]\nid = \"v\"\nadapter = \"vaultwarden\"\nurl = \"http://v\"\ntoken_file = \"/run/t\"\n";
+        let error = built(vault).err().expect("refused");
+        assert!(error.contains("sends no token"), "{error}");
+        let metrics = "[[services]]\nid = \"m\"\nadapter = \"prometheus\"\nurl = \"http://p\"\ntoken_file = \"/run/t\"\n";
+        assert!(
+            built(metrics).is_ok(),
+            "prometheus sends it as a bearer token"
+        );
+    }
+
+    #[test]
+    fn a_public_hub_needs_an_author() {
+        let bare = "[[services]]\nid = \"hf\"\nadapter = \"hf-hub\"\n";
+        assert!(built(bare).err().unwrap().contains("options.author"));
     }
 }

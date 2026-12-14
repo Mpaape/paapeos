@@ -7,7 +7,7 @@
 //! restart` does. It needs the `patch` verb, which the read-only role does
 //! not grant (see `docs/deploy.md`).
 
-use crate::http::{self, base, json, text, HttpSettings};
+use crate::http::{self, base, expect, json, secret, text, HttpSettings};
 use async_trait::async_trait;
 use paapeos_core::model::{
     time, App, AppSource, ClusterNode, Health, Volume, Workload, WorkloadKind, WorkloadRef,
@@ -70,30 +70,48 @@ impl Kubernetes {
 
     /// Service account tokens rotate, so the file is read on every request.
     async fn token(&self) -> ProviderResult<String> {
-        let token = tokio::fs::read_to_string(&self.token_file)
-            .await
-            .map_err(|error| {
-                ProviderError::Invalid(format!(
-                    "kubernetes: cannot read token {}: {error}",
-                    self.token_file.display()
-                ))
-            })?;
-        Ok(token.trim().to_string())
+        secret(&self.token_file, "kubernetes token").await
     }
 
+    /// Every object of a list, [`PAGE_SIZE`] at a time, following the
+    /// `continue` token the API server hands out, at most [`MAX_PAGES`] pages.
     async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
         let token = self.token().await?;
-        let request = self
-            .client
-            .get(format!("{}{path}", self.url))
-            .bearer_auth(token);
-        let body = json(request, "kubernetes").await?;
-        Ok(body
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
+        let mut items: Vec<Value> = Vec::new();
+        let mut next: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let mut request = self
+                .client
+                .get(format!("{}{path}", self.url))
+                .query(&[("limit", PAGE_SIZE)])
+                .bearer_auth(&token);
+            if let Some(token) = &next {
+                request = request.query(&[("continue", token)]);
+            }
+            let body = json(request, "kubernetes").await?;
+            items.extend(
+                expect(body.get("items"), "kubernetes", "items")?
+                    .iter()
+                    .cloned(),
+            );
+            next = continue_token(&body);
+            if next.is_none() {
+                break;
+            }
+        }
+        Ok(items)
     }
+}
+
+/// Objects asked per page of a list.
+const PAGE_SIZE: u32 = 500;
+/// Most pages read of one list: 25 000 objects.
+const MAX_PAGES: usize = 50;
+
+/// The token for the next page of a list, when there is one.
+#[must_use]
+pub fn continue_token(body: &Value) -> Option<String> {
+    text(body, "/metadata/continue").filter(|token| !token.is_empty())
 }
 
 #[async_trait]
@@ -399,5 +417,18 @@ mod tests {
         assert_eq!(volumes[0].size_bytes, Some(8_589_934_592));
         assert_eq!(volumes[0].claim.as_deref(), Some("data"));
         assert_eq!(volumes[0].replicas, Some(2));
+    }
+
+    #[test]
+    fn a_list_goes_on_while_the_server_hands_out_a_continue_token() {
+        assert_eq!(
+            continue_token(&json!({"metadata": {"continue": "abc"}, "items": []})).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            continue_token(&json!({"metadata": {"continue": ""}, "items": []})),
+            None
+        );
+        assert_eq!(continue_token(&json!({"items": []})), None);
     }
 }

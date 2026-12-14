@@ -1,12 +1,19 @@
 //! Model sources for the machine-learning module.
 
-use crate::http::{base, json, secret, text};
+use crate::http::{
+    base, bearer, expect, json, json_with_headers, next_link, redirect_allowed, text,
+};
 use async_trait::async_trait;
 use paapeos_core::model::Model;
 use paapeos_core::ports::{ModelProvider, ProviderError, ProviderResult};
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::PathBuf;
+
+/// Most pages read from one source: a hub lists at most this many pages of
+/// models, so a wrong filter cannot make paapeOS read a whole public hub.
+const MAX_PAGES: usize = 10;
 
 /// Any server that implements `GET /v1/models` (Ollama, llama.cpp, vLLM, mistral.rs...).
 pub struct OpenAiCompatible {
@@ -40,23 +47,19 @@ impl ModelProvider for OpenAiCompatible {
     }
 
     async fn models(&self) -> ProviderResult<Vec<Model>> {
-        let mut request = self.client.get(format!("{}/v1/models", self.url));
-        if let Some(path) = &self.api_key_file {
-            let key = tokio::fs::read_to_string(path).await.map_err(|error| {
-                ProviderError::Invalid(format!("cannot read API key {}: {error}", path.display()))
-            })?;
-            request = request.bearer_auth(key.trim());
-        }
-        Ok(parse_openai_models(&json(request, "model server").await?))
+        let request = self.client.get(format!("{}/v1/models", self.url));
+        let request = bearer(request, self.api_key_file.as_deref(), "API key").await?;
+        parse_openai_models(&json(request, "model server").await?)
     }
 }
 
-pub fn parse_openai_models(body: &Value) -> Vec<Model> {
-    let mut models: Vec<Model> = body
-        .get("data")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+/// Reads `GET /v1/models`.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body has no `data` list.
+pub fn parse_openai_models(body: &Value) -> ProviderResult<Vec<Model>> {
+    let mut models: Vec<Model> = expect(body.get("data"), "model server", "model")?
         .iter()
         .filter_map(|item| {
             Some(Model {
@@ -67,7 +70,7 @@ pub fn parse_openai_models(body: &Value) -> Vec<Model> {
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
-    models
+    Ok(models)
 }
 
 const HUGGING_FACE: &str = "https://huggingface.co";
@@ -113,29 +116,44 @@ impl ModelProvider for Hub {
         self.name.clone()
     }
 
+    /// Pages through `GET /api/models` by its `Link` header, at most
+    /// [`MAX_PAGES`] pages, and only on the hub's own address: the token
+    /// never goes to a host a `Link` header names.
     async fn models(&self) -> ProviderResult<Vec<Model>> {
-        let mut request = self
-            .client
-            .get(format!("{}/api/models", self.url))
-            .query(&[("limit", "1000")]);
-        if let Some(author) = &self.author {
-            request = request.query(&[("author", author.as_str())]);
+        let first = Url::parse(&format!("{}/api/models", self.url))
+            .map_err(|_| ProviderError::Invalid("model hub: invalid url".to_string()))?;
+        let mut page = first.clone();
+        {
+            let mut query = page.query_pairs_mut();
+            query.append_pair("limit", "1000");
+            if let Some(author) = &self.author {
+                query.append_pair("author", author);
+            }
         }
-        if let Some(path) = &self.token_file {
-            request = request.bearer_auth(secret(path, "hub token").await?);
+        let mut models = Vec::new();
+        for _ in 0..MAX_PAGES {
+            let request = self.client.get(page.clone());
+            let request = bearer(request, self.token_file.as_deref(), "hub token").await?;
+            let (headers, body) = json_with_headers(request, "model hub").await?;
+            models.extend(parse_hub_models(&body, &self.url)?);
+            match next_link(&headers).and_then(|next| Url::parse(&next).ok()) {
+                Some(next) if redirect_allowed(&first, &next) && next != page => page = next,
+                _ => break,
+            }
         }
-        Ok(parse_hub_models(
-            &json(request, "model hub").await?,
-            &self.url,
-        ))
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        models.dedup_by(|a, b| a.id == b.id);
+        Ok(models)
     }
 }
 
-pub fn parse_hub_models(body: &Value, hub_url: &str) -> Vec<Model> {
-    let mut models: Vec<Model> = body
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+/// Reads one page of `GET /api/models` of a Hugging Face-compatible hub.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body is not a list.
+pub fn parse_hub_models(body: &Value, hub_url: &str) -> ProviderResult<Vec<Model>> {
+    let mut models: Vec<Model> = expect(Some(body), "model hub", "model")?
         .iter()
         .filter_map(|item| {
             let id = text(item, "/id").or_else(|| text(item, "/modelId"))?;
@@ -148,7 +166,7 @@ pub fn parse_hub_models(body: &Value, hub_url: &str) -> Vec<Model> {
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
-    models
+    Ok(models)
 }
 
 /// A Hangar hub, read through its own API. Unlike the Hugging Face API it
@@ -183,27 +201,54 @@ impl ModelProvider for Hangar {
         self.name.clone()
     }
 
+    /// Pages through `GET /api/hangar/v1/repos`: by `next_cursor` when the
+    /// answer has one, else by `offset` while pages come back full. Stops at
+    /// [`MAX_PAGES`], or when a page brings nothing new (a server that ignores
+    /// the offset).
     async fn models(&self) -> ProviderResult<Vec<Model>> {
-        let mut request = self
-            .client
-            .get(format!("{}/api/hangar/v1/repos", self.url))
-            .query(&[("limit", "200")]);
-        if let Some(path) = &self.token_file {
-            request = request.bearer_auth(secret(path, "hub token").await?);
+        const PAGE: usize = 200;
+        let mut models: Vec<Model> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut next: Option<(&str, String)> = None;
+        for _ in 0..MAX_PAGES {
+            let mut request = self
+                .client
+                .get(format!("{}/api/hangar/v1/repos", self.url))
+                .query(&[("limit", PAGE.to_string())]);
+            if let Some((key, value)) = &next {
+                request = request.query(&[(key, value)]);
+            }
+            let request = bearer(request, self.token_file.as_deref(), "hub token").await?;
+            let body = json(request, "Hangar").await?;
+            let page = parse_hangar_repos(&body, &self.url)?;
+            let listed = expect(body.get("items"), "Hangar", "repository")?.len();
+            let before = seen.len();
+            for model in page {
+                if seen.insert(model.id.clone()) {
+                    models.push(model);
+                }
+            }
+            if seen.len() == before {
+                break;
+            }
+            next = match text(&body, "/next_cursor").filter(|cursor| !cursor.is_empty()) {
+                Some(cursor) => Some(("cursor", cursor)),
+                None if listed >= PAGE => Some(("offset", seen.len().to_string())),
+                None => break,
+            };
         }
-        Ok(parse_hangar_repos(
-            &json(request, "Hangar").await?,
-            &self.url,
-        ))
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(models)
     }
 }
 
-pub fn parse_hangar_repos(body: &Value, hub_url: &str) -> Vec<Model> {
-    let mut models: Vec<Model> = body
-        .get("items")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+/// Reads one page of Hangar's `GET /api/hangar/v1/repos`.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body has no `items` list.
+pub fn parse_hangar_repos(body: &Value, hub_url: &str) -> ProviderResult<Vec<Model>> {
+    let mut models: Vec<Model> = expect(body.get("items"), "Hangar", "repository")?
         .iter()
         .filter_map(|item| {
             let id = text(item, "/id")?;
@@ -223,7 +268,7 @@ pub fn parse_hangar_repos(body: &Value, hub_url: &str) -> Vec<Model> {
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
-    models
+    Ok(models)
 }
 
 #[cfg(test)]
@@ -238,7 +283,7 @@ mod tests {
              "present_bytes": 0, "size_bytes": 5000},
             {"id": "a/mine", "namespace": "a", "mirror": false, "present_bytes": 7, "size_bytes": 7}
         ]});
-        let models = parse_hangar_repos(&body, "http://h");
+        let models = parse_hangar_repos(&body, "http://h").unwrap();
         assert_eq!(models[0].id, "a/mine");
         assert_eq!(models[0].copy_state.as_deref(), Some("own"));
         assert_eq!(models[1].stored_bytes, Some(0));
@@ -250,20 +295,29 @@ mod tests {
     #[test]
     fn reads_an_openai_model_list() {
         let body = json!({"object": "list", "data": [{"id": "zeta", "owned_by": "library"}, {"id": "alpha"}]});
-        let models = parse_openai_models(&body);
+        let models = parse_openai_models(&body).unwrap();
         assert_eq!(models[0].id, "alpha");
         assert_eq!(models[1].owner.as_deref(), Some("library"));
     }
 
     #[test]
-    fn an_unexpected_body_lists_nothing() {
-        assert!(parse_openai_models(&json!({"error": "x"})).is_empty());
+    fn an_unexpected_body_is_an_error_not_an_empty_list() {
+        for error in [
+            parse_openai_models(&json!({"error": "x"})).unwrap_err(),
+            parse_hub_models(&json!({"error": "x"}), "http://h").unwrap_err(),
+            parse_hangar_repos(&json!({"detail": "x"}), "http://h").unwrap_err(),
+        ] {
+            assert!(matches!(error, ProviderError::Invalid(_)), "{error}");
+        }
+        assert!(parse_openai_models(&json!({"data": []}))
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
     fn reads_hub_models_and_links_them_to_their_own_hub() {
         let body = json!([{"id": "someone/tiny-model", "private": false}]);
-        let models = parse_hub_models(&body, "http://hub.example.test");
+        let models = parse_hub_models(&body, "http://hub.example.test").unwrap();
         assert_eq!(models[0].owner.as_deref(), Some("someone"));
         assert_eq!(
             models[0].url.as_deref(),
