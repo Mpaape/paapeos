@@ -20,7 +20,7 @@ use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -31,7 +31,7 @@ pub mod screens;
 
 pub use paapeos_core::ports::Providers;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionKind {
     Alert,
@@ -65,7 +65,7 @@ impl AttentionKind {
 }
 
 /// Something that needs a person, with where to look at it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attention {
     pub kind: AttentionKind,
     pub severity: Health,
@@ -74,13 +74,13 @@ pub struct Attention {
     pub module: Module,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckSummary {
     pub healthy: usize,
     pub total: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Overview {
     pub health: Health,
     pub attention: Vec<Attention>,
@@ -90,13 +90,13 @@ pub struct Overview {
 }
 
 /// What every configured DNS server answers for every name that matters.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dns {
     pub resolvers: Vec<DnsResolver>,
     pub names: Vec<DnsName>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Network {
     pub dns: Section<Dns>,
     /// Cluster services with an address of their own.
@@ -105,7 +105,7 @@ pub struct Network {
     pub ingresses: Section<Vec<IngressRoute>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Infra {
     pub machines: Section<Vec<Machine>>,
     pub nodes: Section<Vec<ClusterNode>>,
@@ -114,7 +114,7 @@ pub struct Infra {
     pub jobs: Section<Jobs>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Storage {
     pub filesystems: Section<Vec<Filesystem>>,
     /// Storage pools, such as ZFS pools; empty without pool metrics.
@@ -126,37 +126,37 @@ pub struct Storage {
     pub volumes: Section<Vec<Volume>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Monitoring {
     pub alerts: Section<Vec<Alert>>,
     pub checks: Section<Vec<Check>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelSource {
     pub name: String,
     pub models: Section<Vec<Model>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MachineLearning {
     /// Empty when no model source is configured.
     pub sources: Vec<ModelSource>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodeHost {
     pub name: String,
     pub repositories: Section<Vec<Repository>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Code {
     /// Empty when no code host is configured.
     pub hosts: Vec<CodeHost>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaServer {
     pub name: String,
     pub libraries: Section<Vec<Library>>,
@@ -165,13 +165,13 @@ pub struct MediaServer {
 
 /// One source of a media list (downloads, missing items, requests) and what
 /// it said.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaSource<T> {
     pub name: String,
     pub data: Section<T>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Media {
     /// Empty when no media server is configured.
     pub servers: Vec<MediaServer>,
@@ -183,13 +183,13 @@ pub struct Media {
     pub requests: Vec<MediaSource<Requests>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Vault {
     pub status: Section<VaultStatus>,
 }
 
 /// Every module at one moment, for a reader that wants the whole picture.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub overview: Overview,
     pub infra: Infra,
