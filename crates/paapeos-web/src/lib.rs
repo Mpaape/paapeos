@@ -14,7 +14,9 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use maud::Markup;
-use paapeos_app::{Infra, MachineLearning, Monitoring, Network, Overview, Service, Storage, Vault};
+use paapeos_app::{
+    Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Service, Storage, Vault,
+};
 use paapeos_core::config::Config;
 use paapeos_core::i18n::{I18n, Lang};
 use paapeos_core::model::{Agent, App, Module};
@@ -53,6 +55,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(overview))
         .route("/apps", get(apps))
+        .route("/media", get(media))
+        .route("/code", get(code))
         .route("/agents", get(agents))
         .route("/infra", get(infra))
         .route("/network", get(network))
@@ -66,6 +70,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/version", get(api_version))
         .route("/api/v1/overview", get(api_overview))
         .route("/api/v1/apps", get(api_apps))
+        .route("/api/v1/media", get(api_media))
+        .route("/api/v1/code", get(api_code))
         .route("/api/v1/agents", get(api_agents))
         .route("/api/v1/infra", get(api_infra))
         .route("/api/v1/network", get(api_network))
@@ -118,6 +124,16 @@ async fn apps(State(state): State<Shared>, headers: HeaderMap) -> Response {
     page(views::apps(&state.ctx(&headers, Module::Apps), &data))
 }
 
+async fn media(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let data = state.service.media().await;
+    page(views::media(&state.ctx(&headers, Module::Media), &data))
+}
+
+async fn code(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let data = state.service.code().await;
+    page(views::code(&state.ctx(&headers, Module::Code), &data))
+}
+
 async fn agents(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let data = state.service.agents().await;
     page(views::agents(&state.ctx(&headers, Module::Agents), &data))
@@ -165,6 +181,14 @@ async fn api_overview(State(state): State<Shared>) -> Json<Overview> {
 
 async fn api_apps(State(state): State<Shared>) -> Json<Section<Vec<App>>> {
     Json(state.service.apps().await)
+}
+
+async fn api_media(State(state): State<Shared>) -> Json<Media> {
+    Json(state.service.media().await)
+}
+
+async fn api_code(State(state): State<Shared>) -> Json<Code> {
+    Json(state.service.code().await)
 }
 
 async fn api_agents(State(state): State<Shared>) -> Json<Section<Vec<Agent>>> {
@@ -386,7 +410,9 @@ mod tests {
 
     #[test]
     fn every_text_key_used_by_the_views_is_translated() {
-        const NAMESPACES: [&str; 14] = [
+        const NAMESPACES: [&str; 16] = [
+            "media",
+            "code",
             "agents",
             "network",
             "nav",

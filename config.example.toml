@@ -48,6 +48,18 @@ url = "https://vault.example.internal"
 # [providers.huggingface]
 # user = "your-user"
 
+# Repositories of a Forgejo or Gitea server. The token needs read scope only.
+# [providers.forgejo]
+# url = "https://git.example.internal"
+# name = "Forgejo"
+# token_file = "/etc/paapeos/forgejo-token"
+
+# Libraries and what is playing on a Plex server.
+# [providers.plex]
+# url = "http://media.example.internal:32400"
+# name = "Plex"
+# token_file = "/etc/paapeos/plex-token"
+
 # Apps that are not discovered automatically.
 [[apps]]
 name = "Media server"

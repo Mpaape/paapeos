@@ -18,6 +18,8 @@ paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertman
 |---|---|---|
 | Resumen | Salud general y lo que requiere atención | todos los siguientes |
 | Aplicaciones | Todas las apps web y si responden | archivo de configuración, Ingress de Kubernetes |
+| Multimedia | Bibliotecas y lo que se está reproduciendo | Plex |
+| Código | Repositorios | Forgejo, Gitea |
 | Agentes | Tus agentes de IA y la carga que ejecuta cada uno | archivo de configuración, Kubernetes |
 | Infraestructura | Máquinas, nodos del clúster, cargas de trabajo | Prometheus (node_exporter), Kubernetes |
 | Almacenamiento | Sistemas de archivos, volúmenes replicados | Prometheus, Longhorn |

@@ -81,6 +81,8 @@ pub struct Providers {
     pub vaultwarden: Option<Endpoint>,
     pub openai: Option<OpenAi>,
     pub huggingface: Option<HuggingFace>,
+    pub forgejo: Option<CodeHost>,
+    pub plex: Option<Plex>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -140,6 +142,25 @@ pub struct OpenAi {
 pub struct HuggingFace {
     /// Hugging Face user or organization whose public models are listed.
     pub user: String,
+}
+
+/// A Forgejo or Gitea server.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeHost {
+    pub url: String,
+    pub name: Option<String>,
+    /// File holding an access token with read scope. Without it only public repositories are listed.
+    pub token_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plex {
+    pub url: String,
+    pub name: Option<String>,
+    /// File holding the Plex token. paapeOS only reads libraries and sessions with it.
+    pub token_file: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -244,6 +265,12 @@ impl Config {
         }
         if let Some(p) = &providers.openai {
             urls.push(("providers.openai.url", p.url.as_str()));
+        }
+        if let Some(p) = &providers.forgejo {
+            urls.push(("providers.forgejo.url", p.url.as_str()));
+        }
+        if let Some(p) = &providers.plex {
+            urls.push(("providers.plex.url", p.url.as_str()));
         }
         for app in &self.apps {
             urls.push(("apps.url", app.url.as_str()));

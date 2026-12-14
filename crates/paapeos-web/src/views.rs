@@ -4,7 +4,8 @@
 
 use maud::{html, Markup, DOCTYPE};
 use paapeos_app::{
-    Attention, AttentionKind, Infra, MachineLearning, Monitoring, Network, Overview, Storage, Vault,
+    Attention, AttentionKind, Code, Infra, MachineLearning, Media, Monitoring, Network, Overview,
+    Storage, Vault,
 };
 use paapeos_core::format;
 use paapeos_core::i18n::{I18n, Lang};
@@ -30,6 +31,8 @@ fn module_key(module: Module) -> &'static str {
     match module {
         Module::Overview => "nav.overview",
         Module::Apps => "nav.apps",
+        Module::Media => "nav.media",
+        Module::Code => "nav.code",
         Module::Agents => "nav.agents",
         Module::Network => "nav.network",
         Module::Infra => "nav.infra",
@@ -361,6 +364,118 @@ pub fn apps(cx: &Ctx, data: &Section<Vec<App>>) -> Markup {
         }
     };
     layout(cx, cx.t("nav.apps"), body)
+}
+
+pub fn media(cx: &Ctx, data: &Media) -> Markup {
+    let body = html! {
+        (page_head(cx.t("nav.media")))
+        @if data.servers.is_empty() {
+            section class="shelf" {
+                (section(cx, &Section::<()>::NotConfigured, "[providers.plex]", |_| html! {}))
+            }
+        }
+        @for server in &data.servers {
+            section class="shelf" {
+                h2 { (server.name) " · " (cx.t("media.playing")) }
+                (section(cx, &server.playing, "[providers.plex]", |playing| html! {
+                    @if playing.is_empty() {
+                        div class="empty" { p { (cx.t("media.nothing_playing")) } }
+                    } @else {
+                        div class="grid" {
+                            @for item in playing {
+                                article class="card" {
+                                    header class="card-head" {
+                                        h3 { (item.title) }
+                                        @if let Some(state) = &item.state {
+                                            span class="pill up" { (state) }
+                                        }
+                                    }
+                                    p class="card-foot" {
+                                        (item.user.as_deref().unwrap_or("–")) " · " (item.player.as_deref().unwrap_or("–"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+            }
+            section class="shelf" {
+                h2 { (server.name) " · " (cx.t("media.libraries")) }
+                (section(cx, &server.libraries, "[providers.plex]", |libraries| html! {
+                    @if libraries.is_empty() { (nothing(cx)) } @else {
+                        div class="posters" {
+                            @for library in libraries {
+                                div class="poster" style=(format!("--hue:{}", hue(&library.title))) {
+                                    span class="poster-mono" aria-hidden="true" { (monogram(&library.title)) }
+                                    span class="poster-kind" { (library.kind) }
+                                    span class="poster-name" { (library.title) }
+                                    span class="poster-host" {
+                                        @match library.items {
+                                            Some(items) => { (items) " " (cx.t("media.items")) },
+                                            None => { (cx.t("common.no_data")) },
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+            }
+        }
+    };
+    layout(cx, cx.t("nav.media"), body)
+}
+
+pub fn code(cx: &Ctx, data: &Code) -> Markup {
+    let body = html! {
+        (page_head(cx.t("nav.code")))
+        @if data.hosts.is_empty() {
+            section class="shelf" {
+                (section(cx, &Section::<()>::NotConfigured, "[providers.forgejo]", |_| html! {}))
+            }
+        }
+        @for host in &data.hosts {
+            section class="shelf" {
+                h2 { (host.name) }
+                (section(cx, &host.repositories, "[providers.forgejo]", |repositories| html! {
+                    @if repositories.is_empty() { (nothing(cx)) } @else {
+                        div class="table-wrap" {
+                            table {
+                                thead { tr {
+                                    th scope="col" { (cx.t("code.repository")) }
+                                    th scope="col" { (cx.t("code.description")) }
+                                    th scope="col" { (cx.t("code.visibility")) }
+                                    th scope="col" class="num" { (cx.t("code.issues")) }
+                                    th scope="col" { (cx.t("code.updated")) }
+                                } }
+                                tbody {
+                                    @for repository in repositories {
+                                        tr {
+                                            th scope="row" {
+                                                a href=(repository.url) rel="noopener noreferrer" { (repository.full_name) }
+                                            }
+                                            td { (repository.description) }
+                                            td {
+                                                @if repository.private { (cx.t("code.private")) } @else { (cx.t("code.public")) }
+                                            }
+                                            td class="num" { (repository.open_issues) }
+                                            td {
+                                                @match &repository.updated_at {
+                                                    Some(when) => { (format::timestamp(when)) },
+                                                    None => { "–" },
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+            }
+        }
+    };
+    layout(cx, cx.t("nav.code"), body)
 }
 
 fn agent_card(cx: &Ctx, agent: &Agent) -> Markup {

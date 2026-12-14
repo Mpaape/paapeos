@@ -45,6 +45,8 @@ impl Health {
 pub enum Module {
     Overview,
     Apps,
+    Media,
+    Code,
     Agents,
     Infra,
     Storage,
@@ -55,9 +57,11 @@ pub enum Module {
 }
 
 impl Module {
-    pub const ALL: [Module; 9] = [
+    pub const ALL: [Module; 11] = [
         Module::Overview,
         Module::Apps,
+        Module::Media,
+        Module::Code,
         Module::Agents,
         Module::Infra,
         Module::Storage,
@@ -71,6 +75,8 @@ impl Module {
         match self {
             Module::Overview => "overview",
             Module::Apps => "apps",
+            Module::Media => "media",
+            Module::Code => "code",
             Module::Agents => "agents",
             Module::Network => "network",
             Module::Infra => "infra",
@@ -85,6 +91,8 @@ impl Module {
         match self {
             Module::Overview => "/",
             Module::Apps => "/apps",
+            Module::Media => "/media",
+            Module::Code => "/code",
             Module::Agents => "/agents",
             Module::Network => "/network",
             Module::Infra => "/infra",
@@ -209,6 +217,35 @@ pub struct Model {
 pub struct VaultStatus {
     pub url: String,
     pub version: Option<String>,
+}
+
+/// A source code repository on a code host.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Repository {
+    pub full_name: String,
+    pub description: String,
+    pub url: String,
+    pub private: bool,
+    pub updated_at: Option<String>,
+    pub open_issues: u64,
+}
+
+/// A library of a media server.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Library {
+    pub title: String,
+    /// The server's own word for what it holds, such as `movie` or `show`.
+    pub kind: String,
+    pub items: Option<u64>,
+}
+
+/// Something a media server is playing right now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Playback {
+    pub title: String,
+    pub user: Option<String>,
+    pub player: Option<String>,
+    pub state: Option<String>,
 }
 
 /// A long-running AI agent: an assistant, a coding agent, a memory server.

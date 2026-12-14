@@ -4,10 +4,12 @@
 
 pub mod alertmanager;
 pub mod dns;
+pub mod forgejo;
 pub mod gatus;
 pub mod http;
 pub mod kubernetes;
 pub mod models;
+pub mod plex;
 pub mod probe;
 pub mod prometheus;
 pub mod vaultwarden;

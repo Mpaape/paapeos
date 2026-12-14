@@ -7,15 +7,17 @@ use paapeos_app::{Providers, Service};
 use paapeos_core::config::Config;
 use paapeos_core::i18n::I18n;
 use paapeos_core::ports::{
-    AlertProvider, AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider,
-    ModelProvider, VaultProvider, VolumeProvider,
+    AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
+    MachineProvider, MediaProvider, ModelProvider, VaultProvider, VolumeProvider,
 };
 use paapeos_providers::alertmanager::Alertmanager;
 use paapeos_providers::dns::UdpDns;
+use paapeos_providers::forgejo::Forgejo;
 use paapeos_providers::gatus::Gatus;
 use paapeos_providers::http;
 use paapeos_providers::kubernetes::Kubernetes;
 use paapeos_providers::models::{HuggingFace, OpenAiCompatible};
+use paapeos_providers::plex::Plex;
 use paapeos_providers::probe::HttpProber;
 use paapeos_providers::prometheus::Prometheus;
 use paapeos_providers::vaultwarden::Vaultwarden;
@@ -123,6 +125,22 @@ fn build_providers(config: &Config) -> anyhow::Result<Providers> {
         providers
             .models
             .push(Arc::new(HuggingFace::new(client.clone(), &hub.user)) as Arc<dyn ModelProvider>);
+    }
+    if let Some(host) = &p.forgejo {
+        providers.code.push(Arc::new(Forgejo::new(
+            client.clone(),
+            &host.url,
+            host.name.as_deref(),
+            host.token_file.clone(),
+        )) as Arc<dyn CodeProvider>);
+    }
+    if let Some(plex) = &p.plex {
+        providers.media.push(Arc::new(Plex::new(
+            client.clone(),
+            &plex.url,
+            plex.name.as_deref(),
+            plex.token_file.clone(),
+        )) as Arc<dyn MediaProvider>);
     }
     Ok(providers)
 }

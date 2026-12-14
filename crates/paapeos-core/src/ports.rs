@@ -4,8 +4,8 @@
 //! whatever provider is configured; none of them is required.
 
 use crate::model::{
-    Alert, App, Check, ClusterNode, DnsOutcome, Filesystem, Health, Machine, Model, VaultStatus,
-    Volume, Workload,
+    Alert, App, Check, ClusterNode, DnsOutcome, Filesystem, Health, Library, Machine, Model,
+    Playback, Repository, VaultStatus, Volume, Workload,
 };
 use async_trait::async_trait;
 
@@ -60,6 +60,22 @@ pub trait ModelProvider: Send + Sync {
 #[async_trait]
 pub trait VaultProvider: Send + Sync {
     async fn status(&self) -> ProviderResult<VaultStatus>;
+}
+
+#[async_trait]
+pub trait CodeProvider: Send + Sync {
+    /// Human-readable name of the code host, shown as the list heading.
+    fn name(&self) -> String;
+    /// Repositories, most recently updated first.
+    async fn repositories(&self) -> ProviderResult<Vec<Repository>>;
+}
+
+#[async_trait]
+pub trait MediaProvider: Send + Sync {
+    /// Human-readable name of the media server, shown as the heading.
+    fn name(&self) -> String;
+    async fn libraries(&self) -> ProviderResult<Vec<Library>>;
+    async fn playing(&self) -> ProviderResult<Vec<Playback>>;
 }
 
 #[async_trait]

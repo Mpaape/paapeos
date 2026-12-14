@@ -15,6 +15,17 @@ Each module answers one question a person actually asks. A module shows data onl
 - **Source:** apps listed in the configuration file, plus every Kubernetes Ingress host. Declaring an app once is enough; an Ingress needs no declaration at all.
 - **Answering** means any response below HTTP 500: a login page is an app that works. Apps are probed at most once every 15 seconds, however many people are looking.
 
+## Media: "What can we watch, and what is playing?"
+
+- **Shows:** each library of the media server with how many titles it holds, and what is playing right now, for whom and on which player.
+- **Needs** a token the server accepts, kept in a file. paapeOS reads libraries and sessions with it and nothing else.
+- **Does not** play, transcode or control playback yet.
+
+## Code: "Where are my repositories?"
+
+- **Shows:** the repositories of a Forgejo or Gitea server, most recently updated first, with visibility and open issues, each linking to the code host.
+- **Needs** a read-only access token to list private repositories. Without one only public repositories appear.
+
 ## Agents: "Are my AI agents running?"
 
 - **Shows:** each agent you declare (an assistant, a coding agent, a memory server) with what it is for, the workload that runs it and a link to open it.

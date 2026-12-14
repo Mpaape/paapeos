@@ -2,7 +2,7 @@ use paapeos_core::config::Http;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::{Client, RequestBuilder};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Builds the HTTP client shared by the providers.
@@ -56,6 +56,14 @@ fn describe(error: &reqwest::Error) -> String {
     } else {
         "request failed".to_string()
     }
+}
+
+/// Reads a token from a file, on every request, so a rotated token is picked up.
+pub(crate) async fn secret(path: &Path, what: &str) -> ProviderResult<String> {
+    let raw = tokio::fs::read_to_string(path).await.map_err(|error| {
+        ProviderError::Invalid(format!("cannot read {what} {}: {error}", path.display()))
+    })?;
+    Ok(raw.trim().to_string())
 }
 
 pub(crate) fn base(url: &str) -> String {

@@ -8,11 +8,12 @@ use futures::future::join_all;
 use paapeos_core::config::{AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
     Agent, Alert, App, AppSource, Check, ClusterNode, DnsAnswer, DnsName, DnsOutcome, DnsResolver,
-    Filesystem, Health, Machine, Model, Module, VaultStatus, Volume, Workload,
+    Filesystem, Health, Library, Machine, Model, Module, Playback, Repository, VaultStatus, Volume,
+    Workload,
 };
 use paapeos_core::ports::{
-    AlertProvider, AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider,
-    ModelProvider, ProviderResult, VaultProvider, VolumeProvider,
+    AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
+    MachineProvider, MediaProvider, ModelProvider, ProviderResult, VaultProvider, VolumeProvider,
 };
 use paapeos_core::Section;
 use serde::Serialize;
@@ -34,6 +35,8 @@ pub struct Providers {
     pub vault: Option<Arc<dyn VaultProvider>>,
     pub prober: Option<Arc<dyn AppProber>>,
     pub dns: Option<Arc<dyn DnsClient>>,
+    pub code: Vec<Arc<dyn CodeProvider>>,
+    pub media: Vec<Arc<dyn MediaProvider>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -114,6 +117,31 @@ pub struct ModelSource {
 pub struct MachineLearning {
     /// Empty when no model source is configured.
     pub sources: Vec<ModelSource>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CodeHost {
+    pub name: String,
+    pub repositories: Section<Vec<Repository>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Code {
+    /// Empty when no code host is configured.
+    pub hosts: Vec<CodeHost>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaServer {
+    pub name: String,
+    pub libraries: Section<Vec<Library>>,
+    pub playing: Section<Vec<Playback>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Media {
+    /// Empty when no media server is configured.
+    pub servers: Vec<MediaServer>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -450,6 +478,35 @@ impl Service {
         }))
         .await;
         MachineLearning { sources }
+    }
+
+    pub async fn code(&self) -> Code {
+        let hosts = join_all(self.providers.code.iter().map(|provider| async move {
+            CodeHost {
+                name: provider.name(),
+                repositories: section(Some(provider.repositories()), self.limit).await,
+            }
+        }))
+        .await;
+        Code { hosts }
+    }
+
+    pub async fn media(&self) -> Media {
+        // Counting the items of every library takes several requests.
+        let limit = self.limit * 2;
+        let servers = join_all(self.providers.media.iter().map(|provider| async move {
+            let (libraries, playing) = tokio::join!(
+                section(Some(provider.libraries()), limit),
+                section(Some(provider.playing()), limit),
+            );
+            MediaServer {
+                name: provider.name(),
+                libraries,
+                playing,
+            }
+        }))
+        .await;
+        Media { servers }
     }
 
     pub async fn vault(&self) -> Vault {
