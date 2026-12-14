@@ -21,6 +21,7 @@ use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -209,19 +210,53 @@ const PROBE_TTL: Duration = Duration::from_secs(15);
 /// How long the DNS comparison is reused: one question per name per server.
 const DNS_TTL: Duration = Duration::from_secs(30);
 
-/// A value that is expensive to produce, reused for a while. The lock is held
-/// while loading, so concurrent page views share one load.
+/// How long a module's data is reused when it comes from providers that
+/// answer fast and change often (metrics, the cluster, alerts).
+const DATA_TTL: Duration = Duration::from_secs(10);
+/// How long slow-changing data is reused: media, repositories, models, the vault.
+const SLOW_TTL: Duration = Duration::from_secs(30);
+/// How many health samples a service's sparkline shows.
+pub const TREND_POINTS: usize = 60;
+/// How many probes or lookups run at the same time.
+pub const PARALLEL: usize = 16;
+
+/// A value that is expensive to produce, reused for a while.
+///
+/// One load runs at a time. While it runs, other readers get the previous
+/// value if there is one (stale while revalidate), and wait for the load
+/// only when there is nothing to give them yet. A load that is cancelled
+/// leaves the previous value in place.
 struct Cached<T> {
     ttl: Duration,
-    slot: Mutex<Option<(Instant, T)>>,
+    slot: std::sync::Mutex<Option<(Instant, T)>>,
+    loading: Mutex<()>,
 }
 
 impl<T: Clone> Cached<T> {
     fn new(ttl: Duration) -> Cached<T> {
         Cached {
             ttl,
-            slot: Mutex::new(None),
+            slot: std::sync::Mutex::new(None),
+            loading: Mutex::new(()),
         }
+    }
+
+    /// The value, if one was loaded within `max_age`.
+    fn peek(&self, max_age: Option<Duration>) -> Option<T> {
+        let slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.as_ref()
+            .filter(|(loaded_at, _)| max_age.is_none_or(|age| loaded_at.elapsed() < age))
+            .map(|(_, value)| value.clone())
+    }
+
+    fn store(&self, value: T) {
+        *self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), value));
     }
 
     async fn get<F, Fut>(&self, load: F) -> T
@@ -229,16 +264,81 @@ impl<T: Clone> Cached<T> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = T>,
     {
-        let mut slot = self.slot.lock().await;
-        if let Some((loaded_at, value)) = slot.as_ref() {
-            if loaded_at.elapsed() < self.ttl {
-                return value.clone();
-            }
+        if let Some(fresh) = self.peek(Some(self.ttl)) {
+            return fresh;
         }
+        let _guard = match self.loading.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                if let Some(stale) = self.peek(None) {
+                    return stale;
+                }
+                let guard = self.loading.lock().await;
+                if let Some(fresh) = self.peek(Some(self.ttl)) {
+                    return fresh;
+                }
+                guard
+            }
+        };
         let value = load().await;
-        *slot = Some((Instant::now(), value.clone()));
+        self.store(value.clone());
         value
     }
+
+    /// Forgets the value, so the next reader loads it again.
+    fn clear(&self) {
+        *self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// The modules' data, each reused for a short while so that a page, the JSON
+/// API, the context for agents and the MCP tools share one load instead of
+/// asking every provider once per request.
+struct Caches {
+    overview: Cached<Overview>,
+    infra: Cached<Infra>,
+    storage: Cached<Storage>,
+    network: Cached<Network>,
+    monitoring: Cached<Monitoring>,
+    machine_learning: Cached<MachineLearning>,
+    media: Cached<Media>,
+    code: Cached<Code>,
+    vault: Cached<Vault>,
+}
+
+impl Caches {
+    fn new() -> Caches {
+        Caches {
+            overview: Cached::new(DATA_TTL),
+            infra: Cached::new(DATA_TTL),
+            storage: Cached::new(DATA_TTL),
+            network: Cached::new(DATA_TTL),
+            monitoring: Cached::new(DATA_TTL),
+            machine_learning: Cached::new(SLOW_TTL),
+            media: Cached::new(SLOW_TTL),
+            code: Cached::new(SLOW_TTL),
+            vault: Cached::new(SLOW_TTL),
+        }
+    }
+}
+
+/// Runs `futures` with at most `limit` of them at a time, keeping their order.
+///
+/// The futures are collected before the first one runs, so the returned
+/// future holds no iterator (and no closure) across an await.
+fn bounded<I, F, T>(futures: I, limit: usize) -> impl Future<Output = Vec<T>>
+where
+    I: IntoIterator<Item = F>,
+    F: Future<Output = T>,
+{
+    use futures::stream::StreamExt;
+    let futures: Vec<F> = futures.into_iter().collect();
+    futures::stream::iter(futures)
+        .buffered(limit.max(1))
+        .collect::<Vec<T>>()
 }
 
 /// An action whose outcome could not be written to the audit log.
@@ -277,6 +377,7 @@ pub struct Service {
     dns_cache: Cached<Section<Dns>>,
     services: Vec<ServiceInfo>,
     services_cache: Cached<Vec<ServiceStatus>>,
+    caches: Caches,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -315,6 +416,7 @@ impl Service {
             dns_cache: Cached::new(DNS_TTL),
             services: Vec::new(),
             services_cache: Cached::new(PROBE_TTL),
+            caches: Caches::new(),
         }
     }
 
@@ -436,6 +538,13 @@ impl Service {
             Ok(Err(error)) => AuditOutcome::Failed(error.to_string()),
             Err(_) => AuditOutcome::Failed("timed out".to_string()),
         };
+        if outcome == AuditOutcome::Succeeded {
+            // The next page shows the workload being replaced, not a copy
+            // from before the restart.
+            self.caches.infra.clear();
+            self.caches.overview.clear();
+            self.agents_cache.clear();
+        }
         let done = event(outcome);
         audit.record(done.clone()).await.map_err(|error| {
             NotAudited(format!(
@@ -493,7 +602,12 @@ impl Service {
         Ok(samples.len())
     }
 
+    /// The overview module, reused for a short while (see [`Caches`]).
     pub async fn overview(&self) -> Overview {
+        self.caches.overview.get(|| self.load_overview()).await
+    }
+
+    async fn load_overview(&self) -> Overview {
         let p = &self.providers;
         let (machines, alerts, checks, apps, agents, network, jobs, pools, disks) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.machines()), self.limit),
@@ -589,10 +703,15 @@ impl Service {
                 }
             }
         });
-        Section::Ready(join_all(agents).await)
+        Section::Ready(bounded(agents, PARALLEL).await)
     }
 
+    /// The network module, reused for a short while (see [`Caches`]).
     pub async fn network(&self) -> Network {
+        self.caches.network.get(|| self.load_network()).await
+    }
+
+    async fn load_network(&self) -> Network {
         let cluster = self.providers.cluster.as_ref();
         let (dns, load_balancers, ingresses) = tokio::join!(
             self.dns_cache.get(|| self.compare_dns()),
@@ -646,7 +765,7 @@ impl Service {
                 answers,
             }
         });
-        let names: Vec<DnsName> = join_all(lookups).await;
+        let names: Vec<DnsName> = bounded(lookups, PARALLEL).await;
         let resolvers = resolvers
             .iter()
             .enumerate()
@@ -695,7 +814,7 @@ impl Service {
                     .await
                     .unwrap_or(Health::Down)
             });
-            let results = join_all(probes).await;
+            let results = bounded(probes, PARALLEL).await;
             for (app, health) in apps.iter_mut().zip(results) {
                 app.health = health;
             }
@@ -703,7 +822,12 @@ impl Service {
         Section::Ready(apps)
     }
 
+    /// The infra module, reused for a short while (see [`Caches`]).
     pub async fn infra(&self) -> Infra {
+        self.caches.infra.get(|| self.load_infra()).await
+    }
+
+    async fn load_infra(&self) -> Infra {
         let p = &self.providers;
         let (machines, nodes, workloads, jobs) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.machines()), self.limit),
@@ -719,7 +843,12 @@ impl Service {
         }
     }
 
+    /// The storage module, reused for a short while (see [`Caches`]).
     pub async fn storage(&self) -> Storage {
+        self.caches.storage.get(|| self.load_storage()).await
+    }
+
+    async fn load_storage(&self) -> Storage {
         let p = &self.providers;
         let (filesystems, pools, disks, claims, volumes) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.filesystems()), self.limit),
@@ -737,7 +866,12 @@ impl Service {
         }
     }
 
+    /// The monitoring module, reused for a short while (see [`Caches`]).
     pub async fn monitoring(&self) -> Monitoring {
+        self.caches.monitoring.get(|| self.load_monitoring()).await
+    }
+
+    async fn load_monitoring(&self) -> Monitoring {
         let p = &self.providers;
         let (alerts, checks) = tokio::join!(
             section(p.alerts.as_ref().map(|a| a.alerts()), self.limit),
@@ -746,7 +880,15 @@ impl Service {
         Monitoring { alerts, checks }
     }
 
+    /// The machine learning module, reused for a short while (see [`Caches`]).
     pub async fn machine_learning(&self) -> MachineLearning {
+        self.caches
+            .machine_learning
+            .get(|| self.load_machine_learning())
+            .await
+    }
+
+    async fn load_machine_learning(&self) -> MachineLearning {
         let sources = join_all(self.providers.models.iter().map(|provider| async move {
             ModelSource {
                 name: provider.name(),
@@ -778,13 +920,41 @@ impl Service {
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),
-            Module::Services => screens::services(tx, &self.services().await),
+            Module::Services => {
+                let services = self.services().await;
+                let trends = self.trends(&services).await;
+                screens::services(tx, &services, &trends)
+            }
         }
     }
 
     /// The service map: every registered service and whether it answers.
     pub async fn services(&self) -> Vec<ServiceStatus> {
         self.services_cache.get(|| self.probe_services()).await
+    }
+
+    /// The latest health samples of each service, oldest first, for the
+    /// sparklines of the service map. Empty when no history is kept.
+    pub async fn trends(&self, services: &[ServiceStatus]) -> HashMap<String, Vec<Health>> {
+        let Some(history) = self
+            .health_history
+            .as_ref()
+            .filter(|_| self.retention.is_some())
+        else {
+            return HashMap::new();
+        };
+        let reads = services.iter().map(|status| async move {
+            let id = status.service.id.clone();
+            let samples =
+                tokio::time::timeout(self.limit, history.history(&id, TREND_POINTS)).await;
+            let mut healths: Vec<Health> = match samples {
+                Ok(Ok(samples)) => samples.into_iter().map(|sample| sample.health).collect(),
+                _ => Vec::new(),
+            };
+            healths.reverse();
+            (id, healths)
+        });
+        bounded(reads, PARALLEL).await.into_iter().collect()
     }
 
     async fn probe_services(&self) -> Vec<ServiceStatus> {
@@ -800,7 +970,7 @@ impl Service {
                 health,
             }
         });
-        join_all(probes).await
+        bounded(probes, PARALLEL).await
     }
 
     pub async fn snapshot(&self) -> Snapshot {
@@ -830,7 +1000,12 @@ impl Service {
         }
     }
 
+    /// The code module, reused for a short while (see [`Caches`]).
     pub async fn code(&self) -> Code {
+        self.caches.code.get(|| self.load_code()).await
+    }
+
+    async fn load_code(&self) -> Code {
         let hosts = join_all(self.providers.code.iter().map(|provider| async move {
             CodeHost {
                 name: provider.name(),
@@ -841,7 +1016,12 @@ impl Service {
         Code { hosts }
     }
 
+    /// The media module, reused for a short while (see [`Caches`]).
     pub async fn media(&self) -> Media {
+        self.caches.media.get(|| self.load_media()).await
+    }
+
+    async fn load_media(&self) -> Media {
         // Counting the items of every library takes several requests, and so
         // does naming the media of every request.
         let limit = self.limit * 2;
@@ -885,7 +1065,12 @@ impl Service {
         }
     }
 
+    /// The vault module, reused for a short while (see [`Caches`]).
     pub async fn vault(&self) -> Vault {
+        self.caches.vault.get(|| self.load_vault()).await
+    }
+
+    async fn load_vault(&self) -> Vault {
         Vault {
             status: section(
                 self.providers.vault.as_ref().map(|v| v.status()),
@@ -1186,6 +1371,47 @@ mod tests {
     };
     use paapeos_core::service::ServiceInfo;
     use paapeos_store::MemoryStore;
+
+    #[tokio::test]
+    async fn readers_share_one_load_and_get_the_old_value_while_it_runs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache: Cached<usize> = Cached::new(Duration::from_millis(100));
+        let loads = AtomicUsize::new(0);
+        let load = || async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            loads.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        // Nothing yet: both wait for the same load.
+        let (a, b) = tokio::join!(cache.get(load), cache.get(load));
+        assert_eq!((a, b), (1, 1));
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        // Expired: one reader loads, the other gets the old value at once.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let (a, b) = tokio::join!(cache.get(load), cache.get(load));
+        assert_eq!((a, b), (2, 1));
+        cache.clear();
+        assert_eq!(cache.peek(None), None);
+    }
+
+    #[tokio::test]
+    async fn bounded_keeps_the_order_and_the_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let tasks = (0..20).map(|index| {
+            let (running, most) = (&running, &most);
+            async move {
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                running.fetch_sub(1, Ordering::SeqCst);
+                index
+            }
+        });
+        let out = bounded(tasks, 4).await;
+        assert_eq!(out, (0..20).collect::<Vec<_>>());
+        assert!(most.load(Ordering::SeqCst) <= 4);
+    }
 
     struct FixedMachines(ProviderResult<Vec<Machine>>);
 

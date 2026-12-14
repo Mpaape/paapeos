@@ -161,6 +161,25 @@ pub fn meter(percent: Option<f64>) -> (String, Role) {
     (bar, role)
 }
 
+/// Values from 0 to 1 as a line of block characters, a space where nothing
+/// is known; at most the last 24 values.
+fn spark(points: &[Option<f64>]) -> String {
+    const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let start = points.len().saturating_sub(24);
+    points[start..]
+        .iter()
+        .map(|point| match point {
+            Some(value) if value.is_finite() => {
+                // In 0..=7 after the clamp, so the cast cannot truncate.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let level = (value.clamp(0.0, 1.0) * 7.0).round() as usize;
+                LEVELS[level]
+            }
+            _ => ' ',
+        })
+        .collect()
+}
+
 /// One table cell as spans, and the action it carries.
 fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
     let one = |text: String, role| (vec![Span::new(text, role)], None);
@@ -181,6 +200,7 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
             Role::Muted,
         ),
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
+        Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
             let action = match command {
                 Command::RestartWorkload {
@@ -514,6 +534,12 @@ impl Paint {
 mod tests {
     use super::*;
     use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
+
+    #[test]
+    fn a_trend_is_a_line_of_blocks() {
+        assert_eq!(spark(&[Some(0.0), Some(1.0), None, Some(0.5)]), "▁█ ▅");
+        assert_eq!(spark(&vec![Some(1.0); 40]).chars().count(), 24);
+    }
 
     fn sample() -> Screen {
         Screen {

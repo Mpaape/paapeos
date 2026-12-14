@@ -201,6 +201,13 @@ pub enum Cell {
         /// What pressing it asks for.
         command: Command,
     },
+    /// Values over time, oldest first, drawn as a small line (a sparkline).
+    Trend {
+        /// Each value from 0 to 1; `None` where nothing is known.
+        points: Vec<Option<f64>>,
+        /// What the line shows, in words, for people who cannot see it.
+        label: String,
+    },
     /// Nothing to show; drawn as a dash.
     Empty,
 }

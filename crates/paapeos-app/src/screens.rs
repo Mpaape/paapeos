@@ -21,6 +21,7 @@ use paapeos_core::presentation::ui::{
 };
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
+use std::collections::HashMap;
 
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
@@ -1461,7 +1462,36 @@ const SERVICE_EXAMPLE: &str =
 
 /// The service map: what is registered, what each service feeds, and the
 /// kinds of service that can be added.
-pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
+/// A service's recent health as a sparkline: up is 1, degraded ½, down 0.
+fn trend_cell(tx: &Texts, samples: &[Health]) -> Cell {
+    let points: Vec<Option<f64>> = samples
+        .iter()
+        .map(|health| match health {
+            Health::Up => Some(1.0),
+            Health::Degraded => Some(0.5),
+            Health::Down => Some(0.0),
+            _ => None,
+        })
+        .collect();
+    let known: Vec<f64> = points.iter().flatten().copied().collect();
+    if known.is_empty() {
+        return Cell::Empty;
+    }
+    let up = known.iter().filter(|value| **value >= 1.0).count();
+    // Counts of a few thousand samples at most: exact in an f64.
+    #[allow(clippy::cast_precision_loss)]
+    let percent = up as f64 * 100.0 / known.len() as f64;
+    let label = tx
+        .count("services.history_label", known.len() as u64)
+        .replace("{percent}", &format::percent(percent));
+    Cell::Trend { points, label }
+}
+
+pub fn services(
+    tx: &Texts,
+    services: &[ServiceStatus],
+    trends: &HashMap<String, Vec<Health>>,
+) -> Screen {
     let mut blocks = Vec::new();
     if services.is_empty() {
         blocks.push(Block::Notice {
@@ -1482,7 +1512,10 @@ pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
                 Column::text(tx.t("services.feeds")),
                 Column::text(tx.t("services.runs_on")),
                 Column::text(tx.t("services.state")),
-            ],
+            ]
+            .into_iter()
+            .chain((!trends.is_empty()).then(|| Column::text(tx.t("services.history"))))
+            .collect(),
             rows: services
                 .iter()
                 .map(|status| {
@@ -1492,7 +1525,7 @@ pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
                         .iter()
                         .map(|module| tx.t(module.text_key()))
                         .collect();
-                    vec![
+                    let mut row = vec![
                         Cell::link(service.name.as_str(), service.url.as_deref()),
                         Cell::code(service.id.as_str()),
                         Cell::code(service.adapter.as_str()),
@@ -1503,7 +1536,15 @@ pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
                         },
                         Cell::optional(service.runs_on.as_deref()),
                         tx.status_cell(status.health),
-                    ]
+                    ];
+                    if !trends.is_empty() {
+                        row.push(
+                            trends
+                                .get(&service.id)
+                                .map_or(Cell::Empty, |samples| trend_cell(tx, samples)),
+                        );
+                    }
+                    row
                 })
                 .collect(),
         });
@@ -1664,7 +1705,7 @@ mod tests {
                         status: Section::NotConfigured,
                     },
                 ),
-                services(tx, &[]),
+                services(tx, &[], &HashMap::new()),
             ]
         })
     }
@@ -1754,7 +1795,7 @@ mod tests {
     fn the_map_names_modules_in_the_reader_language() {
         let i18n = I18n::load().unwrap();
         let screen = with(Lang::Pt, &[], |tx| {
-            services(tx, &[status("films", Some("http://m"))])
+            services(tx, &[status("films", Some("http://m"))], &HashMap::new())
         });
         let Block::Table { rows, .. } = &screen.blocks[0] else {
             panic!("a table of services");
@@ -1776,7 +1817,7 @@ mod tests {
 
     #[test]
     fn an_empty_registry_says_how_to_add_a_service() {
-        let screen = with(Lang::En, &[], |tx| services(tx, &[]));
+        let screen = with(Lang::En, &[], |tx| services(tx, &[], &HashMap::new()));
         assert!(matches!(
             &screen.blocks[0],
             Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. } if code.contains("[[services]]")
@@ -2111,6 +2152,35 @@ mod tests {
         assert!(json.contains("\"Séries\""), "{json}");
         assert!(json.contains("\"audiobook\""), "an unknown kind is kept");
         assert!(json.contains("\"Pausado\""), "{json}");
+    }
+
+    #[test]
+    fn the_service_map_draws_recent_health_as_a_sparkline() {
+        let trends = HashMap::from([(
+            "films".to_string(),
+            vec![Health::Up, Health::Down, Health::Unknown, Health::Up],
+        )]);
+        let screen = with(Lang::En, &[], |tx| {
+            services(tx, &[status("films", None)], &trends)
+        });
+        let Some(Block::Table { columns, rows, .. }) = screen.blocks.first() else {
+            panic!("a table of services");
+        };
+        assert_eq!(columns.last().unwrap().label, "Last checks");
+        assert_eq!(
+            rows[0].last(),
+            Some(&Cell::Trend {
+                points: vec![Some(1.0), Some(0.0), None, Some(1.0)],
+                label: "Up in 67% of the last 3 checks".to_string(),
+            })
+        );
+        let screen = with(Lang::En, &[], |tx| {
+            services(tx, &[status("films", None)], &HashMap::new())
+        });
+        let Some(Block::Table { columns, .. }) = screen.blocks.first() else {
+            panic!("a table of services");
+        };
+        assert_eq!(columns.len(), 6, "no history kept, no column");
     }
 
     #[test]

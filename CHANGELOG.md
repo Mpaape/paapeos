@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Cell::Trend`, a screen cell with values over time (from 0 to 1, oldest first) and a label in words. The service map has a "Last checks" column with the latest 60 health samples of each service when health history is kept (`Service::trends`), drawn as a sparkline on the web and as block characters (`▁▅█`) in the terminal.
 - CI tests and builds `paapeos-client` and `paapeos-cli` on macOS and Windows, and keeps the `paapeos` binaries as artifacts.
 - `paapeos`, a command line and terminal interface for Linux, macOS and Windows (crate `paapeos-cli`, [docs/cli.md](docs/cli.md)). A command for every route of the server: `status`, `apps`, `infra`, `storage`, `monitoring`, `media`, `code`, `ml`, `vault`, `agents`, `dns`, `services`, `inventory`, `adapters`, `context`, `alerts`, `audit`, `history <service>`, `whoami`, `routes`, `version`, `ping`, `restart <ns>/<kind>/<name>` (asks first, `--yes` to skip; audited by the server), `call [tool] [json]` (a bridge to the MCP tools), `login`/`logout`, `ui <module>`, `tui` and `completions bash|zsh|fish|powershell`. Module commands draw the module's screen as text; `--json` prints the server's JSON as sent. Options come from flags, `PAAPEOS_*` variables and a user configuration file (`~/.config/paapeos/config.toml` and its macOS and Windows equivalents), with the token given directly, in a file or by a command (for password managers); `login` checks the token and writes the file with mode 600 on Unix. `--lang en|es|pt`, `--no-color`, `NO_COLOR` and `TERM=dumb` are honoured, and exit codes tell errors apart.
 - A text renderer for `ui::Screen`: aligned tables measured with `unicode-width`, bars for meters, and a symbol with every state (`●` `▲` `✖` `○`), so colour is never the only sign. Control characters and bidirectional overrides from providers are shown escaped.
@@ -53,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every module's data is reused for a short while (10 s for overview, infra, storage, network and monitoring; 30 s for media, code, models and the vault), so pages, the JSON API, the context for agents and the MCP tools share one load instead of asking every provider on each request. While a load runs, other readers get the previous value (stale while revalidate) instead of waiting; a successful restart clears the infra and overview data.
+- Probes of apps, agents and services and DNS lookups run at most 16 at a time.
+- `screens::services` takes the health samples of each service as a third argument.
 - `AppState::service` is an `Arc<Service>`, and `AppState` holds the `Auth` built from `[auth]`.
 - The MCP server's instructions and `docs/api.md` no longer call paapeOS read-only. ADR 1 (read-only first) is superseded by ADR 4.
 
