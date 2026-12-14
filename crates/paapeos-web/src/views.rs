@@ -1,6 +1,7 @@
 //! The page shell and the few drawing helpers the renderer shares. Nothing
 //! here knows a module's content: screens arrive as blocks (see `render`).
 
+use crate::auth::Caller;
 use maud::{html, Markup, DOCTYPE};
 use paapeos_core::model::Module;
 use paapeos_core::presentation::format;
@@ -13,12 +14,63 @@ pub struct Ctx<'a> {
     pub version: &'a str,
     pub refresh_seconds: u64,
     pub active: Module,
+    /// Who is looking at the page.
+    pub caller: &'a Caller,
 }
 
 impl Ctx<'_> {
-    fn t<'k>(&'k self, key: &'k str) -> &'k str {
+    pub(crate) fn t<'k>(&'k self, key: &'k str) -> &'k str {
         self.i18n.t(self.lang, key)
     }
+
+    /// The session's CSRF token, for forms; `None` without a session.
+    pub(crate) fn csrf(&self) -> Option<&str> {
+        self.caller.csrf.as_deref()
+    }
+}
+
+/// Who is signed in, with a sign-out form; or a link to sign in.
+fn account(cx: &Ctx) -> Markup {
+    html! {
+        div class="account" {
+            @match (&cx.caller.principal, cx.csrf()) {
+                (Some(principal), Some(csrf)) => {
+                    span { (cx.t("auth.signed_in_as")) " " strong { (principal.name) } " · " (principal.role.slug()) }
+                    form method="post" action="/logout" class="inline" {
+                        input type="hidden" name="csrf" value=(csrf);
+                        button type="submit" class="link" { (cx.t("auth.sign_out")) }
+                    }
+                },
+                (Some(principal), None) => {
+                    span { (cx.t("auth.signed_in_as")) " " strong { (principal.name) } }
+                },
+                (None, _) => {
+                    a href="/login" { (cx.t("auth.sign_in")) }
+                },
+            }
+        }
+    }
+}
+
+/// The sign-in page: one password field for the API token.
+pub(crate) fn login(cx: &Ctx, next: &str, failed: bool) -> Markup {
+    let title = cx.t("auth.sign_in");
+    let body = html! {
+        (page_head(title))
+        section class="shelf" {
+            @if failed {
+                div class="empty failed" role="alert" { p class="empty-title" { (cx.t("auth.login_failed")) } }
+            }
+            form method="post" action="/login" class="login" {
+                label for="token" { (cx.t("auth.token")) }
+                input id="token" name="token" type="password" autocomplete="current-password" required;
+                input type="hidden" name="next" value=(next);
+                p class="card-foot" { (cx.t("auth.login_hint")) }
+                button type="submit" class="button" { (title) }
+            }
+        }
+    };
+    layout(cx, title, body)
 }
 
 pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
@@ -59,10 +111,16 @@ pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
                                     }
                                 }
                             }
+                            (account(cx))
                             span class="version" { "v" (cx.version) }
                         }
                     }
-                    main id="main" { (body) }
+                    main id="main" {
+                        @if crate::is_open(cx.caller) {
+                            p class="banner warn" role="note" { (cx.t("auth.open_warning")) }
+                        }
+                        (body)
+                    }
                 }
             }
         }

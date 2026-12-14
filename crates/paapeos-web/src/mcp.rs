@@ -1,7 +1,12 @@
 //! Model Context Protocol server: lets an AI agent read the lab through
-//! tools. Every tool is one use case, read-only, with no arguments.
+//! tools, and act on it through one tool. Every read tool is one use case,
+//! with no arguments. The action tool, `restart_workload`, is marked
+//! destructive, needs an operator's bearer token and is audited.
 
+use crate::auth::{Caller, Via};
+use crate::controllers::actions::RestartRequest;
 use crate::{routes, AppState};
+use paapeos_core::model::AuditOutcome;
 use serde_json::{json, Value};
 
 /// Protocol revisions this server speaks, newest first.
@@ -100,12 +105,43 @@ pub const TOOLS: [Tool; 16] = [
     ),
 ];
 
+/// The one tool that changes something.
+pub const RESTART_TOOL: &str = "restart_workload";
+
+fn restart_tool() -> Value {
+    json!({
+        "name": RESTART_TOOL,
+        "title": "Restart a workload",
+        "description": "Rolling restart of a cluster workload: every replica is replaced, one at a time. Needs an operator token; only namespaces the owner allowed; every call is audited. Returns the audit event.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace": { "type": "string", "description": "The workload's namespace" },
+                "kind": { "type": "string", "enum": ["Deployment", "StatefulSet", "DaemonSet"] },
+                "name": { "type": "string", "description": "The workload's name" },
+            },
+            "required": ["namespace", "kind", "name"],
+            "additionalProperties": false,
+        },
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "idempotentHint": false,
+            "openWorldHint": false,
+        },
+    })
+}
+
+fn tool_error(text: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": true })
+}
+
 pub fn failure(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
 /// Handles one JSON-RPC message. A notification gets no answer.
-pub async fn handle(state: &AppState, message: &Value) -> Option<Value> {
+pub async fn handle(state: &AppState, caller: &Caller, message: &Value) -> Option<Value> {
     let id = match message.get("id") {
         Some(id) if !id.is_null() => id.clone(),
         _ => return None,
@@ -118,7 +154,7 @@ pub async fn handle(state: &AppState, message: &Value) -> Option<Value> {
         "initialize" => Ok(initialize(state, params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(list_tools()),
-        "tools/call" => call_tool(state, params).await,
+        "tools/call" => call_tool(state, caller, params).await,
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
     Some(match outcome {
@@ -144,12 +180,12 @@ fn initialize(state: &AppState, params: Option<&Value>) -> Value {
             "title": state.server.title,
             "version": state.version,
         },
-        "instructions": "Read-only view of a homelab. Call lab_context first: it holds the owner's rules and the live state. The other tools return one module each as JSON, where every section is ready, not_configured or failed.",
+        "instructions": "A view of a homelab. Call lab_context first: it holds the owner's rules and the live state. The read tools return one module each as JSON, where every section is ready, not_configured or failed. restart_workload changes the lab: use it only when the owner asked, with an operator token; every call is audited.",
     })
 }
 
 fn list_tools() -> Value {
-    let tools: Vec<Value> = TOOLS
+    let mut tools: Vec<Value> = TOOLS
         .iter()
         .map(|tool| {
             json!({
@@ -161,16 +197,24 @@ fn list_tools() -> Value {
             })
         })
         .collect();
+    tools.push(restart_tool());
     json!({ "tools": tools })
 }
 
-async fn call_tool(state: &AppState, params: Option<&Value>) -> Result<Value, (i64, String)> {
+async fn call_tool(
+    state: &AppState,
+    caller: &Caller,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
     let Some(name) = params
         .and_then(|params| params.get("name"))
         .and_then(Value::as_str)
     else {
         return Err((-32602, "Missing tool name".to_string()));
     };
+    if name == RESTART_TOOL {
+        return restart(state, caller, params).await;
+    }
     let service = &state.service;
     let data = match name {
         "lab_context" => {
@@ -205,4 +249,44 @@ async fn call_tool(state: &AppState, params: Option<&Value>) -> Result<Value, (i
         "structuredContent": data,
         "isError": false,
     }))
+}
+
+/// `restart_workload`: only with a bearer token (a browser session cannot
+/// prove the call is not forged); the use case checks the role and audits.
+async fn restart(
+    state: &AppState,
+    caller: &Caller,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    let arguments = params
+        .and_then(|params| params.get("arguments"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let request: RestartRequest = serde_json::from_value(arguments).map_err(|error| {
+        (
+            -32602,
+            format!("restart_workload takes namespace, kind and name: {error}"),
+        )
+    })?;
+    let (kind, workload) = request.parts().map_err(|error| (-32602, error))?;
+    let Some(principal) = caller
+        .principal
+        .as_ref()
+        .filter(|_| caller.via == Via::Token)
+    else {
+        return Ok(tool_error(
+            "Not signed in: send an operator's API token as Authorization: Bearer.",
+        ));
+    };
+    match state.service.restart(principal, kind, workload).await {
+        Ok(event) => {
+            let data = serde_json::to_value(&event).unwrap_or(Value::Null);
+            Ok(json!({
+                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data).unwrap_or_default() }],
+                "structuredContent": data,
+                "isError": event.outcome != AuditOutcome::Succeeded,
+            }))
+        }
+        Err(error) => Ok(tool_error(&error.0)),
+    }
 }

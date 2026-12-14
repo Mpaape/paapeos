@@ -15,6 +15,7 @@
 // TODO(docs): document every public item, then remove this allowance.
 #![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+pub mod auth;
 mod context;
 mod controllers;
 mod mcp;
@@ -23,18 +24,20 @@ pub mod routes;
 pub mod settings;
 mod views;
 
-use axum::extract::Request;
-use axum::http::{header, HeaderMap, StatusCode};
+use auth::{Auth, AuthMode, Caller, Via, SESSION_COOKIE};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
-use axum::Router;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::{Json, Router};
 use maud::Markup;
 use paapeos_app::screens::Texts;
 use paapeos_app::Service;
 use paapeos_core::config::Config;
-use paapeos_core::model::Module;
+use paapeos_core::model::{Module, Principal};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::AdapterInfo;
+use routes::{Access, Kind};
 pub use settings::ServerSettings;
 use std::sync::Arc;
 use views::Ctx;
@@ -44,13 +47,17 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'uns
      frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub struct AppState {
-    pub service: Service,
+    /// The use cases. Shared, so the composition root can also sample
+    /// health in the background.
+    pub service: Arc<Service>,
     /// The kinds of service this build can talk to.
     pub adapters: Vec<AdapterInfo>,
     /// The kernel's part of the configuration.
     pub config: Config,
     /// The `[server]` section.
     pub server: ServerSettings,
+    /// API tokens, sessions and the access mode (`[auth]`).
+    pub auth: Auth,
     pub i18n: I18n,
     pub version: &'static str,
 }
@@ -58,7 +65,12 @@ pub struct AppState {
 pub(crate) type Shared = Arc<AppState>;
 
 impl AppState {
-    pub(crate) fn ctx(&self, headers: &HeaderMap, active: Module) -> Ctx<'_> {
+    pub(crate) fn ctx<'a>(
+        &'a self,
+        headers: &HeaderMap,
+        caller: &'a Caller,
+        active: Module,
+    ) -> Ctx<'a> {
         Ctx {
             lang: lang_from(headers, self.server.default_lang),
             i18n: &self.i18n,
@@ -66,17 +78,18 @@ impl AppState {
             version: self.version,
             refresh_seconds: self.server.refresh_seconds,
             active,
+            caller,
         }
     }
 
-    /// What the kernel needs to write a screen in one language.
-    pub(crate) fn texts(&self, lang: Lang) -> Texts<'_> {
+    /// What the kernel needs to write a screen in one language, for one caller.
+    pub(crate) fn texts<'a>(&'a self, lang: Lang, caller: Option<&'a Principal>) -> Texts<'a> {
         Texts {
             i18n: &self.i18n,
             lang,
             site: &self.server.title,
             adapters: &self.adapters,
-            caller: None,
+            caller,
         }
     }
 
@@ -105,13 +118,166 @@ impl AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    let shared: Shared = Arc::new(state);
     let mut router: Router<Shared> = Router::new();
     for route in routes::catalog() {
-        router = router.route(route.path, (route.handler)());
+        let (access, kind) = (route.access, route.kind);
+        let handler = (route.handler)().route_layer(middleware::from_fn(
+            move |request: Request, next: Next| guard(access, kind, request, next),
+        ));
+        router = router.route(route.path, handler);
     }
     router
-        .with_state(Arc::new(state))
+        .layer(middleware::from_fn_with_state(shared.clone(), identify))
+        .with_state(shared)
         .layer(middleware::from_fn(answer_own_probes))
+}
+
+/// Finds out who is calling: a bearer token, else a session cookie, else
+/// nobody. A bearer token that is not valid is refused here, whatever the
+/// route, so a client with a wrong token learns it at once.
+async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
+    let mode = state.auth.mode();
+    let bearer = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .map(|value| value.to_str().unwrap_or_default().to_string());
+    let caller = if let Some(value) = bearer {
+        let principal = value
+            .strip_prefix("Bearer ")
+            .or_else(|| value.strip_prefix("bearer "))
+            .and_then(|token| state.auth.verify(token));
+        let Some(principal) = principal else {
+            return unauthorized("invalid_token", "the bearer token is not valid");
+        };
+        Caller {
+            principal: Some(principal),
+            via: Via::Token,
+            csrf: None,
+            mode,
+        }
+    } else {
+        match cookie_value(request.headers(), SESSION_COOKIE).and_then(|c| state.auth.session(c)) {
+            Some(session) => Caller {
+                principal: Some(session.principal),
+                via: Via::Session,
+                csrf: Some(session.csrf),
+                mode,
+            },
+            None => Caller {
+                principal: None,
+                via: Via::Nothing,
+                csrf: None,
+                mode,
+            },
+        }
+    };
+    request.extensions_mut().insert(caller);
+    next.run(request).await
+}
+
+/// Applies one route's access rule to the caller `identify` found.
+async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Response {
+    let caller = request.extensions().get::<Caller>().cloned();
+    let allowed = match (access, &caller) {
+        (Access::Public, _) => true,
+        (Access::Read, Some(caller)) => caller.may_read(),
+        (Access::Act, Some(caller)) => caller.principal.is_some(),
+        _ => false,
+    };
+    if allowed {
+        return next.run(request).await;
+    }
+    if kind == Kind::Page {
+        let back = if request.method() == Method::GET {
+            request
+                .uri()
+                .path_and_query()
+                .map_or("/", |path| path.as_str())
+                .to_string()
+        } else {
+            "/".to_string()
+        };
+        return Redirect::to(&format!("/login?next={}", percent_encode(&back))).into_response();
+    }
+    unauthorized(
+        "invalid_request",
+        "sign in: send an API token as Authorization: Bearer",
+    )
+}
+
+fn unauthorized(code: &str, message: &str) -> Response {
+    let mut response = (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({ "error": message })),
+    )
+        .into_response();
+    if let Ok(value) = HeaderValue::from_str(&format!("Bearer realm=\"paapeos\", error=\"{code}\""))
+    {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, value);
+    }
+    response
+}
+
+/// Percent-encodes everything but unreserved characters and `/`.
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// A path on this site to go back to, or `/`: it must start with one `/`
+/// and hold no backslash or control character, so a redirect never leaves.
+pub(crate) fn safe_local_path(path: &str) -> String {
+    let local = path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control);
+    if local {
+        path.to_string()
+    } else {
+        "/".to_string()
+    }
+}
+
+/// The value of one cookie.
+pub(crate) fn cookie_value<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|pair| {
+            let (key, value) = pair.trim().split_once('=')?;
+            (key == name).then_some(value)
+        })
+}
+
+/// A page on another site must not drive this server through the browser.
+/// Clients that are not browsers send no `Origin` and pass.
+pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    origin
+        .split_once("://")
+        .is_some_and(|(_, origin_host)| !host.is_empty() && origin_host.eq_ignore_ascii_case(host))
+}
+
+/// Whether the server runs in open mode: for the warning on every page.
+pub(crate) fn is_open(caller: &Caller) -> bool {
+    caller.mode == AuthMode::Open
 }
 
 /// paapeOS may be listed among the apps it probes. Its own probe (recognised by
@@ -144,20 +310,8 @@ pub(crate) fn page(markup: Markup) -> Response {
 
 /// The language cookie wins, then the browser's preference, then the default.
 pub(crate) fn lang_from(headers: &HeaderMap, default: Lang) -> Lang {
-    let from_cookie = headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .find_map(|pair| {
-            let (name, value) = pair.trim().split_once('=')?;
-            if name == LANG_COOKIE {
-                Lang::parse(value)
-            } else {
-                None
-            }
-        });
-    from_cookie
+    cookie_value(headers, LANG_COOKIE)
+        .and_then(Lang::parse)
         .or_else(|| {
             headers
                 .get(header::ACCEPT_LANGUAGE)
@@ -187,6 +341,9 @@ pub(crate) fn accept_language(header: &str) -> Option<Lang> {
 }
 
 #[cfg(test)]
+mod access_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -198,10 +355,15 @@ mod tests {
 
     fn app() -> Router {
         router(AppState {
-            service: Service::new(Providers::default(), Vec::new(), Duration::from_millis(50)),
+            service: Arc::new(Service::new(
+                Providers::default(),
+                Vec::new(),
+                Duration::from_millis(50),
+            )),
             adapters: Vec::new(),
             config: Config::default(),
             server: ServerSettings::default(),
+            auth: Auth::default(),
             i18n: I18n::load().expect("locales"),
             version: "test",
         })
@@ -284,7 +446,13 @@ mod tests {
     async fn mcp_lists_every_tool_and_each_one_answers() {
         let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#).await;
         let tools = json["result"]["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), mcp::TOOLS.len());
+        assert_eq!(tools.len(), mcp::TOOLS.len() + 1);
+        let restart = tools
+            .iter()
+            .find(|tool| tool["name"] == mcp::RESTART_TOOL)
+            .expect("the restart tool is listed");
+        assert_eq!(restart["annotations"]["destructiveHint"], true);
+        assert_eq!(restart["annotations"]["readOnlyHint"], false);
         for tool in mcp::TOOLS.iter() {
             let body = format!(
                 r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"{}","arguments":{{}}}}}}"#,

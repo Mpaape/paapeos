@@ -116,3 +116,14 @@ td.wide { min-width: 150px; }
 .tags { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .tag { padding: 2px 9px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--soft); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .empty pre { margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: rgba(0,0,0,.28); overflow-x: auto; font-size: 13px; line-height: 1.5; }
+
+/* Sign-in, account and actions */
+.banner { margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line); font-size: 14px; }
+.banner.warn { border-color: var(--warn); color: var(--warn); }
+.account { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--soft); }
+form.inline { display: inline; margin: 0; }
+button.link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+button.button { border: 0; cursor: pointer; font: inherit; }
+.button.danger { min-height: 36px; padding: 0 14px; background: #f3b2a8; color: #2a0b06; }
+.login { display: grid; gap: 12px; max-width: 32rem; }
+.login input[type="password"] { min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }

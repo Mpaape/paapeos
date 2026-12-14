@@ -1,13 +1,16 @@
 //! The whole configuration file, split between the layers that read it.
 //!
 //! The kernel reads its own part ([`Config`]); the web interface reads
-//! `[server]`, the adapters read `[http]`, and the deprecated `[providers]`
+//! `[server]` and `[auth]`, the adapters read `[http]`, the state store
+//! reads `[state]`, and the deprecated `[providers]`
 //! section is migrated into `[[services]]` here, before the kernel sees it.
 //! The file format is unchanged: the same keys work as before.
 
 use paapeos_core::config::{Config, ConfigError};
 use paapeos_providers::http::HttpSettings;
 use paapeos_providers::legacy::LegacyProviders;
+use paapeos_store::StateSettings;
+use paapeos_web::auth::AuthSettings;
 use paapeos_web::ServerSettings;
 use serde::de::DeserializeOwned;
 
@@ -20,6 +23,10 @@ pub struct Settings {
     pub server: ServerSettings,
     /// `[http]`: how the adapters reach the services.
     pub http: HttpSettings,
+    /// `[auth]`: API tokens and who may read without one.
+    pub auth: AuthSettings,
+    /// `[state]`: where paapeOS keeps its audit log and health history.
+    pub state: StateSettings,
     /// Whether the file still uses the deprecated `[providers]` section.
     pub uses_legacy_providers: bool,
 }
@@ -31,6 +38,8 @@ impl Settings {
             toml::from_str(raw).map_err(|error| ConfigError::Parse(error.to_string()))?;
         let server: ServerSettings = section(&mut table, "server")?;
         let http: HttpSettings = section(&mut table, "http")?;
+        let auth: AuthSettings = section(&mut table, "auth")?;
+        let state: StateSettings = section(&mut table, "state")?;
         let legacy: LegacyProviders = section(&mut table, "providers")?;
         legacy.validate()?;
         let mut config = Config::from_table(table)?;
@@ -44,6 +53,8 @@ impl Settings {
             config,
             server,
             http,
+            auth,
+            state,
             uses_legacy_providers,
         })
     }
@@ -122,6 +133,22 @@ mod tests {
         assert_eq!(settings.server.default_lang, Lang::Pt);
         assert_eq!(settings.http.timeout_seconds, 9);
         assert_eq!(settings.http.extra_ca_files.len(), 1);
+    }
+
+    #[test]
+    fn auth_and_state_are_read() {
+        let raw = "[auth]\nmode = \"token\"\n[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n\
+                   [state]\npath = \"/var/lib/paapeos/state.redb\"\nhistory_days = 3\n\
+                   [actions]\nrestart_namespaces = [\"apps\"]\n";
+        let settings = Settings::from_toml(raw).unwrap();
+        assert_eq!(settings.auth.tokens.len(), 1);
+        assert_eq!(settings.state.history_days, 3);
+        assert!(settings.config.actions.may_restart_in("apps"));
+        let defaults = Settings::from_toml("").unwrap();
+        assert_eq!(defaults.auth.mode, paapeos_web::auth::AuthMode::Open);
+        assert_eq!(defaults.state.path, None);
+        assert!(Settings::from_toml("[auth]\nmode = \"closed\"\n").is_err());
+        assert!(Settings::from_toml("[state]\nfile = \"x\"\n").is_err());
     }
 
     #[test]

@@ -1,17 +1,20 @@
 //! The JSON API: what each page shows, as data. Native clients and agents use it.
 
+use crate::auth::Caller;
 use crate::{lang_from, routes, Shared};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::Extension;
 use axum::Json;
 use paapeos_app::{
     Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Storage, Vault,
 };
 use paapeos_core::config::HostEntry;
-use paapeos_core::model::{Agent, App, Module};
+use paapeos_core::model::{Agent, App, AuditEvent, Module};
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::Section;
+use serde::Deserialize;
 
 pub(crate) async fn api_overview(State(state): State<Shared>) -> Json<Overview> {
     Json(state.service.overview().await)
@@ -74,6 +77,7 @@ pub(crate) async fn api_adapters(State(state): State<Shared>) -> Json<Vec<Adapte
 /// needs to draw it without knowing the module or the services behind it.
 pub(crate) async fn api_ui(
     State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Response {
@@ -81,7 +85,46 @@ pub(crate) async fn api_ui(
         return StatusCode::NOT_FOUND.into_response();
     };
     let lang = lang_from(&headers, state.server.default_lang);
-    Json(state.service.screen(module, &state.texts(lang)).await).into_response()
+    let texts = state.texts(lang, caller.principal.as_ref());
+    Json(state.service.screen(module, &texts).await).into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Limit {
+    limit: Option<usize>,
+}
+
+/// Who the caller is, as the server sees them.
+pub(crate) async fn api_whoami(Extension(caller): Extension<Caller>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "mode": caller.mode.slug(),
+        "signed_in": caller.principal.is_some(),
+        "name": caller.principal.as_ref().map(|p| p.name.as_str()),
+        "role": caller.principal.as_ref().map(|p| p.role.slug()),
+        "via": caller.via,
+    }))
+}
+
+/// The audit log, newest first.
+pub(crate) async fn api_audit(
+    State(state): State<Shared>,
+    Query(query): Query<Limit>,
+) -> Json<Section<Vec<AuditEvent>>> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    Json(state.service.audit(limit).await)
+}
+
+/// One service's health samples, newest first.
+pub(crate) async fn api_history(
+    State(state): State<Shared>,
+    Path(service): Path<String>,
+    Query(query): Query<Limit>,
+) -> Response {
+    let limit = query.limit.unwrap_or(1440).clamp(1, 10_000);
+    match state.service.history(&service, limit).await {
+        Some(history) => Json(history).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 pub(crate) async fn api_version(State(state): State<Shared>) -> Json<serde_json::Value> {

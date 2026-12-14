@@ -1,15 +1,21 @@
 //! The Model Context Protocol endpoint, over HTTP: one JSON-RPC message per
 //! POST, one JSON answer. The protocol itself is in `crate::mcp`.
 
-use crate::{mcp, Shared};
+use crate::auth::Caller;
+use crate::{mcp, same_origin, Shared};
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Extension, Json};
 use serde_json::Value;
 
-pub(crate) async fn post(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+pub(crate) async fn post(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if !same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
@@ -24,30 +30,16 @@ pub(crate) async fn post(State(state): State<Shared>, headers: HeaderMap, body: 
         let answer = mcp::failure(Value::Null, -32600, "Send one JSON-RPC message per request");
         return (StatusCode::BAD_REQUEST, Json(answer)).into_response();
     }
-    match mcp::handle(&state, &message).await {
+    match mcp::handle(&state, &caller, &message).await {
         Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
 }
 
-/// A page on another site must not drive this endpoint through the browser.
-/// Clients that are not browsers send no `Origin` and pass.
-fn same_origin(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
-        return true;
-    };
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    origin
-        .split_once("://")
-        .is_some_and(|(_, origin_host)| !host.is_empty() && origin_host.eq_ignore_ascii_case(host))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::header;
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut headers = HeaderMap::new();

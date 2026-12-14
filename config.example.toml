@@ -11,6 +11,42 @@ refresh_seconds = 30       # 0 turns automatic refresh off
 timeout_seconds = 5
 # extra_ca_files = ["/etc/paapeos/internal-ca.crt"]   # trust an internal certificate authority
 
+# ---- Access -----------------------------------------------------------------
+# mode = "open": anyone who reaches the server reads every page, the JSON API,
+# the inventory and the context for agents (the default, as in earlier
+# versions; paaped logs a warning). mode = "token": everything but /healthz,
+# the stylesheet and /login needs an API token or a browser session.
+# Actions always need a token of role "operator". Create one with
+#   paaped token new --name phone --role operator
+# and paste the entry it prints. Only the hash is stored here.
+[auth]
+mode = "open"
+session_hours = 12         # how long a browser stays signed in
+
+# [[auth.tokens]]
+# name = "phone"           # what the audit log records
+# role = "operator"        # viewer: reads; operator: reads and acts
+# sha256 = "<the hash printed by paaped token new>"
+
+# [[auth.tokens]]
+# name = "agent"
+# role = "viewer"
+# token_file = "/run/secrets/paapeos/agent-token"   # the token itself, e.g. a Kubernetes Secret
+
+# ---- Actions ----------------------------------------------------------------
+# Namespaces whose workloads an operator may restart (rolling restart, like
+# `kubectl rollout restart`). Empty, the default, switches restarting off.
+[actions]
+restart_namespaces = []    # e.g. ["apps", "media"]
+
+# ---- State --------------------------------------------------------------------
+# paapeOS's own database: the audit log and the health history of every
+# service. Without `path` they are kept in memory and lost on restart.
+[state]
+# path = "/var/lib/paapeos/state.redb"
+history_days = 7           # 0 keeps no history
+sample_seconds = 60        # one health sample of every service per cycle
+
 # ---- Services -------------------------------------------------------------
 # The registry: one block per service. `adapter` says what kind of service it
 # is (`paaped --adapters` lists them); several services of the same kind are

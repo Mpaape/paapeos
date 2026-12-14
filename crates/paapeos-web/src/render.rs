@@ -5,7 +5,7 @@
 use crate::views::{hue, layout, meter, monogram, page_head, usage_bar, Ctx};
 use maud::{html, Markup};
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
 
 fn status_pill(health: Health, label: &str) -> Markup {
     html! {
@@ -13,7 +13,31 @@ fn status_pill(health: Health, label: &str) -> Markup {
     }
 }
 
-fn cell(cell: &Cell) -> Markup {
+/// A command as a form that posts to its route with the session's CSRF
+/// token. Without a session (a token-only client) there is nothing to draw.
+fn command(label: &str, command: &Command, csrf: Option<&str>) -> Markup {
+    let Some(csrf) = csrf else {
+        return html! { "–" };
+    };
+    match command {
+        Command::RestartWorkload {
+            kind,
+            namespace,
+            name,
+        } => html! {
+            form method="post" action="/actions/restart" class="inline" {
+                input type="hidden" name="csrf" value=(csrf);
+                input type="hidden" name="kind" value=(kind.as_str());
+                input type="hidden" name="namespace" value=(namespace);
+                input type="hidden" name="name" value=(name);
+                button type="submit" class="button danger" aria-label=(format!("{label} {namespace}/{name}")) { (label) }
+            }
+        },
+        _ => html! { "–" },
+    }
+}
+
+fn cell(cell: &Cell, csrf: Option<&str>) -> Markup {
     match cell {
         Cell::Text { text } => html! { (text) },
         Cell::Code { text } => html! { code { (text) } },
@@ -28,6 +52,10 @@ fn cell(cell: &Cell) -> Markup {
             }
         },
         Cell::Warning { text } => html! { span class="missing" { (text) } },
+        Cell::Command {
+            label,
+            command: wanted,
+        } => command(label, wanted, csrf),
         // An empty cell, or a kind of cell this front end does not know yet.
         _ => html! { "–" },
     }
@@ -118,7 +146,7 @@ fn heading(title: &str) -> Markup {
     }
 }
 
-fn block(block: &Block) -> Markup {
+fn block(block: &Block, csrf: Option<&str>) -> Markup {
     match block {
         Block::Hero {
             eyebrow,
@@ -157,9 +185,9 @@ fn block(block: &Block) -> Markup {
                                 tr {
                                     @for (index, item) in row.iter().enumerate() {
                                         @if index == 0 {
-                                            th scope="row" { (cell(item)) }
+                                            th scope="row" { (cell(item, csrf)) }
                                         } @else {
-                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))] { (cell(item)) }
+                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))] { (cell(item, csrf)) }
                                         }
                                     }
                                 }
@@ -222,7 +250,7 @@ pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
     let has_hero = matches!(screen.blocks.first(), Some(Block::Hero { .. }));
     let body = html! {
         @if !has_hero { (page_head(&screen.title)) }
-        @for item in &screen.blocks { (block(item)) }
+        @for item in &screen.blocks { (block(item, cx.csrf())) }
     };
     layout(cx, &screen.title, body)
 }
@@ -234,15 +262,18 @@ mod tests {
 
     #[test]
     fn a_table_is_drawn_from_its_cells_alone() {
-        let html = block(&Block::Table {
-            title: "Things".to_string(),
-            note: Some("How to read it".to_string()),
-            columns: vec![Column::text("Name"), Column::number("Count")],
-            rows: vec![vec![
-                Cell::link("One", Some("http://one.test")),
-                Cell::text("7"),
-            ]],
-        })
+        let html = block(
+            &Block::Table {
+                title: "Things".to_string(),
+                note: Some("How to read it".to_string()),
+                columns: vec![Column::text("Name"), Column::number("Count")],
+                rows: vec![vec![
+                    Cell::link("One", Some("http://one.test")),
+                    Cell::text("7"),
+                ]],
+            },
+            None,
+        )
         .into_string();
         assert!(html.contains("<h2>Things</h2>"));
         assert!(html.contains("How to read it"));
@@ -252,7 +283,7 @@ mod tests {
 
     #[test]
     fn text_from_services_is_escaped() {
-        let html = cell(&Cell::text("<script>x</script>")).into_string();
+        let html = cell(&Cell::text("<script>x</script>"), None).into_string();
         assert!(!html.contains("<script>"));
     }
 
@@ -268,13 +299,16 @@ mod tests {
         })
         .into_string();
         assert!(html.contains("card attention down"));
-        let html = block(&Block::Notice {
-            title: String::new(),
-            tone: Tone::Failed,
-            text: "Could not load".to_string(),
-            detail: None,
-            code: Some("timed out".to_string()),
-        })
+        let html = block(
+            &Block::Notice {
+                title: String::new(),
+                tone: Tone::Failed,
+                text: "Could not load".to_string(),
+                detail: None,
+                code: Some("timed out".to_string()),
+            },
+            None,
+        )
         .into_string();
         assert!(html.contains("role=\"alert\""));
         assert!(!html.contains("<h2>"));

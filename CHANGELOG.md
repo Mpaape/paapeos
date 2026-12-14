@@ -24,9 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Service::restart` audits every restart: a refusal (not an operator, a namespace that is not allowed, an invalid name, nothing that can restart) as one event; an attempt as a `requested` event written before anything changes, then its result. An action that cannot be recorded is not carried out. `Service::audit` lists the log.
 - `Service::sample_health` stores the health of every service once per cycle and prunes what is older than the retention; `Service::history` reads it back.
 - The Infra screen has a restart button on each workload the caller may restart: only for an operator, and only in an allowed namespace.
+- Sign-in and access control (`[auth]`, [ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)): API tokens with a name and a role (`viewer` or `operator`), declared as SHA-256 hashes or read from a `token_file`, sent as `Authorization: Bearer`, compared in constant time. `mode = "open"` (the default) keeps reading open, with a warning in the log and on every page; `mode = "token"` requires a token or a session everywhere but `/healthz`, the stylesheet, `/api/v1/version` and `/login`.
+- Browser sessions: `/login` exchanges a token for an `HttpOnly`, `Secure`, `SameSite=Strict` cookie; `/logout` and every action form carry a per-session CSRF token and are refused from another origin. The navigation shows who is signed in.
+- `paaped token new --name X --role operator` prints a new token once and the `[[auth.tokens]]` entry with its hash; `paaped token hash` hashes a token read from standard input.
+- `POST /api/v1/actions/restart` (`{namespace, kind, name}`), the `restart_workload` MCP tool (annotated destructive; bearer tokens only) and a restart button on the Infra page, all through the audited use case.
+- `GET /api/v1/whoami`, `GET /api/v1/audit` and `GET /api/v1/history/{service}`. The route catalog lists each route's `access` (`public`, `read`, `act`).
+- paaped samples the health of every service in the background and opens the state store at start, warning when it is kept in memory.
+- `docs/api.md` documents authentication and actions; `docs/deploy.md` persistent state, tokens in Secrets and the Role that allows restarts; `SECURITY.md` has a threat model.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed
+
+- `AppState::service` is an `Arc<Service>`, and `AppState` holds the `Auth` built from `[auth]`.
+- The MCP server's instructions and `docs/api.md` no longer call paapeOS read-only. ADR 1 (read-only first) is superseded by ADR 4.
 
 - `paapeos-core` is split into the domain (`model`, `ports`, `service`, `section`, `config`) and `presentation` (`ui`, `i18n`, `format`), with a one-way boundary ([ADR 3](docs/adr/0003-core-as-a-stable-api.md)). `paapeos_core::ui` is now `paapeos_core::presentation::ui`, and so on.
 - Translation keys left the domain enums: `Health` and `Module` get theirs from the `presentation::i18n::TextKey` trait.
@@ -40,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `config.example.toml` and `deploy/kubernetes/config.toml` declare every service as `[[services]]`.
 
 ### Fixed
+
+- The language switch no longer follows a `Referer` whose path starts with `/\`, which browsers treat as another host.
 
 - `format::percent` shows `–` for `NaN` instead of `NaN%`, and the Prometheus adapter treats `NaN` and infinite samples as missing values.
 

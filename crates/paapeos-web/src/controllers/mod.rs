@@ -1,7 +1,9 @@
 //! Controllers: one function per route. Each asks a use case for its data
 //! and turns the answer into a response. No logic lives here.
 
+pub(crate) mod actions;
 pub(crate) mod api;
 pub(crate) mod mcp;
 pub(crate) mod pages;
+pub(crate) mod session;
 pub(crate) mod system;

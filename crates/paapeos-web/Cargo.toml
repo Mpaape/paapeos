@@ -17,8 +17,12 @@ paapeos-app.workspace = true
 paapeos-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
+subtle = "2.6"
+getrandom = "0.4"
 
 [dev-dependencies]
+paapeos-store.workspace = true
 toml.workspace = true
 tokio.workspace = true
 tower = { version = "0.5", features = ["util"] }

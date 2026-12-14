@@ -7,14 +7,17 @@
 mod settings;
 
 use anyhow::Context;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use paapeos_app::Service;
 use paapeos_core::config::{AppEntry, Config};
+use paapeos_core::model::{time, Role};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_providers::{legacy, registry};
+use paapeos_web::auth::{self, Auth, AuthMode};
 use paapeos_web::AppState;
 use settings::Settings;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Parser)]
@@ -34,12 +37,80 @@ struct Cli {
     /// List the kinds of service this build can talk to and exit.
     #[arg(long)]
     adapters: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Manage API tokens.
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum TokenAction {
+    /// Create a token: prints it once, with the entry for the configuration file.
+    New {
+        /// Who will hold it; the audit log records this name.
+        #[arg(long)]
+        name: String,
+        /// viewer (reads) or operator (reads and acts).
+        #[arg(long, value_parser = parse_role, default_value = "viewer")]
+        role: Role,
+    },
+    /// Print the hash of a token read from standard input.
+    Hash,
+}
+
+fn parse_role(text: &str) -> Result<Role, String> {
+    match text {
+        "viewer" => Ok(Role::Viewer),
+        "operator" => Ok(Role::Operator),
+        _ => Err("expected viewer or operator".to_string()),
+    }
+}
+
+/// `paaped token ...`: needs no configuration file.
+fn token_command(action: TokenAction) -> anyhow::Result<()> {
+    match action {
+        TokenAction::New { name, role } => {
+            let valid = !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            anyhow::ensure!(
+                valid,
+                "--name takes letters, digits, - _ and . (at most 64)"
+            );
+            let token = auth::new_token().map_err(|error| anyhow::anyhow!("{error}"))?;
+            println!("Token for {name} (shown once; keep it secret):\n\n  {token}\n");
+            println!("Add this to the configuration file:\n");
+            println!("[[auth.tokens]]");
+            println!("name = \"{name}\"");
+            println!("role = \"{}\"", role.slug());
+            println!("sha256 = \"{}\"", auth::hash_token(&token));
+        }
+        TokenAction::Hash => {
+            let mut token = String::new();
+            std::io::stdin().read_line(&mut token)?;
+            anyhow::ensure!(!token.trim().is_empty(), "no token on standard input");
+            println!("{}", auth::hash_token(&token));
+        }
+    }
+    Ok(())
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let cli = Cli::parse();
+    if let Some(Command::Token { action }) = cli.command {
+        return token_command(action);
+    }
     if cli.adapters {
         for adapter in registry::adapters() {
             println!("{:<14} {}", adapter.name, adapter.summary);
@@ -52,6 +123,8 @@ async fn main() -> anyhow::Result<()> {
         config,
         server,
         http,
+        auth: auth_settings,
+        state: state_settings,
         uses_legacy_providers,
     } = Settings::from_toml(&raw)?;
     if uses_legacy_providers {
@@ -59,6 +132,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let (providers, services) =
         registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
+    let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
     if cli.check {
         println!("{}: configuration is valid", cli.config.display());
         return Ok(());
@@ -66,15 +140,45 @@ async fn main() -> anyhow::Result<()> {
 
     let listen = server.listen.clone();
     let limit = Duration::from_secs(http.timeout_seconds.max(1) + 1);
-    let state = AppState {
-        service: Service::new(providers, declared_apps(&config), limit)
+    let stores = paapeos_store::open(&state_settings)
+        .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
+    if !stores.persistent {
+        tracing::warn!(
+            "[state] has no path: the audit log and the health history are kept in memory and lost on restart"
+        );
+    }
+    match auth.mode() {
+        AuthMode::Open => tracing::warn!(
+            tokens = auth.token_count(),
+            "[auth] mode is open: anyone who reaches this server reads every page, the inventory and the context for agents; actions still need an operator token"
+        ),
+        AuthMode::Token => tracing::info!(tokens = auth.token_count(), "[auth] mode is token"),
+    }
+    if !config.actions.restart_namespaces.is_empty() {
+        tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");
+    }
+    let service = Arc::new(
+        Service::new(providers, declared_apps(&config), limit)
             .with_agents(config.agents.clone())
             .with_network(config.network.clone())
-            .with_services(services),
+            .with_services(services)
+            .with_actions(config.actions.clone())
+            .with_audit(stores.audit.clone())
+            .with_history(stores.history.clone(), state_settings.retention()),
+    );
+    if state_settings.retention().is_some() {
+        tokio::spawn(sample_health(
+            service.clone(),
+            state_settings.sample_every(),
+        ));
+    }
+    let state = AppState {
+        service,
         adapters: registry::adapters(),
         i18n: I18n::load()?,
         config,
         server,
+        auth,
         version: env!("CARGO_PKG_VERSION"),
     };
     let listener = tokio::net::TcpListener::bind(&listen)
@@ -85,6 +189,18 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
+}
+
+/// Samples the health of every service once per cycle, for the history.
+async fn sample_health(service: Arc<Service>, every: Duration) {
+    let mut ticker = tokio::time::interval(every);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        if let Err(error) = service.sample_health(time::now_unix()).await {
+            tracing::warn!(%error, "could not store the health history");
+        }
+    }
 }
 
 /// The `[[apps]]` list, plus every service that asked to be listed as an app.

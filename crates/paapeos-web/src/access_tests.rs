@@ -1,0 +1,475 @@
+//! The access policy end to end: tokens, sessions, CSRF, roles and audit.
+
+use super::*;
+use axum::body::Body;
+use axum::http::Request;
+use paapeos_app::Providers;
+use paapeos_core::async_trait;
+use paapeos_core::config::Actions;
+use paapeos_core::model::{App, AuditOutcome, ClusterNode, Workload, WorkloadKind, WorkloadRef};
+use paapeos_core::ports::{AuditLog, ClusterProvider, ProviderResult, WorkloadControl};
+use paapeos_store::MemoryStore;
+use std::sync::Mutex;
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+
+struct Cluster;
+
+#[async_trait]
+impl ClusterProvider for Cluster {
+    async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
+        Ok(Vec::new())
+    }
+    async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
+        Ok(vec![Workload {
+            namespace: "web".to_string(),
+            name: "site".to_string(),
+            kind: "Deployment".to_string(),
+            ready: 1,
+            desired: 1,
+        }])
+    }
+    async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
+        Ok(Vec::new())
+    }
+}
+
+#[derive(Default)]
+struct Control(Mutex<Vec<String>>);
+
+#[async_trait]
+impl WorkloadControl for Control {
+    async fn restart(&self, kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<()> {
+        self.0.lock().unwrap().push(format!("{kind} {workload}"));
+        Ok(())
+    }
+}
+
+struct Lab {
+    router: Router,
+    control: Arc<Control>,
+    audit: Arc<MemoryStore>,
+}
+
+fn lab(mode: &str) -> Lab {
+    let raw = format!(
+        "mode = \"{mode}\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER)
+    );
+    let settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let control = Arc::new(Control::default());
+    let audit = Arc::new(MemoryStore::default());
+    let providers = Providers {
+        cluster: Some(Arc::new(Cluster)),
+        control: Some(control.clone()),
+        ..Providers::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
+        .with_actions(Actions {
+            restart_namespaces: vec!["web".to_string()],
+        })
+        .with_audit(audit.clone());
+    let router = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&settings).unwrap(),
+        i18n: I18n::load().unwrap(),
+        version: "test",
+    });
+    Lab {
+        router,
+        control,
+        audit,
+    }
+}
+
+struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Answer {
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.body).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+async fn call(lab: &Lab, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = lab
+        .router
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&bytes).to_string(),
+    }
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+const RESTART: &str = r#"{"namespace":"web","kind":"Deployment","name":"site"}"#;
+
+#[tokio::test]
+async fn token_mode_closes_everything_but_health_and_sign_in() {
+    let lab = lab("token");
+    for path in [
+        "/api/v1/infra",
+        "/api/v1/context",
+        "/context.md",
+        "/api/v1/inventory",
+        "/api/v1/audit",
+    ] {
+        let answer = call(&lab, "GET", path, &[], "").await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert!(
+            answer.headers.contains_key(header::WWW_AUTHENTICATE),
+            "{path}"
+        );
+    }
+    let mcp = call(
+        &lab,
+        "POST",
+        "/mcp",
+        &[("content-type", "application/json")],
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+    )
+    .await;
+    assert_eq!(mcp.status, StatusCode::UNAUTHORIZED);
+    for path in ["/healthz", "/login", "/assets/app.css", "/api/v1/version"] {
+        assert_eq!(
+            call(&lab, "GET", path, &[], "").await.status,
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    let page = call(&lab, "GET", "/infra?x=1", &[], "").await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.headers[header::LOCATION], "/login?next=/infra%3Fx%3D1");
+}
+
+#[tokio::test]
+async fn a_wrong_token_is_refused_everywhere() {
+    let lab = lab("open");
+    let answer = call(
+        &lab,
+        "GET",
+        "/api/v1/infra",
+        &[("authorization", &bearer("nope"))],
+        "",
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    assert!(answer.headers[header::WWW_AUTHENTICATE]
+        .to_str()
+        .unwrap()
+        .contains("invalid_token"));
+}
+
+#[tokio::test]
+async fn a_viewer_reads_but_its_restart_is_refused_and_audited() {
+    let lab = lab("token");
+    let auth = bearer(VIEWER);
+    let read = call(
+        &lab,
+        "GET",
+        "/api/v1/infra",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK);
+    let who = call(
+        &lab,
+        "GET",
+        "/api/v1/whoami",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    assert_eq!(who.json()["name"], "tv");
+    assert_eq!(who.json()["role"], "viewer");
+    assert_eq!(who.json()["mode"], "token");
+    let restart = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/restart",
+        &[
+            ("authorization", &auth),
+            ("content-type", "application/json"),
+        ],
+        RESTART,
+    )
+    .await;
+    assert_eq!(restart.status, StatusCode::FORBIDDEN);
+    assert_eq!(restart.json()["outcome"]["result"], "refused");
+    assert!(lab.control.0.lock().unwrap().is_empty());
+    let log = lab.audit.recent(10).await.unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].actor, "tv");
+    assert!(matches!(log[0].outcome, AuditOutcome::Refused(_)));
+}
+
+#[tokio::test]
+async fn an_operator_restarts_and_the_audit_log_shows_it() {
+    let lab = lab("token");
+    let auth = bearer(OPERATOR);
+    let restart = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/restart",
+        &[
+            ("authorization", &auth),
+            ("content-type", "application/json"),
+        ],
+        RESTART,
+    )
+    .await;
+    assert_eq!(restart.status, StatusCode::OK, "{}", restart.body);
+    assert_eq!(restart.json()["outcome"]["result"], "succeeded");
+    assert_eq!(restart.json()["actor"], "phone");
+    assert_eq!(*lab.control.0.lock().unwrap(), vec!["Deployment web/site"]);
+    let audit = call(
+        &lab,
+        "GET",
+        "/api/v1/audit?limit=5",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    let events = audit.json()["data"].as_array().cloned().unwrap_or_default();
+    let results: Vec<&str> = events
+        .iter()
+        .map(|event| event["outcome"]["result"].as_str().unwrap())
+        .collect();
+    assert_eq!(results, vec!["succeeded", "requested"], "{}", audit.body);
+    let bad = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/restart",
+        &[
+            ("authorization", &auth),
+            ("content-type", "application/json"),
+        ],
+        r#"{"namespace":"web","kind":"Pod","name":"site"}"#,
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn open_mode_reads_freely_warns_and_still_needs_a_token_to_act() {
+    let lab = lab("open");
+    assert_eq!(
+        call(&lab, "GET", "/api/v1/infra", &[], "").await.status,
+        StatusCode::OK
+    );
+    let page = call(&lab, "GET", "/infra", &[("accept-language", "en")], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("class=\"banner warn\""));
+    assert!(
+        !page.body.contains("/actions/restart"),
+        "no button without a session"
+    );
+    let restart = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/restart",
+        &[("content-type", "application/json")],
+        RESTART,
+    )
+    .await;
+    assert_eq!(restart.status, StatusCode::UNAUTHORIZED);
+    assert!(lab.audit.recent(10).await.unwrap().is_empty());
+    let who = call(&lab, "GET", "/api/v1/whoami", &[], "").await;
+    assert_eq!(who.json()["signed_in"], false);
+    assert_eq!(who.json()["mode"], "open");
+}
+
+/// Signs in with a token; returns the `name=value` of the session cookie.
+async fn sign_in(lab: &Lab, token: &str) -> String {
+    let answer = call(
+        lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &format!("token={token}&next=%2Finfra"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    assert_eq!(answer.headers[header::LOCATION], "/infra");
+    let cookie = answer.headers[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .to_string();
+    for attribute in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
+        assert!(cookie.contains(attribute), "{cookie}");
+    }
+    cookie.split(';').next().unwrap().to_string()
+}
+
+fn csrf_in(page: &str) -> String {
+    let start = page
+        .find("name=\"csrf\" value=\"")
+        .expect("a form with a CSRF token")
+        + "name=\"csrf\" value=\"".len();
+    page[start..start + 64].to_string()
+}
+
+#[tokio::test]
+async fn a_browser_signs_in_and_restarts_with_its_csrf_token() {
+    let lab = lab("token");
+    let wrong = call(
+        &lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        "token=wrong&next=%2F",
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let cookie = sign_in(&lab, OPERATOR).await;
+    let page = call(&lab, "GET", "/infra", &[("cookie", &cookie)], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("action=\"/actions/restart\""));
+    assert!(!page.body.contains("banner warn"));
+    let csrf = csrf_in(&page.body);
+    let form = "content-type";
+    let urlencoded = "application/x-www-form-urlencoded";
+    let forged = call(
+        &lab,
+        "POST",
+        "/actions/restart",
+        &[("cookie", &cookie), (form, urlencoded)],
+        "namespace=web&kind=Deployment&name=site&csrf=forged",
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let cross_site = call(
+        &lab,
+        "POST",
+        "/actions/restart",
+        &[
+            ("cookie", &cookie),
+            (form, urlencoded),
+            ("host", "lab.test"),
+            ("origin", "https://evil.test"),
+        ],
+        &format!("namespace=web&kind=Deployment&name=site&csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(cross_site.status, StatusCode::FORBIDDEN);
+    assert!(lab.control.0.lock().unwrap().is_empty());
+    let done = call(
+        &lab,
+        "POST",
+        "/actions/restart",
+        &[("cookie", &cookie), (form, urlencoded)],
+        &format!("namespace=web&kind=Deployment&name=site&csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(lab.control.0.lock().unwrap().len(), 1);
+    let api_without_header = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/restart",
+        &[("cookie", &cookie), ("content-type", "application/json")],
+        RESTART,
+    )
+    .await;
+    assert_eq!(api_without_header.status, StatusCode::FORBIDDEN);
+    let signed_out = call(
+        &lab,
+        "POST",
+        "/logout",
+        &[("cookie", &cookie), (form, urlencoded)],
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(signed_out.status, StatusCode::SEE_OTHER);
+    let after = call(&lab, "GET", "/api/v1/infra", &[("cookie", &cookie)], "").await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_viewer_session_gets_no_restart_button() {
+    let lab = lab("token");
+    let cookie = sign_in(&lab, VIEWER).await;
+    let page = call(&lab, "GET", "/infra", &[("cookie", &cookie)], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("action=\"/actions/restart\""));
+    assert!(page.body.contains("action=\"/logout\""));
+}
+
+async fn mcp_restart(lab: &Lab, headers: &[(&str, &str)]) -> serde_json::Value {
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"restart_workload","arguments":{RESTART}}}}}"#
+    );
+    let mut all = vec![("content-type", "application/json")];
+    all.extend_from_slice(headers);
+    call(lab, "POST", "/mcp", &all, &body).await.json()
+}
+
+#[tokio::test]
+async fn the_mcp_restart_tool_needs_an_operator_token() {
+    let lab = lab("open");
+    let anonymous = mcp_restart(&lab, &[]).await;
+    assert_eq!(anonymous["result"]["isError"], true);
+    let viewer = bearer(VIEWER);
+    let refused = mcp_restart(&lab, &[("authorization", &viewer)]).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(
+        refused["result"]["structuredContent"]["outcome"]["result"],
+        "refused"
+    );
+    let operator = bearer(OPERATOR);
+    let done = mcp_restart(&lab, &[("authorization", &operator)]).await;
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    assert_eq!(lab.control.0.lock().unwrap().len(), 1);
+    assert_eq!(lab.audit.recent(10).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn the_history_of_an_unknown_service_is_not_found() {
+    let lab = lab("open");
+    let answer = call(&lab, "GET", "/api/v1/history/nothing", &[], "").await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn redirects_after_sign_in_stay_on_the_site() {
+    assert_eq!(safe_local_path("/infra?x=1"), "/infra?x=1");
+    for outside in [
+        "//evil.test",
+        "/\\evil.test",
+        "https://evil.test",
+        "",
+        "/a\nb",
+    ] {
+        assert_eq!(safe_local_path(outside), "/", "{outside:?}");
+    }
+    assert_eq!(percent_encode("/a b?c=d&e"), "/a%20b%3Fc%3Dd%26e");
+}

@@ -1,66 +1,117 @@
 //! Pages: every module as server-rendered HTML.
 
+use crate::auth::Caller;
 use crate::{page, render, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use axum::Extension;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::i18n::Lang;
 
 /// Every module page is the same three steps: ask the kernel for the screen,
 /// in the reader's language, and draw its blocks.
-async fn show(state: &Shared, headers: &HeaderMap, module: Module) -> Response {
-    let cx = state.ctx(headers, module);
-    let screen = state.service.screen(module, &state.texts(cx.lang)).await;
+async fn show(state: &Shared, headers: &HeaderMap, caller: &Caller, module: Module) -> Response {
+    let cx = state.ctx(headers, caller, module);
+    let texts = state.texts(cx.lang, caller.principal.as_ref());
+    let screen = state.service.screen(module, &texts).await;
     page(render::screen(&cx, &screen))
 }
 
-pub(crate) async fn overview(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Overview).await
+pub(crate) async fn overview(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Overview).await
 }
 
-pub(crate) async fn apps(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Apps).await
+pub(crate) async fn apps(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Apps).await
 }
 
-pub(crate) async fn media(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Media).await
+pub(crate) async fn media(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Media).await
 }
 
-pub(crate) async fn code(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Code).await
+pub(crate) async fn code(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Code).await
 }
 
-pub(crate) async fn agents(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Agents).await
+pub(crate) async fn agents(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Agents).await
 }
 
-pub(crate) async fn network(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Network).await
+pub(crate) async fn network(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Network).await
 }
 
-pub(crate) async fn infra(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Infra).await
+pub(crate) async fn infra(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Infra).await
 }
 
-pub(crate) async fn storage(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Storage).await
+pub(crate) async fn storage(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Storage).await
 }
 
-pub(crate) async fn monitoring(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Monitoring).await
+pub(crate) async fn monitoring(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Monitoring).await
 }
 
-pub(crate) async fn machine_learning(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Ml).await
+pub(crate) async fn machine_learning(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Ml).await
 }
 
-pub(crate) async fn vault(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Vault).await
+pub(crate) async fn vault(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Vault).await
 }
 
-pub(crate) async fn services(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    show(&state, &headers, Module::Services).await
+pub(crate) async fn services(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Services).await
 }
 
 /// Remembers the chosen language and returns to the page the person was on.
@@ -87,10 +138,8 @@ fn local_path(referer: &str) -> String {
         .map(|(_, rest)| rest)
         .unwrap_or(referer);
     match after_scheme.find('/') {
-        Some(index) if !after_scheme[index..].starts_with("//") => {
-            after_scheme[index..].to_string()
-        }
-        _ => "/".to_string(),
+        Some(index) => crate::safe_local_path(&after_scheme[index..]),
+        None => "/".to_string(),
     }
 }
 
@@ -104,5 +153,6 @@ mod tests {
         assert_eq!(local_path("http://a.test"), "/");
         assert_eq!(local_path("http://a.test//evil.test"), "/");
         assert_eq!(local_path("nonsense"), "/");
+        assert_eq!(local_path("http://a.test/\\evil.test"), "/");
     }
 }

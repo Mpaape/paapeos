@@ -2,7 +2,7 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{api, mcp, pages, system};
+use crate::controllers::{actions, api, mcp, pages, session, system};
 use crate::Shared;
 use axum::routing::{get, post, MethodRouter};
 use paapeos_core::model::Module;
@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 pub enum Kind {
     /// An HTML page for people.
     Page,
-    /// Read-only JSON (or Markdown) for clients and agents.
+    /// JSON (or Markdown) for clients and agents; one route carries out an action.
     Api,
     /// The Model Context Protocol endpoint.
     Mcp,
@@ -31,14 +31,43 @@ impl Kind {
     }
 }
 
+/// Who may call a route. See `docs/api.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Anyone, in every mode: the liveness probe, the stylesheet, signing in.
+    Public,
+    /// Anyone in open mode; a token or a session in token mode.
+    Read,
+    /// A token or a session in every mode. The action itself checks the role.
+    Act,
+}
+
+impl Access {
+    pub fn slug(self) -> &'static str {
+        match self {
+            Access::Public => "public",
+            Access::Read => "read",
+            Access::Act => "act",
+        }
+    }
+}
+
 pub struct Route {
     pub method: &'static str,
     pub path: &'static str,
     pub kind: Kind,
+    pub access: Access,
     pub summary: &'static str,
     pub(crate) handler: fn() -> MethodRouter<Shared>,
 }
 
+impl Route {
+    const fn with(self, access: Access) -> Route {
+        Route { access, ..self }
+    }
+}
+
+/// A route; system routes are public, the others need read access.
 const fn route(
     method: &'static str,
     path: &'static str,
@@ -46,10 +75,15 @@ const fn route(
     summary: &'static str,
     handler: fn() -> MethodRouter<Shared>,
 ) -> Route {
+    let access = match kind {
+        Kind::System => Access::Public,
+        _ => Access::Read,
+    };
     Route {
         method,
         path,
         kind,
+        access,
         summary,
         handler,
     }
@@ -163,7 +197,40 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Choose the interface language (en, es, pt) and go back",
             || get(pages::set_lang),
-        ),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/login",
+            Page,
+            "Sign in: exchange an API token for a browser session",
+            || get(session::login_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/login",
+            Page,
+            "Sign in form (token, next): sets an HttpOnly session cookie",
+            || post(session::login),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/logout",
+            Page,
+            "Sign out form (csrf): closes the session",
+            || post(session::logout),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/actions/restart",
+            Page,
+            "Restart button of the Infra page (namespace, kind, name, csrf); audited",
+            || post(actions::form_restart),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/context",
@@ -187,7 +254,37 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Server name and version",
             || get(api::api_version),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/api/v1/whoami",
+            Api,
+            "Who the caller is: the access mode, and the token's name and role",
+            || get(api::api_whoami),
         ),
+        route(
+            "GET",
+            "/api/v1/audit",
+            Api,
+            "The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended",
+            || get(api::api_audit),
+        ),
+        route(
+            "GET",
+            "/api/v1/history/{service}",
+            Api,
+            "One service's health samples, newest first (?limit=, at most 10000)",
+            || get(api::api_history),
+        ),
+        route(
+            "POST",
+            "/api/v1/actions/restart",
+            Api,
+            "Rolling restart of a workload ({namespace, kind, name}); operator only, audited",
+            || post(actions::api_restart),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/overview",
@@ -317,6 +414,7 @@ pub fn as_json() -> Value {
                 "method": route.method,
                 "path": route.path,
                 "kind": route.kind.slug(),
+                "access": route.access.slug(),
                 "summary": route.summary,
             })
         })

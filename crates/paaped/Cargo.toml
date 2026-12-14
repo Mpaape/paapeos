@@ -17,6 +17,7 @@ clap.workspace = true
 paapeos-app.workspace = true
 paapeos-core.workspace = true
 paapeos-providers.workspace = true
+paapeos-store.workspace = true
 paapeos-web.workspace = true
 serde.workspace = true
 tokio.workspace = true
