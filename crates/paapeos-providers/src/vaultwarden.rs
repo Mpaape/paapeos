@@ -8,12 +8,16 @@ use paapeos_core::model::VaultStatus;
 use paapeos_core::ports::{ProviderResult, VaultProvider};
 use reqwest::Client;
 
+/// A [`VaultProvider`] that asks a Vaultwarden server for its public
+/// `/api/config`, to tell that it answers and which version it runs. It
+/// sends no credentials.
 pub struct Vaultwarden {
     client: Client,
     url: String,
 }
 
 impl Vaultwarden {
+    /// A server at `url`.
     pub fn new(client: Client, url: &str) -> Vaultwarden {
         Vaultwarden {
             client,

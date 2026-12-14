@@ -1,36 +1,4 @@
-//! paapeOS's own state: the audit log, the health history of every service
-//! and small key-value state.
-//!
-//! Two stores implement the same ports ([`StateStore`], [`AuditLog`],
-//! [`HealthHistory`]):
-//!
-//! - [`RedbStore`] keeps everything in one [redb](https://www.redb.org) file,
-//!   an embedded, crash-safe database written in Rust. It is what `[state]
-//!   path` selects.
-//! - [`MemoryStore`] keeps everything in memory and forgets it on restart.
-//!   It is used when no path is configured, and in tests.
-//!
-//! [`open`] picks one from the `[state]` section ([`StateSettings`]).
-//!
-//! # Examples
-//!
-//! ```
-//! # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
-//! use paapeos_core::model::{AuditEvent, AuditOutcome};
-//! use paapeos_store::{open, StateSettings};
-//!
-//! let store = open(&StateSettings::default()).unwrap();
-//! let event = AuditEvent {
-//!     at: "2026-01-01T00:00:00Z".into(),
-//!     actor: "phone".into(),
-//!     action: "workload.restart".into(),
-//!     target: "Deployment web/site".into(),
-//!     outcome: AuditOutcome::Succeeded,
-//! };
-//! store.audit.record(event.clone()).await.unwrap();
-//! assert_eq!(store.audit.recent(10).await.unwrap(), vec![event]);
-//! # });
-//! ```
+#![doc = include_str!("../README.md")]
 
 mod memory;
 mod redb_store;

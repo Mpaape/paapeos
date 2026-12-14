@@ -1,21 +1,4 @@
-//! Inbound adapter: the web interface, the JSON API and the MCP endpoint.
-//!
-//! Pages are rendered on the server as plain HTML and CSS. The only script
-//! is the one that installs the service worker for the installable app
-//! ([ADR 5](../../docs/adr/0005-installable-app-and-service-worker.md));
-//! every page works without it, on a phone, a desktop browser and a TV
-//! browser. Every module is also available as JSON under `/api/v1/`
-//! for native clients, and as tools under `/mcp` for AI agents.
-//!
-//! No page knows a module's content. The kernel builds each screen as generic
-//! blocks; `render` draws them, and `/api/v1/ui/{module}` hands the same
-//! blocks to any other front end.
-//!
-//! Every route is declared once, in [`routes`]; controllers hold one function
-//! per route and no logic.
-
-// TODO(docs): document every public item, then remove this allowance.
-#![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+#![doc = include_str!("../README.md")]
 
 pub mod auth;
 mod context;
@@ -54,6 +37,8 @@ pub(crate) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src
      style-src 'self'; img-src 'self'; object-src 'none'; worker-src 'self'; \
      manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+/// Everything the handlers share, built once by the composition root and
+/// handed to [`router`].
 pub struct AppState {
     /// The use cases. Shared, so the composition root can also sample
     /// health in the background.
@@ -66,7 +51,9 @@ pub struct AppState {
     pub server: ServerSettings,
     /// API tokens, sessions and the access mode (`[auth]`).
     pub auth: Auth,
+    /// The interface texts in every language.
     pub i18n: I18n,
+    /// The version shown in the footer and served by `/api/v1/version`.
     pub version: &'static str,
 }
 
@@ -126,6 +113,40 @@ impl AppState {
     }
 }
 
+/// The whole HTTP interface as an axum [`Router`], built from
+/// [`routes::catalog`].
+///
+/// Every route gets the access guard its catalog entry names; every answer
+/// gets the security headers (content security policy, `nosniff`,
+/// `no-store`, referrer policy); an unknown address gets the 404 page, or
+/// JSON under `/api/`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use paapeos_app::{Providers, Service};
+/// use paapeos_core::config::Config;
+/// use paapeos_core::presentation::i18n::I18n;
+/// use paapeos_web::auth::Auth;
+/// use paapeos_web::{router, AppState, ServerSettings};
+/// use std::sync::Arc;
+/// use std::time::Duration;
+///
+/// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// let state = AppState {
+///     service: Arc::new(Service::new(Providers::default(), Vec::new(), Duration::from_secs(3))),
+///     adapters: Vec::new(),
+///     config: Config::default(),
+///     server: ServerSettings::default(),
+///     auth: Auth::default(),
+///     i18n: I18n::load()?,
+///     version: env!("CARGO_PKG_VERSION"),
+/// };
+/// let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+/// axum::serve(listener, router(state)).await?;
+/// # Ok(())
+/// # }
+/// ```
 pub fn router(state: AppState) -> Router {
     let shared: Shared = Arc::new(state);
     let mut router: Router<Shared> = Router::new();

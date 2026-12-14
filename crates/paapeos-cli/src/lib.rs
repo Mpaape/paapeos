@@ -1,15 +1,4 @@
-//! The `paapeos` command: a command line and a terminal interface for a
-//! paapeOS server.
-//!
-//! Everything goes through [`paapeos_client`], so the command line shows what
-//! the JSON API serves and nothing else. Module commands draw the same
-//! screens as the web interface (`/api/v1/ui/{module}`) with [`render`];
-//! `--json` prints the server's JSON as it came, which is the contract for
-//! scripts and agents.
-//!
-//! See `docs/cli.md` for every command, `docs/TUI_DESIGN.md` for the
-//! terminal interface and `docs/CLI_TUI_PARITY.md` for how each route of
-//! the server is reached from here.
+#![doc = include_str!("../README.md")]
 
 pub mod args;
 pub mod commands;

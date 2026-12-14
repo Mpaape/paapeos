@@ -43,6 +43,13 @@ pub struct KubernetesSettings {
     pub longhorn: bool,
 }
 
+/// The Kubernetes adapter: nodes, workloads, apps from Ingress hosts, scheduled
+/// jobs, claims, load balancers and Longhorn volumes, plus the workload
+/// restart.
+///
+/// It talks to the API server directly with a service account token. Inside
+/// a cluster it needs no settings; outside one, `url`, `token_file` and
+/// `ca_file` say where and how.
 pub struct Kubernetes {
     client: Client,
     url: String,
@@ -51,6 +58,15 @@ pub struct Kubernetes {
 }
 
 impl Kubernetes {
+    /// Builds the adapter from its settings and the shared `[http]` settings.
+    ///
+    /// Without a `url` it uses the in-cluster address, token and certificate
+    /// authority of the pod's service account.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Invalid`] when the HTTP client cannot be built, for
+    /// example because the CA file cannot be read.
     pub fn from_config(
         cluster: &KubernetesSettings,
         http_config: &HttpSettings,
@@ -191,6 +207,26 @@ impl WorkloadControl for Kubernetes {
 
 /// The API path of a workload, refusing names that are not cluster names so
 /// nothing but a name ends up in the path.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] for a namespace or name that is not a valid
+/// cluster name, and [`ProviderError::Unsupported`] for a kind that cannot
+/// be restarted (only deployments, stateful sets and daemon sets can).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{WorkloadKind, WorkloadRef};
+/// use paapeos_providers::kubernetes::restart_path;
+///
+/// let workload = WorkloadRef { namespace: "media".into(), name: "player".into() };
+/// assert_eq!(
+///     restart_path(WorkloadKind::Deployment, &workload)?,
+///     "/apis/apps/v1/namespaces/media/deployments/player",
+/// );
+/// # Ok::<(), paapeos_core::ports::ProviderError>(())
+/// ```
 pub fn restart_path(kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<String> {
     if !workload.is_valid() {
         return Err(ProviderError::Invalid(format!(
@@ -233,6 +269,8 @@ impl VolumeProvider for Kubernetes {
     }
 }
 
+/// Reads the `items` of a `/api/v1/nodes` list into cluster nodes, sorted by
+/// name. Items without a name are skipped.
 pub fn parse_nodes(items: &[Value]) -> Vec<ClusterNode> {
     let mut nodes: Vec<ClusterNode> = items
         .iter()
@@ -272,6 +310,9 @@ pub fn parse_nodes(items: &[Value]) -> Vec<ClusterNode> {
     nodes
 }
 
+/// Reads the `items` of a deployment or stateful set list into workloads of
+/// the given `kind` (the object kind, such as `"Deployment"`). Items without
+/// a namespace or name are skipped.
 pub fn parse_workloads(items: &[Value], kind: &str) -> Vec<Workload> {
     items
         .iter()
@@ -606,6 +647,8 @@ pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
     apps
 }
 
+/// Reads the `items` of a Longhorn `volumes.longhorn.io` list into volumes,
+/// sorted by name.
 pub fn parse_longhorn_volumes(items: &[Value]) -> Vec<Volume> {
     let mut volumes: Vec<Volume> = items
         .iter()

@@ -33,30 +33,48 @@ use std::time::Duration;
 
 /// What every adapter gets to build itself.
 pub struct Build<'a> {
+    /// The shared HTTP client (see [`http::client`]).
     pub client: &'a Client,
+    /// The `[http]` settings, for adapters that build a client of their own.
     pub http: &'a HttpSettings,
 }
 
 /// What one service plugs into paapeOS.
+///
+/// Each field is one capability; an adapter fills the ones it provides and
+/// leaves the rest `None`.
 #[derive(Default)]
 pub struct Plug {
+    /// Machines, file systems, pools and disks.
     pub machines: Option<Arc<dyn MachineProvider>>,
+    /// Firing alerts.
     pub alerts: Option<Arc<dyn AlertProvider>>,
+    /// Health checks.
     pub checks: Option<Arc<dyn CheckProvider>>,
+    /// Cluster nodes, workloads and discovered apps.
     pub cluster: Option<Arc<dyn ClusterProvider>>,
     /// What restarts workloads; comes with the cluster it belongs to.
     pub control: Option<Arc<dyn WorkloadControl>>,
+    /// Replicated volumes.
     pub volumes: Option<Arc<dyn VolumeProvider>>,
+    /// Models served or stored.
     pub models: Option<Arc<dyn ModelProvider>>,
+    /// Password vault status.
     pub vault: Option<Arc<dyn VaultProvider>>,
+    /// Code repositories.
     pub code: Option<Arc<dyn CodeProvider>>,
+    /// Media libraries and playback.
     pub media: Option<Arc<dyn MediaProvider>>,
+    /// Download queues and speeds.
     pub downloads: Option<Arc<dyn DownloadProvider>>,
+    /// Missing media items.
     pub wanted: Option<Arc<dyn WantedProvider>>,
+    /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
 }
 
 impl Plug {
+    /// The capabilities this plug actually provides, in a fixed order.
     pub fn capabilities(&self) -> Vec<Capability> {
         let present = [
             (Capability::Machines, self.machines.is_some()),
@@ -79,11 +97,16 @@ impl Plug {
     }
 }
 
+/// One adapter this build ships: its name in `[[services]] adapter`, what it
+/// can provide and how it is built.
 pub struct Adapter {
+    /// The value of `adapter` in a `[[services]]` entry, such as `"prometheus"`.
     pub name: &'static str,
+    /// One line on what it reads.
     pub summary: &'static str,
     /// Everything it can provide; a service may enable only part of it.
     pub capabilities: &'static [Capability],
+    /// Whether a `url` is required.
     pub needs_url: bool,
     /// The keys it accepts under `options`.
     pub options: &'static [&'static str],
@@ -92,6 +115,7 @@ pub struct Adapter {
     build: fn(&ServiceEntry, &Build<'_>) -> Result<Plug, String>,
 }
 
+/// Every adapter this build ships, in the order they are listed to people.
 pub const ADAPTERS: &[Adapter] = &[
     Adapter {
         name: "prometheus",
@@ -466,6 +490,16 @@ fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
 
+/// The adapter called `name`, if this build ships one.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::registry::find;
+///
+/// assert!(find("prometheus").is_some());
+/// assert!(find("no-such-adapter").is_none());
+/// ```
 pub fn find(name: &str) -> Option<&'static Adapter> {
     ADAPTERS.iter().find(|adapter| adapter.name == name)
 }
@@ -487,6 +521,32 @@ pub fn adapters() -> Vec<AdapterInfo> {
 
 /// Builds every configured service. Fails on the first service that is wrong,
 /// naming it, so a bad configuration never starts half-working.
+///
+/// The returned [`Providers`] always has the HTTP prober and the DNS
+/// client, whatever is configured.
+///
+/// # Errors
+///
+/// A message that names the service (`services "id": ...`) when its adapter
+/// is unknown, a required `url` or `token_file` is missing, a `token_file`
+/// is given to an adapter that sends no token, an option is unknown or
+/// invalid, or a second service provides a capability that only one may
+/// provide.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::config::Config;
+/// use paapeos_providers::http::HttpSettings;
+/// use paapeos_providers::registry::build;
+///
+/// let config = Config::from_toml(
+///     "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://10.0.0.5:9090\"\n",
+/// )?;
+/// let (_providers, services) = build(&config.services, &HttpSettings::default())?;
+/// assert_eq!(services[0].adapter, "prometheus");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn build(
     services: &[ServiceEntry],
     http_settings: &HttpSettings,

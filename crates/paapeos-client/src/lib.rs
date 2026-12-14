@@ -1,34 +1,4 @@
-//! A typed client for a paapeOS server: the JSON API under `/api/v1/` and
-//! the Model Context Protocol endpoint at `/mcp`.
-//!
-//! Answers are read into the same types the server writes them from
-//! (`paapeos-core` and `paapeos-app`), so a field that changes on one side
-//! breaks the build on the other. Each method also has a raw form,
-//! [`Client::get_json`], for callers that want the JSON exactly as sent (the
-//! command line's `--json`).
-//!
-//! The client talks HTTP with [rustls](https://docs.rs/rustls) and the
-//! Mozilla root certificates; an extra certificate authority (an internal CA)
-//! can be added with [`ClientConfig::extra_ca_pem`]. It never follows a
-//! redirect, so the bearer token is only ever sent to the configured server.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! # async fn run() -> Result<(), paapeos_client::ClientError> {
-//! use paapeos_client::{Client, ClientConfig};
-//! use paapeos_core::model::Module;
-//!
-//! let config = ClientConfig::new("https://paapeos.homelab.example")?
-//!     .with_token("paapeos_0123456789abcdef");
-//! let client = Client::new(config)?;
-//! let overview = client.overview().await?;
-//! println!("{:?}", overview.health);
-//! let screen = client.screen(Module::Infra).await?;
-//! println!("{} blocks", screen.blocks.len());
-//! # Ok(())
-//! # }
-//! ```
+#![doc = include_str!("../README.md")]
 
 mod error;
 mod types;

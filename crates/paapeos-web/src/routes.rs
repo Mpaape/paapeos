@@ -8,6 +8,7 @@ use axum::routing::{get, post, MethodRouter};
 use paapeos_core::model::Module;
 use serde_json::{json, Value};
 
+/// What a route is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// An HTML page for people.
@@ -21,6 +22,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The name `/api/v1/routes` uses for it: `page`, `api`, `mcp` or `system`.
     pub fn slug(self) -> &'static str {
         match self {
             Kind::Page => "page",
@@ -44,6 +46,7 @@ pub enum Access {
 }
 
 impl Access {
+    /// The name `/api/v1/routes` uses for it: `public`, `read` or `act`.
     pub fn slug(self) -> &'static str {
         match self {
             Access::Public => "public",
@@ -53,11 +56,17 @@ impl Access {
     }
 }
 
+/// One entry of the catalog.
 pub struct Route {
+    /// The HTTP method, such as `"GET"`.
     pub method: &'static str,
+    /// The path, in axum's syntax (`/api/v1/ui/{module}`).
     pub path: &'static str,
+    /// What the route is for.
     pub kind: Kind,
+    /// Who may call it.
     pub access: Access,
+    /// One line on what it answers.
     pub summary: &'static str,
     pub(crate) handler: fn() -> MethodRouter<Shared>,
 }
@@ -109,6 +118,17 @@ pub fn page_path(module: Module) -> &'static str {
     }
 }
 
+/// Every route the server answers, in the order they are listed.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_web::routes::{catalog, Access};
+///
+/// let routes = catalog();
+/// let health = routes.iter().find(|route| route.path == "/healthz").unwrap();
+/// assert_eq!(health.access, Access::Public);
+/// ```
 pub fn catalog() -> Vec<Route> {
     use Kind::{Api, Mcp, Page, System};
     vec![
@@ -448,6 +468,8 @@ pub fn catalog() -> Vec<Route> {
     ]
 }
 
+/// The catalog as `/api/v1/routes` serves it: a list of objects with
+/// `method`, `path`, `kind`, `access` and `summary`.
 pub fn as_json() -> Value {
     catalog()
         .iter()

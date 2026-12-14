@@ -38,6 +38,21 @@ const MAX_REDIRECTS: usize = 10;
 /// headers (`X-Plex-Token`, `X-Api-Key`) that would otherwise go along to
 /// whatever host a redirect names. A redirect that is not followed comes back
 /// as the `3xx` response itself.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when a certificate file cannot be read or
+/// parsed, or the client cannot be built.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::http::{client, HttpSettings};
+///
+/// let http = client(&HttpSettings::default(), None)?;
+/// # let _ = http;
+/// # Ok::<(), paapeos_core::ports::ProviderError>(())
+/// ```
 pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResult<Client> {
     let policy = redirect::Policy::custom(|attempt| {
         let previous = attempt.previous();

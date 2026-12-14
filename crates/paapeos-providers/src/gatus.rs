@@ -8,6 +8,7 @@ use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// A [`CheckProvider`] that reads the health checks of a Gatus instance.
 pub struct Gatus {
     client: Client,
     url: String,
@@ -37,6 +38,10 @@ impl CheckProvider for Gatus {
 }
 
 /// Reads `/api/v1/endpoints/statuses`. The newest result of each endpoint counts.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body is not a JSON list.
 pub fn parse_checks(body: &Value) -> ProviderResult<Vec<Check>> {
     let items = body
         .as_array()

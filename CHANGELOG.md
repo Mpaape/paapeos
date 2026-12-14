@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every crate has a `README.md` (purpose, place in the architecture, a minimal example) that is also its crate documentation (`#![doc = include_str!("../README.md")]`), so the README examples run as doc-tests.
+- Doc-tests for the main types and functions of `paapeos-providers`, `paapeos-app` and `paapeos-web`: `registry::build`, `registry::find`, `prometheus::parse_vector`, `alertmanager::parse_alerts`, `kubernetes::restart_path`, `probe::health_for_status`, `dns::encode_query`, `http::client`, `Service`, `screens::overview`, `routes::catalog` and `router`.
 - [ADR 5](docs/adr/0005-installable-app-and-service-worker.md): the service worker of the installable app is the one exception to "no script" in ADR 2.
 - A design system for the web interface: colours, type, space, radius and shadows as CSS custom properties; a light and a dark theme that follow the device, with a choice kept per browser (`/theme/{auto|light|dark}`); the paapeOS mark (`/assets/icon.svg`) as logo and favicon; system fonts; a line icon for every module, drawn inline as SVG with no external dependency.
 - A responsive layout: a side rail of modules on wide screens; on phones a top bar, a bottom tab bar (Overview, Apps, Infrastructure, Monitoring and "More", a sheet with every other module, the preferences and the account) and touch targets of at least 44 px. Tables become one card per row below 640 px, each value labelled with its column.
@@ -61,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `missing_docs`, `clippy::missing_errors_doc` and `clippy::missing_panics_doc` are denied in every crate; the temporary allowances in `paapeos-app`, `paapeos-providers`, `paapeos-web` and `paaped` are gone, and every public item has a summary, details and an `# Errors` section where it returns a `Result`.
 - The content security policy no longer allows inline styles (`'unsafe-inline'` is gone): bars and sparklines are SVG with attributes, poster colours are one of 24 classes. It names `script-src 'self'`, `object-src 'none'`, `img-src`, `worker-src` and `manifest-src`.
 - `/assets/app.css` is now one of the files served by `/assets/{file}`, kept for a day and asked for with the version.
 - Meters show the value once for screen readers (the bar is hidden from them) and write the band (`elevated`, `high`) next to the value, so colour is never the only sign.

@@ -1,11 +1,4 @@
-//! Use cases. One function per module: it asks the configured providers,
-//! concurrently and with a time limit, and returns what the screen shows.
-//!
-//! Nothing here knows about HTTP or HTML, so the same use cases serve the web
-//! interface, the JSON API and any future native client.
-
-// TODO(docs): document every public item, then remove this allowance.
-#![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+#![doc = include_str!("../README.md")]
 
 use futures::future::join_all;
 use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
@@ -32,15 +25,23 @@ pub mod screens;
 
 pub use paapeos_core::ports::Providers;
 
+/// What kind of problem an [`Attention`] item is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionKind {
+    /// A firing alert.
     Alert,
+    /// A health check that is not passing.
     Check,
+    /// A machine that is down or short of disk, memory or processor.
     Machine,
+    /// An app that does not answer at its address.
     App,
+    /// An AI agent that does not answer.
     Agent,
+    /// DNS servers that disagree, or a name that does not resolve.
     Dns,
+    /// A provider that failed to answer.
     Provider,
     /// A scheduled job whose last run failed, or a failed run of a job.
     Job,
@@ -68,37 +69,55 @@ impl AttentionKind {
 /// Something that needs a person, with where to look at it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attention {
+    /// What kind of problem it is.
     pub kind: AttentionKind,
+    /// How bad it is: [`Health::Degraded`] or [`Health::Down`].
     pub severity: Health,
+    /// What is affected, such as a machine or alert name.
     pub title: String,
+    /// What is wrong with it, in the provider's words.
     pub detail: String,
+    /// The module where it can be looked at.
     pub module: Module,
 }
 
+/// How many health checks pass, out of how many.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckSummary {
+    /// Checks that pass.
     pub healthy: usize,
+    /// Every check.
     pub total: usize,
 }
 
+/// The overview module: the whole homelab at a glance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Overview {
+    /// The worst health of everything below.
     pub health: Health,
+    /// What needs a person, worst first.
     pub attention: Vec<Attention>,
+    /// How many health checks pass.
     pub checks: Section<CheckSummary>,
+    /// Every machine with its load.
     pub machines: Section<Vec<Machine>>,
+    /// Every app with whether it answers.
     pub apps: Section<Vec<App>>,
 }
 
 /// What every configured DNS server answers for every name that matters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dns {
+    /// The DNS servers asked, from `[network] resolvers`.
     pub resolvers: Vec<DnsResolver>,
+    /// Each name with every server's answer.
     pub names: Vec<DnsName>,
 }
 
+/// The network module: DNS, load balancer addresses and HTTP routes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Network {
+    /// What each DNS server answers; not configured without resolvers.
     pub dns: Section<Dns>,
     /// Cluster services with an address of their own.
     pub load_balancers: Section<Vec<LoadBalancer>>,
@@ -106,17 +125,23 @@ pub struct Network {
     pub ingresses: Section<Vec<IngressRoute>>,
 }
 
+/// The infrastructure module: machines, cluster nodes, workloads and jobs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Infra {
+    /// Every machine with its load.
     pub machines: Section<Vec<Machine>>,
+    /// The cluster's nodes.
     pub nodes: Section<Vec<ClusterNode>>,
+    /// Deployments and stateful sets, with their replicas.
     pub workloads: Section<Vec<Workload>>,
     /// Scheduled jobs (backups, repairs) and failed runs.
     pub jobs: Section<Jobs>,
 }
 
+/// The storage module: file systems, pools, disks, claims and volumes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Storage {
+    /// Mounted file systems of every machine, fullest first.
     pub filesystems: Section<Vec<Filesystem>>,
     /// Storage pools, such as ZFS pools; empty without pool metrics.
     pub pools: Section<Vec<Pool>>,
@@ -124,43 +149,59 @@ pub struct Storage {
     pub disks: Section<Vec<Disk>>,
     /// Storage claims of the cluster, of every storage class.
     pub claims: Section<Vec<VolumeClaim>>,
+    /// Replicated volumes, such as Longhorn's.
     pub volumes: Section<Vec<Volume>>,
 }
 
+/// The monitoring module: firing alerts and health checks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Monitoring {
+    /// Firing alerts, most severe first.
     pub alerts: Section<Vec<Alert>>,
+    /// Health checks, failing first.
     pub checks: Section<Vec<Check>>,
 }
 
+/// One model server or hub and the models it lists.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelSource {
+    /// The source's name, as configured.
     pub name: String,
+    /// Its models.
     pub models: Section<Vec<Model>>,
 }
 
+/// The models module: every configured model source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MachineLearning {
     /// Empty when no model source is configured.
     pub sources: Vec<ModelSource>,
 }
 
+/// One code host and its repositories.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodeHost {
+    /// The host's name, as configured.
     pub name: String,
+    /// Its repositories.
     pub repositories: Section<Vec<Repository>>,
 }
 
+/// The code module: every configured code host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Code {
     /// Empty when no code host is configured.
     pub hosts: Vec<CodeHost>,
 }
 
+/// One media server: its libraries and what is playing now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaServer {
+    /// The server's name, as configured.
     pub name: String,
+    /// Its libraries with their sizes.
     pub libraries: Section<Vec<Library>>,
+    /// What is being played now.
     pub playing: Section<Vec<Playback>>,
 }
 
@@ -168,10 +209,13 @@ pub struct MediaServer {
 /// it said.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaSource<T> {
+    /// The source's name, as configured.
     pub name: String,
+    /// What it said.
     pub data: Section<T>,
 }
 
+/// The media module: servers, downloads, missing items and requests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Media {
     /// Empty when no media server is configured.
@@ -184,23 +228,35 @@ pub struct Media {
     pub requests: Vec<MediaSource<Requests>>,
 }
 
+/// The vault module: whether the password vault answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Vault {
+    /// The vault's address and version.
     pub status: Section<VaultStatus>,
 }
 
 /// Every module at one moment, for a reader that wants the whole picture.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// See [`Service::overview`].
     pub overview: Overview,
+    /// See [`Service::infra`].
     pub infra: Infra,
+    /// See [`Service::storage`].
     pub storage: Storage,
+    /// See [`Service::network`].
     pub network: Network,
+    /// See [`Service::monitoring`].
     pub monitoring: Monitoring,
+    /// See [`Service::agents`].
     pub agents: Section<Vec<Agent>>,
+    /// See [`Service::media`].
     pub media: Media,
+    /// See [`Service::code`].
     pub code: Code,
+    /// See [`Service::vault`].
     pub vault: Vault,
+    /// See [`Service::services`].
     pub services: Vec<ServiceStatus>,
 }
 
@@ -362,6 +418,32 @@ pub const RESTART_ACTION: &str = "workload.restart";
 /// Longest target text written to the audit log.
 const TARGET_LIMIT: usize = 300;
 
+/// The use cases of paapeOS: one method per module, over the configured
+/// [`Providers`].
+///
+/// Each method asks its providers concurrently, each call with the time
+/// limit given to [`Service::new`], and turns every answer into a
+/// [`Section`]: ready, failed (with the reason) or not configured. A slow or
+/// broken provider never stops the rest of a page. Module data is reused for
+/// a few seconds, so the web pages, the JSON API, the MCP tools and the
+/// context for agents share one load.
+///
+/// Built once at start-up by the composition root, with the `with_*` methods
+/// adding what the configuration file declares.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::{Providers, Service};
+/// use std::time::Duration;
+///
+/// let service = Service::new(Providers::default(), Vec::new(), Duration::from_secs(3));
+/// let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+/// let overview = runtime.block_on(service.overview());
+/// // Nothing is configured, so nothing needs attention.
+/// assert!(overview.attention.is_empty());
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub struct Service {
     providers: Providers,
     actions: Actions,
@@ -400,6 +482,8 @@ where
 }
 
 impl Service {
+    /// A service over `providers`, with the apps declared in `[[apps]]` and a
+    /// time `limit` for every call to a provider.
     pub fn new(providers: Providers, declared_apps: Vec<AppEntry>, limit: Duration) -> Service {
         Service {
             providers,
@@ -420,16 +504,20 @@ impl Service {
         }
     }
 
+    /// The services built from `[[services]]`, for the service map and the
+    /// health history.
     pub fn with_services(mut self, services: Vec<ServiceInfo>) -> Service {
         self.services = services;
         self
     }
 
+    /// The AI agents declared in `[[agents]]`, probed like apps.
     pub fn with_agents(mut self, agents: Vec<AgentEntry>) -> Service {
         self.declared_agents = agents;
         self
     }
 
+    /// The `[network]` section: DNS servers and names to compare.
     pub fn with_network(mut self, network: NetworkConfig) -> Service {
         self.network = network;
         self
@@ -474,6 +562,15 @@ impl Service {
     /// `requested` event written before anything changes, then the result.
     /// The returned event is the last one written; its outcome says whether
     /// the restart was refused, failed or requested from the cluster.
+    ///
+    /// A refusal is not an error: it comes back as an event whose outcome is
+    /// [`AuditOutcome::Refused`], with the reason.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAudited`] when no audit log is configured, or an event cannot be
+    /// written. If the `requested` event cannot be written, nothing was done;
+    /// if only the result cannot, the message says what happened.
     pub async fn restart(
         &self,
         actor: &Principal,
@@ -585,6 +682,13 @@ impl Service {
 
     /// Takes one health sample of every service at `unix` seconds and drops
     /// the samples older than the retention. Returns how many were taken.
+    ///
+    /// Without a history or a retention it does nothing and returns 0.
+    ///
+    /// # Errors
+    ///
+    /// The [`ProviderError`] of the history store when the samples cannot be
+    /// written or the old ones cannot be dropped.
     pub async fn sample_health(&self, unix: u64) -> ProviderResult<usize> {
         let (Some(history), Some(retention)) = (&self.health_history, self.retention) else {
             return Ok(0);
@@ -602,7 +706,7 @@ impl Service {
         Ok(samples.len())
     }
 
-    /// The overview module, reused for a short while (see [`Caches`]).
+    /// The overview module, reused for a few seconds so that every reader shares one load.
     pub async fn overview(&self) -> Overview {
         self.caches.overview.get(|| self.load_overview()).await
     }
@@ -706,7 +810,7 @@ impl Service {
         Section::Ready(bounded(agents, PARALLEL).await)
     }
 
-    /// The network module, reused for a short while (see [`Caches`]).
+    /// The network module, reused for a few seconds so that every reader shares one load.
     pub async fn network(&self) -> Network {
         self.caches.network.get(|| self.load_network()).await
     }
@@ -822,7 +926,7 @@ impl Service {
         Section::Ready(apps)
     }
 
-    /// The infra module, reused for a short while (see [`Caches`]).
+    /// The infra module, reused for a few seconds so that every reader shares one load.
     pub async fn infra(&self) -> Infra {
         self.caches.infra.get(|| self.load_infra()).await
     }
@@ -843,7 +947,7 @@ impl Service {
         }
     }
 
-    /// The storage module, reused for a short while (see [`Caches`]).
+    /// The storage module, reused for a few seconds so that every reader shares one load.
     pub async fn storage(&self) -> Storage {
         self.caches.storage.get(|| self.load_storage()).await
     }
@@ -866,7 +970,7 @@ impl Service {
         }
     }
 
-    /// The monitoring module, reused for a short while (see [`Caches`]).
+    /// The monitoring module, reused for a few seconds so that every reader shares one load.
     pub async fn monitoring(&self) -> Monitoring {
         self.caches.monitoring.get(|| self.load_monitoring()).await
     }
@@ -880,7 +984,7 @@ impl Service {
         Monitoring { alerts, checks }
     }
 
-    /// The machine learning module, reused for a short while (see [`Caches`]).
+    /// The machine learning module, reused for a few seconds so that every reader shares one load.
     pub async fn machine_learning(&self) -> MachineLearning {
         self.caches
             .machine_learning
@@ -973,6 +1077,8 @@ impl Service {
         bounded(probes, PARALLEL).await
     }
 
+    /// Every module at once, loaded concurrently: what the context for
+    /// agents is written from.
     pub async fn snapshot(&self) -> Snapshot {
         let (overview, infra, storage, network, monitoring, agents, media, code, vault, services) = tokio::join!(
             self.overview(),
@@ -1000,7 +1106,7 @@ impl Service {
         }
     }
 
-    /// The code module, reused for a short while (see [`Caches`]).
+    /// The code module, reused for a few seconds so that every reader shares one load.
     pub async fn code(&self) -> Code {
         self.caches.code.get(|| self.load_code()).await
     }
@@ -1016,7 +1122,7 @@ impl Service {
         Code { hosts }
     }
 
-    /// The media module, reused for a short while (see [`Caches`]).
+    /// The media module, reused for a few seconds so that every reader shares one load.
     pub async fn media(&self) -> Media {
         self.caches.media.get(|| self.load_media()).await
     }
@@ -1065,7 +1171,7 @@ impl Service {
         }
     }
 
-    /// The vault module, reused for a short while (see [`Caches`]).
+    /// The vault module, reused for a few seconds so that every reader shares one load.
     pub async fn vault(&self) -> Vault {
         self.caches.vault.get(|| self.load_vault()).await
     }

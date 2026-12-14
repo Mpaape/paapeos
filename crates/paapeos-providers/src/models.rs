@@ -24,6 +24,8 @@ pub struct OpenAiCompatible {
 }
 
 impl OpenAiCompatible {
+    /// A server at `url`, shown as `name` (the address when `None`).
+    /// `api_key_file`, when set, is sent as a bearer token.
     pub fn new(
         client: Client,
         url: &str,
@@ -86,6 +88,9 @@ pub struct Hub {
 }
 
 impl Hub {
+    /// A hub at `url` (huggingface.co when `None`), shown as `name`.
+    /// `author` limits the list to one user or organization, and
+    /// `token_file`, when set, is sent as a bearer token.
     pub fn new(
         client: Client,
         url: Option<&str>,
@@ -179,6 +184,8 @@ pub struct Hangar {
 }
 
 impl Hangar {
+    /// A Hangar at `url`, shown as `name` (the address when `None`).
+    /// `token_file`, when set, is sent as a bearer token.
     pub fn new(
         client: Client,
         url: &str,

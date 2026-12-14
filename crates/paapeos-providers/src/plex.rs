@@ -10,6 +10,8 @@ use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// A [`MediaProvider`] that reads the libraries and the current playback of
+/// a Plex Media Server, authenticated by its `X-Plex-Token`.
 pub struct Plex {
     client: Client,
     url: String,
@@ -18,6 +20,8 @@ pub struct Plex {
 }
 
 impl Plex {
+    /// A server at `url`, shown as `name` ("Plex" when `None`). The token is
+    /// read from `token_file` on every request.
     pub fn new(client: Client, url: &str, name: Option<&str>, token_file: PathBuf) -> Plex {
         Plex {
             client,
@@ -109,6 +113,18 @@ pub fn parse_sections(body: &Value) -> ProviderResult<Vec<(String, String, Strin
     Ok(sections)
 }
 
+/// The `totalSize` of a `MediaContainer` answer: how many items a library
+/// holds when asked for zero of them.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::plex::parse_total;
+///
+/// let body = serde_json::json!({"MediaContainer": {"totalSize": 42}});
+/// assert_eq!(parse_total(&body), Some(42));
+/// assert_eq!(parse_total(&serde_json::json!({})), None);
+/// ```
 pub fn parse_total(body: &Value) -> Option<u64> {
     body.pointer("/MediaContainer/totalSize")
         .and_then(Value::as_u64)

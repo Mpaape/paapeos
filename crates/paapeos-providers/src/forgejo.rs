@@ -8,6 +8,8 @@ use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// A [`CodeProvider`] that lists the repositories of a Forgejo or Gitea
+/// server (`/api/v1/repos/search`), page by page.
 pub struct Forgejo {
     client: Client,
     url: String,
@@ -16,6 +18,8 @@ pub struct Forgejo {
 }
 
 impl Forgejo {
+    /// A server at `url`, shown as `name` ("Forgejo" when `None`).
+    /// `token_file`, when set, is sent as an access token.
     pub fn new(
         client: Client,
         url: &str,

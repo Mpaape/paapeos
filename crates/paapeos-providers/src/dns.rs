@@ -75,11 +75,17 @@ async fn over_tcp(address: SocketAddr, query: &[u8]) -> std::io::Result<Vec<u8>>
     Ok(buffer)
 }
 
+/// A [`DnsClient`] that asks over UDP and retries over TCP when the answer
+/// is truncated.
+///
+/// Every query uses a random id, and answers that are not responses to it
+/// are rejected.
 pub struct UdpDns {
     timeout: Duration,
 }
 
 impl UdpDns {
+    /// A client that gives up on a lookup after `timeout`.
     pub fn new(timeout: Duration) -> UdpDns {
         UdpDns { timeout }
     }
@@ -112,6 +118,22 @@ impl DnsClient for UdpDns {
 }
 
 /// Builds a recursive query for the A records of `name`.
+///
+/// # Errors
+///
+/// `"invalid name"` when the name is empty, longer than 253 bytes or has a
+/// label that is empty, longer than 63 bytes or not ASCII.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::dns::encode_query;
+///
+/// let packet = encode_query(0x1234, "homelab.example")?;
+/// assert_eq!(&packet[..2], &[0x12, 0x34]);
+/// assert!(encode_query(1, "").is_err());
+/// # Ok::<(), &'static str>(())
+/// ```
 pub fn encode_query(id: u16, name: &str) -> Result<Vec<u8>, &'static str> {
     let name = name.trim_end_matches('.');
     if name.is_empty() || name.len() > 253 {

@@ -1,9 +1,4 @@
-//! Outbound adapters. Each module implements one or more ports from
-//! `paapeos-core` against a real service. Parsing is kept in pure functions
-//! so it is tested without a network.
-
-// TODO(docs): document every public item, then remove this allowance.
-#![allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+#![doc = include_str!("../README.md")]
 
 pub mod alertmanager;
 pub mod arr;

@@ -9,6 +9,23 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+/// An [`AlertProvider`] that reads the firing alerts of an Alertmanager
+/// through its v2 API (`/api/v2/alerts`).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::alertmanager::Alertmanager;
+///
+/// let alerts = Alertmanager::new(
+///     reqwest::Client::new(),
+///     "http://alertmanager.homelab.example:9093",
+///     &[],
+///     &["Watchdog".to_string()],
+///     None,
+/// );
+/// # let _ = alerts;
+/// ```
 pub struct Alertmanager {
     client: Client,
     url: String,
@@ -69,6 +86,28 @@ fn severity_rank(severity: &str) -> u8 {
 }
 
 /// Reads the `/api/v2/alerts` response, most severe first.
+///
+/// Alerts whose `alertname` is in `ignore` are dropped.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body is not a JSON list.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::alertmanager::parse_alerts;
+///
+/// let body = serde_json::json!([
+///     {"labels": {"alertname": "DiskFull", "severity": "critical"},
+///      "annotations": {"summary": "Disk almost full"}},
+///     {"labels": {"alertname": "Watchdog", "severity": "none"}}
+/// ]);
+/// let alerts = parse_alerts(&body, &["Watchdog".to_string()])?;
+/// assert_eq!(alerts.len(), 1);
+/// assert_eq!(alerts[0].name, "DiskFull");
+/// # Ok::<(), paapeos_core::ports::ProviderError>(())
+/// ```
 pub fn parse_alerts(body: &Value, ignore: &[String]) -> ProviderResult<Vec<Alert>> {
     let items = body.as_array().ok_or_else(|| {
         ProviderError::Invalid("alertmanager: response is not a list".to_string())

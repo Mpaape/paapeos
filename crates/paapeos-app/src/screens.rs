@@ -26,7 +26,9 @@ use std::collections::HashMap;
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
 pub struct Texts<'a> {
+    /// The translations.
     pub i18n: &'a I18n,
+    /// The reader's language.
     pub lang: Lang,
     /// The name of this installation, shown above the overview headline.
     pub site: &'a str,
@@ -42,6 +44,7 @@ const AGENTS_HINT: &str = "[[agents]]\nname = \"Assistant\"\nworkload = \"namesp
 const NETWORK_HINT: &str = "[[network.resolvers]]\nname = \"Main DNS\"\naddress = \"192.0.2.53\"";
 
 impl Texts<'_> {
+    /// The text of `key` in the reader's language (see [`I18n::t`]).
     pub fn t(&self, key: &str) -> String {
         self.i18n.t(self.lang, key).to_string()
     }
@@ -323,6 +326,31 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
     )
 }
 
+/// The overview screen: a headline with the overall health, what needs
+/// attention, and cards that lead to the other modules.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::screens::{overview, Texts};
+/// use paapeos_app::Overview;
+/// use paapeos_core::model::{Health, Module};
+/// use paapeos_core::presentation::i18n::{I18n, Lang};
+/// use paapeos_core::Section;
+///
+/// let i18n = I18n::load()?;
+/// let tx = Texts { i18n: &i18n, lang: Lang::En, site: "homelab", adapters: &[], caller: None };
+/// let data = Overview {
+///     health: Health::Up,
+///     attention: Vec::new(),
+///     checks: Section::NotConfigured,
+///     machines: Section::Ready(Vec::new()),
+///     apps: Section::Ready(Vec::new()),
+/// };
+/// let screen = overview(&tx, &data);
+/// assert_eq!(screen.module, Module::Overview);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn overview(tx: &Texts, data: &Overview) -> Screen {
     let headline = if data.attention.is_empty() {
         tx.t("overview.all_good")
@@ -372,10 +400,14 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
     tx.screen(Module::Overview, blocks)
 }
 
+/// The apps screen: every app, declared or discovered, with whether it
+/// answers.
 pub fn apps(tx: &Texts, data: &Section<Vec<App>>) -> Screen {
     tx.screen(Module::Apps, vec![apps_block(tx, String::new(), data)])
 }
 
+/// The media screen: one block per media server, download client, media
+/// manager and request manager.
 pub fn media(tx: &Texts, data: &Media) -> Screen {
     let mut blocks = Vec::new();
     let nothing = data.servers.is_empty()
@@ -628,6 +660,7 @@ fn requests_block(tx: &Texts, source: &MediaSource<Requests>) -> Block {
     )
 }
 
+/// The code screen: the repositories of every code host.
 pub fn code(tx: &Texts, data: &Code) -> Screen {
     let mut blocks = Vec::new();
     if data.hosts.is_empty() {
@@ -715,6 +748,7 @@ fn agent_card(tx: &Texts, agent: &Agent) -> Card {
     }
 }
 
+/// The agents screen: every declared AI agent and whether it answers.
 pub fn agents(tx: &Texts, data: &Section<Vec<Agent>>) -> Screen {
     let block = tx.section(
         String::new(),
@@ -746,6 +780,8 @@ fn dns_cell(tx: &Texts, outcome: &DnsOutcome) -> Cell {
     }
 }
 
+/// The network screen: what each DNS server answers for each name, load
+/// balancer addresses and HTTP routes.
 pub fn network(tx: &Texts, data: &Network) -> Screen {
     let blocks = match &data.dns {
         Section::NotConfigured => {
@@ -1076,6 +1112,7 @@ fn restart_cell(tx: &Texts, workload: &Workload, restartable: &dyn Fn(&Workload)
     }
 }
 
+/// The storage screen: file systems, pools, disks, claims and volumes.
 pub fn storage(tx: &Texts, data: &Storage) -> Screen {
     let filesystems = tx.section(
         tx.t("storage.filesystems"),
@@ -1283,6 +1320,7 @@ fn claims_block(tx: &Texts, data: &Section<Vec<VolumeClaim>>) -> Option<Block> {
     })
 }
 
+/// The monitoring screen: firing alerts and health checks.
 pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
     let mut blocks = vec![tx.section(
         tx.t("monitoring.alerts"),
@@ -1367,6 +1405,7 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
     tx.screen(Module::Monitoring, blocks)
 }
 
+/// The models screen: the models of every model server and hub.
 pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
     let mut blocks = Vec::new();
     if data.sources.is_empty() {
@@ -1429,6 +1468,7 @@ pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
     tx.screen(Module::Ml, blocks)
 }
 
+/// The vault screen: whether the password vault answers, and its version.
 pub fn vault(tx: &Texts, data: &Vault) -> Screen {
     let block = tx.section(
         String::new(),
@@ -1487,6 +1527,9 @@ fn trend_cell(tx: &Texts, samples: &[Health]) -> Cell {
     Cell::Trend { points, label }
 }
 
+/// The service map: every registered service, its adapter, the modules it
+/// feeds, whether it answers and, when a history is kept, its latest health
+/// samples (`trends`, by service id, oldest first).
 pub fn services(
     tx: &Texts,
     services: &[ServiceStatus],

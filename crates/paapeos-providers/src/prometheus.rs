@@ -30,9 +30,12 @@ const POOLS: &str =
 const DISKS: &str = r#"{__name__=~"smartctl_device|smartctl_device_smart_status|smartctl_device_temperature|smartctl_device_capacity_bytes|smartctl_device_power_on_seconds|smartmon_device_info|smartmon_device_smart_healthy|smartmon_temperature_celsius_raw_value|smartmon_reallocated_sector_ct_raw_value|smartmon_current_pending_sector_raw_value|smartmon_power_on_hours_raw_value"} or smartctl_device_attribute{attribute_value_type="raw",attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector"}"#;
 const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|autofs|fuse.*|nfs.*|vfat|efivarfs",mountpoint!~"/var/lib/(kubelet|docker|containers|rancher)/.*|/run/.*|/boot.*"}"#;
 
+/// One series of an instant vector: its labels and its current value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
+    /// The series' labels, such as `instance` and `job`.
     pub labels: HashMap<String, String>,
+    /// The sample's value, always finite.
     pub value: f64,
 }
 
@@ -42,6 +45,9 @@ impl Sample {
     }
 }
 
+/// A [`MachineProvider`] that reads machines, file systems, ZFS pools and
+/// SMART disks from the `node_exporter`, `zfs_exporter` and
+/// `smartctl_exporter` series of a Prometheus server, with instant queries.
 pub struct Prometheus {
     client: Client,
     url: String,
@@ -252,17 +258,51 @@ pub fn build_disks(names: &[Sample], samples: &[Sample]) -> Vec<Disk> {
     disks
 }
 
+/// The answers of the queries that [`build_machines`] joins by `instance`.
 pub struct MachineSamples {
+    /// `node_uname_info` over the last day: one series per machine, with its
+    /// `nodename`.
     pub names: Vec<Sample>,
+    /// `up`: whether the last scrape succeeded.
     pub up: Vec<Sample>,
+    /// Processor use, in percent.
     pub cpu: Vec<Sample>,
+    /// Memory use, in percent.
     pub memory: Vec<Sample>,
+    /// Total memory, in bytes.
     pub memory_total: Vec<Sample>,
+    /// Free bytes on the root file system.
     pub root_avail: Vec<Sample>,
+    /// Size of the root file system, in bytes.
     pub root_size: Vec<Sample>,
 }
 
 /// Reads an instant-vector response of the Prometheus HTTP API.
+///
+/// Samples whose value is not a finite number are left out.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the status is not `success` (with the
+/// server's own error text) or the answer has no `data.result` list.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_providers::prometheus::parse_vector;
+///
+/// let body = serde_json::json!({
+///     "status": "success",
+///     "data": {"resultType": "vector", "result": [
+///         {"metric": {"instance": "10.0.0.10:9100"}, "value": [0, "12.5"]},
+///         {"metric": {"instance": "10.0.0.11:9100"}, "value": [0, "NaN"]}
+///     ]}
+/// });
+/// let samples = parse_vector(&body)?;
+/// assert_eq!(samples.len(), 1);
+/// assert_eq!(samples[0].value, 12.5);
+/// # Ok::<(), paapeos_core::ports::ProviderError>(())
+/// ```
 pub fn parse_vector(body: &Value) -> ProviderResult<Vec<Sample>> {
     if body.get("status").and_then(Value::as_str) != Some("success") {
         let reason = body
@@ -316,6 +356,8 @@ fn whole_bytes(value: f64) -> Option<u64> {
     (value.is_finite() && value >= 0.0).then(|| value.round() as u64)
 }
 
+/// Joins the answers of the machine queries into one [`Machine`] per
+/// instance, sorted by name. An instance without a successful `up` is down.
 pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
     let mut machines: Vec<Machine> = samples
         .names

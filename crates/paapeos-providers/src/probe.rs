@@ -5,11 +5,15 @@ use paapeos_core::model::Health;
 use paapeos_core::ports::AppProber;
 use reqwest::Client;
 
+/// An [`AppProber`] that asks for an app's address over HTTP.
+///
+/// The status is read by [`health_for_status`]; no answer at all is down.
 pub struct HttpProber {
     client: Client,
 }
 
 impl HttpProber {
+    /// A prober that uses `client` (and its time limit).
     pub fn new(client: Client) -> HttpProber {
         HttpProber { client }
     }
@@ -32,6 +36,17 @@ impl AppProber for HttpProber {
 /// [`crate::http::client`]). "Not found" (404, 410) and "misdirected" (421)
 /// mean something answers but not the app: a wrong path or a proxy without
 /// that backend, so the app is degraded. A server error is down.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Health;
+/// use paapeos_providers::probe::health_for_status;
+///
+/// assert_eq!(health_for_status(401), Health::Up);
+/// assert_eq!(health_for_status(404), Health::Degraded);
+/// assert_eq!(health_for_status(502), Health::Down);
+/// ```
 pub fn health_for_status(status: u16) -> Health {
     match status {
         404 | 410 | 421 => Health::Degraded,

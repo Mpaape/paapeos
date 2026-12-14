@@ -34,8 +34,7 @@ paapeos-store = { path = "crates/paapeos-store" }
 paapeos-client = { path = "crates/paapeos-client" }
 
 # Lints shared by every crate (each manifest has `lints.workspace = true`).
-# Crates other than paapeos-core allow `missing_docs` and the clippy doc
-# lints at their root until they are documented.
+# Every public item is documented, and no crate opts out.
 [workspace.lints.rust]
 missing_docs = "deny"
 unsafe_code = "forbid"

@@ -20,26 +20,39 @@ pub const DEPRECATION: &str = "the [providers] section is deprecated and will be
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LegacyProviders {
+    /// `[providers.prometheus]`: becomes a `prometheus` service.
     pub prometheus: Option<Endpoint>,
+    /// `[providers.alertmanager]`: becomes an `alertmanager` service.
     pub alertmanager: Option<Alertmanager>,
+    /// `[providers.gatus]`: becomes a `gatus` service.
     pub gatus: Option<Endpoint>,
+    /// `[providers.kubernetes]`: becomes a `kubernetes` service.
     pub kubernetes: Option<Kubernetes>,
+    /// `[providers.vaultwarden]`: becomes a `vaultwarden` service.
     pub vaultwarden: Option<Endpoint>,
+    /// `[providers.openai]`: becomes an `openai` service.
     pub openai: Option<OpenAi>,
+    /// `[providers.huggingface]`: becomes an `hf-hub` service.
     pub huggingface: Option<HuggingFace>,
+    /// `[providers.forgejo]`: becomes a `forgejo` service.
     pub forgejo: Option<CodeHost>,
+    /// `[providers.plex]`: becomes a `plex` service.
     pub plex: Option<Plex>,
 }
 
+/// A block that only has an address.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
+    /// Base address of the service (`http://` or `https://`).
     pub url: String,
 }
 
+/// `[providers.alertmanager]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Alertmanager {
+    /// Base address of the Alertmanager.
     pub url: String,
     /// Label matchers, e.g. `severity="critical"`. Only matching alerts are shown.
     #[serde(default)]
@@ -53,14 +66,20 @@ fn default_ignored_alerts() -> Vec<String> {
     vec!["Watchdog".to_string(), "InfoInhibitor".to_string()]
 }
 
+/// `[providers.kubernetes]`. Every key is optional inside a cluster.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kubernetes {
+    /// API server address; the in-cluster address when `None`.
     pub url: Option<String>,
+    /// Service account token; the pod's own when `None`.
     pub token_file: Option<PathBuf>,
+    /// Certificate authority of the API server.
     pub ca_file: Option<PathBuf>,
+    /// List Ingress hosts as apps (default `true`).
     #[serde(default = "yes")]
     pub discover_ingresses: bool,
+    /// Read Longhorn volumes for the storage module (default `false`).
     #[serde(default)]
     pub longhorn: bool,
 }
@@ -69,14 +88,19 @@ fn yes() -> bool {
     true
 }
 
+/// `[providers.openai]`: an OpenAI-compatible model server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenAi {
+    /// Base address of the server.
     pub url: String,
+    /// Name shown on screen.
     pub name: Option<String>,
+    /// File holding the API key, sent as a bearer token.
     pub api_key_file: Option<PathBuf>,
 }
 
+/// `[providers.huggingface]`: public models on the Hugging Face hub.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HuggingFace {
@@ -84,19 +108,27 @@ pub struct HuggingFace {
     pub user: String,
 }
 
+/// `[providers.forgejo]`: a Forgejo or Gitea server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodeHost {
+    /// Base address of the server.
     pub url: String,
+    /// Name shown on screen.
     pub name: Option<String>,
+    /// File holding an access token.
     pub token_file: Option<PathBuf>,
 }
 
+/// `[providers.plex]`: a Plex Media Server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plex {
+    /// Base address of the server.
     pub url: String,
+    /// Name shown on screen.
     pub name: Option<String>,
+    /// File holding the `X-Plex-Token`.
     pub token_file: PathBuf,
 }
 
@@ -111,6 +143,12 @@ impl LegacyProviders {
     }
 
     /// Checks what only this section can get wrong, naming the old keys.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Invalid`] when an address does not start with
+    /// `http://` or `https://`, or the Hugging Face user is not a valid
+    /// name.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let mut urls: Vec<(&str, &str)> = Vec::new();
         if let Some(p) = &self.prometheus {
