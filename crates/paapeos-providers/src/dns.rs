@@ -1,21 +1,79 @@
 //! A minimal DNS client: one question for the IPv4 addresses of a name, sent
-//! over UDP to a specific server. paapeOS compares what each configured server
-//! answers, so it must not go through the system resolver.
+//! over UDP to a specific server, and again over TCP when the UDP answer comes
+//! back truncated. paapeOS compares what each configured server answers, so
+//! it must not go through the system resolver.
+//!
+//! Each query has a random id, and only a response (QR bit set) with that id
+//! is read.
 
 use async_trait::async_trait;
 use paapeos_core::config::resolver_address;
 use paapeos_core::model::DnsOutcome;
 use paapeos_core::ports::DnsClient;
-use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicU16, Ordering};
-use std::time::Duration;
-use tokio::net::UdpSocket;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
 
 const TYPE_A: u16 = 1;
 const CLASS_IN: u16 = 1;
 const HEADER_LEN: usize = 12;
+/// The QR bit of the third header byte: set in a response.
+const FLAG_RESPONSE: u8 = 0x80;
+/// The TC bit of the third header byte: the answer did not fit.
+const FLAG_TRUNCATED: u8 = 0x02;
 
-static NEXT_ID: AtomicU16 = AtomicU16::new(0x5041);
+/// An unpredictable query id. `RandomState` is seeded from the operating
+/// system's random source, so no extra dependency is needed for 16 bits.
+fn random_id() -> u16 {
+    let mut hasher = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    hasher.write_u128(nanos);
+    let [a, b, ..] = hasher.finish().to_le_bytes();
+    u16::from_le_bytes([a, b])
+}
+
+/// Whether a response says it was cut short (TC bit).
+#[must_use]
+pub fn is_truncated(bytes: &[u8]) -> bool {
+    bytes
+        .get(2)
+        .is_some_and(|flags| flags & FLAG_TRUNCATED != 0)
+}
+
+async fn over_udp(address: SocketAddr, query: &[u8]) -> std::io::Result<Vec<u8>> {
+    let local = if address.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let socket = UdpSocket::bind(local).await?;
+    socket.connect(address).await?;
+    socket.send(query).await?;
+    let mut buffer = [0u8; 1500];
+    let length = socket.recv(&mut buffer).await?;
+    Ok(buffer[..length].to_vec())
+}
+
+/// The same query over TCP, where a message is preceded by its length.
+async fn over_tcp(address: SocketAddr, query: &[u8]) -> std::io::Result<Vec<u8>> {
+    let length = u16::try_from(query.len())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "query too long"))?;
+    let mut stream = TcpStream::connect(address).await?;
+    let mut framed = Vec::with_capacity(query.len() + 2);
+    framed.extend_from_slice(&length.to_be_bytes());
+    framed.extend_from_slice(query);
+    stream.write_all(&framed).await?;
+    let mut prefix = [0u8; 2];
+    stream.read_exact(&mut prefix).await?;
+    let mut buffer = vec![0u8; usize::from(u16::from_be_bytes(prefix))];
+    stream.read_exact(&mut buffer).await?;
+    Ok(buffer)
+}
 
 pub struct UdpDns {
     timeout: Duration,
@@ -33,23 +91,17 @@ impl DnsClient for UdpDns {
         let Some(address) = resolver_address(server) else {
             return DnsOutcome::Failed("invalid server address".to_string());
         };
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let id = random_id();
         let query = match encode_query(id, name) {
             Ok(query) => query,
             Err(reason) => return DnsOutcome::Failed(reason.to_string()),
         };
-        let local = if address.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        };
         let exchange = async {
-            let socket = UdpSocket::bind(local).await?;
-            socket.connect(address).await?;
-            socket.send(&query).await?;
-            let mut buffer = [0u8; 1500];
-            let length = socket.recv(&mut buffer).await?;
-            Ok::<Vec<u8>, std::io::Error>(buffer[..length].to_vec())
+            let bytes = over_udp(address, &query).await?;
+            if is_truncated(&bytes) && u16_at(&bytes, 0) == Some(id) {
+                return over_tcp(address, &query).await;
+            }
+            Ok::<Vec<u8>, std::io::Error>(bytes)
         };
         match tokio::time::timeout(self.timeout, exchange).await {
             Err(_) => DnsOutcome::Failed("timed out".to_string()),
@@ -103,10 +155,20 @@ fn skip_name(bytes: &[u8], mut position: usize) -> Option<usize> {
 }
 
 /// Reads the A records out of a response to the query with this `id`.
+///
+/// Anything that is not a response (QR bit clear) to this id is malformed;
+/// a truncated response (TC bit) is a failure, since its records are
+/// incomplete.
 pub fn decode_response(id: u16, bytes: &[u8]) -> DnsOutcome {
     let malformed = || DnsOutcome::Failed("malformed answer".to_string());
     if bytes.len() < HEADER_LEN || u16_at(bytes, 0) != Some(id) {
         return malformed();
+    }
+    if bytes[2] & FLAG_RESPONSE == 0 {
+        return malformed();
+    }
+    if is_truncated(bytes) {
+        return DnsOutcome::Failed("truncated answer".to_string());
     }
     let code = bytes[3] & 0x0F;
     if code == 3 {
@@ -232,5 +294,32 @@ mod tests {
         assert_eq!(decode_response(8, &bytes), malformed);
         assert_eq!(decode_response(7, &bytes[..bytes.len() - 2]), malformed);
         assert_eq!(decode_response(7, &[0, 7]), malformed);
+    }
+
+    #[test]
+    fn a_query_echoed_back_is_not_an_answer() {
+        let query = encode_query(7, "a.example.test").unwrap();
+        assert_eq!(
+            decode_response(7, &query),
+            DnsOutcome::Failed("malformed answer".to_string())
+        );
+    }
+
+    #[test]
+    fn a_truncated_answer_is_not_read_as_complete() {
+        let mut bytes = response(7, "a.example.test", 0, &[(1, &[10, 0, 0, 1][..])]);
+        assert!(!is_truncated(&bytes));
+        bytes[2] |= FLAG_TRUNCATED;
+        assert!(is_truncated(&bytes));
+        assert_eq!(
+            decode_response(7, &bytes),
+            DnsOutcome::Failed("truncated answer".to_string())
+        );
+    }
+
+    #[test]
+    fn query_ids_are_not_sequential() {
+        let ids: std::collections::HashSet<u16> = (0..64).map(|_| random_id()).collect();
+        assert!(ids.len() > 32, "{} distinct ids out of 64", ids.len());
     }
 }
