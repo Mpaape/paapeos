@@ -232,7 +232,10 @@ async fn api_context(State(state): State<Shared>) -> Response {
         .as_ref()
         .map(|path| match std::fs::read_to_string(path) {
             Ok(notes) => notes,
-            Err(error) => format!("The notes file {} could not be read: {error}", path.display()),
+            Err(error) => format!(
+                "The notes file {} could not be read: {error}",
+                path.display()
+            ),
         });
     let body = context::render(
         &state.config.server.title,
@@ -447,7 +450,9 @@ mod tests {
         let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(50));
         let snapshot = service.snapshot().await;
         let body = context::render("Lab", "9.9.9", Some("Never reboot the NAS.\n\n"), &snapshot);
-        let notes = body.find("Never reboot the NAS.").expect("notes are included");
+        let notes = body
+            .find("Never reboot the NAS.")
+            .expect("notes are included");
         let live = body.find("## Needs attention").expect("live state follows");
         assert!(notes < live);
         assert!(body.contains("paapeOS 9.9.9"));

@@ -10,7 +10,12 @@ use paapeos_core::Section;
 const LANG: Lang = Lang::En;
 
 /// Writes a heading, then the section in the state it really is.
-fn section<T>(out: &mut String, title: &str, data: &Section<T>, ready: impl FnOnce(&mut String, &T)) {
+fn section<T>(
+    out: &mut String,
+    title: &str,
+    data: &Section<T>,
+    ready: impl FnOnce(&mut String, &T),
+) {
     out.push_str(&format!("\n## {title}\n\n"));
     match data {
         Section::Ready(value) => ready(out, value),
@@ -63,53 +68,72 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
         ));
     }
 
-    section(&mut out, "Machines", &snapshot.infra.machines, |out, machines| {
-        for m in machines {
+    section(
+        &mut out,
+        "Machines",
+        &snapshot.infra.machines,
+        |out, machines| {
+            for m in machines {
+                out.push_str(&format!(
+                    "- {} ({}): {}, CPU {}, memory {} of {}, root disk {} free of {}\n",
+                    m.name,
+                    m.instance,
+                    up(m.up),
+                    percent(m.cpu_percent),
+                    percent(m.memory_percent),
+                    bytes(m.memory_total_bytes),
+                    bytes(m.root_avail_bytes),
+                    bytes(m.root_size_bytes)
+                ));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Cluster nodes",
+        &snapshot.infra.nodes,
+        |out, nodes| {
+            for node in nodes {
+                out.push_str(&format!(
+                    "- {}: {}, {}, {}\n",
+                    node.name,
+                    if node.ready { "ready" } else { "NOT READY" },
+                    node.roles.join("+"),
+                    node.version
+                ));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Workloads",
+        &snapshot.infra.workloads,
+        |out, workloads| {
+            let unready: Vec<_> = workloads
+                .iter()
+                .filter(|w| w.health() != Health::Up && w.desired > 0)
+                .collect();
             out.push_str(&format!(
-                "- {} ({}): {}, CPU {}, memory {} of {}, root disk {} free of {}\n",
-                m.name,
-                m.instance,
-                up(m.up),
-                percent(m.cpu_percent),
-                percent(m.memory_percent),
-                bytes(m.memory_total_bytes),
-                bytes(m.root_avail_bytes),
-                bytes(m.root_size_bytes)
+                "{} workloads, {} not fully ready.\n",
+                workloads.len(),
+                unready.len()
             ));
-        }
-    });
-    section(&mut out, "Cluster nodes", &snapshot.infra.nodes, |out, nodes| {
-        for node in nodes {
+            for w in unready {
+                out.push_str(&format!(
+                    "- {}/{} ({}): {}/{} ready\n",
+                    w.namespace, w.name, w.kind, w.ready, w.desired
+                ));
+            }
+            let mut namespaces: Vec<&str> =
+                workloads.iter().map(|w| w.namespace.as_str()).collect();
+            namespaces.sort_unstable();
+            namespaces.dedup();
             out.push_str(&format!(
-                "- {}: {}, {}, {}\n",
-                node.name,
-                if node.ready { "ready" } else { "NOT READY" },
-                node.roles.join("+"),
-                node.version
+                "Namespaces with workloads: {}\n",
+                namespaces.join(", ")
             ));
-        }
-    });
-    section(&mut out, "Workloads", &snapshot.infra.workloads, |out, workloads| {
-        let unready: Vec<_> = workloads
-            .iter()
-            .filter(|w| w.health() != Health::Up && w.desired > 0)
-            .collect();
-        out.push_str(&format!(
-            "{} workloads, {} not fully ready.\n",
-            workloads.len(),
-            unready.len()
-        ));
-        for w in unready {
-            out.push_str(&format!(
-                "- {}/{} ({}): {}/{} ready\n",
-                w.namespace, w.name, w.kind, w.ready, w.desired
-            ));
-        }
-        let mut namespaces: Vec<&str> = workloads.iter().map(|w| w.namespace.as_str()).collect();
-        namespaces.sort_unstable();
-        namespaces.dedup();
-        out.push_str(&format!("Namespaces with workloads: {}\n", namespaces.join(", ")));
-    });
+        },
+    );
     section(&mut out, "Apps", &snapshot.overview.apps, |out, apps| {
         for app in apps {
             out.push_str(&format!(
@@ -145,7 +169,11 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
                 resolver.health.slug()
             ));
         }
-        let wrong: Vec<_> = dns.names.iter().filter(|n| n.health != Health::Up).collect();
+        let wrong: Vec<_> = dns
+            .names
+            .iter()
+            .filter(|n| n.health != Health::Up)
+            .collect();
         out.push_str(&format!(
             "{} names compared, {} not resolving the same everywhere.\n",
             dns.names.len(),
@@ -167,52 +195,72 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
             out.push_str(&format!("- {}: {}\n", name.name, answers.join("; ")));
         }
     });
-    section(&mut out, "Alerts firing", &snapshot.monitoring.alerts, |out, alerts| {
-        if alerts.is_empty() {
-            out.push_str("None.\n");
-        }
-        for alert in alerts {
+    section(
+        &mut out,
+        "Alerts firing",
+        &snapshot.monitoring.alerts,
+        |out, alerts| {
+            if alerts.is_empty() {
+                out.push_str("None.\n");
+            }
+            for alert in alerts {
+                out.push_str(&format!(
+                    "- [{}] {}: {} (since {})\n",
+                    alert.severity, alert.name, alert.summary, alert.since
+                ));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Health checks",
+        &snapshot.monitoring.checks,
+        |out, checks| {
+            let failing: Vec<_> = checks.iter().filter(|c| !c.healthy).collect();
             out.push_str(&format!(
-                "- [{}] {}: {} (since {})\n",
-                alert.severity, alert.name, alert.summary, alert.since
+                "{} of {} passing.\n",
+                checks.len() - failing.len(),
+                checks.len()
             ));
-        }
-    });
-    section(&mut out, "Health checks", &snapshot.monitoring.checks, |out, checks| {
-        let failing: Vec<_> = checks.iter().filter(|c| !c.healthy).collect();
-        out.push_str(&format!(
-            "{} of {} passing.\n",
-            checks.len() - failing.len(),
-            checks.len()
-        ));
-        for check in failing {
-            out.push_str(&format!("- FAILING: {} / {}\n", check.group, check.name));
-        }
-    });
-    section(&mut out, "Filesystems", &snapshot.storage.filesystems, |out, filesystems| {
-        for fs in filesystems {
-            out.push_str(&format!(
-                "- {} {} ({}): {} free of {}\n",
-                fs.machine,
-                fs.mountpoint,
-                fs.fstype,
-                format::bytes(LANG, fs.avail_bytes),
-                format::bytes(LANG, fs.size_bytes)
-            ));
-        }
-    });
-    section(&mut out, "Replicated volumes", &snapshot.storage.volumes, |out, volumes| {
-        for volume in volumes {
-            out.push_str(&format!(
-                "- {}/{}: {}, {}, {}\n",
-                volume.namespace.as_deref().unwrap_or("-"),
-                volume.claim.as_deref().unwrap_or(&volume.name),
-                bytes(volume.size_bytes),
-                volume.state,
-                volume.robustness
-            ));
-        }
-    });
+            for check in failing {
+                out.push_str(&format!("- FAILING: {} / {}\n", check.group, check.name));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Filesystems",
+        &snapshot.storage.filesystems,
+        |out, filesystems| {
+            for fs in filesystems {
+                out.push_str(&format!(
+                    "- {} {} ({}): {} free of {}\n",
+                    fs.machine,
+                    fs.mountpoint,
+                    fs.fstype,
+                    format::bytes(LANG, fs.avail_bytes),
+                    format::bytes(LANG, fs.size_bytes)
+                ));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Replicated volumes",
+        &snapshot.storage.volumes,
+        |out, volumes| {
+            for volume in volumes {
+                out.push_str(&format!(
+                    "- {}/{}: {}, {}, {}\n",
+                    volume.namespace.as_deref().unwrap_or("-"),
+                    volume.claim.as_deref().unwrap_or(&volume.name),
+                    bytes(volume.size_bytes),
+                    volume.state,
+                    volume.robustness
+                ));
+            }
+        },
+    );
 
     out.push_str("\n## Media\n\n");
     if snapshot.media.servers.is_empty() {
@@ -237,7 +285,11 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
             }
         }
         if let Section::Ready(playing) = &server.playing {
-            out.push_str(&format!("- {} is playing {} item(s)\n", server.name, playing.len()));
+            out.push_str(&format!(
+                "- {} is playing {} item(s)\n",
+                server.name,
+                playing.len()
+            ));
         }
     }
 
@@ -253,7 +305,11 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
                         "- {} {} ({}): {}\n",
                         host.name,
                         repository.full_name,
-                        if repository.private { "private" } else { "public" },
+                        if repository.private {
+                            "private"
+                        } else {
+                            "public"
+                        },
                         repository.url
                     ));
                 }
