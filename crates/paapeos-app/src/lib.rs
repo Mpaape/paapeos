@@ -149,6 +149,20 @@ pub struct Vault {
     pub status: Section<VaultStatus>,
 }
 
+/// Every module at one moment, for a reader that wants the whole picture.
+#[derive(Debug, Clone, Serialize)]
+pub struct Snapshot {
+    pub overview: Overview,
+    pub infra: Infra,
+    pub storage: Storage,
+    pub network: Network,
+    pub monitoring: Monitoring,
+    pub agents: Section<Vec<Agent>>,
+    pub media: Media,
+    pub code: Code,
+    pub vault: Vault,
+}
+
 /// How long the result of probing the apps and agents is reused. Probing sends
 /// one request per app, so it must not run once per page view.
 const PROBE_TTL: Duration = Duration::from_secs(15);
@@ -478,6 +492,31 @@ impl Service {
         }))
         .await;
         MachineLearning { sources }
+    }
+
+    pub async fn snapshot(&self) -> Snapshot {
+        let (overview, infra, storage, network, monitoring, agents, media, code, vault) = tokio::join!(
+            self.overview(),
+            self.infra(),
+            self.storage(),
+            self.network(),
+            self.monitoring(),
+            self.agents(),
+            self.media(),
+            self.code(),
+            self.vault(),
+        );
+        Snapshot {
+            overview,
+            infra,
+            storage,
+            network,
+            monitoring,
+            agents,
+            media,
+            code,
+            vault,
+        }
     }
 
     pub async fn code(&self) -> Code {

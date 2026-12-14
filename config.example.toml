@@ -87,3 +87,8 @@ address = "192.0.2.53"
 [[network.resolvers]]
 name = "Backup DNS"
 address = "192.0.2.54:53"
+
+# One document for AI agents at /api/v1/context: your notes, then the live
+# state of every module. Put in the notes what an agent cannot find out alone.
+# [context]
+# notes_file = "/etc/paapeos/context.md"

@@ -5,6 +5,7 @@
 //! and a TV browser, and every module is also available as JSON under
 //! `/api/v1/` for native clients.
 
+mod context;
 mod views;
 
 use axum::extract::{Path, Request, State};
@@ -68,6 +69,8 @@ pub fn router(state: AppState) -> Router {
         .route("/assets/app.css", get(stylesheet))
         .route("/healthz", get(healthz))
         .route("/api/v1/version", get(api_version))
+        .route("/api/v1/context", get(api_context))
+        .route("/context.md", get(api_context))
         .route("/api/v1/overview", get(api_overview))
         .route("/api/v1/apps", get(api_apps))
         .route("/api/v1/media", get(api_media))
@@ -217,6 +220,34 @@ async fn api_machine_learning(State(state): State<Shared>) -> Json<MachineLearni
 
 async fn api_vault(State(state): State<Shared>) -> Json<Vault> {
     Json(state.service.vault().await)
+}
+
+/// Everything an agent needs to work on this lab, as one Markdown document.
+async fn api_context(State(state): State<Shared>) -> Response {
+    let snapshot = state.service.snapshot().await;
+    let notes = state
+        .config
+        .context
+        .notes_file
+        .as_ref()
+        .map(|path| match std::fs::read_to_string(path) {
+            Ok(notes) => notes,
+            Err(error) => format!("The notes file {} could not be read: {error}", path.display()),
+        });
+    let body = context::render(
+        &state.config.server.title,
+        state.version,
+        notes.as_deref(),
+        &snapshot,
+    );
+    (
+        [
+            (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 async fn api_version(State(state): State<Shared>) -> Json<serde_json::Value> {
@@ -398,6 +429,28 @@ mod tests {
             assert_eq!(status, StatusCode::OK, "{path}");
             assert!(body.contains("not_configured"), "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_context_for_agents_is_markdown_with_honest_states() {
+        for path in ["/api/v1/context", "/context.md"] {
+            let (status, body) = get_page(path, "accept", "text/markdown").await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(body.starts_with("# paapeOS: context for agents"), "{path}");
+            assert!(body.contains("Nothing needs attention."), "{path}");
+            assert!(body.contains("## Machines\n\nNot configured."), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_owners_notes_come_before_the_live_state() {
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(50));
+        let snapshot = service.snapshot().await;
+        let body = context::render("Lab", "9.9.9", Some("Never reboot the NAS.\n\n"), &snapshot);
+        let notes = body.find("Never reboot the NAS.").expect("notes are included");
+        let live = body.find("## Needs attention").expect("live state follows");
+        assert!(notes < live);
+        assert!(body.contains("paapeOS 9.9.9"));
     }
 
     #[test]

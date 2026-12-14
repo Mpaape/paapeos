@@ -2,6 +2,13 @@
 
 Each module answers one question a person actually asks. A module shows data only when a provider supplies it.
 
+## Context for agents: "What does an AI agent need to know to work here?"
+
+- **Who:** any AI agent asked to do something in the lab, before it starts.
+- **One request:** `GET /api/v1/context` (also `/context.md`) returns one Markdown document: the owner's notes first, then the live state of every module.
+- **The notes** are a file you write: house rules, how access works, known limits. Everything else is read at the moment of the request, so it cannot go stale.
+- **Never** contains secrets: paapeOS holds none that it could print, and the notes file is yours to keep clean.
+
 ## Overview: "Is everything fine?"
 
 - **Who and when:** anyone in the house, glancing at a phone or a TV.

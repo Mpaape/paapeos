@@ -29,6 +29,8 @@ pub struct Config {
     pub agents: Vec<AgentEntry>,
     #[serde(default)]
     pub network: Network,
+    #[serde(default)]
+    pub context: Context,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -174,6 +176,15 @@ pub struct AppEntry {
 
 fn default_category() -> String {
     "apps".to_string()
+}
+
+/// What `/api/v1/context` adds to the live state.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    /// A Markdown file with what an agent cannot find out by itself: house
+    /// rules, how to get access, known limits. Read on every request.
+    pub notes_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
