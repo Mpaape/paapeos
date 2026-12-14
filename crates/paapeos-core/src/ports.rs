@@ -42,9 +42,9 @@
 //! [`Section::NotConfigured`]: crate::Section::NotConfigured
 
 use crate::model::{
-    Alert, App, AuditEvent, Check, ClusterNode, DnsOutcome, Filesystem, Health, HealthSample,
-    Library, Machine, Model, Playback, Repository, VaultStatus, Volume, Workload, WorkloadKind,
-    WorkloadRef,
+    Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Filesystem, Health, HealthSample,
+    IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback, Pool, Repository,
+    VaultStatus, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -148,6 +148,31 @@ pub trait MachineProvider: Send + Sync {
     ///
     /// As [`MachineProvider::machines`].
     async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>>;
+
+    /// Every storage pool (ZFS and the like) and its state. An empty list
+    /// when the metrics system has no pool metrics.
+    ///
+    /// # Errors
+    ///
+    /// As [`MachineProvider::machines`]; [`ProviderError::Unsupported`] by
+    /// default, which the use cases show as "not configured".
+    async fn pools(&self) -> ProviderResult<Vec<Pool>> {
+        Err(ProviderError::Unsupported(
+            "pools are not supported".to_string(),
+        ))
+    }
+
+    /// Every disk with a SMART report. An empty list when the metrics
+    /// system has no SMART metrics.
+    ///
+    /// # Errors
+    ///
+    /// As [`MachineProvider::pools`].
+    async fn disks(&self) -> ProviderResult<Vec<Disk>> {
+        Err(ProviderError::Unsupported(
+            "disks are not supported".to_string(),
+        ))
+    }
 }
 
 /// Alerts that are firing.
@@ -195,6 +220,51 @@ pub trait ClusterProvider: Send + Sync {
     ///
     /// As [`ClusterProvider::nodes`].
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>>;
+
+    /// Scheduled jobs (backups, repairs) and the runs that failed.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::nodes`]; [`ProviderError::Unsupported`] by
+    /// default, which the use cases show as "not configured".
+    async fn jobs(&self) -> ProviderResult<Jobs> {
+        Err(ProviderError::Unsupported(
+            "jobs are not supported".to_string(),
+        ))
+    }
+
+    /// Every storage claim, whatever its storage class.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::jobs`].
+    async fn claims(&self) -> ProviderResult<Vec<VolumeClaim>> {
+        Err(ProviderError::Unsupported(
+            "claims are not supported".to_string(),
+        ))
+    }
+
+    /// Services that have, or wait for, an address of their own.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::jobs`].
+    async fn load_balancers(&self) -> ProviderResult<Vec<LoadBalancer>> {
+        Err(ProviderError::Unsupported(
+            "load balancers are not supported".to_string(),
+        ))
+    }
+
+    /// HTTP routes into the cluster.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::jobs`].
+    async fn ingresses(&self) -> ProviderResult<Vec<IngressRoute>> {
+        Err(ProviderError::Unsupported(
+            "ingresses are not supported".to_string(),
+        ))
+    }
 }
 
 /// Replicated storage volumes.

@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GET /api/v1/whoami`, `GET /api/v1/audit` and `GET /api/v1/history/{service}`. The route catalog lists each route's `access` (`public`, `read`, `act`).
 - paaped samples the health of every service in the background and opens the state store at start, warning when it is kept in memory.
 - `docs/api.md` documents authentication and actions; `docs/deploy.md` persistent state, tokens in Secrets and the Role that allows restarts; `SECURITY.md` has a threat model.
+- The Kubernetes adapter lists DaemonSets among the workloads (ready and desired nodes), and reads CronJobs and Jobs, PersistentVolumeClaims of every storage class, Services of type `LoadBalancer` and Ingresses. New model types `ScheduledJob`, `FailedJob`, `Jobs`, `VolumeClaim`, `LoadBalancer`, `IngressRoute`, `Pool` and `Disk`, each with a `health()`.
+- `ClusterProvider::{jobs, claims, load_balancers, ingresses}` and `MachineProvider::{pools, disks}`, with default implementations that answer `Unsupported`, which a screen shows as not configured.
+- Infra shows the scheduled jobs (schedule, last run, last success, suspended, running) and the failed runs not followed by a success; Storage shows storage pools, disks and storage claims; Network shows load balancer addresses and ingress routes. These blocks only appear when there is something to show or their source failed.
+- The overview needs attention for a scheduled job whose latest run failed, a failed run no scheduled job stands for, a storage pool that is not online and a disk that is failing or wearing (attention kinds `job` and `storage`).
+- The context for agents lists scheduled jobs, pools, disks, storage claims and load balancer addresses.
+- `deploy/kubernetes/paapeos.yaml` grants `list` on daemonsets, cronjobs, jobs, persistentvolumeclaims and services, and documents what each resource is read for and the per-namespace `patch` a restart needs.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed

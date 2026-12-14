@@ -1,0 +1,33 @@
+{
+  "kind": "JobList",
+  "apiVersion": "batch/v1",
+  "metadata": { "resourceVersion": "3001" },
+  "items": [
+    {
+      "metadata": { "name": "db-backup-29000", "namespace": "db",
+        "ownerReferences": [ { "apiVersion": "batch/v1", "kind": "CronJob", "name": "db-backup", "controller": true } ] },
+      "status": { "succeeded": 1, "conditions": [ { "type": "Complete", "status": "True", "lastTransitionTime": "2026-01-09T03:01:00Z" } ] }
+    },
+    {
+      "metadata": { "name": "db-backup-29001", "namespace": "db",
+        "ownerReferences": [ { "apiVersion": "batch/v1", "kind": "CronJob", "name": "db-backup", "controller": true } ] },
+      "status": { "failed": 6, "conditions": [
+        { "type": "FailureTarget", "status": "True", "lastTransitionTime": "2026-01-10T03:02:00Z", "reason": "BackoffLimitExceeded" },
+        { "type": "Failed", "status": "True", "lastTransitionTime": "2026-01-10T03:02:00Z", "reason": "BackoffLimitExceeded", "message": "Job has reached the specified backoff limit" } ] }
+    },
+    {
+      "metadata": { "name": "snapshot-100", "namespace": "storage",
+        "ownerReferences": [ { "apiVersion": "batch/v1", "kind": "CronJob", "name": "snapshot", "controller": true } ] },
+      "status": { "failed": 1, "conditions": [ { "type": "Failed", "status": "True", "lastTransitionTime": "2026-01-09T05:00:00Z", "reason": "DeadlineExceeded" } ] }
+    },
+    {
+      "metadata": { "name": "snapshot-101", "namespace": "storage",
+        "ownerReferences": [ { "apiVersion": "batch/v1", "kind": "CronJob", "name": "snapshot", "controller": true } ] },
+      "status": { "active": 1 }
+    },
+    {
+      "metadata": { "name": "migrate", "namespace": "web" },
+      "status": { "failed": 1, "conditions": [ { "type": "Failed", "status": "True", "lastTransitionTime": "2026-01-08T00:00:00Z", "reason": "DeadlineExceeded" } ] }
+    }
+  ]
+}

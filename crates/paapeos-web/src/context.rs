@@ -159,6 +159,35 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
             ));
         },
     );
+    section(
+        &mut out,
+        "Scheduled jobs",
+        &snapshot.infra.jobs,
+        |out, jobs| {
+            for job in &jobs.scheduled {
+                out.push_str(&format!(
+                    "- {}/{} ({}): {}, last success {}\n",
+                    job.namespace,
+                    job.name,
+                    job.schedule,
+                    if job.suspended {
+                        "suspended"
+                    } else {
+                        job.health().slug()
+                    },
+                    job.last_success.as_deref().unwrap_or("never")
+                ));
+            }
+            for job in &jobs.failed {
+                out.push_str(&format!(
+                    "- FAILED run {}/{}: {}\n",
+                    job.namespace,
+                    job.name,
+                    job.reason.as_deref().unwrap_or("no reason given")
+                ));
+            }
+        },
+    );
     section(&mut out, "Apps", &snapshot.overview.apps, |out, apps| {
         for app in apps {
             out.push_str(&format!(
@@ -265,6 +294,67 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
                     fs.fstype,
                     format::bytes(LANG, fs.avail_bytes),
                     format::bytes(LANG, fs.size_bytes)
+                ));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Storage pools",
+        &snapshot.storage.pools,
+        |out, pools| {
+            for pool in pools {
+                out.push_str(&format!(
+                    "- {} {}: {}\n",
+                    pool.machine, pool.name, pool.state
+                ));
+            }
+        },
+    );
+    section(&mut out, "Disks", &snapshot.storage.disks, |out, disks| {
+        for disk in disks {
+            out.push_str(&format!(
+                "- {} {} ({}): SMART {}\n",
+                disk.machine,
+                disk.device,
+                disk.model.as_deref().unwrap_or("unknown model"),
+                disk.health().slug()
+            ));
+        }
+    });
+    section(
+        &mut out,
+        "Storage claims",
+        &snapshot.storage.claims,
+        |out, claims| {
+            for claim in claims {
+                out.push_str(&format!(
+                    "- {}/{}: {} in {}, {}\n",
+                    claim.namespace,
+                    claim.name,
+                    bytes(claim.capacity_bytes.or(claim.requested_bytes)),
+                    claim.storage_class.as_deref().unwrap_or("no class"),
+                    claim.phase
+                ));
+            }
+        },
+    );
+    section(
+        &mut out,
+        "Load balancer addresses",
+        &snapshot.network.load_balancers,
+        |out, balancers| {
+            for balancer in balancers {
+                out.push_str(&format!(
+                    "- {}/{}: {} ({})\n",
+                    balancer.namespace,
+                    balancer.name,
+                    if balancer.addresses.is_empty() {
+                        "waiting for an address".to_string()
+                    } else {
+                        balancer.addresses.join(" ")
+                    },
+                    balancer.ports.join(" ")
                 ));
             }
         },

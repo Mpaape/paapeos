@@ -11,16 +11,32 @@ metadata:
   name: paapeos
   namespace: paapeos
 ---
+# What the kubernetes adapter reads, and why:
+#   nodes                          Infra: cluster nodes
+#   deployments, statefulsets,
+#   daemonsets                     Infra: workloads and their ready replicas
+#   cronjobs, jobs                 Infra: scheduled jobs (backups, repairs) and failed runs
+#   persistentvolumeclaims         Storage: claims of every storage class
+#   services                       Network: services of type LoadBalancer and their address
+#   ingresses                      Network: ingress routes; Apps: discovered apps
+#   longhorn.io volumes            Storage: replicated volumes (options.longhorn = true only)
+# Services are listed to find the LoadBalancer ones; only their spec and
+# status are read. Nothing here reads Secrets or ConfigMaps.
+# A resource left out of this role shows as "failed" (HTTP 403) on its
+# screen, the rest keeps working.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: paapeos-read
 rules:
   - apiGroups: [""]
-    resources: [nodes]
+    resources: [nodes, persistentvolumeclaims, services]
     verbs: [get, list]
   - apiGroups: [apps]
-    resources: [deployments, statefulsets]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
     verbs: [get, list]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
@@ -28,6 +44,17 @@ rules:
   - apiGroups: [longhorn.io]
     resources: [volumes]
     verbs: [get, list]
+# Restarting workloads (the only write) is NOT granted here. It needs
+# `patch` on deployments, statefulsets and daemonsets, granted per namespace
+# with a Role and a RoleBinding for each namespace listed in
+# `[actions] restart_namespaces`; see "Allowing restarts" in docs/deploy.md:
+#
+#   kind: Role
+#   metadata: {name: paapeos-restart, namespace: <allowed namespace>}
+#   rules:
+#     - apiGroups: [apps]
+#       resources: [deployments, statefulsets, daemonsets]
+#       verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

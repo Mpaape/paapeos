@@ -1,0 +1,26 @@
+{
+  "kind": "CronJobList",
+  "apiVersion": "batch/v1",
+  "metadata": { "resourceVersion": "2001" },
+  "items": [
+    {
+      "metadata": { "name": "report", "namespace": "web" },
+      "spec": { "schedule": "0 6 * * 1", "suspend": true, "concurrencyPolicy": "Forbid" },
+      "status": {}
+    },
+    {
+      "metadata": { "name": "db-backup", "namespace": "db" },
+      "spec": { "schedule": "0 3 * * *", "suspend": false, "successfulJobsHistoryLimit": 3, "failedJobsHistoryLimit": 1 },
+      "status": { "lastScheduleTime": "2026-01-10T03:00:00Z", "lastSuccessfulTime": "2026-01-09T03:01:00Z" }
+    },
+    {
+      "metadata": { "name": "snapshot", "namespace": "storage" },
+      "spec": { "schedule": "0 * * * *" },
+      "status": {
+        "active": [ { "kind": "Job", "namespace": "storage", "name": "snapshot-101", "apiVersion": "batch/v1" } ],
+        "lastScheduleTime": "2026-01-10T03:00:00Z",
+        "lastSuccessfulTime": "2026-01-10T02:00:30Z"
+      }
+    }
+  ]
+}

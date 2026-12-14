@@ -15,7 +15,7 @@ paaped --config config.toml --check
 kubectl apply -k deploy/kubernetes
 ```
 
-This creates the `paapeos` namespace, a service account that can only `get` and `list` nodes, deployments, statefulsets, ingresses and Longhorn volumes, the deployment and a service. Add an Ingress for your own host name.
+This creates the `paapeos` namespace, a service account that can only `get` and `list` nodes, deployments, statefulsets, daemonsets, cronjobs, jobs, persistent volume claims, services, ingresses and Longhorn volumes, the deployment and a service. Add an Ingress for your own host name. The comments in `deploy/kubernetes/paapeos.yaml` say which screen needs each resource; a resource left out of the role shows as failed (HTTP 403) on its screen and nothing else breaks.
 
 The configuration is a generated ConfigMap whose name includes a hash of its content: changing `config.toml` and applying again rolls the pod.
 

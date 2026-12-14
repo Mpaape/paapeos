@@ -1,0 +1,17 @@
+{
+  "kind": "DaemonSetList",
+  "apiVersion": "apps/v1",
+  "metadata": { "resourceVersion": "1001" },
+  "items": [
+    {
+      "metadata": { "name": "node-exporter", "namespace": "kube-system" },
+      "spec": { "selector": { "matchLabels": { "app": "node-exporter" } } },
+      "status": { "currentNumberScheduled": 3, "desiredNumberScheduled": 3, "numberAvailable": 3, "numberMisscheduled": 0, "numberReady": 3, "updatedNumberScheduled": 3 }
+    },
+    {
+      "metadata": { "name": "log-agent", "namespace": "monitoring" },
+      "spec": { "selector": { "matchLabels": { "app": "log-agent" } } },
+      "status": { "currentNumberScheduled": 2, "desiredNumberScheduled": 2, "numberMisscheduled": 0, "numberReady": 1, "numberUnavailable": 1 }
+    }
+  ]
+}

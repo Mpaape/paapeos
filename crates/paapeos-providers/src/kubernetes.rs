@@ -1,7 +1,10 @@
-//! Nodes, workloads, exposed apps and Longhorn volumes from the Kubernetes API,
-//! and rolling restarts of workloads.
+//! Nodes, workloads (`Deployment`, `StatefulSet`, `DaemonSet`), scheduled and
+//! failed jobs, storage claims, load balancers, ingresses, exposed apps and
+//! Longhorn volumes from the Kubernetes API, and rolling restarts of
+//! workloads.
 //!
-//! Reading makes only `get` and `list` calls. The one write is
+//! Reading makes only `list` calls, paged with `continue`. The resources read
+//! and the verbs needed are listed in `deploy/kubernetes/paapeos.yaml`. The one write is
 //! [`WorkloadControl::restart`]: a `patch` of the pod template's
 //! `kubectl.kubernetes.io/restartedAt` annotation, what `kubectl rollout
 //! restart` does. It needs the `patch` verb, which the read-only role does
@@ -10,7 +13,8 @@
 use crate::http::{self, base, expect, json, secret, text, HttpSettings};
 use async_trait::async_trait;
 use paapeos_core::model::{
-    time, App, AppSource, ClusterNode, Health, Volume, Workload, WorkloadKind, WorkloadRef,
+    time, App, AppSource, ClusterNode, FailedJob, Health, IngressRoute, Jobs, LoadBalancer,
+    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{
     ClusterProvider, ProviderError, ProviderResult, VolumeProvider, WorkloadControl,
@@ -121,14 +125,40 @@ impl ClusterProvider for Kubernetes {
     }
 
     async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
-        let (deployments, statefulsets) = futures::try_join!(
+        let (deployments, statefulsets, daemonsets) = futures::try_join!(
             self.list("/apis/apps/v1/deployments"),
             self.list("/apis/apps/v1/statefulsets"),
+            self.list("/apis/apps/v1/daemonsets"),
         )?;
         let mut workloads = parse_workloads(&deployments, "Deployment");
         workloads.extend(parse_workloads(&statefulsets, "StatefulSet"));
+        workloads.extend(parse_daemonsets(&daemonsets));
         workloads.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
         Ok(workloads)
+    }
+
+    async fn jobs(&self) -> ProviderResult<Jobs> {
+        let (cronjobs, jobs) = futures::try_join!(
+            self.list("/apis/batch/v1/cronjobs"),
+            self.list("/apis/batch/v1/jobs"),
+        )?;
+        Ok(build_jobs(&cronjobs, &jobs))
+    }
+
+    async fn claims(&self) -> ProviderResult<Vec<VolumeClaim>> {
+        Ok(parse_claims(
+            &self.list("/api/v1/persistentvolumeclaims").await?,
+        ))
+    }
+
+    async fn load_balancers(&self) -> ProviderResult<Vec<LoadBalancer>> {
+        Ok(parse_load_balancers(&self.list("/api/v1/services").await?))
+    }
+
+    async fn ingresses(&self) -> ProviderResult<Vec<IngressRoute>> {
+        Ok(parse_ingress_routes(
+            &self.list("/apis/networking.k8s.io/v1/ingresses").await?,
+        ))
     }
 
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
@@ -261,6 +291,275 @@ pub fn parse_workloads(items: &[Value], kind: &str) -> Vec<Workload> {
             })
         })
         .collect()
+}
+
+/// `DaemonSet` workloads: one replica wanted on each node it is scheduled to.
+pub fn parse_daemonsets(items: &[Value]) -> Vec<Workload> {
+    items
+        .iter()
+        .filter_map(|item| {
+            Some(Workload {
+                namespace: text(item, "/metadata/namespace")?,
+                name: text(item, "/metadata/name")?,
+                kind: "DaemonSet".to_string(),
+                ready: number(item, "/status/numberReady").unwrap_or(0),
+                desired: number(item, "/status/desiredNumberScheduled").unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+fn number(item: &Value, pointer: &str) -> Option<u64> {
+    item.pointer(pointer).and_then(Value::as_u64)
+}
+
+fn strings(item: &Value, pointer: &str) -> Vec<String> {
+    item.pointer(pointer)
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The `Failed` condition of a Job, when it has one that is true: (when, reason).
+fn failure(job: &Value) -> Option<(Option<String>, Option<String>)> {
+    job.pointer("/status/conditions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|condition| {
+            condition.get("type").and_then(Value::as_str) == Some("Failed")
+                && condition.get("status").and_then(Value::as_str) == Some("True")
+        })
+        .map(|condition| {
+            (
+                text(condition, "/lastTransitionTime"),
+                text(condition, "/reason"),
+            )
+        })
+}
+
+/// The scheduled jobs, each with its latest failed run, and the failed runs
+/// that were not followed by a success of the same scheduled job.
+pub fn build_jobs(cronjobs: &[Value], jobs: &[Value]) -> Jobs {
+    let mut failed: Vec<FailedJob> = jobs
+        .iter()
+        .filter_map(|job| {
+            let (failed_at, reason) = failure(job)?;
+            let owner = job
+                .pointer("/metadata/ownerReferences")
+                .and_then(Value::as_array)
+                .and_then(|owners| {
+                    owners
+                        .iter()
+                        .find(|owner| owner.get("kind").and_then(Value::as_str) == Some("CronJob"))
+                })
+                .and_then(|owner| text(owner, "/name"));
+            Some(FailedJob {
+                namespace: text(job, "/metadata/namespace")?,
+                name: text(job, "/metadata/name")?,
+                owner,
+                failed_at,
+                reason,
+            })
+        })
+        .collect();
+    let mut scheduled: Vec<ScheduledJob> = cronjobs
+        .iter()
+        .filter_map(|item| {
+            let namespace = text(item, "/metadata/namespace")?;
+            let name = text(item, "/metadata/name")?;
+            let last_failure = failed
+                .iter()
+                .filter(|job| job.namespace == namespace && job.owner.as_ref() == Some(&name))
+                .filter_map(|job| job.failed_at.clone())
+                .max();
+            Some(ScheduledJob {
+                schedule: text(item, "/spec/schedule").unwrap_or_default(),
+                suspended: item
+                    .pointer("/spec/suspend")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                active: item
+                    .pointer("/status/active")
+                    .and_then(Value::as_array)
+                    .map_or(0, |active| active.len() as u64),
+                last_schedule: text(item, "/status/lastScheduleTime"),
+                last_success: text(item, "/status/lastSuccessfulTime"),
+                last_failure,
+                namespace,
+                name,
+            })
+        })
+        .collect();
+    scheduled.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+    // A failure a later success of the same scheduled job made up for is history.
+    failed.retain(|job| {
+        let success = job.owner.as_ref().and_then(|owner| {
+            scheduled
+                .iter()
+                .find(|s| &s.name == owner && s.namespace == job.namespace)
+                .and_then(|s| s.last_success.as_ref())
+        });
+        match (success, &job.failed_at) {
+            (Some(success), Some(failed_at)) => failed_at > success,
+            _ => true,
+        }
+    });
+    failed.sort_by(|a, b| b.failed_at.cmp(&a.failed_at).then(a.name.cmp(&b.name)));
+    Jobs { scheduled, failed }
+}
+
+/// Every claim, whatever its storage class.
+pub fn parse_claims(items: &[Value]) -> Vec<VolumeClaim> {
+    let mut claims: Vec<VolumeClaim> = items
+        .iter()
+        .filter_map(|item| {
+            Some(VolumeClaim {
+                namespace: text(item, "/metadata/namespace")?,
+                name: text(item, "/metadata/name")?,
+                storage_class: text(item, "/spec/storageClassName").filter(|c| !c.is_empty()),
+                capacity_bytes: text(item, "/status/capacity/storage")
+                    .and_then(|quantity| parse_quantity(&quantity)),
+                requested_bytes: text(item, "/spec/resources/requests/storage")
+                    .and_then(|quantity| parse_quantity(&quantity)),
+                phase: text(item, "/status/phase").unwrap_or_default(),
+                volume: text(item, "/spec/volumeName").filter(|v| !v.is_empty()),
+            })
+        })
+        .collect();
+    claims.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+    claims
+}
+
+/// A Kubernetes quantity (`8Gi`, `500M`, `1.5Ti`, `1024`) in bytes. `None`
+/// for anything else, such as a decimal exponent or a negative number.
+#[must_use]
+pub fn parse_quantity(quantity: &str) -> Option<u64> {
+    const SUFFIXES: [(&str, f64); 13] = [
+        ("Ki", 1024.0),
+        ("Mi", 1_048_576.0),
+        ("Gi", 1_073_741_824.0),
+        ("Ti", 1_099_511_627_776.0),
+        ("Pi", 1_125_899_906_842_624.0),
+        ("Ei", 1_152_921_504_606_846_976.0),
+        ("k", 1e3),
+        ("M", 1e6),
+        ("G", 1e9),
+        ("T", 1e12),
+        ("P", 1e15),
+        ("E", 1e18),
+        ("m", 1e-3),
+    ];
+    let quantity = quantity.trim();
+    let (number, factor) = SUFFIXES
+        .iter()
+        .find_map(|(suffix, factor)| {
+            quantity
+                .strip_suffix(suffix)
+                .map(|number| (number, *factor))
+        })
+        .unwrap_or((quantity, 1.0));
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let bytes = number.parse::<f64>().ok()? * factor;
+    // A finite, non-negative value well inside u64.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (bytes.is_finite() && bytes < 1.8e19).then(|| bytes.round() as u64)
+}
+
+/// Services of type `LoadBalancer`, with the addresses they were given.
+pub fn parse_load_balancers(items: &[Value]) -> Vec<LoadBalancer> {
+    let mut balancers: Vec<LoadBalancer> = items
+        .iter()
+        .filter(|item| text(item, "/spec/type").as_deref() == Some("LoadBalancer"))
+        .filter_map(|item| {
+            Some(LoadBalancer {
+                namespace: text(item, "/metadata/namespace")?,
+                name: text(item, "/metadata/name")?,
+                addresses: ingress_addresses(item),
+                ports: item
+                    .pointer("/spec/ports")
+                    .and_then(Value::as_array)
+                    .map(|ports| {
+                        ports
+                            .iter()
+                            .filter_map(|port| {
+                                let number = port.get("port").and_then(Value::as_u64)?;
+                                let protocol =
+                                    text(port, "/protocol").unwrap_or_else(|| "TCP".to_string());
+                                Some(format!("{number}/{protocol}"))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    balancers.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+    balancers
+}
+
+/// The addresses under `status.loadBalancer.ingress`: an IP or a host name.
+fn ingress_addresses(item: &Value) -> Vec<String> {
+    let mut addresses: Vec<String> = item
+        .pointer("/status/loadBalancer/ingress")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| text(entry, "/ip").or_else(|| text(entry, "/hostname")))
+                .collect()
+        })
+        .unwrap_or_default();
+    addresses.sort();
+    addresses.dedup();
+    addresses
+}
+
+/// Every Ingress, with its hosts and whether all of them have TLS.
+pub fn parse_ingress_routes(items: &[Value]) -> Vec<IngressRoute> {
+    let mut routes: Vec<IngressRoute> = items
+        .iter()
+        .filter_map(|item| {
+            let mut hosts: Vec<String> = item
+                .pointer("/spec/rules")
+                .and_then(Value::as_array)
+                .map(|rules| {
+                    rules
+                        .iter()
+                        .filter_map(|rule| text(rule, "/host"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            hosts.sort();
+            hosts.dedup();
+            let tls_hosts: Vec<String> = item
+                .pointer("/spec/tls")
+                .and_then(Value::as_array)
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .flat_map(|entry| strings(entry, "/hosts"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(IngressRoute {
+                namespace: text(item, "/metadata/namespace")?,
+                name: text(item, "/metadata/name")?,
+                class: text(item, "/spec/ingressClassName"),
+                tls: !hosts.is_empty() && hosts.iter().all(|host| tls_hosts.contains(host)),
+                addresses: ingress_addresses(item),
+                hosts,
+            })
+        })
+        .collect();
+    routes.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+    routes
 }
 
 /// One app per Ingress host. HTTPS when the host has a TLS entry.
@@ -417,6 +716,96 @@ mod tests {
         assert_eq!(volumes[0].size_bytes, Some(8_589_934_592));
         assert_eq!(volumes[0].claim.as_deref(), Some("data"));
         assert_eq!(volumes[0].replicas, Some(2));
+    }
+
+    fn fixture(name: &str) -> Vec<Value> {
+        let path = format!(
+            "{}/tests/fixtures/kubernetes/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let body: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        expect(body.get("items"), "kubernetes", "items")
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn daemonsets_count_their_scheduled_nodes() {
+        let workloads = parse_daemonsets(&fixture("daemonsets"));
+        assert_eq!(workloads.len(), 2);
+        assert_eq!(workloads[0].kind, "DaemonSet");
+        assert_eq!((workloads[0].ready, workloads[0].desired), (3, 3));
+        assert_eq!(workloads[1].health(), Health::Degraded);
+    }
+
+    #[test]
+    fn scheduled_jobs_carry_their_latest_failure() {
+        let jobs = build_jobs(&fixture("cronjobs"), &fixture("jobs"));
+        let names: Vec<&str> = jobs.scheduled.iter().map(|j| j.name.as_str()).collect();
+        assert_eq!(names, vec!["db-backup", "snapshot", "report"]);
+        let backup = &jobs.scheduled[0];
+        assert_eq!(backup.schedule, "0 3 * * *");
+        assert_eq!(backup.last_failure.as_deref(), Some("2026-01-10T03:02:00Z"));
+        assert_eq!(backup.health(), Health::Down);
+        let snapshot = &jobs.scheduled[1];
+        assert_eq!(snapshot.active, 1);
+        assert_eq!(snapshot.health(), Health::Up, "an old failure is history");
+        assert!(jobs.scheduled[2].suspended);
+        let failed: Vec<&str> = jobs.failed.iter().map(|j| j.name.as_str()).collect();
+        assert_eq!(failed, vec!["db-backup-29001", "migrate"]);
+        assert_eq!(jobs.failed[0].owner.as_deref(), Some("db-backup"));
+        assert_eq!(
+            jobs.failed[0].reason.as_deref(),
+            Some("BackoffLimitExceeded")
+        );
+        assert_eq!(jobs.failed[1].owner, None);
+    }
+
+    #[test]
+    fn claims_of_every_storage_class_are_listed() {
+        let claims = parse_claims(&fixture("pvcs"));
+        assert_eq!(claims.len(), 3);
+        assert_eq!(claims[0].name, "data");
+        assert_eq!(claims[0].storage_class.as_deref(), Some("nfs"));
+        assert_eq!(claims[0].capacity_bytes, Some(50 * 1024 * 1024 * 1024));
+        assert_eq!(claims[1].storage_class.as_deref(), Some("local-path"));
+        assert_eq!(claims[2].phase, "Pending");
+        assert_eq!(claims[2].capacity_bytes, None);
+        assert_eq!(claims[2].requested_bytes, Some(500_000_000));
+        assert_eq!(claims[2].health(), Health::Degraded);
+    }
+
+    #[test]
+    fn quantities_are_read_in_bytes() {
+        assert_eq!(parse_quantity("8Gi"), Some(8_589_934_592));
+        assert_eq!(parse_quantity("1.5Ki"), Some(1536));
+        assert_eq!(parse_quantity("2G"), Some(2_000_000_000));
+        assert_eq!(parse_quantity("1024"), Some(1024));
+        assert_eq!(parse_quantity("1e3"), None);
+        assert_eq!(parse_quantity("-1Gi"), None);
+        assert_eq!(parse_quantity("Gi"), None);
+    }
+
+    #[test]
+    fn only_load_balancer_services_are_listed() {
+        let balancers = parse_load_balancers(&fixture("services"));
+        assert_eq!(balancers.len(), 2);
+        assert_eq!(balancers[0].name, "dns");
+        assert_eq!(balancers[0].addresses, vec!["10.0.0.53"]);
+        assert_eq!(balancers[0].ports, vec!["53/UDP", "53/TCP"]);
+        assert_eq!(balancers[1].addresses, Vec::<String>::new());
+        assert_eq!(balancers[1].health(), Health::Degraded);
+    }
+
+    #[test]
+    fn ingresses_say_whether_every_host_has_tls() {
+        let routes = parse_ingress_routes(&fixture("ingresses"));
+        assert_eq!(routes.len(), 2);
+        assert_eq!(routes[0].hosts, vec!["git.homelab.example"]);
+        assert!(routes[0].tls);
+        assert_eq!(routes[0].class.as_deref(), Some("traefik"));
+        assert_eq!(routes[0].addresses, vec!["10.0.0.200"]);
+        assert!(!routes[1].tls, "one of its hosts has no certificate");
     }
 
     #[test]

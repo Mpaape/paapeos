@@ -10,8 +10,8 @@ use crate::{
     Storage, Vault,
 };
 use paapeos_core::model::{
-    Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module, Principal, Workload,
-    WorkloadKind,
+    Agent, App, AppSource, Check, Disk, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer,
+    Machine, Module, Pool, Principal, VolumeClaim, Workload, WorkloadKind,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -139,6 +139,24 @@ impl Texts<'_> {
             Section::Ready(value) => ready(title, value),
             Section::NotConfigured => self.not_configured(title, hint),
             Section::Failed(error) => self.failed(title, error),
+        }
+    }
+
+    /// A section that only shows when it has something to say: its data
+    /// when there is some, its error when it failed. Nothing when it is empty
+    /// or not configured, for details another block of the screen already
+    /// carries the hint of (pools under filesystems, claims under the cluster).
+    fn extra<T>(
+        &self,
+        title: String,
+        data: &Section<Vec<T>>,
+        ready: impl FnOnce(String, &[T]) -> Block,
+    ) -> Option<Block> {
+        match data {
+            Section::Ready(items) if items.is_empty() => None,
+            Section::Ready(items) => Some(ready(title, items)),
+            Section::NotConfigured => None,
+            Section::Failed(error) => Some(self.failed(title, error)),
         }
     }
 
@@ -589,7 +607,88 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
             vec![resolvers, names]
         }
     };
+    let mut blocks = blocks;
+    blocks.extend(load_balancers_block(tx, &data.load_balancers));
+    blocks.extend(ingresses_block(tx, &data.ingresses));
     tx.screen(Module::Network, blocks)
+}
+
+fn load_balancers_block(tx: &Texts, data: &Section<Vec<LoadBalancer>>) -> Option<Block> {
+    tx.extra(tx.t("network.load_balancers"), data, |title, balancers| {
+        Block::Table {
+            title,
+            note: None,
+            columns: vec![
+                Column::text(tx.t("infra.name")),
+                Column::text(tx.t("infra.namespace")),
+                Column::text(tx.t("network.address")),
+                Column::text(tx.t("network.ports")),
+                Column::text(tx.t("infra.state")),
+            ],
+            rows: balancers
+                .iter()
+                .map(|balancer| {
+                    vec![
+                        Cell::text(balancer.name.as_str()),
+                        Cell::text(balancer.namespace.as_str()),
+                        if balancer.addresses.is_empty() {
+                            Cell::Warning {
+                                text: tx.t("network.pending_address"),
+                            }
+                        } else {
+                            Cell::code(balancer.addresses.join(", "))
+                        },
+                        Cell::Tags {
+                            tags: balancer.ports.clone(),
+                        },
+                        tx.status_cell(balancer.health()),
+                    ]
+                })
+                .collect(),
+        }
+    })
+}
+
+fn ingresses_block(tx: &Texts, data: &Section<Vec<IngressRoute>>) -> Option<Block> {
+    tx.extra(tx.t("network.ingresses"), data, |title, routes| {
+        Block::Table {
+            title,
+            note: None,
+            columns: vec![
+                Column::text(tx.t("infra.name")),
+                Column::text(tx.t("infra.namespace")),
+                Column::text(tx.t("network.hosts")),
+                Column::text(tx.t("network.class")),
+                Column::text(tx.t("network.tls")),
+                Column::text(tx.t("network.address")),
+            ],
+            rows: routes
+                .iter()
+                .map(|route| {
+                    vec![
+                        Cell::text(route.name.as_str()),
+                        Cell::text(route.namespace.as_str()),
+                        Cell::Tags {
+                            tags: route.hosts.clone(),
+                        },
+                        Cell::optional(route.class.as_deref()),
+                        if route.tls {
+                            Cell::text(tx.t("common.yes"))
+                        } else {
+                            Cell::Warning {
+                                text: tx.t("common.no"),
+                            }
+                        },
+                        if route.addresses.is_empty() {
+                            Cell::Empty
+                        } else {
+                            Cell::code(route.addresses.join(", "))
+                        },
+                    ]
+                })
+                .collect(),
+        }
+    })
 }
 
 /// The infrastructure screen. `restartable` says which workloads get a
@@ -669,10 +768,99 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
             }
         },
     );
-    tx.screen(
-        Module::Infra,
-        vec![machines_block(tx, &data.machines), nodes, workloads],
-    )
+    let mut blocks = vec![machines_block(tx, &data.machines), nodes, workloads];
+    blocks.extend(jobs_blocks(tx, &data.jobs));
+    tx.screen(Module::Infra, blocks)
+}
+
+fn when(timestamp: Option<&String>) -> Cell {
+    match timestamp {
+        Some(when) => Cell::text(format::timestamp(when)),
+        None => Cell::Empty,
+    }
+}
+
+/// Scheduled jobs (backups, repairs) and the runs that failed.
+fn jobs_blocks(tx: &Texts, data: &Section<Jobs>) -> Vec<Block> {
+    let jobs = match data {
+        Section::Ready(jobs) => jobs,
+        Section::NotConfigured => return Vec::new(),
+        Section::Failed(error) => return vec![tx.failed(tx.t("jobs.scheduled"), error)],
+    };
+    let mut blocks = Vec::new();
+    if !jobs.scheduled.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("jobs.scheduled"),
+            note: Some(tx.t("jobs.note")),
+            columns: vec![
+                Column::text(tx.t("infra.name")),
+                Column::text(tx.t("infra.namespace")),
+                Column::text(tx.t("jobs.schedule")),
+                Column::text(tx.t("jobs.last_run")),
+                Column::text(tx.t("jobs.last_success")),
+                Column::text(tx.t("infra.state")),
+            ],
+            rows: jobs
+                .scheduled
+                .iter()
+                .map(|job| {
+                    let state = if job.suspended {
+                        Cell::Status {
+                            health: Health::Unknown,
+                            label: tx.t("jobs.suspended"),
+                        }
+                    } else if job.active > 0 {
+                        Cell::Status {
+                            health: Health::Up,
+                            label: tx.t("jobs.running"),
+                        }
+                    } else {
+                        tx.status_cell(job.health())
+                    };
+                    vec![
+                        Cell::text(job.name.as_str()),
+                        Cell::text(job.namespace.as_str()),
+                        Cell::code(job.schedule.as_str()),
+                        when(job.last_schedule.as_ref()),
+                        when(job.last_success.as_ref()),
+                        state,
+                    ]
+                })
+                .collect(),
+        });
+    }
+    if !jobs.failed.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("jobs.failed"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("infra.name")),
+                Column::text(tx.t("infra.namespace")),
+                Column::text(tx.t("jobs.owner")),
+                Column::text(tx.t("jobs.failed_at")),
+                Column::text(tx.t("jobs.reason")),
+            ],
+            rows: jobs
+                .failed
+                .iter()
+                .map(|job| {
+                    vec![
+                        Cell::text(job.name.as_str()),
+                        Cell::text(job.namespace.as_str()),
+                        Cell::optional(job.owner.as_deref()),
+                        when(job.failed_at.as_ref()),
+                        match &job.reason {
+                            Some(reason) => Cell::Warning {
+                                text: reason.clone(),
+                            },
+                            None => Cell::Empty,
+                        },
+                    ]
+                })
+                .collect(),
+        });
+    }
+    blocks
 }
 
 fn restart_cell(tx: &Texts, workload: &Workload, restartable: &dyn Fn(&Workload) -> bool) -> Cell {
@@ -772,7 +960,128 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
             }
         },
     );
-    tx.screen(Module::Storage, vec![filesystems, volumes])
+    let mut blocks = vec![filesystems];
+    blocks.extend(pools_block(tx, &data.pools));
+    blocks.extend(disks_block(tx, &data.disks));
+    blocks.extend(claims_block(tx, &data.claims));
+    blocks.push(volumes);
+    tx.screen(Module::Storage, blocks)
+}
+
+fn optional_bytes(tx: &Texts, value: Option<u64>) -> Cell {
+    match value {
+        Some(bytes) => Cell::text(format::bytes(tx.lang, bytes)),
+        None => Cell::Empty,
+    }
+}
+
+fn pools_block(tx: &Texts, data: &Section<Vec<Pool>>) -> Option<Block> {
+    tx.extra(tx.t("storage.pools"), data, |title, pools| Block::Table {
+        title,
+        note: None,
+        columns: vec![
+            Column::text(tx.t("storage.machine")),
+            Column::text(tx.t("storage.pool")),
+            Column::number(tx.t("storage.free")),
+            Column::number(tx.t("storage.size")),
+            Column::text(tx.t("infra.state")),
+        ],
+        rows: pools
+            .iter()
+            .map(|pool| {
+                vec![
+                    Cell::text(pool.machine.as_str()),
+                    Cell::code(pool.name.as_str()),
+                    optional_bytes(tx, pool.free_bytes),
+                    optional_bytes(tx, pool.size_bytes),
+                    Cell::Status {
+                        health: pool.health(),
+                        label: pool.state.clone(),
+                    },
+                ]
+            })
+            .collect(),
+    })
+}
+
+fn disks_block(tx: &Texts, data: &Section<Vec<Disk>>) -> Option<Block> {
+    tx.extra(tx.t("storage.disks"), data, |title, disks| Block::Table {
+        title,
+        note: Some(tx.t("storage.disks_note")),
+        columns: vec![
+            Column::text(tx.t("storage.machine")),
+            Column::text(tx.t("storage.device")),
+            Column::text(tx.t("storage.model")),
+            Column::number(tx.t("storage.size")),
+            Column::number(tx.t("storage.temperature")),
+            Column::number(tx.t("storage.bad_sectors")),
+            Column::number(tx.t("storage.power_on")),
+            Column::text(tx.t("storage.smart")),
+        ],
+        rows: disks
+            .iter()
+            .map(|disk| {
+                let sectors = match (disk.reallocated_sectors, disk.pending_sectors) {
+                    (None, None) => Cell::Empty,
+                    (reallocated, pending) => {
+                        let total = reallocated.unwrap_or(0) + pending.unwrap_or(0);
+                        if total > 0 {
+                            Cell::Warning {
+                                text: total.to_string(),
+                            }
+                        } else {
+                            Cell::text("0")
+                        }
+                    }
+                };
+                vec![
+                    Cell::text(disk.machine.as_str()),
+                    Cell::code(disk.device.as_str()),
+                    Cell::optional(disk.model.as_deref()),
+                    optional_bytes(tx, disk.capacity_bytes),
+                    match disk.temperature_celsius {
+                        Some(celsius) => Cell::text(format!("{celsius:.0} °C")),
+                        None => Cell::Empty,
+                    },
+                    sectors,
+                    match disk.power_on_hours {
+                        Some(hours) => Cell::text(format!("{hours} h")),
+                        None => Cell::Empty,
+                    },
+                    tx.status_cell(disk.health()),
+                ]
+            })
+            .collect(),
+    })
+}
+
+fn claims_block(tx: &Texts, data: &Section<Vec<VolumeClaim>>) -> Option<Block> {
+    tx.extra(tx.t("storage.claims"), data, |title, claims| Block::Table {
+        title,
+        note: None,
+        columns: vec![
+            Column::text(tx.t("storage.claim")),
+            Column::text(tx.t("infra.namespace")),
+            Column::text(tx.t("storage.class")),
+            Column::number(tx.t("storage.size")),
+            Column::text(tx.t("infra.state")),
+        ],
+        rows: claims
+            .iter()
+            .map(|claim| {
+                vec![
+                    Cell::text(claim.name.as_str()),
+                    Cell::text(claim.namespace.as_str()),
+                    Cell::optional(claim.storage_class.as_deref()),
+                    optional_bytes(tx, claim.capacity_bytes.or(claim.requested_bytes)),
+                    Cell::Status {
+                        health: claim.health(),
+                        label: claim.phase.clone(),
+                    },
+                ]
+            })
+            .collect(),
+    })
 }
 
 pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
@@ -1111,6 +1420,8 @@ mod tests {
                     tx,
                     &Network {
                         dns: Section::<Dns>::NotConfigured,
+                        load_balancers: Section::NotConfigured,
+                        ingresses: Section::NotConfigured,
                     },
                 ),
                 infra(
@@ -1119,6 +1430,7 @@ mod tests {
                         machines: Section::NotConfigured,
                         nodes: Section::NotConfigured,
                         workloads: Section::NotConfigured,
+                        jobs: Section::NotConfigured,
                     },
                     &|_| false,
                 ),
@@ -1126,6 +1438,9 @@ mod tests {
                     tx,
                     &Storage {
                         filesystems: Section::NotConfigured,
+                        pools: Section::NotConfigured,
+                        disks: Section::NotConfigured,
+                        claims: Section::NotConfigured,
                         volumes: Section::NotConfigured,
                     },
                 ),
@@ -1368,5 +1683,119 @@ mod tests {
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].1.len(), 2);
         assert_eq!(groups[1].0, "b");
+    }
+
+    fn table_titles(screen: &Screen) -> Vec<&str> {
+        screen
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Table { title, .. } | Block::Notice { title, .. } => Some(title.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn storage_shows_pools_disks_and_claims_only_when_there_are_some() {
+        use paapeos_core::model::{Pool, VolumeClaim};
+        let pool = Pool {
+            machine: "nas".to_string(),
+            name: "tank".to_string(),
+            state: "online".to_string(),
+            size_bytes: Some(1000),
+            free_bytes: Some(400),
+        };
+        let claim = VolumeClaim {
+            namespace: "db".to_string(),
+            name: "data".to_string(),
+            storage_class: Some("nfs".to_string()),
+            capacity_bytes: Some(1024),
+            requested_bytes: Some(1024),
+            phase: "Bound".to_string(),
+            volume: None,
+        };
+        let screen = with(Lang::En, &[], |tx| {
+            storage(
+                tx,
+                &Storage {
+                    filesystems: Section::Ready(Vec::new()),
+                    pools: Section::Ready(vec![pool]),
+                    disks: Section::Ready(Vec::new()),
+                    claims: Section::Ready(vec![claim]),
+                    volumes: Section::NotConfigured,
+                },
+            )
+        });
+        let titles = table_titles(&screen);
+        assert!(titles.contains(&"Storage pools"), "{titles:?}");
+        assert!(titles.contains(&"Storage claims"), "{titles:?}");
+        assert!(!titles.contains(&"Disks"), "no SMART metrics, no block");
+    }
+
+    #[test]
+    fn infra_lists_scheduled_and_failed_jobs() {
+        use paapeos_core::model::{FailedJob, ScheduledJob};
+        let jobs = Jobs {
+            scheduled: vec![ScheduledJob {
+                namespace: "db".to_string(),
+                name: "backup".to_string(),
+                schedule: "0 3 * * *".to_string(),
+                suspended: true,
+                active: 0,
+                last_schedule: Some("2026-01-02T03:00:00Z".to_string()),
+                last_success: None,
+                last_failure: None,
+            }],
+            failed: vec![FailedJob {
+                namespace: "web".to_string(),
+                name: "migrate".to_string(),
+                owner: None,
+                failed_at: None,
+                reason: Some("DeadlineExceeded".to_string()),
+            }],
+        };
+        let screen = with(Lang::Pt, &[], |tx| {
+            infra(
+                tx,
+                &Infra {
+                    machines: Section::NotConfigured,
+                    nodes: Section::NotConfigured,
+                    workloads: Section::NotConfigured,
+                    jobs: Section::Ready(jobs),
+                },
+                &|_| false,
+            )
+        });
+        let titles = table_titles(&screen);
+        assert!(titles.contains(&"Tarefas agendadas"), "{titles:?}");
+        assert!(titles.contains(&"Tarefas com falha"), "{titles:?}");
+        let json = serde_json::to_string(&screen).unwrap();
+        assert!(json.contains("Suspensa"));
+    }
+
+    #[test]
+    fn network_lists_load_balancers_and_ingresses() {
+        use paapeos_core::model::LoadBalancer;
+        let screen = with(Lang::En, &[], |tx| {
+            network(
+                tx,
+                &Network {
+                    dns: Section::NotConfigured,
+                    load_balancers: Section::Ready(vec![LoadBalancer {
+                        namespace: "dns".to_string(),
+                        name: "resolver".to_string(),
+                        addresses: Vec::new(),
+                        ports: vec!["53/UDP".to_string()],
+                    }]),
+                    ingresses: Section::Failed("kubernetes: HTTP 403".to_string()),
+                },
+            )
+        });
+        let titles = table_titles(&screen);
+        assert!(titles.contains(&"Load balancer addresses"), "{titles:?}");
+        assert!(titles.contains(&"Ingress routes"), "a failure is shown");
+        let json = serde_json::to_string(&screen).unwrap();
+        assert!(json.contains("waiting for an address"));
     }
 }

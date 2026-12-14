@@ -10,12 +10,12 @@
 use futures::future::join_all;
 use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
-    time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, ClusterNode, DnsAnswer,
-    DnsName, DnsOutcome, DnsResolver, Filesystem, Health, HealthSample, Library, Machine, Model,
-    Module, Playback, Principal, Repository, VaultStatus, Volume, Workload, WorkloadKind,
-    WorkloadRef,
+    time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, ClusterNode, Disk,
+    DnsAnswer, DnsName, DnsOutcome, DnsResolver, Filesystem, Health, HealthSample, IngressRoute,
+    Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool, Principal, Repository,
+    VaultStatus, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef,
 };
-use paapeos_core::ports::{AuditLog, HealthHistory, ProviderResult};
+use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
@@ -40,6 +40,10 @@ pub enum AttentionKind {
     Agent,
     Dns,
     Provider,
+    /// A scheduled job whose last run failed, or a failed run of a job.
+    Job,
+    /// A storage pool that is not online, or a disk whose SMART check failed.
+    Storage,
 }
 
 impl AttentionKind {
@@ -53,6 +57,8 @@ impl AttentionKind {
             AttentionKind::Agent => "attention.agent",
             AttentionKind::Dns => "attention.dns",
             AttentionKind::Provider => "attention.provider",
+            AttentionKind::Job => "attention.job",
+            AttentionKind::Storage => "attention.storage",
         }
     }
 }
@@ -92,6 +98,10 @@ pub struct Dns {
 #[derive(Debug, Clone, Serialize)]
 pub struct Network {
     pub dns: Section<Dns>,
+    /// Cluster services with an address of their own.
+    pub load_balancers: Section<Vec<LoadBalancer>>,
+    /// HTTP routes into the cluster.
+    pub ingresses: Section<Vec<IngressRoute>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,11 +109,19 @@ pub struct Infra {
     pub machines: Section<Vec<Machine>>,
     pub nodes: Section<Vec<ClusterNode>>,
     pub workloads: Section<Vec<Workload>>,
+    /// Scheduled jobs (backups, repairs) and failed runs.
+    pub jobs: Section<Jobs>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Storage {
     pub filesystems: Section<Vec<Filesystem>>,
+    /// Storage pools, such as ZFS pools; empty without pool metrics.
+    pub pools: Section<Vec<Pool>>,
+    /// Disks with a SMART report; empty without SMART metrics.
+    pub disks: Section<Vec<Disk>>,
+    /// Storage claims of the cluster, of every storage class.
+    pub claims: Section<Vec<VolumeClaim>>,
     pub volumes: Section<Vec<Volume>>,
 }
 
@@ -247,6 +265,9 @@ pub struct Service {
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
+///
+/// A provider that does not offer the call ([`ProviderError::Unsupported`])
+/// is not configured for it: there is nothing to fix on its side.
 async fn section<T, F>(call: Option<F>, limit: Duration) -> Section<T>
 where
     F: Future<Output = ProviderResult<T>>,
@@ -255,6 +276,7 @@ where
         None => Section::NotConfigured,
         Some(future) => match tokio::time::timeout(limit, future).await {
             Ok(Ok(value)) => Section::Ready(value),
+            Ok(Err(ProviderError::Unsupported(_))) => Section::NotConfigured,
             Ok(Err(error)) => Section::Failed(error.to_string()),
             Err(_) => Section::Failed("timed out".to_string()),
         },
@@ -458,17 +480,22 @@ impl Service {
 
     pub async fn overview(&self) -> Overview {
         let p = &self.providers;
-        let (machines, alerts, checks, apps, agents, network) = tokio::join!(
+        let (machines, alerts, checks, apps, agents, network, jobs, pools, disks) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.machines()), self.limit),
             section(p.alerts.as_ref().map(|a| a.alerts()), self.limit),
             section(p.checks.as_ref().map(|c| c.checks()), self.limit),
             self.apps(),
             self.agents(),
             self.network(),
+            section(p.cluster.as_ref().map(|c| c.jobs()), self.limit),
+            section(p.machines.as_ref().map(|m| m.pools()), self.limit),
+            section(p.machines.as_ref().map(|m| m.disks()), self.limit),
         );
         let mut attention = attention(&machines, &alerts, &checks, &apps);
         attention.extend(agent_attention(&agents));
         attention.extend(dns_attention(&network.dns));
+        attention.extend(job_attention(&jobs));
+        attention.extend(storage_attention(&pools, &disks));
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
@@ -551,8 +578,16 @@ impl Service {
     }
 
     pub async fn network(&self) -> Network {
+        let cluster = self.providers.cluster.as_ref();
+        let (dns, load_balancers, ingresses) = tokio::join!(
+            self.dns_cache.get(|| self.compare_dns()),
+            section(cluster.map(|c| c.load_balancers()), self.limit),
+            section(cluster.map(|c| c.ingresses()), self.limit),
+        );
         Network {
-            dns: self.dns_cache.get(|| self.compare_dns()).await,
+            dns,
+            load_balancers,
+            ingresses,
         }
     }
 
@@ -655,26 +690,34 @@ impl Service {
 
     pub async fn infra(&self) -> Infra {
         let p = &self.providers;
-        let (machines, nodes, workloads) = tokio::join!(
+        let (machines, nodes, workloads, jobs) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.machines()), self.limit),
             section(p.cluster.as_ref().map(|c| c.nodes()), self.limit),
             section(p.cluster.as_ref().map(|c| c.workloads()), self.limit),
+            section(p.cluster.as_ref().map(|c| c.jobs()), self.limit),
         );
         Infra {
             machines,
             nodes,
             workloads,
+            jobs,
         }
     }
 
     pub async fn storage(&self) -> Storage {
         let p = &self.providers;
-        let (filesystems, volumes) = tokio::join!(
+        let (filesystems, pools, disks, claims, volumes) = tokio::join!(
             section(p.machines.as_ref().map(|m| m.filesystems()), self.limit),
+            section(p.machines.as_ref().map(|m| m.pools()), self.limit),
+            section(p.machines.as_ref().map(|m| m.disks()), self.limit),
+            section(p.cluster.as_ref().map(|c| c.claims()), self.limit),
             section(p.volumes.as_ref().map(|v| v.volumes()), self.limit),
         );
         Storage {
             filesystems,
+            pools,
+            disks,
+            claims,
             volumes,
         }
     }
@@ -941,6 +984,64 @@ fn dns_attention(dns: &Section<Dns>) -> Vec<Attention> {
             detail: missing.join(", "),
             module: Module::Network,
         });
+    }
+    items
+}
+
+/// Scheduled jobs whose latest run failed, and failed runs no scheduled job
+/// stands for. A failing source is not repeated here: the Infra screen shows it.
+fn job_attention(jobs: &Section<Jobs>) -> Vec<Attention> {
+    let mut items = Vec::new();
+    let Some(jobs) = jobs.ready() else {
+        return items;
+    };
+    for job in jobs.scheduled.iter().filter(|j| j.health() == Health::Down) {
+        items.push(Attention {
+            kind: AttentionKind::Job,
+            severity: Health::Degraded,
+            title: format!("{}/{}", job.namespace, job.name),
+            detail: job.last_failure.clone().unwrap_or_default(),
+            module: Module::Infra,
+        });
+    }
+    for job in jobs.failed.iter().filter(|j| j.owner.is_none()) {
+        items.push(Attention {
+            kind: AttentionKind::Job,
+            severity: Health::Degraded,
+            title: format!("{}/{}", job.namespace, job.name),
+            detail: job.reason.clone().unwrap_or_default(),
+            module: Module::Infra,
+        });
+    }
+    items
+}
+
+/// Pools that are not online and disks that are not healthy.
+fn storage_attention(pools: &Section<Vec<Pool>>, disks: &Section<Vec<Disk>>) -> Vec<Attention> {
+    let mut items = Vec::new();
+    for pool in pools.ready().into_iter().flatten() {
+        let health = pool.health();
+        if matches!(health, Health::Down | Health::Degraded) {
+            items.push(Attention {
+                kind: AttentionKind::Storage,
+                severity: health,
+                title: format!("{} · {}", pool.machine, pool.name),
+                detail: pool.state.clone(),
+                module: Module::Storage,
+            });
+        }
+    }
+    for disk in disks.ready().into_iter().flatten() {
+        let health = disk.health();
+        if matches!(health, Health::Down | Health::Degraded) {
+            items.push(Attention {
+                kind: AttentionKind::Storage,
+                severity: health,
+                title: format!("{} · {}", disk.machine, disk.device),
+                detail: disk.model.clone().unwrap_or_default(),
+                module: Module::Storage,
+            });
+        }
     }
     items
 }
@@ -1729,5 +1830,128 @@ mod tests {
         async fn status(&self) -> ProviderResult<VaultStatus> {
             Err(ProviderError::Unauthorized("vault: HTTP 401".to_string()))
         }
+    }
+
+    /// A cluster with scheduled jobs and claims, and a metrics system with
+    /// a degraded pool and a failing disk.
+    struct Lab;
+
+    #[async_trait]
+    impl ClusterProvider for Lab {
+        async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
+            Ok(Vec::new())
+        }
+        async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
+            Ok(Vec::new())
+        }
+        async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
+            Ok(Vec::new())
+        }
+        async fn jobs(&self) -> ProviderResult<Jobs> {
+            let job = |name: &str, success: &str, failure: Option<&str>| {
+                paapeos_core::model::ScheduledJob {
+                    namespace: "db".to_string(),
+                    name: name.to_string(),
+                    schedule: "0 3 * * *".to_string(),
+                    suspended: false,
+                    active: 0,
+                    last_schedule: None,
+                    last_success: Some(success.to_string()),
+                    last_failure: failure.map(str::to_string),
+                }
+            };
+            Ok(Jobs {
+                scheduled: vec![
+                    job(
+                        "backup",
+                        "2026-01-01T03:00:00Z",
+                        Some("2026-01-02T03:00:00Z"),
+                    ),
+                    job("vacuum", "2026-01-02T03:00:00Z", None),
+                ],
+                failed: vec![paapeos_core::model::FailedJob {
+                    namespace: "web".to_string(),
+                    name: "migrate".to_string(),
+                    owner: None,
+                    failed_at: None,
+                    reason: Some("DeadlineExceeded".to_string()),
+                }],
+            })
+        }
+        async fn claims(&self) -> ProviderResult<Vec<VolumeClaim>> {
+            Err(ProviderError::Unauthorized(
+                "kubernetes: HTTP 403".to_string(),
+            ))
+        }
+    }
+
+    #[async_trait]
+    impl MachineProvider for Lab {
+        async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+            Ok(Vec::new())
+        }
+        async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>> {
+            Ok(Vec::new())
+        }
+        async fn pools(&self) -> ProviderResult<Vec<Pool>> {
+            Ok(vec![Pool {
+                machine: "nas".to_string(),
+                name: "tank".to_string(),
+                state: "degraded".to_string(),
+                size_bytes: None,
+                free_bytes: None,
+            }])
+        }
+        async fn disks(&self) -> ProviderResult<Vec<Disk>> {
+            Ok(vec![Disk {
+                machine: "nas".to_string(),
+                device: "sdb".to_string(),
+                model: Some("Disk 8TB".to_string()),
+                capacity_bytes: None,
+                smart_passed: Some(false),
+                temperature_celsius: None,
+                reallocated_sectors: None,
+                pending_sectors: None,
+                power_on_hours: None,
+            }])
+        }
+    }
+
+    fn lab() -> Service {
+        let providers = Providers {
+            cluster: Some(Arc::new(Lab)),
+            machines: Some(Arc::new(Lab)),
+            ..Providers::default()
+        };
+        Service::new(providers, Vec::new(), Duration::from_millis(200))
+    }
+
+    #[tokio::test]
+    async fn failing_jobs_and_storage_need_attention() {
+        let overview = lab().overview().await;
+        let titles: Vec<(AttentionKind, &str, Health)> = overview
+            .attention
+            .iter()
+            .map(|item| (item.kind, item.title.as_str(), item.severity))
+            .collect();
+        assert!(titles.contains(&(AttentionKind::Job, "db/backup", Health::Degraded)));
+        assert!(titles.contains(&(AttentionKind::Job, "web/migrate", Health::Degraded)));
+        assert!(!titles.iter().any(|(_, title, _)| *title == "db/vacuum"));
+        assert!(titles.contains(&(AttentionKind::Storage, "nas · tank", Health::Degraded)));
+        assert!(titles.contains(&(AttentionKind::Storage, "nas · sdb", Health::Down)));
+        assert_eq!(overview.health, Health::Down);
+    }
+
+    #[tokio::test]
+    async fn what_a_provider_does_not_offer_is_not_configured() {
+        let service = lab();
+        let storage = service.storage().await;
+        assert!(matches!(storage.claims, Section::Failed(ref e) if e.contains("403")));
+        assert_eq!(storage.pools.ready().map(Vec::len), Some(1));
+        let network = service.network().await;
+        assert!(matches!(network.load_balancers, Section::NotConfigured));
+        assert!(matches!(network.ingresses, Section::NotConfigured));
+        let infra = service.infra().await;
+        assert_eq!(infra.jobs.ready().map(|jobs| jobs.scheduled.len()), Some(2));
     }
 }

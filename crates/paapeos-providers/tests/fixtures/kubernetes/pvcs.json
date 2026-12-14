@@ -1,0 +1,22 @@
+{
+  "kind": "PersistentVolumeClaimList",
+  "apiVersion": "v1",
+  "metadata": { "resourceVersion": "4001" },
+  "items": [
+    {
+      "metadata": { "name": "cache", "namespace": "web" },
+      "spec": { "accessModes": [ "ReadWriteOnce" ], "resources": { "requests": { "storage": "500M" } }, "storageClassName": "longhorn", "volumeMode": "Filesystem" },
+      "status": { "phase": "Pending" }
+    },
+    {
+      "metadata": { "name": "data", "namespace": "code" },
+      "spec": { "accessModes": [ "ReadWriteOnce" ], "resources": { "requests": { "storage": "50Gi" } }, "storageClassName": "nfs", "volumeName": "pvc-0a1b", "volumeMode": "Filesystem" },
+      "status": { "phase": "Bound", "accessModes": [ "ReadWriteOnce" ], "capacity": { "storage": "50Gi" } }
+    },
+    {
+      "metadata": { "name": "postgres", "namespace": "db" },
+      "spec": { "accessModes": [ "ReadWriteOnce" ], "resources": { "requests": { "storage": "8Gi" } }, "storageClassName": "local-path", "volumeName": "pvc-2c3d" },
+      "status": { "phase": "Bound", "capacity": { "storage": "8Gi" } }
+    }
+  ]
+}

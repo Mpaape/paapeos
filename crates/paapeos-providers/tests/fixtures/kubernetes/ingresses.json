@@ -1,0 +1,25 @@
+{
+  "kind": "IngressList",
+  "apiVersion": "networking.k8s.io/v1",
+  "metadata": { "resourceVersion": "6001" },
+  "items": [
+    {
+      "metadata": { "name": "wiki", "namespace": "docs" },
+      "spec": {
+        "ingressClassName": "traefik",
+        "tls": [ { "hosts": [ "a.homelab.example" ], "secretName": "a-tls" } ],
+        "rules": [ { "host": "b.homelab.example", "http": { "paths": [] } }, { "host": "a.homelab.example", "http": { "paths": [] } } ]
+      },
+      "status": { "loadBalancer": {} }
+    },
+    {
+      "metadata": { "name": "git", "namespace": "code" },
+      "spec": {
+        "ingressClassName": "traefik",
+        "tls": [ { "hosts": [ "git.homelab.example" ], "secretName": "git-tls" } ],
+        "rules": [ { "host": "git.homelab.example", "http": { "paths": [ { "path": "/", "pathType": "Prefix" } ] } } ]
+      },
+      "status": { "loadBalancer": { "ingress": [ { "ip": "10.0.0.200" } ] } }
+    }
+  ]
+}

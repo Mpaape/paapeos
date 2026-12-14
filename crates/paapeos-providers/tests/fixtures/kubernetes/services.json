@@ -1,0 +1,22 @@
+{
+  "kind": "ServiceList",
+  "apiVersion": "v1",
+  "metadata": { "resourceVersion": "5001" },
+  "items": [
+    {
+      "metadata": { "name": "web", "namespace": "web" },
+      "spec": { "type": "ClusterIP", "clusterIP": "10.43.0.10", "ports": [ { "port": 80, "protocol": "TCP" } ] },
+      "status": { "loadBalancer": {} }
+    },
+    {
+      "metadata": { "name": "mail", "namespace": "test" },
+      "spec": { "type": "LoadBalancer", "ports": [ { "name": "smtp", "port": 25, "protocol": "TCP" } ] },
+      "status": { "loadBalancer": {} }
+    },
+    {
+      "metadata": { "name": "dns", "namespace": "dns-system" },
+      "spec": { "type": "LoadBalancer", "ports": [ { "name": "dns", "port": 53, "protocol": "UDP" }, { "name": "dns-tcp", "port": 53, "protocol": "TCP" } ] },
+      "status": { "loadBalancer": { "ingress": [ { "ip": "10.0.0.53", "ipMode": "VIP" } ] } }
+    }
+  ]
+}

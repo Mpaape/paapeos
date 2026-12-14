@@ -282,6 +282,238 @@ impl Workload {
     }
 }
 
+/// A job the cluster runs on a schedule, such as a backup (a Kubernetes
+/// `CronJob`).
+///
+/// Timestamps are RFC 3339 in UTC, as the cluster writes them, so they
+/// compare as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledJob {
+    /// Its namespace.
+    pub namespace: String,
+    /// Its name.
+    pub name: String,
+    /// When it runs, in cron syntax, such as `0 3 * * *`.
+    pub schedule: String,
+    /// Whether it is paused: no new run starts.
+    pub suspended: bool,
+    /// Runs going on now.
+    pub active: u64,
+    /// When a run last started.
+    pub last_schedule: Option<String>,
+    /// When a run last finished well.
+    pub last_success: Option<String>,
+    /// When a run last failed, if one of its failed runs is still kept.
+    pub last_failure: Option<String>,
+}
+
+impl ScheduledJob {
+    /// Down when its latest finished run failed, up when it succeeded,
+    /// unknown when it is suspended or has not finished a run yet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::{Health, ScheduledJob};
+    ///
+    /// let mut backup = ScheduledJob {
+    ///     namespace: "db".into(),
+    ///     name: "backup".into(),
+    ///     schedule: "0 3 * * *".into(),
+    ///     suspended: false,
+    ///     active: 0,
+    ///     last_schedule: Some("2026-01-02T03:00:00Z".into()),
+    ///     last_success: Some("2026-01-01T03:01:10Z".into()),
+    ///     last_failure: Some("2026-01-02T03:00:40Z".into()),
+    /// };
+    /// assert_eq!(backup.health(), Health::Down);
+    /// backup.last_success = Some("2026-01-03T03:01:00Z".into());
+    /// assert_eq!(backup.health(), Health::Up);
+    /// ```
+    #[must_use]
+    pub fn health(&self) -> Health {
+        if self.suspended {
+            return Health::Unknown;
+        }
+        match (&self.last_success, &self.last_failure) {
+            (Some(success), Some(failure)) if failure > success => Health::Down,
+            (None, Some(_)) => Health::Down,
+            (Some(_), _) => Health::Up,
+            (None, None) => Health::Unknown,
+        }
+    }
+}
+
+/// A run of a job that failed and is still kept by the cluster (a
+/// Kubernetes `Job` with a `Failed` condition).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedJob {
+    /// Its namespace.
+    pub namespace: String,
+    /// Its name.
+    pub name: String,
+    /// The scheduled job that started it, when one did.
+    pub owner: Option<String>,
+    /// When it was marked failed.
+    pub failed_at: Option<String>,
+    /// The cluster's one-word reason, such as `BackoffLimitExceeded`.
+    pub reason: Option<String>,
+}
+
+/// The scheduled jobs of a cluster and the runs that failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Jobs {
+    /// Every scheduled job, sorted by namespace and name.
+    pub scheduled: Vec<ScheduledJob>,
+    /// Failed runs not followed by a success of the same scheduled job,
+    /// newest first.
+    pub failed: Vec<FailedJob>,
+}
+
+/// A claim on storage made by a workload (a Kubernetes
+/// `PersistentVolumeClaim`), whatever storage class serves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeClaim {
+    /// Its namespace.
+    pub namespace: String,
+    /// Its name.
+    pub name: String,
+    /// The storage class that provides it.
+    pub storage_class: Option<String>,
+    /// What it was given.
+    pub capacity_bytes: Option<u64>,
+    /// What it asked for.
+    pub requested_bytes: Option<u64>,
+    /// Its phase in the cluster's words: `Bound`, `Pending` or `Lost`.
+    pub phase: String,
+    /// The volume it is bound to.
+    pub volume: Option<String>,
+}
+
+impl VolumeClaim {
+    /// Up when bound, degraded while pending, down when lost.
+    #[must_use]
+    pub fn health(&self) -> Health {
+        match self.phase.as_str() {
+            "Bound" => Health::Up,
+            "Pending" => Health::Degraded,
+            "Lost" => Health::Down,
+            _ => Health::Unknown,
+        }
+    }
+}
+
+/// A cluster service given its own address by a load balancer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadBalancer {
+    /// Its namespace.
+    pub namespace: String,
+    /// Its name.
+    pub name: String,
+    /// The addresses it was given; empty while it waits for one.
+    pub addresses: Vec<String>,
+    /// Its ports, such as `443/TCP`.
+    pub ports: Vec<String>,
+}
+
+impl LoadBalancer {
+    /// Up when it has an address, degraded while it waits for one.
+    #[must_use]
+    pub fn health(&self) -> Health {
+        if self.addresses.is_empty() {
+            Health::Degraded
+        } else {
+            Health::Up
+        }
+    }
+}
+
+/// An HTTP route into the cluster (a Kubernetes `Ingress`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IngressRoute {
+    /// Its namespace.
+    pub namespace: String,
+    /// Its name.
+    pub name: String,
+    /// The ingress class that serves it.
+    pub class: Option<String>,
+    /// The host names it answers for.
+    pub hosts: Vec<String>,
+    /// Whether every host has a TLS certificate configured.
+    pub tls: bool,
+    /// The addresses the ingress controller reports for it.
+    pub addresses: Vec<String>,
+}
+
+/// A storage pool of a machine, such as a ZFS pool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pool {
+    /// The machine it belongs to.
+    pub machine: String,
+    /// Its name.
+    pub name: String,
+    /// Its state in the storage system's words, lowercase: `online`,
+    /// `degraded`, `faulted`...
+    pub state: String,
+    /// Its size, when reported.
+    pub size_bytes: Option<u64>,
+    /// Its free space, when reported.
+    pub free_bytes: Option<u64>,
+}
+
+impl Pool {
+    /// Up when online, degraded when degraded, down when faulted, offline,
+    /// unavailable, removed or suspended.
+    #[must_use]
+    pub fn health(&self) -> Health {
+        match self.state.as_str() {
+            "online" => Health::Up,
+            "degraded" => Health::Degraded,
+            "faulted" | "offline" | "unavail" | "removed" | "suspended" => Health::Down,
+            _ => Health::Unknown,
+        }
+    }
+}
+
+/// A disk of a machine, as its SMART self-assessment reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Disk {
+    /// The machine it is in.
+    pub machine: String,
+    /// Its device name, such as `sda` or `nvme0`.
+    pub device: String,
+    /// Its model, when reported.
+    pub model: Option<String>,
+    /// Its capacity.
+    pub capacity_bytes: Option<u64>,
+    /// Whether its SMART self-assessment passed.
+    pub smart_passed: Option<bool>,
+    /// Its current temperature in degrees Celsius.
+    pub temperature_celsius: Option<f64>,
+    /// Sectors it has moved to spare space.
+    pub reallocated_sectors: Option<u64>,
+    /// Sectors waiting to be moved.
+    pub pending_sectors: Option<u64>,
+    /// Hours it has been powered on.
+    pub power_on_hours: Option<u64>,
+}
+
+impl Disk {
+    /// Down when SMART failed, degraded when it passed but sectors were
+    /// reallocated or are pending, up when it passed, unknown otherwise.
+    #[must_use]
+    pub fn health(&self) -> Health {
+        let worn =
+            self.reallocated_sectors.unwrap_or(0) > 0 || self.pending_sectors.unwrap_or(0) > 0;
+        match self.smart_passed {
+            Some(false) => Health::Down,
+            Some(true) if worn => Health::Degraded,
+            Some(true) => Health::Up,
+            None => Health::Unknown,
+        }
+    }
+}
+
 /// A replicated storage volume.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Volume {
@@ -810,6 +1042,63 @@ mod tests {
         assert_eq!(workload(1, 2).health(), Health::Degraded);
         assert_eq!(workload(0, 2).health(), Health::Down);
         assert_eq!(workload(0, 0).health(), Health::Unknown);
+    }
+
+    #[test]
+    fn a_scheduled_job_is_judged_by_its_latest_run() {
+        let job = |success: Option<&str>, failure: Option<&str>, suspended| ScheduledJob {
+            namespace: "n".to_string(),
+            name: "backup".to_string(),
+            schedule: "@daily".to_string(),
+            suspended,
+            active: 0,
+            last_schedule: None,
+            last_success: success.map(str::to_string),
+            last_failure: failure.map(str::to_string),
+        };
+        let early = Some("2026-01-01T00:00:00Z");
+        let late = Some("2026-01-02T00:00:00Z");
+        assert_eq!(job(early, late, false).health(), Health::Down);
+        assert_eq!(job(late, early, false).health(), Health::Up);
+        assert_eq!(job(None, late, false).health(), Health::Down);
+        assert_eq!(job(None, None, false).health(), Health::Unknown);
+        assert_eq!(job(early, late, true).health(), Health::Unknown);
+    }
+
+    #[test]
+    fn storage_states_map_to_health() {
+        let pool = |state: &str| Pool {
+            machine: "nas".to_string(),
+            name: "tank".to_string(),
+            state: state.to_string(),
+            size_bytes: None,
+            free_bytes: None,
+        };
+        assert_eq!(pool("online").health(), Health::Up);
+        assert_eq!(pool("degraded").health(), Health::Degraded);
+        assert_eq!(pool("faulted").health(), Health::Down);
+        let disk = Disk {
+            machine: "nas".to_string(),
+            device: "sda".to_string(),
+            model: None,
+            capacity_bytes: None,
+            smart_passed: Some(true),
+            temperature_celsius: Some(35.0),
+            reallocated_sectors: Some(0),
+            pending_sectors: None,
+            power_on_hours: None,
+        };
+        assert_eq!(disk.health(), Health::Up);
+        let worn = Disk {
+            reallocated_sectors: Some(8),
+            ..disk.clone()
+        };
+        assert_eq!(worn.health(), Health::Degraded);
+        let failed = Disk {
+            smart_passed: Some(false),
+            ..disk
+        };
+        assert_eq!(failed.health(), Health::Down);
     }
 
     #[test]
