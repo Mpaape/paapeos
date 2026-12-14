@@ -416,7 +416,9 @@ mod tests {
             assert_eq!(json["module"], module.slug(), "{path}");
             assert!(json["title"].is_string(), "{path}");
             assert!(
-                json["blocks"].as_array().is_some_and(|blocks| !blocks.is_empty()),
+                json["blocks"]
+                    .as_array()
+                    .is_some_and(|blocks| !blocks.is_empty()),
                 "{path}"
             );
         }

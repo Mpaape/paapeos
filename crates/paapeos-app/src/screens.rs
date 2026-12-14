@@ -253,17 +253,15 @@ fn machine_card(tx: &Texts, machine: &Machine) -> Card {
                 percent: machine.memory_percent,
             },
         ],
-        footer: Some(
-            match (machine.root_avail_bytes, machine.root_size_bytes) {
-                (Some(avail), Some(size)) => format!(
-                    "{} {} {}",
-                    format::bytes(tx.lang, avail),
-                    tx.t("storage.free_of"),
-                    format::bytes(tx.lang, size)
-                ),
-                _ => tx.t("common.no_data"),
-            },
-        ),
+        footer: Some(match (machine.root_avail_bytes, machine.root_size_bytes) {
+            (Some(avail), Some(size)) => format!(
+                "{} {} {}",
+                format::bytes(tx.lang, avail),
+                tx.t("storage.free_of"),
+                format::bytes(tx.lang, size)
+            ),
+            _ => tx.t("common.no_data"),
+        }),
         ..Card::default()
     }
 }
@@ -1043,7 +1041,12 @@ mod tests {
                     },
                 ),
                 apps(tx, &Section::NotConfigured),
-                media(tx, &Media { servers: Vec::new() }),
+                media(
+                    tx,
+                    &Media {
+                        servers: Vec::new(),
+                    },
+                ),
                 code(tx, &Code { hosts: Vec::new() }),
                 agents(tx, &Section::NotConfigured),
                 network(
@@ -1095,8 +1098,11 @@ mod tests {
     fn every_module_has_a_screen_that_says_what_is_missing() {
         let screens = nothing_configured();
         assert_eq!(screens.len(), Module::ALL.len());
-        for (screen, module) in screens.iter().zip(Module::ALL) {
-            assert_eq!(screen.module, module);
+        for module in Module::ALL {
+            let screen = screens
+                .iter()
+                .find(|screen| screen.module == module)
+                .unwrap_or_else(|| panic!("no screen for {}", module.slug()));
             assert!(!screen.title.is_empty());
             assert!(!screen.blocks.is_empty(), "{}", module.slug());
         }

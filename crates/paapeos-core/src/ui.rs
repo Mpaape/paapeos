@@ -82,15 +82,32 @@ impl Column {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Cell {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// A path, an address, an identifier: drawn in a fixed-width face.
-    Code { text: String },
-    Link { text: String, url: String },
-    Status { health: Health, label: String },
-    Meter { percent: f64, label: String },
-    Tags { tags: Vec<String> },
+    Code {
+        text: String,
+    },
+    Link {
+        text: String,
+        url: String,
+    },
+    Status {
+        health: Health,
+        label: String,
+    },
+    Meter {
+        percent: f64,
+        label: String,
+    },
+    Tags {
+        tags: Vec<String>,
+    },
     /// Something missing or wrong in this cell.
-    Warning { text: String },
+    Warning {
+        text: String,
+    },
     Empty,
 }
 
