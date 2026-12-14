@@ -56,17 +56,15 @@ impl AppState {
     pub(crate) async fn context_document(&self) -> String {
         let snapshot = self.service.snapshot().await;
         let notes =
-            self.config
-                .context
-                .notes_file
-                .as_ref()
-                .map(|path| match std::fs::read_to_string(path) {
+            self.config.context.notes_file.as_ref().map(|path| {
+                match std::fs::read_to_string(path) {
                     Ok(notes) => notes,
                     Err(error) => format!(
                         "The notes file {} could not be read: {error}",
                         path.display()
                     ),
-                });
+                }
+            });
         context::render(
             &self.config.server.title,
             self.version,

@@ -71,6 +71,9 @@ mod tests {
             ("host", "lab.test"),
             ("origin", "https://evil.test")
         ])));
-        assert!(!same_origin(&headers(&[("host", "lab.test"), ("origin", "null")])));
+        assert!(!same_origin(&headers(&[
+            ("host", "lab.test"),
+            ("origin", "null")
+        ])));
     }
 }
