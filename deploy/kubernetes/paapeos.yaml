@@ -78,11 +78,13 @@ metadata:
     app.kubernetes.io/name: paapeos
 spec:
   replicas: 1
+  # Recreate, not a rolling update: with `[state] path` on a volume, the state
+  # file has one writer. A surge pod would wait for the old pod's file lock
+  # (and, on a ReadWriteOnce volume, for the attachment) while the old pod
+  # waits for the new one to be ready, and the rollout would never finish.
+  # The cost is a few seconds without the service during an update.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: paapeos
@@ -99,7 +101,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: paaped
-          image: ghcr.io/mpaape/paapeos:0.8.0
+          image: ghcr.io/mpaape/paapeos:0.9.0
           imagePullPolicy: IfNotPresent
           args: ["--config", "/etc/paapeos/config.toml"]
           ports:

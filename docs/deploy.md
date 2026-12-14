@@ -28,6 +28,8 @@ Without `[state] path` the audit log and the health history are lost when the po
 path = "/var/lib/paapeos/state.redb"
 ```
 
+The state file has a single writer: redb locks it, and a ReadWriteOnce volume attaches to one node. Keep `replicas: 1` and `strategy: Recreate` (as `deploy/kubernetes/paapeos.yaml` does), so an update stops the old pod before the new one opens the file. A rolling update with a surge pod would never finish.
+
 Run one replica: the file is opened by one process at a time.
 
 ### Tokens
@@ -80,8 +82,8 @@ Download `paaped-amd64` or `paaped-arm64` from the release, check it against `SH
 Each release carries the image as an archive (`paapeos-image-<version>-<arch>.tar`). Load it where the node can see it:
 
 ```sh
-docker load -i paapeos-image-0.8.0-amd64.tar          # Docker
-k3s ctr images import paapeos-image-0.8.0-amd64.tar   # k3s, on every node
+docker load -i paapeos-image-0.9.0-amd64.tar          # Docker
+k3s ctr images import paapeos-image-0.9.0-amd64.tar   # k3s, on every node
 ```
 
 The manifests use `imagePullPolicy: IfNotPresent`, so a loaded image is used without contacting a registry.
