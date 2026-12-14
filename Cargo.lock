@@ -791,6 +791,7 @@ dependencies = [
  "futures",
  "paapeos-core",
  "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -800,6 +801,7 @@ version = "0.8.0"
 dependencies = [
  "async-trait",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]

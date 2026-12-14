@@ -2,10 +2,10 @@
 //! the modules, the apps and the map for people and agents follow from it.
 
 use crate::model::{Health, Module};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What a service can give paapeOS. Each capability is one port in `ports`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Capability {
@@ -71,7 +71,7 @@ impl Capability {
 }
 
 /// One service, as the registry knows it after its adapter was built.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServiceInfo {
     pub id: String,
     pub name: String,
@@ -87,7 +87,7 @@ pub struct ServiceInfo {
     pub health_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServiceStatus {
     #[serde(flatten)]
     pub service: ServiceInfo,
@@ -95,14 +95,14 @@ pub struct ServiceStatus {
 }
 
 /// A kind of service paapeOS knows how to talk to.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdapterInfo {
-    pub name: &'static str,
-    pub summary: &'static str,
+    pub name: String,
+    pub summary: String,
     pub capabilities: Vec<Capability>,
     pub needs_url: bool,
     /// The keys accepted under `options`.
-    pub options: Vec<&'static str>,
+    pub options: Vec<String>,
 }
 
 /// The modules fed by a set of capabilities, each once, in a stable order.

@@ -7,9 +7,9 @@
 //! and a new service, adapter or module needs no change in any front end.
 
 use crate::model::{Health, Module};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
     pub module: Module,
     pub title: String,
@@ -17,7 +17,7 @@ pub struct Screen {
 }
 
 /// One piece of a screen. A block with an empty `title` has no heading.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Block {
@@ -51,13 +51,13 @@ pub enum Block {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fact {
     pub value: String,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Column {
     pub label: String,
     /// Numbers are aligned to the right.
@@ -80,7 +80,7 @@ impl Column {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Cell {
@@ -141,7 +141,7 @@ impl Cell {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CardStyle {
@@ -153,7 +153,7 @@ pub enum CardStyle {
     Alert,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub title: String,
     /// A short label above the title: a category, a kind, a severity.
@@ -173,25 +173,25 @@ pub struct Card {
     pub action: Option<Action>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub health: Health,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Meter {
     pub label: String,
     pub percent: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Action {
     pub label: String,
     pub url: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Tone {
@@ -199,4 +199,104 @@ pub enum Tone {
     Good,
     NotConfigured,
     Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screen with every kind of block and cell, as a client receives it.
+    fn every_piece() -> Screen {
+        Screen {
+            module: Module::Overview,
+            title: "Overview".to_string(),
+            blocks: vec![
+                Block::Hero {
+                    eyebrow: "Lab".to_string(),
+                    headline: "All good".to_string(),
+                    health: Health::Up,
+                    facts: vec![Fact {
+                        value: "3".to_string(),
+                        label: "machines".to_string(),
+                    }],
+                },
+                Block::Table {
+                    title: "Machines".to_string(),
+                    note: Some("Sorted by name".to_string()),
+                    columns: vec![Column::text("Name"), Column::number("Load")],
+                    rows: vec![vec![
+                        Cell::text("a"),
+                        Cell::code("10.0.0.1"),
+                        Cell::link("site", Some("https://homelab.example")),
+                        Cell::Status {
+                            health: Health::Degraded,
+                            label: "Degraded".to_string(),
+                        },
+                        Cell::Meter {
+                            percent: 42.5,
+                            label: "CPU".to_string(),
+                        },
+                        Cell::Tags {
+                            tags: vec!["x".to_string()],
+                        },
+                        Cell::Warning {
+                            text: "missing".to_string(),
+                        },
+                        Cell::optional(None),
+                    ]],
+                },
+                Block::Cards {
+                    title: String::new(),
+                    style: CardStyle::Panel,
+                    cards: vec![Card {
+                        title: "Card".to_string(),
+                        eyebrow: Some("kind".to_string()),
+                        subtitle: None,
+                        lines: vec!["one".to_string()],
+                        status: Some(Status {
+                            health: Health::Down,
+                            label: "Down".to_string(),
+                        }),
+                        meters: vec![Meter {
+                            label: "Disk".to_string(),
+                            percent: None,
+                        }],
+                        footer: Some("foot".to_string()),
+                        url: None,
+                        module: Some(Module::Infra),
+                        action: Some(Action {
+                            label: "Open".to_string(),
+                            url: "https://homelab.example/x".to_string(),
+                        }),
+                    }],
+                },
+                Block::Notice {
+                    title: "Vault".to_string(),
+                    tone: Tone::Failed,
+                    text: "Failed".to_string(),
+                    detail: None,
+                    code: Some("[[services]]".to_string()),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_screen_survives_a_json_round_trip() {
+        let screen = every_piece();
+        let json = serde_json::to_string(&screen).expect("serializes");
+        let back: Screen = serde_json::from_str(&json).expect("deserializes");
+        assert_eq!(back, screen);
+    }
+
+    #[test]
+    fn the_json_shape_is_the_documented_one() {
+        let json = serde_json::to_value(every_piece()).unwrap();
+        assert_eq!(json["module"], "overview");
+        assert_eq!(json["blocks"][0]["type"], "hero");
+        assert_eq!(json["blocks"][1]["rows"][0][1]["type"], "code");
+        assert_eq!(json["blocks"][1]["rows"][0][7]["type"], "empty");
+        assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
+        assert_eq!(json["blocks"][3]["tone"], "failed");
+    }
 }

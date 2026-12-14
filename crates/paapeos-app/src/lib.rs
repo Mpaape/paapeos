@@ -1226,4 +1226,52 @@ mod tests {
         assert!(same_address("http://a.test/", "https://A.test/path"));
         assert!(!same_address("http://a.test", "http://b.test"));
     }
+
+    #[tokio::test]
+    async fn every_screen_survives_a_json_round_trip() {
+        let mut busy = machine("node-1", true);
+        busy.cpu_percent = Some(42.0);
+        busy.root_size_bytes = Some(100 * 1024 * 1024 * 1024);
+        busy.root_avail_bytes = Some(40 * 1024 * 1024 * 1024);
+        let providers = Providers {
+            machines: Some(Arc::new(FixedMachines(Ok(vec![
+                busy,
+                machine("node-2", false),
+            ])))),
+            checks: Some(Arc::new(FixedChecks(vec![
+                check("web", true),
+                check("db", false),
+            ]))),
+            vault: Some(Arc::new(RefusingVault)),
+            ..Providers::default()
+        };
+        let apps = vec![AppEntry {
+            name: "Wiki".to_string(),
+            url: "https://wiki.example.com".to_string(),
+            category: "docs".to_string(),
+        }];
+        let service = Service::new(providers, apps, Duration::from_millis(200));
+        let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
+        let tx = screens::Texts {
+            i18n: &i18n,
+            lang: paapeos_core::presentation::i18n::Lang::En,
+            site: "Lab",
+            adapters: &[],
+        };
+        for module in Module::ALL {
+            let screen = service.screen(module, &tx).await;
+            let json = serde_json::to_string(&screen).expect("serializes");
+            let back: Screen = serde_json::from_str(&json).expect("deserializes");
+            assert_eq!(back, screen, "{}", module.slug());
+        }
+    }
+
+    struct RefusingVault;
+
+    #[async_trait]
+    impl VaultProvider for RefusingVault {
+        async fn status(&self) -> ProviderResult<VaultStatus> {
+            Err(ProviderError::Unauthorized("vault: HTTP 401".to_string()))
+        }
+    }
 }

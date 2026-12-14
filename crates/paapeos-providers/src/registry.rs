@@ -332,11 +332,11 @@ pub fn adapters() -> Vec<AdapterInfo> {
     ADAPTERS
         .iter()
         .map(|adapter| AdapterInfo {
-            name: adapter.name,
-            summary: adapter.summary,
+            name: adapter.name.to_string(),
+            summary: adapter.summary.to_string(),
             capabilities: adapter.capabilities.to_vec(),
             needs_url: adapter.needs_url,
-            options: adapter.options.to_vec(),
+            options: adapter.options.iter().map(|key| key.to_string()).collect(),
         })
         .collect()
 }

@@ -1,7 +1,7 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
     Up,
@@ -40,7 +40,7 @@ impl Health {
 }
 
 /// The modules of paapeOS. Each one is a screen and a JSON endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Module {
     Overview,
@@ -96,28 +96,28 @@ impl Module {
 }
 
 /// A physical or virtual machine that reports system metrics.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Machine {
     pub name: String,
     pub instance: String,
     pub up: bool,
     pub cpu_percent: Option<f64>,
     pub memory_percent: Option<f64>,
-    pub memory_total_bytes: Option<f64>,
-    pub root_avail_bytes: Option<f64>,
-    pub root_size_bytes: Option<f64>,
+    pub memory_total_bytes: Option<u64>,
+    pub root_avail_bytes: Option<u64>,
+    pub root_size_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filesystem {
     pub machine: String,
     pub mountpoint: String,
     pub fstype: String,
-    pub size_bytes: f64,
-    pub avail_bytes: f64,
+    pub size_bytes: u64,
+    pub avail_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Alert {
     pub name: String,
     pub severity: String,
@@ -127,7 +127,7 @@ pub struct Alert {
 }
 
 /// One health check, as reported by a health-check provider.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
     pub group: String,
     pub name: String,
@@ -136,7 +136,7 @@ pub struct Check {
     pub checked_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClusterNode {
     pub name: String,
     pub ready: bool,
@@ -144,7 +144,7 @@ pub struct ClusterNode {
     pub version: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workload {
     pub namespace: String,
     pub name: String,
@@ -167,18 +167,18 @@ impl Workload {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Volume {
     pub name: String,
     pub namespace: Option<String>,
     pub claim: Option<String>,
-    pub size_bytes: Option<f64>,
+    pub size_bytes: Option<u64>,
     pub state: String,
     pub robustness: String,
     pub replicas: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AppSource {
@@ -189,7 +189,7 @@ pub enum AppSource {
 }
 
 /// Something a person opens: a web app reachable at a URL.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct App {
     pub name: String,
     pub url: String,
@@ -198,7 +198,7 @@ pub struct App {
     pub health: Health,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
     pub owner: Option<String>,
@@ -215,14 +215,14 @@ pub struct Model {
     pub copy_state: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VaultStatus {
     pub url: String,
     pub version: Option<String>,
 }
 
 /// A source code repository on a code host.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Repository {
     pub full_name: String,
     pub description: String,
@@ -233,7 +233,7 @@ pub struct Repository {
 }
 
 /// A library of a media server.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub title: String,
     /// The server's own word for what it holds, such as `movie` or `show`.
@@ -242,7 +242,7 @@ pub struct Library {
 }
 
 /// Something a media server is playing right now.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Playback {
     pub title: String,
     pub user: Option<String>,
@@ -251,7 +251,7 @@ pub struct Playback {
 }
 
 /// A long-running AI agent: an assistant, a coding agent, a memory server.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     pub name: String,
     pub role: String,
@@ -264,7 +264,7 @@ pub struct Agent {
 }
 
 /// What one DNS server said about one name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", content = "detail", rename_all = "snake_case")]
 pub enum DnsOutcome {
     /// IPv4 addresses, sorted.
@@ -275,21 +275,21 @@ pub enum DnsOutcome {
     Failed(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsAnswer {
     pub resolver: String,
     pub outcome: DnsOutcome,
 }
 
 /// One name, as every configured DNS server resolves it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsName {
     pub name: String,
     pub answers: Vec<DnsAnswer>,
     pub health: Health,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsResolver {
     pub name: String,
     pub address: String,
@@ -321,5 +321,33 @@ mod tests {
         assert_eq!(workload(1, 2).health(), Health::Degraded);
         assert_eq!(workload(0, 2).health(), Health::Down);
         assert_eq!(workload(0, 0).health(), Health::Unknown);
+    }
+
+    #[test]
+    fn the_model_survives_a_json_round_trip() {
+        let machine = Machine {
+            name: "node-1".to_string(),
+            instance: "10.0.0.11:9100".to_string(),
+            up: true,
+            cpu_percent: Some(12.5),
+            memory_percent: None,
+            memory_total_bytes: Some(16 * 1024 * 1024 * 1024),
+            root_avail_bytes: Some(1),
+            root_size_bytes: Some(2),
+        };
+        let json = serde_json::to_string(&machine).unwrap();
+        assert_eq!(serde_json::from_str::<Machine>(&json).unwrap(), machine);
+
+        let model = Model {
+            id: "org/model".to_string(),
+            ..Model::default()
+        };
+        let json = serde_json::to_string(&model).unwrap();
+        assert_eq!(json, r#"{"id":"org/model","owner":null,"url":null}"#);
+        assert_eq!(serde_json::from_str::<Model>(&json).unwrap(), model);
+
+        let outcome = DnsOutcome::Addresses(vec!["10.0.0.2".to_string()]);
+        let json = serde_json::to_string(&outcome).unwrap();
+        assert_eq!(serde_json::from_str::<DnsOutcome>(&json).unwrap(), outcome);
     }
 }

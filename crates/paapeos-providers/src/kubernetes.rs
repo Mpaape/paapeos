@@ -231,7 +231,7 @@ pub fn parse_longhorn_volumes(items: &[Value]) -> Vec<Volume> {
                 namespace: text(item, "/status/kubernetesStatus/namespace")
                     .filter(|s| !s.is_empty()),
                 claim: text(item, "/status/kubernetesStatus/pvcName").filter(|s| !s.is_empty()),
-                size_bytes: text(item, "/spec/size").and_then(|size| size.parse::<f64>().ok()),
+                size_bytes: text(item, "/spec/size").and_then(|size| size.parse::<u64>().ok()),
                 state: text(item, "/status/state").unwrap_or_default(),
                 robustness: text(item, "/status/robustness").unwrap_or_default(),
                 replicas: item
@@ -305,7 +305,7 @@ mod tests {
             "status": {"state": "attached", "robustness": "healthy", "kubernetesStatus": {"namespace": "monitoring", "pvcName": "data"}}
         })];
         let volumes = parse_longhorn_volumes(&items);
-        assert_eq!(volumes[0].size_bytes, Some(8_589_934_592.0));
+        assert_eq!(volumes[0].size_bytes, Some(8_589_934_592));
         assert_eq!(volumes[0].claim.as_deref(), Some("data"));
         assert_eq!(volumes[0].replicas, Some(2));
     }

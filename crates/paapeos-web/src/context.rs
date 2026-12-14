@@ -30,7 +30,7 @@ fn percent(value: Option<f64>) -> String {
     value.map_or_else(|| "unknown".to_string(), format::percent)
 }
 
-fn bytes(value: Option<f64>) -> String {
+fn bytes(value: Option<u64>) -> String {
     value.map_or_else(|| "unknown".to_string(), |v| format::bytes(LANG, v))
 }
 

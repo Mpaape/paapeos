@@ -134,11 +134,21 @@ pub fn parse_vector(body: &Value) -> ProviderResult<Vec<Sample>> {
     Ok(samples)
 }
 
+/// The value of an instance; `NaN` and infinities (a division by zero in a
+/// query) count as no value.
 fn value_for(samples: &[Sample], instance: &str) -> Option<f64> {
     samples
         .iter()
         .find(|sample| sample.label("instance") == instance)
         .map(|sample| sample.value)
+        .filter(|value| value.is_finite())
+}
+
+/// Prometheus reports sizes as floats; the model holds whole bytes.
+fn whole_bytes(value: f64) -> Option<u64> {
+    // Saturating cast of a finite, non-negative value.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (value.is_finite() && value >= 0.0).then(|| value.round() as u64)
 }
 
 pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
@@ -165,9 +175,10 @@ pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
                 up,
                 cpu_percent: value_for(&samples.cpu, instance),
                 memory_percent: value_for(&samples.memory, instance),
-                memory_total_bytes: value_for(&samples.memory_total, instance),
-                root_avail_bytes: value_for(&samples.root_avail, instance),
-                root_size_bytes: value_for(&samples.root_size, instance),
+                memory_total_bytes: value_for(&samples.memory_total, instance)
+                    .and_then(whole_bytes),
+                root_avail_bytes: value_for(&samples.root_avail, instance).and_then(whole_bytes),
+                root_size_bytes: value_for(&samples.root_size, instance).and_then(whole_bytes),
             }
         })
         .collect();
@@ -183,8 +194,8 @@ pub fn build_machines(samples: &MachineSamples) -> Vec<Machine> {
 pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) -> Vec<Filesystem> {
     struct Pool {
         devices: Vec<String>,
-        used: f64,
-        avail: f64,
+        used: u64,
+        avail: u64,
         root_mountpoint: Option<String>,
     }
     let machine_for = |instance: &str| -> String {
@@ -204,8 +215,11 @@ pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) ->
         let Some(avail_bytes) = avail
             .iter()
             .find(|a| a.label("instance") == instance && a.label("mountpoint") == mountpoint)
-            .map(|a| a.value)
+            .and_then(|a| whole_bytes(a.value))
         else {
+            continue;
+        };
+        let Some(size_bytes) = whole_bytes(sample.value) else {
             continue;
         };
         if sample.label("fstype") != "zfs" {
@@ -213,7 +227,7 @@ pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) ->
                 machine: machine_for(instance),
                 mountpoint: mountpoint.to_string(),
                 fstype: sample.label("fstype").to_string(),
-                size_bytes: sample.value,
+                size_bytes,
                 avail_bytes,
             });
             continue;
@@ -224,14 +238,14 @@ pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) ->
             .entry((instance.to_string(), pool_name.to_string()))
             .or_insert(Pool {
                 devices: Vec::new(),
-                used: 0.0,
-                avail: 0.0,
+                used: 0,
+                avail: 0,
                 root_mountpoint: None,
             });
         // The same dataset can be mounted twice; count its data once.
         if !pool.devices.iter().any(|seen| seen == device) {
             pool.devices.push(device.to_string());
-            pool.used += (sample.value - avail_bytes).max(0.0);
+            pool.used += size_bytes.saturating_sub(avail_bytes);
         }
         if device == pool_name {
             pool.root_mountpoint = Some(mountpoint.to_string());
@@ -245,7 +259,7 @@ pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) ->
             machine: machine_for(&instance),
             mountpoint: pool.root_mountpoint.unwrap_or(pool_name),
             fstype: "zfs".to_string(),
-            size_bytes: pool.avail + pool.used,
+            size_bytes: pool.avail.saturating_add(pool.used),
             avail_bytes: pool.avail,
         });
     }
@@ -364,9 +378,9 @@ mod tests {
         let mountpoints: Vec<&str> = filesystems.iter().map(|f| f.mountpoint.as_str()).collect();
         assert_eq!(mountpoints, vec!["/", "/tank"]);
         assert_eq!(filesystems[0].machine, "nas-1");
-        assert_eq!(filesystems[1].avail_bytes, 900.0);
+        assert_eq!(filesystems[1].avail_bytes, 900);
         assert_eq!(
-            filesystems[1].size_bytes, 1050.0,
+            filesystems[1].size_bytes, 1050,
             "free space plus 100 + 50 of data"
         );
     }

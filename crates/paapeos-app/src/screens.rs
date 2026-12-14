@@ -75,7 +75,7 @@ impl Texts<'_> {
             .adapters
             .iter()
             .filter(|adapter| adapter.capabilities.contains(&capability))
-            .map(|adapter| adapter.name)
+            .map(|adapter| adapter.name.as_str())
             .collect();
         let mut hint = format!("[[services]]\nid = \"{}\"\n", capability.slug());
         match names.split_first() {
@@ -161,9 +161,10 @@ fn display_name(app: &App) -> &str {
     }
 }
 
-fn used_percent(size: f64, avail: f64) -> Option<f64> {
-    if size > 0.0 {
-        Some(((size - avail) / size * 100.0).clamp(0.0, 100.0))
+#[allow(clippy::cast_precision_loss)]
+fn used_percent(size: u64, avail: u64) -> Option<f64> {
+    if size > 0 {
+        Some((size.saturating_sub(avail) as f64 / size as f64 * 100.0).clamp(0.0, 100.0))
     } else {
         None
     }
@@ -855,7 +856,7 @@ pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
                     columns.push(Column::text(tx.t("ml.copy")));
                 }
                 let size = |bytes: Option<u64>| match bytes {
-                    Some(bytes) => Cell::text(format::bytes(tx.lang, bytes as f64)),
+                    Some(bytes) => Cell::text(format::bytes(tx.lang, bytes)),
                     None => Cell::Empty,
                 };
                 Block::Table {
@@ -990,7 +991,7 @@ pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
                         .map(|capability| tx.capability(*capability))
                         .collect();
                     vec![
-                        Cell::code(adapter.name),
+                        Cell::code(adapter.name.as_str()),
                         Cell::text(tx.adapter_summary(adapter)),
                         if provides.is_empty() {
                             Cell::Empty
@@ -1018,8 +1019,8 @@ mod tests {
 
     fn adapter(name: &'static str, capability: Capability) -> AdapterInfo {
         AdapterInfo {
-            name,
-            summary: "Reads things",
+            name: name.to_string(),
+            summary: "Reads things".to_string(),
             capabilities: vec![capability],
             needs_url: true,
             options: Vec::new(),
@@ -1316,8 +1317,8 @@ mod tests {
 
     #[test]
     fn used_space_is_a_percentage_of_size() {
-        assert_eq!(used_percent(100.0, 25.0), Some(75.0));
-        assert_eq!(used_percent(0.0, 0.0), None);
+        assert_eq!(used_percent(100, 25), Some(75.0));
+        assert_eq!(used_percent(0, 0), None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `ProviderError` has the variants `Timeout`, `Unauthorized`, `NotFound` and `Unsupported`, besides `Unreachable` and `Invalid`, with `kind()`, `message()` and `is_transient()`. HTTP 401/403 become `Unauthorized`, 404 `NotFound`, timeouts `Timeout`.
+- Every model, service-registry and screen type of `paapeos-core` (`Section`, `Machine`, `Screen`, `Block`, `Card`...) implements `Deserialize` as well as `Serialize`, so a Rust client reads the JSON API into the same types. Tests check that every screen survives a JSON round trip.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed
@@ -17,9 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paapeos-core` is split into the domain (`model`, `ports`, `service`, `section`, `config`) and `presentation` (`ui`, `i18n`, `format`), with a one-way boundary ([ADR 3](docs/adr/0003-core-as-a-stable-api.md)). `paapeos_core::ui` is now `paapeos_core::presentation::ui`, and so on.
 - Translation keys left the domain enums: `Health` and `Module` get theirs from the `presentation::i18n::TextKey` trait.
 - Web and HTTP concerns left the core: page paths are in `paapeos_web::routes::page_path`, the `Accept-Language` parser is in `paapeos-web`, `[server]` is read by `paapeos_web::ServerSettings` and `[http]` by `paapeos_providers::http::HttpSettings`. The configuration file keeps the same keys.
+- Sizes in bytes are `u64` everywhere in the model (`Machine`, `Filesystem`, `Volume`); the JSON API sends them as integers. `format::bytes` takes a `u64`.
+- `AdapterInfo` holds owned strings instead of `&'static str`, so it can be deserialized.
 - A card that leads to another module carries `Card::module` instead of a hard-coded path.
 - Public enums that are expected to grow are `#[non_exhaustive]`: the error types, `Block`, `Cell`, `CardStyle`, `Tone`, `Capability`, `AppSource` and `Lang`.
 - `config.example.toml` and `deploy/kubernetes/config.toml` declare every service as `[[services]]`.
+
+### Fixed
+
+- `format::percent` shows `–` for `NaN` instead of `NaN%`, and the Prometheus adapter treats `NaN` and infinite samples as missing values.
 
 ### Deprecated
 
