@@ -1,14 +1,14 @@
 //! The JSON API: what each page shows, as data. Native clients and agents use it.
 
-use crate::{routes, Shared};
-use axum::extract::State;
-use axum::http::header;
+use crate::{lang_from, routes, Shared};
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use paapeos_app::{
     Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Storage, Vault,
 };
-use paapeos_core::model::{Agent, App};
+use paapeos_core::model::{Agent, App, Module};
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::Section;
 
@@ -62,6 +62,20 @@ pub(crate) async fn api_services(State(state): State<Shared>) -> Json<Vec<Servic
 
 pub(crate) async fn api_adapters(State(state): State<Shared>) -> Json<Vec<AdapterInfo>> {
     Json(state.adapters.clone())
+}
+
+/// One module's screen as blocks, already translated: what any front end
+/// needs to draw it without knowing the module or the services behind it.
+pub(crate) async fn api_ui(
+    State(state): State<Shared>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(module) = Module::from_slug(&slug) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let lang = lang_from(&headers, state.config.default_lang());
+    Json(state.service.screen(module, &state.texts(lang)).await).into_response()
 }
 
 pub(crate) async fn api_version(State(state): State<Shared>) -> Json<serde_json::Value> {

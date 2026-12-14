@@ -77,7 +77,14 @@ This is the only change that touches the kernel: a trait in `ports`, a variant i
 
 A screen is a list of blocks (`paapeos-core::ui`): a hero, tables, cards and notices, with text already translated. The built-in web pages are one renderer of those blocks; a phone, TV or desktop app is another. A front end never names a service and never needs a release when a service or an adapter is added.
 
-In this version the Services screen is built this way. The other screens are still drawn by the web layer directly from the use-case data and move to blocks next; see the roadmap.
+Since 0.7 every screen is built this way. The web layer holds one renderer (`render.rs`) and no module-specific view. Any other front end reads the same screen from the API:
+
+```
+GET /api/v1/ui/{module}        # overview, apps, media, code, agents, infra, storage, network, monitoring, ml, vault, services
+Accept-Language: pt            # or en, es
+```
+
+The answer is `{ module, title, blocks }`. A block is one of `hero`, `table`, `cards` or `notice`; a table cell is one of `text`, `code`, `link`, `status`, `meter`, `tags`, `warning` or `empty`. Health is always one of `up`, `degraded`, `down`, `unknown`, next to a label in the reader's language. A front end that can draw those four blocks can draw every module, including ones added later.
 
 ## Limits in this version
 

@@ -767,7 +767,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "paaped"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-providers"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-web"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "maud",

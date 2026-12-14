@@ -35,8 +35,8 @@ Download `paaped-amd64` or `paaped-arm64` from the release, check it against `SH
 Each release carries the image as an archive (`paapeos-image-<version>-<arch>.tar`). Load it where the node can see it:
 
 ```sh
-docker load -i paapeos-image-0.6.0-amd64.tar          # Docker
-k3s ctr images import paapeos-image-0.6.0-amd64.tar   # k3s, on every node
+docker load -i paapeos-image-0.7.0-amd64.tar          # Docker
+k3s ctr images import paapeos-image-0.7.0-amd64.tar   # k3s, on every node
 ```
 
 The manifests use `imagePullPolicy: IfNotPresent`, so a loaded image is used without contacting a registry.

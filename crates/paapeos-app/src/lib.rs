@@ -13,6 +13,7 @@ use paapeos_core::model::{
 };
 use paapeos_core::ports::ProviderResult;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
+use paapeos_core::ui::Screen;
 use paapeos_core::Section;
 use serde::Serialize;
 use std::future::Future;
@@ -34,6 +35,21 @@ pub enum AttentionKind {
     Agent,
     Dns,
     Provider,
+}
+
+impl AttentionKind {
+    /// The translation key of what kind of problem this is.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            AttentionKind::Alert => "attention.alert",
+            AttentionKind::Check => "attention.check",
+            AttentionKind::Machine => "attention.machine",
+            AttentionKind::App => "attention.app",
+            AttentionKind::Agent => "attention.agent",
+            AttentionKind::Dns => "attention.dns",
+            AttentionKind::Provider => "attention.provider",
+        }
+    }
 }
 
 /// Something that needs a person, with where to look at it.
@@ -487,6 +503,24 @@ impl Service {
         }))
         .await;
         MachineLearning { sources }
+    }
+
+    /// Any module as a screen: generic blocks, in the reader's language.
+    pub async fn screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
+        match module {
+            Module::Overview => screens::overview(tx, &self.overview().await),
+            Module::Apps => screens::apps(tx, &self.apps().await),
+            Module::Media => screens::media(tx, &self.media().await),
+            Module::Code => screens::code(tx, &self.code().await),
+            Module::Agents => screens::agents(tx, &self.agents().await),
+            Module::Infra => screens::infra(tx, &self.infra().await),
+            Module::Storage => screens::storage(tx, &self.storage().await),
+            Module::Network => screens::network(tx, &self.network().await),
+            Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
+            Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
+            Module::Vault => screens::vault(tx, &self.vault().await),
+            Module::Services => screens::services(tx, &self.services().await),
+        }
     }
 
     /// The service map: every registered service and whether it answers.

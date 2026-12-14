@@ -4,7 +4,7 @@
 //! The kernel builds a [`Screen`] out of generic blocks, already translated.
 //! A front end (the built-in web pages, a phone, a TV or a desktop app) only
 //! draws blocks, so it never has to learn what Plex, Forgejo or Prometheus is,
-//! and a new service or module needs no change in any front end.
+//! and a new service, adapter or module needs no change in any front end.
 
 use crate::model::{Health, Module};
 use serde::Serialize;
@@ -16,6 +16,7 @@ pub struct Screen {
     pub blocks: Vec<Block>,
 }
 
+/// One piece of a screen. A block with an empty `title` has no heading.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
@@ -28,6 +29,8 @@ pub enum Block {
     },
     Table {
         title: String,
+        /// A sentence that explains how to read the table.
+        note: Option<String>,
         columns: Vec<Column>,
         rows: Vec<Vec<Cell>>,
     },
@@ -36,12 +39,13 @@ pub enum Block {
         style: CardStyle,
         cards: Vec<Card>,
     },
-    /// Text in place of data: nothing to show, not configured, or failed.
+    /// Text in place of data: nothing to show, all good, not configured, failed.
     Notice {
         title: String,
         tone: Tone,
         text: String,
-        /// Something to copy, such as a configuration snippet or an error.
+        detail: Option<String>,
+        /// Something to copy or quote, such as a configuration snippet or an error.
         code: Option<String>,
     },
 }
@@ -79,16 +83,24 @@ impl Column {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Cell {
     Text { text: String },
+    /// A path, an address, an identifier: drawn in a fixed-width face.
+    Code { text: String },
     Link { text: String, url: String },
     Status { health: Health, label: String },
     Meter { percent: f64, label: String },
     Tags { tags: Vec<String> },
+    /// Something missing or wrong in this cell.
+    Warning { text: String },
     Empty,
 }
 
 impl Cell {
     pub fn text(text: impl Into<String>) -> Cell {
         Cell::Text { text: text.into() }
+    }
+
+    pub fn code(text: impl Into<String>) -> Cell {
+        Cell::Code { text: text.into() }
     }
 
     /// A link when there is an address, plain text otherwise.
@@ -113,23 +125,29 @@ impl Cell {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardStyle {
-    /// A tile to open something: an app, a library.
+    /// A tile to open or recognise something: an app, a library.
     Poster,
-    /// A panel with numbers: a machine, a status.
+    /// A panel with text and numbers: a machine, an agent, a status.
     Panel,
-    /// Something that needs a person.
+    /// Something that needs a person; `status` carries how serious it is.
     Alert,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Card {
     pub title: String,
+    /// A short label above the title: a category, a kind, a severity.
     pub eyebrow: Option<String>,
-    pub detail: Option<String>,
-    pub url: Option<String>,
+    /// One line under the title.
+    pub subtitle: Option<String>,
+    pub lines: Vec<String>,
     pub status: Option<Status>,
     pub meters: Vec<Meter>,
     pub footer: Option<String>,
+    /// Where the whole card leads.
+    pub url: Option<String>,
+    /// A button inside the card.
+    pub action: Option<Action>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -144,10 +162,17 @@ pub struct Meter {
     pub percent: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Action {
+    pub label: String,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
     Empty,
+    Good,
     NotConfigured,
     Failed,
 }

@@ -6,6 +6,7 @@ paapeOS answers three kinds of client from one process:
 |---|---|---|
 | People | pages such as `/` and `/infra` | HTML, no script |
 | Native clients and scripts | `/api/v1/*` | JSON |
+| Other front ends (phone, TV, desktop) | `/api/v1/ui/{module}` | JSON: the screen as generic blocks, translated |
 | AI agents | `/api/v1/context` and `/mcp` | Markdown, Model Context Protocol |
 
 Everything is read-only in this version, and there is no sign-in yet: keep paapeOS on a network you trust.
@@ -40,6 +41,10 @@ Every piece of data in a JSON answer is a section in one of three states:
 ```
 
 An empty list inside `ready` means the provider answered and has nothing. It is never used to hide a failure.
+
+## Screens for other front ends
+
+`GET /api/v1/ui/{module}` returns a module's screen as the kernel built it: `{ module, title, blocks }`, in the language of `Accept-Language`. The built-in pages are drawn from exactly this. The contract is described in [services.md](services.md).
 
 ## Context for agents
 

@@ -1,87 +1,66 @@
 //! Pages: every module as server-rendered HTML.
 
-use crate::{page, render, views, Shared, LANG_COOKIE};
+use crate::{page, render, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use paapeos_app::screens::{self, Texts};
 use paapeos_core::i18n::Lang;
 use paapeos_core::model::Module;
 
+/// Every module page is the same three steps: ask the kernel for the screen,
+/// in the reader's language, and draw its blocks.
+async fn show(state: &Shared, headers: &HeaderMap, module: Module) -> Response {
+    let cx = state.ctx(headers, module);
+    let screen = state.service.screen(module, &state.texts(cx.lang)).await;
+    page(render::screen(&cx, &screen))
+}
+
 pub(crate) async fn overview(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.overview().await;
-    page(views::overview(
-        &state.ctx(&headers, Module::Overview),
-        &data,
-    ))
+    show(&state, &headers, Module::Overview).await
 }
 
 pub(crate) async fn apps(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.apps().await;
-    page(views::apps(&state.ctx(&headers, Module::Apps), &data))
+    show(&state, &headers, Module::Apps).await
 }
 
 pub(crate) async fn media(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.media().await;
-    page(views::media(&state.ctx(&headers, Module::Media), &data))
+    show(&state, &headers, Module::Media).await
 }
 
 pub(crate) async fn code(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.code().await;
-    page(views::code(&state.ctx(&headers, Module::Code), &data))
+    show(&state, &headers, Module::Code).await
 }
 
 pub(crate) async fn agents(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.agents().await;
-    page(views::agents(&state.ctx(&headers, Module::Agents), &data))
+    show(&state, &headers, Module::Agents).await
 }
 
 pub(crate) async fn network(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.network().await;
-    page(views::network(&state.ctx(&headers, Module::Network), &data))
+    show(&state, &headers, Module::Network).await
 }
 
 pub(crate) async fn infra(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.infra().await;
-    page(views::infra(&state.ctx(&headers, Module::Infra), &data))
+    show(&state, &headers, Module::Infra).await
 }
 
 pub(crate) async fn storage(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.storage().await;
-    page(views::storage(&state.ctx(&headers, Module::Storage), &data))
+    show(&state, &headers, Module::Storage).await
 }
 
 pub(crate) async fn monitoring(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.monitoring().await;
-    page(views::monitoring(
-        &state.ctx(&headers, Module::Monitoring),
-        &data,
-    ))
+    show(&state, &headers, Module::Monitoring).await
 }
 
 pub(crate) async fn machine_learning(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.machine_learning().await;
-    page(views::machine_learning(
-        &state.ctx(&headers, Module::Ml),
-        &data,
-    ))
+    show(&state, &headers, Module::Ml).await
 }
 
 pub(crate) async fn vault(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.vault().await;
-    page(views::vault(&state.ctx(&headers, Module::Vault), &data))
+    show(&state, &headers, Module::Vault).await
 }
 
-/// The service map, drawn from a screen the kernel built.
 pub(crate) async fn services(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let cx = state.ctx(&headers, Module::Services);
-    let data = state.service.services().await;
-    let texts = Texts {
-        i18n: &state.i18n,
-        lang: cx.lang,
-    };
-    let screen = screens::services(&texts, &data, &state.adapters);
-    page(render::screen(&cx, &screen))
+    show(&state, &headers, Module::Services).await
 }
 
 /// Remembers the chosen language and returns to the page the person was on.

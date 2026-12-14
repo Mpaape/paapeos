@@ -117,6 +117,10 @@ impl Module {
         }
     }
 
+    pub fn from_slug(slug: &str) -> Option<Module> {
+        Module::ALL.into_iter().find(|module| module.slug() == slug)
+    }
+
     /// The translation key of the module's name.
     pub fn text_key(self) -> &'static str {
         match self {

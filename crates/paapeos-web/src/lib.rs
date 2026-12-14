@@ -5,6 +5,10 @@
 //! and a TV browser. Every module is also available as JSON under `/api/v1/`
 //! for native clients, and as tools under `/mcp` for AI agents.
 //!
+//! No page knows a module's content. The kernel builds each screen as generic
+//! blocks; `render` draws them, and `/api/v1/ui/{module}` hands the same
+//! blocks to any other front end.
+//!
 //! Every route is declared once, in [`routes`]; controllers hold one function
 //! per route and no logic.
 
@@ -21,6 +25,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Router;
 use maud::Markup;
+use paapeos_app::screens::Texts;
 use paapeos_app::Service;
 use paapeos_core::config::Config;
 use paapeos_core::i18n::{I18n, Lang};
@@ -53,6 +58,16 @@ impl AppState {
             version: self.version,
             refresh_seconds: self.config.server.refresh_seconds,
             active,
+        }
+    }
+
+    /// What the kernel needs to write a screen in one language.
+    pub(crate) fn texts(&self, lang: Lang) -> Texts<'_> {
+        Texts {
+            i18n: &self.i18n,
+            lang,
+            site: &self.config.server.title,
+            adapters: &self.adapters,
         }
     }
 
@@ -391,49 +406,31 @@ mod tests {
         assert!(body.contains("paapeOS 9.9.9"));
     }
 
-    #[test]
-    fn every_text_key_used_by_the_views_is_translated() {
-        const NAMESPACES: [&str; 16] = [
-            "media",
-            "code",
-            "agents",
-            "network",
-            "nav",
-            "a11y",
-            "lang",
-            "state",
-            "health",
-            "overview",
-            "attention",
-            "infra",
-            "storage",
-            "monitoring",
-            "ml",
-            "vault",
-        ];
-        let i18n = I18n::load().unwrap();
-        let source = include_str!("views.rs");
-        let mut found = 0;
-        for literal in source.split('"') {
-            let Some((namespace, rest)) = literal.split_once('.') else {
-                continue;
-            };
-            let is_key = (NAMESPACES.contains(&namespace) || namespace == "common")
-                && !rest.is_empty()
-                && rest
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.');
-            if is_key {
-                found += 1;
-                for lang in Lang::ALL {
-                    assert!(
-                        i18n.has(lang, literal),
-                        "{literal} missing in {}",
-                        lang.code()
-                    );
-                }
-            }
+    #[tokio::test]
+    async fn every_screen_is_served_as_blocks_for_other_front_ends() {
+        for module in Module::ALL {
+            let path = format!("/api/v1/ui/{}", module.slug());
+            let (status, body) = get_page(&path, "accept-language", "pt").await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(json["module"], module.slug(), "{path}");
+            assert!(json["title"].is_string(), "{path}");
+            assert!(
+                json["blocks"].as_array().is_some_and(|blocks| !blocks.is_empty()),
+                "{path}"
+            );
         }
-        assert!(found > 30, "the scan found only {found} keys");
+        let (status, _) = get_page("/api/v1/ui/nonsense", "accept-language", "en").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_screen_is_written_in_the_language_asked_for() {
+        let i18n = I18n::load().unwrap();
+        for lang in Lang::ALL {
+            let (_, body) = get_page("/api/v1/ui/vault", "accept-language", lang.code()).await;
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(json["title"], i18n.t(lang, "nav.vault"));
+        }
     }
 }

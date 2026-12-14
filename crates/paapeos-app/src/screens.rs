@@ -1,26 +1,53 @@
-//! Screens: what a module shows, as generic blocks any front end can draw.
+//! Screens: what each module shows, as generic blocks any front end can draw.
 //!
 //! A screen is built here, in the kernel, already translated. Front ends
-//! render blocks and know nothing about the services behind them.
+//! render blocks and know nothing about the services behind them; the hints
+//! shown when something is not configured come from the adapter registry, so
+//! this file names no product either.
 
+use crate::{
+    Attention, AttentionKind, Code, Infra, MachineLearning, Media, Monitoring, Network, Overview,
+    Storage, Vault,
+};
+use paapeos_core::format;
 use paapeos_core::i18n::{I18n, Lang};
-use paapeos_core::model::{Health, Module};
+use paapeos_core::model::{
+    Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module, Workload,
+};
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
-use paapeos_core::ui::{Block, Cell, Column, Screen, Tone};
+use paapeos_core::ui::{
+    Action, Block, Card, CardStyle, Cell, Column, Fact, Meter, Screen, Status, Tone,
+};
+use paapeos_core::Section;
 
-/// The language a screen is written in.
+/// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
 pub struct Texts<'a> {
     pub i18n: &'a I18n,
     pub lang: Lang,
+    /// The name of this installation, shown above the overview headline.
+    pub site: &'a str,
+    /// The kinds of service that can be registered, for the configuration hints.
+    pub adapters: &'a [AdapterInfo],
 }
+
+const APPS_HINT: &str = "[[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"https://wiki.example.internal\"\ncategory = \"docs\"";
+const AGENTS_HINT: &str = "[[agents]]\nname = \"Assistant\"\nworkload = \"namespace/name\"";
+const NETWORK_HINT: &str = "[[network.resolvers]]\nname = \"Main DNS\"\naddress = \"192.0.2.53\"";
 
 impl Texts<'_> {
     pub fn t(&self, key: &str) -> String {
         self.i18n.t(self.lang, key).to_string()
     }
 
-    fn status(&self, health: Health) -> Cell {
+    fn status(&self, health: Health) -> Status {
+        Status {
+            health,
+            label: self.t(health.text_key()),
+        }
+    }
+
+    fn status_cell(&self, health: Health) -> Cell {
         Cell::Status {
             health,
             label: self.t(health.text_key()),
@@ -40,6 +67,832 @@ impl Texts<'_> {
             adapter.summary.to_string()
         }
     }
+
+    /// What to add to the configuration to get this capability, built from
+    /// the adapters this build has.
+    fn hint_for(&self, capability: Capability) -> String {
+        let names: Vec<&str> = self
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.capabilities.contains(&capability))
+            .map(|adapter| adapter.name)
+            .collect();
+        let mut hint = format!("[[services]]\nid = \"{}\"\n", capability.slug());
+        match names.split_first() {
+            Some((first, [])) => hint.push_str(&format!("adapter = \"{first}\"")),
+            Some((first, rest)) => hint.push_str(&format!(
+                "adapter = \"{first}\"   # or: {}",
+                rest.join(", ")
+            )),
+            None => hint.push_str("adapter = \"...\""),
+        }
+        hint
+    }
+
+    fn not_configured(&self, title: String, hint: String) -> Block {
+        Block::Notice {
+            title,
+            tone: Tone::NotConfigured,
+            text: self.t("state.not_configured"),
+            detail: Some(self.t("state.not_configured_hint")),
+            code: Some(hint),
+        }
+    }
+
+    fn failed(&self, title: String, error: &str) -> Block {
+        Block::Notice {
+            title,
+            tone: Tone::Failed,
+            text: self.t("state.failed"),
+            detail: None,
+            code: Some(error.to_string()),
+        }
+    }
+
+    fn note(&self, title: String, tone: Tone, key: &str) -> Block {
+        Block::Notice {
+            title,
+            tone,
+            text: self.t(key),
+            detail: None,
+            code: None,
+        }
+    }
+
+    fn empty(&self, title: String) -> Block {
+        self.note(title, Tone::Empty, "common.empty")
+    }
+
+    /// A section in the state it really is: data, not configured, or failed.
+    fn section<T>(
+        &self,
+        title: String,
+        data: &Section<T>,
+        hint: String,
+        ready: impl FnOnce(String, &T) -> Block,
+    ) -> Block {
+        match data {
+            Section::Ready(value) => ready(title, value),
+            Section::NotConfigured => self.not_configured(title, hint),
+            Section::Failed(error) => self.failed(title, error),
+        }
+    }
+
+    fn screen(&self, module: Module, blocks: Vec<Block>) -> Screen {
+        Screen {
+            module,
+            title: self.t(module.text_key()),
+            blocks,
+        }
+    }
+}
+
+/// `https://git.example.test/path` becomes `git.example.test`.
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// Discovered apps are named after their host; show its first label as the title.
+fn display_name(app: &App) -> &str {
+    match app.source {
+        AppSource::Declared => app.name.as_str(),
+        AppSource::Discovered => app.name.split('.').next().unwrap_or(app.name.as_str()),
+    }
+}
+
+fn used_percent(size: f64, avail: f64) -> Option<f64> {
+    if size > 0.0 {
+        Some(((size - avail) / size * 100.0).clamp(0.0, 100.0))
+    } else {
+        None
+    }
+}
+
+fn grouped(checks: &[Check]) -> Vec<(&str, Vec<&Check>)> {
+    let mut groups: Vec<(&str, Vec<&Check>)> = Vec::new();
+    for check in checks {
+        match groups.last_mut() {
+            Some((group, members)) if *group == check.group => members.push(check),
+            _ => groups.push((check.group.as_str(), vec![check])),
+        }
+    }
+    groups
+}
+
+fn robustness_health(robustness: &str) -> Health {
+    match robustness {
+        "healthy" => Health::Up,
+        "degraded" => Health::Degraded,
+        "faulted" => Health::Down,
+        _ => Health::Unknown,
+    }
+}
+
+fn up_or_down(up: bool) -> Health {
+    if up {
+        Health::Up
+    } else {
+        Health::Down
+    }
+}
+
+fn attention_card(tx: &Texts, item: &Attention) -> Card {
+    Card {
+        eyebrow: Some(tx.t(item.kind.text_key())),
+        title: if item.kind == AttentionKind::Provider {
+            tx.t(item.module.text_key())
+        } else {
+            item.title.clone()
+        },
+        lines: if item.detail.is_empty() {
+            Vec::new()
+        } else {
+            vec![item.detail.clone()]
+        },
+        status: Some(tx.status(item.severity)),
+        url: Some(item.module.path().to_string()),
+        ..Card::default()
+    }
+}
+
+fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
+    tx.section(title, data, APPS_HINT.to_string(), |title, apps| {
+        if apps.is_empty() {
+            return tx.empty(title);
+        }
+        Block::Cards {
+            title,
+            style: CardStyle::Poster,
+            cards: apps
+                .iter()
+                .map(|app| Card {
+                    title: display_name(app).to_string(),
+                    eyebrow: (!app.category.is_empty()).then(|| app.category.clone()),
+                    subtitle: Some(host_of(&app.url).to_string()),
+                    status: Some(tx.status(app.health)),
+                    url: Some(app.url.clone()),
+                    ..Card::default()
+                })
+                .collect(),
+        }
+    })
+}
+
+fn machine_card(tx: &Texts, machine: &Machine) -> Card {
+    Card {
+        title: machine.name.clone(),
+        status: Some(tx.status(up_or_down(machine.up))),
+        meters: vec![
+            Meter {
+                label: tx.t("infra.cpu"),
+                percent: machine.cpu_percent,
+            },
+            Meter {
+                label: tx.t("infra.memory"),
+                percent: machine.memory_percent,
+            },
+        ],
+        footer: Some(
+            match (machine.root_avail_bytes, machine.root_size_bytes) {
+                (Some(avail), Some(size)) => format!(
+                    "{} {} {}",
+                    format::bytes(tx.lang, avail),
+                    tx.t("storage.free_of"),
+                    format::bytes(tx.lang, size)
+                ),
+                _ => tx.t("common.no_data"),
+            },
+        ),
+        ..Card::default()
+    }
+}
+
+fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
+    tx.section(
+        tx.t("infra.machines"),
+        data,
+        tx.hint_for(Capability::Machines),
+        |title, machines| {
+            if machines.is_empty() {
+                return tx.empty(title);
+            }
+            Block::Cards {
+                title,
+                style: CardStyle::Panel,
+                cards: machines
+                    .iter()
+                    .map(|machine| machine_card(tx, machine))
+                    .collect(),
+            }
+        },
+    )
+}
+
+pub fn overview(tx: &Texts, data: &Overview) -> Screen {
+    let headline = if data.attention.is_empty() {
+        tx.t("overview.all_good")
+    } else {
+        tx.t("overview.needs_you")
+    };
+    let mut facts = Vec::new();
+    if let Some(summary) = data.checks.ready() {
+        facts.push(Fact {
+            value: format!("{}/{}", summary.healthy, summary.total),
+            label: tx.t("overview.checks_ok"),
+        });
+    }
+    if let Some(machines) = data.machines.ready() {
+        facts.push(Fact {
+            value: format!(
+                "{}/{}",
+                machines.iter().filter(|machine| machine.up).count(),
+                machines.len()
+            ),
+            label: tx.t("overview.machines_up"),
+        });
+    }
+    facts.push(Fact {
+        value: data.attention.len().to_string(),
+        label: tx.t("overview.attention_count"),
+    });
+    let mut blocks = vec![Block::Hero {
+        eyebrow: tx.site.to_string(),
+        headline,
+        health: data.health,
+        facts,
+    }];
+    if !data.attention.is_empty() {
+        blocks.push(Block::Cards {
+            title: tx.t("overview.attention"),
+            style: CardStyle::Alert,
+            cards: data
+                .attention
+                .iter()
+                .map(|item| attention_card(tx, item))
+                .collect(),
+        });
+    }
+    blocks.push(apps_block(tx, tx.t("nav.apps"), &data.apps));
+    blocks.push(machines_block(tx, &data.machines));
+    tx.screen(Module::Overview, blocks)
+}
+
+pub fn apps(tx: &Texts, data: &Section<Vec<App>>) -> Screen {
+    tx.screen(Module::Apps, vec![apps_block(tx, String::new(), data)])
+}
+
+pub fn media(tx: &Texts, data: &Media) -> Screen {
+    let mut blocks = Vec::new();
+    if data.servers.is_empty() {
+        blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Media)));
+    }
+    for server in &data.servers {
+        blocks.push(tx.section(
+            format!("{} · {}", server.name, tx.t("media.playing")),
+            &server.playing,
+            tx.hint_for(Capability::Media),
+            |title, playing| {
+                if playing.is_empty() {
+                    return tx.note(title, Tone::Empty, "media.nothing_playing");
+                }
+                Block::Cards {
+                    title,
+                    style: CardStyle::Panel,
+                    cards: playing
+                        .iter()
+                        .map(|item| Card {
+                            title: item.title.clone(),
+                            status: item.state.as_ref().map(|state| Status {
+                                health: Health::Up,
+                                label: state.clone(),
+                            }),
+                            footer: Some(format!(
+                                "{} · {}",
+                                item.user.as_deref().unwrap_or("–"),
+                                item.player.as_deref().unwrap_or("–")
+                            )),
+                            ..Card::default()
+                        })
+                        .collect(),
+                }
+            },
+        ));
+        blocks.push(tx.section(
+            format!("{} · {}", server.name, tx.t("media.libraries")),
+            &server.libraries,
+            tx.hint_for(Capability::Media),
+            |title, libraries| {
+                if libraries.is_empty() {
+                    return tx.empty(title);
+                }
+                Block::Cards {
+                    title,
+                    style: CardStyle::Poster,
+                    cards: libraries
+                        .iter()
+                        .map(|library| Card {
+                            title: library.title.clone(),
+                            eyebrow: Some(library.kind.clone()),
+                            subtitle: Some(match library.items {
+                                Some(items) => format!("{items} {}", tx.t("media.items")),
+                                None => tx.t("common.no_data"),
+                            }),
+                            ..Card::default()
+                        })
+                        .collect(),
+                }
+            },
+        ));
+    }
+    tx.screen(Module::Media, blocks)
+}
+
+pub fn code(tx: &Texts, data: &Code) -> Screen {
+    let mut blocks = Vec::new();
+    if data.hosts.is_empty() {
+        blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Code)));
+    }
+    for host in &data.hosts {
+        blocks.push(tx.section(
+            host.name.clone(),
+            &host.repositories,
+            tx.hint_for(Capability::Code),
+            |title, repositories| {
+                if repositories.is_empty() {
+                    return tx.empty(title);
+                }
+                Block::Table {
+                    title,
+                    note: None,
+                    columns: vec![
+                        Column::text(tx.t("code.repository")),
+                        Column::text(tx.t("code.description")),
+                        Column::text(tx.t("code.visibility")),
+                        Column::number(tx.t("code.issues")),
+                        Column::text(tx.t("code.updated")),
+                    ],
+                    rows: repositories
+                        .iter()
+                        .map(|repository| {
+                            vec![
+                                Cell::link(
+                                    repository.full_name.as_str(),
+                                    Some(repository.url.as_str()),
+                                ),
+                                Cell::optional(Some(repository.description.as_str())),
+                                Cell::text(if repository.private {
+                                    tx.t("code.private")
+                                } else {
+                                    tx.t("code.public")
+                                }),
+                                Cell::text(repository.open_issues.to_string()),
+                                match &repository.updated_at {
+                                    Some(when) => Cell::text(format::timestamp(when)),
+                                    None => Cell::Empty,
+                                },
+                            ]
+                        })
+                        .collect(),
+                }
+            },
+        ));
+    }
+    tx.screen(Module::Code, blocks)
+}
+
+fn workload_line(tx: &Texts, reference: &str, workload: Option<&Workload>) -> String {
+    let state = match workload {
+        Some(workload) => format!(
+            "{}/{} {}",
+            workload.ready,
+            workload.desired,
+            tx.t("agents.ready")
+        ),
+        None => tx.t("agents.workload_missing"),
+    };
+    format!("{} {reference} · {state}", tx.t("agents.workload"))
+}
+
+fn agent_card(tx: &Texts, agent: &Agent) -> Card {
+    Card {
+        title: agent.name.clone(),
+        status: Some(tx.status(agent.health)),
+        lines: if agent.role.is_empty() {
+            Vec::new()
+        } else {
+            vec![agent.role.clone()]
+        },
+        footer: agent
+            .workload_ref
+            .as_deref()
+            .map(|reference| workload_line(tx, reference, agent.workload.as_ref())),
+        action: agent.url.as_ref().map(|url| Action {
+            label: tx.t("agents.open"),
+            url: url.clone(),
+        }),
+        ..Card::default()
+    }
+}
+
+pub fn agents(tx: &Texts, data: &Section<Vec<Agent>>) -> Screen {
+    let block = tx.section(
+        String::new(),
+        data,
+        AGENTS_HINT.to_string(),
+        |title, agents| {
+            if agents.is_empty() {
+                return tx.empty(title);
+            }
+            Block::Cards {
+                title,
+                style: CardStyle::Panel,
+                cards: agents.iter().map(|agent| agent_card(tx, agent)).collect(),
+            }
+        },
+    );
+    tx.screen(Module::Agents, vec![block])
+}
+
+fn dns_cell(tx: &Texts, outcome: &DnsOutcome) -> Cell {
+    match outcome {
+        DnsOutcome::Addresses(addresses) => Cell::code(addresses.join(", ")),
+        DnsOutcome::NotFound => Cell::Warning {
+            text: tx.t("network.not_found"),
+        },
+        DnsOutcome::Failed(reason) => Cell::Warning {
+            text: format!("{} ({reason})", tx.t("network.no_answer")),
+        },
+    }
+}
+
+pub fn network(tx: &Texts, data: &Network) -> Screen {
+    let blocks = match &data.dns {
+        Section::NotConfigured => {
+            vec![tx.not_configured(tx.t("network.resolvers"), NETWORK_HINT.to_string())]
+        }
+        Section::Failed(error) => vec![tx.failed(tx.t("network.resolvers"), error)],
+        Section::Ready(dns) => {
+            let resolvers = Block::Table {
+                title: tx.t("network.resolvers"),
+                note: None,
+                columns: vec![
+                    Column::text(tx.t("infra.name")),
+                    Column::text(tx.t("network.address")),
+                    Column::text(tx.t("infra.state")),
+                ],
+                rows: dns
+                    .resolvers
+                    .iter()
+                    .map(|resolver| {
+                        vec![
+                            Cell::text(resolver.name.as_str()),
+                            Cell::code(resolver.address.as_str()),
+                            tx.status_cell(resolver.health),
+                        ]
+                    })
+                    .collect(),
+            };
+            let names = if dns.names.is_empty() {
+                tx.empty(tx.t("network.names"))
+            } else {
+                let mut columns = vec![Column::text(tx.t("infra.name"))];
+                columns.extend(
+                    dns.resolvers
+                        .iter()
+                        .map(|resolver| Column::text(resolver.name.as_str())),
+                );
+                columns.push(Column::text(tx.t("infra.state")));
+                Block::Table {
+                    title: tx.t("network.names"),
+                    note: Some(tx.t("network.note")),
+                    columns,
+                    rows: dns
+                        .names
+                        .iter()
+                        .map(|name| {
+                            let mut row = vec![Cell::text(name.name.as_str())];
+                            row.extend(
+                                name.answers
+                                    .iter()
+                                    .map(|answer| dns_cell(tx, &answer.outcome)),
+                            );
+                            row.push(tx.status_cell(name.health));
+                            row
+                        })
+                        .collect(),
+                }
+            };
+            vec![resolvers, names]
+        }
+    };
+    tx.screen(Module::Network, blocks)
+}
+
+pub fn infra(tx: &Texts, data: &Infra) -> Screen {
+    let nodes = tx.section(
+        tx.t("infra.cluster_nodes"),
+        &data.nodes,
+        tx.hint_for(Capability::Cluster),
+        |title, nodes| {
+            if nodes.is_empty() {
+                return tx.empty(title);
+            }
+            Block::Table {
+                title,
+                note: None,
+                columns: vec![
+                    Column::text(tx.t("infra.name")),
+                    Column::text(tx.t("infra.roles")),
+                    Column::text(tx.t("infra.version")),
+                    Column::text(tx.t("infra.state")),
+                ],
+                rows: nodes
+                    .iter()
+                    .map(|node| {
+                        vec![
+                            Cell::text(node.name.as_str()),
+                            Cell::text(node.roles.join(", ")),
+                            Cell::text(node.version.as_str()),
+                            tx.status_cell(up_or_down(node.ready)),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    );
+    let workloads = tx.section(
+        tx.t("infra.workloads"),
+        &data.workloads,
+        tx.hint_for(Capability::Cluster),
+        |title, workloads| {
+            if workloads.is_empty() {
+                return tx.empty(title);
+            }
+            Block::Table {
+                title,
+                note: None,
+                columns: vec![
+                    Column::text(tx.t("infra.name")),
+                    Column::text(tx.t("infra.namespace")),
+                    Column::text(tx.t("infra.kind")),
+                    Column::number(tx.t("infra.ready")),
+                    Column::text(tx.t("infra.state")),
+                ],
+                rows: workloads
+                    .iter()
+                    .map(|workload| {
+                        vec![
+                            Cell::text(workload.name.as_str()),
+                            Cell::text(workload.namespace.as_str()),
+                            Cell::text(workload.kind.as_str()),
+                            Cell::text(format!("{}/{}", workload.ready, workload.desired)),
+                            tx.status_cell(workload.health()),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    );
+    tx.screen(
+        Module::Infra,
+        vec![machines_block(tx, &data.machines), nodes, workloads],
+    )
+}
+
+pub fn storage(tx: &Texts, data: &Storage) -> Screen {
+    let filesystems = tx.section(
+        tx.t("storage.filesystems"),
+        &data.filesystems,
+        tx.hint_for(Capability::Machines),
+        |title, filesystems| {
+            if filesystems.is_empty() {
+                return tx.empty(title);
+            }
+            Block::Table {
+                title,
+                note: None,
+                columns: vec![
+                    Column::text(tx.t("storage.machine")),
+                    Column::text(tx.t("storage.mountpoint")),
+                    Column::text(tx.t("storage.type")),
+                    Column::number(tx.t("storage.free")),
+                    Column::number(tx.t("storage.size")),
+                    Column::text(tx.t("storage.used")),
+                ],
+                rows: filesystems
+                    .iter()
+                    .map(|fs| {
+                        vec![
+                            Cell::text(fs.machine.as_str()),
+                            Cell::code(fs.mountpoint.as_str()),
+                            Cell::text(fs.fstype.as_str()),
+                            Cell::text(format::bytes(tx.lang, fs.avail_bytes)),
+                            Cell::text(format::bytes(tx.lang, fs.size_bytes)),
+                            match used_percent(fs.size_bytes, fs.avail_bytes) {
+                                Some(percent) => Cell::Meter {
+                                    percent,
+                                    label: tx.t("storage.used"),
+                                },
+                                None => Cell::Empty,
+                            },
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    );
+    let volumes = tx.section(
+        tx.t("storage.volumes"),
+        &data.volumes,
+        tx.hint_for(Capability::Volumes),
+        |title, volumes| {
+            if volumes.is_empty() {
+                return tx.empty(title);
+            }
+            Block::Table {
+                title,
+                note: None,
+                columns: vec![
+                    Column::text(tx.t("storage.volume")),
+                    Column::text(tx.t("infra.namespace")),
+                    Column::number(tx.t("storage.size")),
+                    Column::number(tx.t("storage.replicas")),
+                    Column::text(tx.t("infra.state")),
+                    Column::text(tx.t("storage.robustness")),
+                ],
+                rows: volumes
+                    .iter()
+                    .map(|volume| {
+                        vec![
+                            Cell::text(volume.claim.as_deref().unwrap_or(&volume.name)),
+                            Cell::optional(volume.namespace.as_deref()),
+                            match volume.size_bytes {
+                                Some(size) => Cell::text(format::bytes(tx.lang, size)),
+                                None => Cell::Empty,
+                            },
+                            match volume.replicas {
+                                Some(replicas) => Cell::text(replicas.to_string()),
+                                None => Cell::Empty,
+                            },
+                            Cell::text(volume.state.as_str()),
+                            tx.status_cell(robustness_health(&volume.robustness)),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    );
+    tx.screen(Module::Storage, vec![filesystems, volumes])
+}
+
+pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
+    let mut blocks = vec![tx.section(
+        tx.t("monitoring.alerts"),
+        &data.alerts,
+        tx.hint_for(Capability::Alerts),
+        |title, alerts| {
+            if alerts.is_empty() {
+                return tx.note(title, Tone::Good, "monitoring.no_alerts");
+            }
+            Block::Cards {
+                title,
+                style: CardStyle::Alert,
+                cards: alerts
+                    .iter()
+                    .map(|alert| {
+                        let mut lines = Vec::new();
+                        if !alert.summary.is_empty() {
+                            lines.push(alert.summary.clone());
+                        }
+                        lines.push(format!(
+                            "{} {}",
+                            tx.t("monitoring.since"),
+                            format::timestamp(&alert.since)
+                        ));
+                        Card {
+                            eyebrow: Some(alert.severity.clone()),
+                            title: alert.name.clone(),
+                            lines,
+                            status: Some(Status {
+                                health: if alert.severity == "critical" {
+                                    Health::Down
+                                } else {
+                                    Health::Degraded
+                                },
+                                label: alert.severity.clone(),
+                            }),
+                            ..Card::default()
+                        }
+                    })
+                    .collect(),
+            }
+        },
+    )];
+    let checks_title = tx.t("monitoring.checks");
+    match &data.checks {
+        Section::NotConfigured => {
+            blocks.push(tx.not_configured(checks_title, tx.hint_for(Capability::Checks)))
+        }
+        Section::Failed(error) => blocks.push(tx.failed(checks_title, error)),
+        Section::Ready(checks) if checks.is_empty() => blocks.push(tx.empty(checks_title)),
+        Section::Ready(checks) => {
+            for (group, members) in grouped(checks) {
+                blocks.push(Block::Table {
+                    title: if group.is_empty() {
+                        checks_title.clone()
+                    } else {
+                        format!("{checks_title} · {group}")
+                    },
+                    note: None,
+                    columns: vec![
+                        Column::text(tx.t("infra.name")),
+                        Column::number(tx.t("monitoring.response")),
+                        Column::text(tx.t("infra.state")),
+                    ],
+                    rows: members
+                        .iter()
+                        .map(|check| {
+                            vec![
+                                Cell::text(check.name.as_str()),
+                                match check.response_ms {
+                                    Some(ms) => Cell::text(format!("{ms} ms")),
+                                    None => Cell::Empty,
+                                },
+                                tx.status_cell(up_or_down(check.healthy)),
+                            ]
+                        })
+                        .collect(),
+                });
+            }
+        }
+    }
+    tx.screen(Module::Monitoring, blocks)
+}
+
+pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
+    let mut blocks = Vec::new();
+    if data.sources.is_empty() {
+        blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Models)));
+    }
+    for source in &data.sources {
+        blocks.push(tx.section(
+            source.name.clone(),
+            &source.models,
+            tx.hint_for(Capability::Models),
+            |title, models| {
+                if models.is_empty() {
+                    return tx.empty(title);
+                }
+                Block::Table {
+                    title,
+                    note: None,
+                    columns: vec![
+                        Column::text(tx.t("ml.model")),
+                        Column::text(tx.t("ml.owner")),
+                    ],
+                    rows: models
+                        .iter()
+                        .map(|model| {
+                            vec![
+                                Cell::link(model.id.as_str(), model.url.as_deref()),
+                                Cell::optional(model.owner.as_deref()),
+                            ]
+                        })
+                        .collect(),
+                }
+            },
+        ));
+    }
+    tx.screen(Module::Ml, blocks)
+}
+
+pub fn vault(tx: &Texts, data: &Vault) -> Screen {
+    let block = tx.section(
+        String::new(),
+        &data.status,
+        tx.hint_for(Capability::Vault),
+        |title, status| Block::Cards {
+            title,
+            style: CardStyle::Panel,
+            cards: vec![Card {
+                title: status.url.clone(),
+                status: Some(tx.status(Health::Up)),
+                lines: status
+                    .version
+                    .iter()
+                    .map(|version| format!("{} {version}", tx.t("vault.version")))
+                    .collect(),
+                footer: Some(tx.t("vault.note")),
+                action: Some(Action {
+                    label: tx.t("vault.open"),
+                    url: status.url.clone(),
+                }),
+                ..Card::default()
+            }],
+        },
+    );
+    tx.screen(Module::Vault, vec![block])
 }
 
 const SERVICE_EXAMPLE: &str =
@@ -47,41 +900,20 @@ const SERVICE_EXAMPLE: &str =
 
 /// The service map: what is registered, what each service feeds, and the
 /// kinds of service that can be added.
-pub fn services(tx: &Texts, services: &[ServiceStatus], adapters: &[AdapterInfo]) -> Screen {
+pub fn services(tx: &Texts, services: &[ServiceStatus]) -> Screen {
     let mut blocks = Vec::new();
     if services.is_empty() {
         blocks.push(Block::Notice {
             title: tx.t("services.registered"),
             tone: Tone::NotConfigured,
             text: tx.t("services.none"),
+            detail: None,
             code: Some(SERVICE_EXAMPLE.to_string()),
         });
     } else {
-        let rows = services
-            .iter()
-            .map(|status| {
-                let service = &status.service;
-                let feeds: Vec<String> = service
-                    .modules
-                    .iter()
-                    .map(|module| tx.t(module.text_key()))
-                    .collect();
-                vec![
-                    Cell::link(service.name.as_str(), service.url.as_deref()),
-                    Cell::text(service.id.as_str()),
-                    Cell::text(service.adapter.as_str()),
-                    if feeds.is_empty() {
-                        Cell::Empty
-                    } else {
-                        Cell::Tags { tags: feeds }
-                    },
-                    Cell::optional(service.runs_on.as_deref()),
-                    tx.status(status.health),
-                ]
-            })
-            .collect();
         blocks.push(Block::Table {
             title: tx.t("services.registered"),
+            note: None,
             columns: vec![
                 Column::text(tx.t("services.service")),
                 Column::text(tx.t("services.id")),
@@ -90,61 +922,103 @@ pub fn services(tx: &Texts, services: &[ServiceStatus], adapters: &[AdapterInfo]
                 Column::text(tx.t("services.runs_on")),
                 Column::text(tx.t("services.state")),
             ],
-            rows,
+            rows: services
+                .iter()
+                .map(|status| {
+                    let service = &status.service;
+                    let feeds: Vec<String> = service
+                        .modules
+                        .iter()
+                        .map(|module| tx.t(module.text_key()))
+                        .collect();
+                    vec![
+                        Cell::link(service.name.as_str(), service.url.as_deref()),
+                        Cell::code(service.id.as_str()),
+                        Cell::code(service.adapter.as_str()),
+                        if feeds.is_empty() {
+                            Cell::Empty
+                        } else {
+                            Cell::Tags { tags: feeds }
+                        },
+                        Cell::optional(service.runs_on.as_deref()),
+                        tx.status_cell(status.health),
+                    ]
+                })
+                .collect(),
         });
     }
-    let rows = adapters
-        .iter()
-        .map(|adapter| {
-            let provides: Vec<String> = adapter
-                .capabilities
+    if !tx.adapters.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("services.adapters"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("services.adapter")),
+                Column::text(tx.t("services.what")),
+                Column::text(tx.t("services.provides")),
+                Column::text(tx.t("services.options")),
+            ],
+            rows: tx
+                .adapters
                 .iter()
-                .map(|capability| tx.capability(*capability))
-                .collect();
-            vec![
-                Cell::text(adapter.name),
-                Cell::text(tx.adapter_summary(adapter)),
-                if provides.is_empty() {
-                    Cell::Empty
-                } else {
-                    Cell::Tags { tags: provides }
-                },
-                if adapter.options.is_empty() {
-                    Cell::Empty
-                } else {
-                    Cell::text(adapter.options.join(", "))
-                },
-            ]
-        })
-        .collect();
-    blocks.push(Block::Table {
-        title: tx.t("services.adapters"),
-        columns: vec![
-            Column::text(tx.t("services.adapter")),
-            Column::text(tx.t("services.what")),
-            Column::text(tx.t("services.provides")),
-            Column::text(tx.t("services.options")),
-        ],
-        rows,
-    });
-    Screen {
-        module: Module::Services,
-        title: tx.t(Module::Services.text_key()),
-        blocks,
+                .map(|adapter| {
+                    let provides: Vec<String> = adapter
+                        .capabilities
+                        .iter()
+                        .map(|capability| tx.capability(*capability))
+                        .collect();
+                    vec![
+                        Cell::code(adapter.name),
+                        Cell::text(tx.adapter_summary(adapter)),
+                        if provides.is_empty() {
+                            Cell::Empty
+                        } else {
+                            Cell::Tags { tags: provides }
+                        },
+                        if adapter.options.is_empty() {
+                            Cell::Empty
+                        } else {
+                            Cell::code(adapter.options.join(", "))
+                        },
+                    ]
+                })
+                .collect(),
+        });
     }
+    tx.screen(Module::Services, blocks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CheckSummary, Dns};
     use paapeos_core::service::ServiceInfo;
+
+    fn adapter(name: &'static str, capability: Capability) -> AdapterInfo {
+        AdapterInfo {
+            name,
+            summary: "Reads things",
+            capabilities: vec![capability],
+            needs_url: true,
+            options: Vec::new(),
+        }
+    }
+
+    fn with<R>(lang: Lang, adapters: &[AdapterInfo], run: impl FnOnce(&Texts) -> R) -> R {
+        let i18n = I18n::load().unwrap();
+        run(&Texts {
+            i18n: &i18n,
+            lang,
+            site: "Home lab",
+            adapters,
+        })
+    }
 
     fn status(id: &str, url: Option<&str>) -> ServiceStatus {
         ServiceStatus {
             service: ServiceInfo {
                 id: id.to_string(),
                 name: id.to_uppercase(),
-                adapter: "plex".to_string(),
+                adapter: "films".to_string(),
                 capabilities: vec![Capability::Media],
                 modules: vec![Module::Media],
                 url: url.map(str::to_string),
@@ -155,14 +1029,152 @@ mod tests {
         }
     }
 
+    fn nothing_configured() -> Vec<Screen> {
+        with(Lang::En, &[adapter("films", Capability::Media)], |tx| {
+            vec![
+                overview(
+                    tx,
+                    &Overview {
+                        health: Health::Up,
+                        attention: Vec::new(),
+                        checks: Section::<CheckSummary>::NotConfigured,
+                        machines: Section::NotConfigured,
+                        apps: Section::NotConfigured,
+                    },
+                ),
+                apps(tx, &Section::NotConfigured),
+                media(tx, &Media { servers: Vec::new() }),
+                code(tx, &Code { hosts: Vec::new() }),
+                agents(tx, &Section::NotConfigured),
+                network(
+                    tx,
+                    &Network {
+                        dns: Section::<Dns>::NotConfigured,
+                    },
+                ),
+                infra(
+                    tx,
+                    &Infra {
+                        machines: Section::NotConfigured,
+                        nodes: Section::NotConfigured,
+                        workloads: Section::NotConfigured,
+                    },
+                ),
+                storage(
+                    tx,
+                    &Storage {
+                        filesystems: Section::NotConfigured,
+                        volumes: Section::NotConfigured,
+                    },
+                ),
+                monitoring(
+                    tx,
+                    &Monitoring {
+                        alerts: Section::NotConfigured,
+                        checks: Section::NotConfigured,
+                    },
+                ),
+                machine_learning(
+                    tx,
+                    &MachineLearning {
+                        sources: Vec::new(),
+                    },
+                ),
+                vault(
+                    tx,
+                    &Vault {
+                        status: Section::NotConfigured,
+                    },
+                ),
+                services(tx, &[]),
+            ]
+        })
+    }
+
     #[test]
-    fn the_map_names_modules_in_the_reader_language_and_no_service_by_hand() {
+    fn every_module_has_a_screen_that_says_what_is_missing() {
+        let screens = nothing_configured();
+        assert_eq!(screens.len(), Module::ALL.len());
+        for (screen, module) in screens.iter().zip(Module::ALL) {
+            assert_eq!(screen.module, module);
+            assert!(!screen.title.is_empty());
+            assert!(!screen.blocks.is_empty(), "{}", module.slug());
+        }
+        let unconfigured = screens
+            .iter()
+            .flat_map(|screen| &screen.blocks)
+            .filter(|block| {
+                matches!(
+                    block,
+                    Block::Notice {
+                        tone: Tone::NotConfigured,
+                        code: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(unconfigured >= 11, "only {unconfigured} hints");
+    }
+
+    #[test]
+    fn hints_come_from_the_adapter_registry() {
+        let adapters = [
+            adapter("films", Capability::Media),
+            adapter("shows", Capability::Media),
+            adapter("repos", Capability::Code),
+        ];
+        with(Lang::En, &adapters, |tx| {
+            assert!(tx
+                .hint_for(Capability::Media)
+                .contains("adapter = \"films\"   # or: shows"));
+            assert!(tx
+                .hint_for(Capability::Code)
+                .ends_with("adapter = \"repos\""));
+            assert!(tx.hint_for(Capability::Vault).contains("adapter = \"...\""));
+        });
+    }
+
+    #[test]
+    fn the_overview_opens_with_a_headline_in_the_reader_language() {
         let i18n = I18n::load().unwrap();
-        let tx = Texts {
-            i18n: &i18n,
-            lang: Lang::Pt,
-        };
-        let screen = services(&tx, &[status("films", Some("http://m"))], &[]);
+        for lang in Lang::ALL {
+            let screen = with(lang, &[], |tx| {
+                overview(
+                    tx,
+                    &Overview {
+                        health: Health::Up,
+                        attention: Vec::new(),
+                        checks: Section::Ready(CheckSummary {
+                            healthy: 3,
+                            total: 4,
+                        }),
+                        machines: Section::NotConfigured,
+                        apps: Section::NotConfigured,
+                    },
+                )
+            });
+            let Block::Hero {
+                eyebrow,
+                headline,
+                facts,
+                ..
+            } = &screen.blocks[0]
+            else {
+                panic!("the overview opens with a hero");
+            };
+            assert_eq!(eyebrow, "Home lab");
+            assert_eq!(headline, i18n.t(lang, "overview.all_good"));
+            assert_eq!(facts[0].value, "3/4");
+        }
+    }
+
+    #[test]
+    fn the_map_names_modules_in_the_reader_language() {
+        let i18n = I18n::load().unwrap();
+        let screen = with(Lang::Pt, &[], |tx| {
+            services(tx, &[status("films", Some("http://m"))])
+        });
         let Block::Table { rows, .. } = &screen.blocks[0] else {
             panic!("a table of services");
         };
@@ -183,12 +1195,7 @@ mod tests {
 
     #[test]
     fn an_empty_registry_says_how_to_add_a_service() {
-        let i18n = I18n::load().unwrap();
-        let tx = Texts {
-            i18n: &i18n,
-            lang: Lang::En,
-        };
-        let screen = services(&tx, &[], &[]);
+        let screen = with(Lang::En, &[], |tx| services(tx, &[]));
         assert!(matches!(
             &screen.blocks[0],
             Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. } if code.contains("[[services]]")
@@ -196,7 +1203,7 @@ mod tests {
     }
 
     #[test]
-    fn every_capability_and_adapter_text_exists_in_every_language() {
+    fn every_capability_has_a_name_in_every_language() {
         let i18n = I18n::load().unwrap();
         for lang in Lang::ALL {
             for capability in Capability::ALL {
@@ -204,5 +1211,97 @@ mod tests {
                 assert!(i18n.has(lang, &key), "{key} in {}", lang.code());
             }
         }
+    }
+
+    #[test]
+    fn every_text_key_used_by_the_screens_is_translated() {
+        const NAMESPACES: [&str; 17] = [
+            "media",
+            "code",
+            "agents",
+            "network",
+            "nav",
+            "state",
+            "overview",
+            "infra",
+            "storage",
+            "monitoring",
+            "ml",
+            "vault",
+            "services",
+            "common",
+            "attention",
+            "health",
+            "capability",
+        ];
+        let i18n = I18n::load().unwrap();
+        let source = include_str!("screens.rs");
+        let mut found = 0;
+        for literal in source.split('"') {
+            let Some((namespace, rest)) = literal.split_once('.') else {
+                continue;
+            };
+            let is_key = NAMESPACES.contains(&namespace)
+                && !rest.is_empty()
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.');
+            if is_key {
+                found += 1;
+                for lang in Lang::ALL {
+                    assert!(
+                        i18n.has(lang, literal),
+                        "{literal} missing in {}",
+                        lang.code()
+                    );
+                }
+            }
+        }
+        assert!(found > 60, "the scan found only {found} keys");
+    }
+
+    #[test]
+    fn discovered_apps_show_the_first_label_of_their_host() {
+        let app = |name: &str, source: AppSource| App {
+            name: name.to_string(),
+            url: format!("https://{name}/path?x=1"),
+            category: String::new(),
+            source,
+            health: Health::Unknown,
+        };
+        assert_eq!(
+            display_name(&app("git.example.test", AppSource::Discovered)),
+            "git"
+        );
+        assert_eq!(
+            display_name(&app("My Wiki", AppSource::Declared)),
+            "My Wiki"
+        );
+        assert_eq!(
+            host_of(&app("git.example.test", AppSource::Discovered).url),
+            "git.example.test"
+        );
+    }
+
+    #[test]
+    fn used_space_is_a_percentage_of_size() {
+        assert_eq!(used_percent(100.0, 25.0), Some(75.0));
+        assert_eq!(used_percent(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn checks_are_grouped_in_order() {
+        let check = |group: &str, name: &str| Check {
+            group: group.to_string(),
+            name: name.to_string(),
+            healthy: true,
+            response_ms: None,
+            checked_at: None,
+        };
+        let checks = vec![check("a", "1"), check("a", "2"), check("b", "3")];
+        let groups = grouped(&checks);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].1.len(), 2);
+        assert_eq!(groups[1].0, "b");
     }
 }

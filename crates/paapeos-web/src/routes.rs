@@ -260,6 +260,13 @@ pub fn catalog() -> Vec<Route> {
             || get(api::api_adapters),
         ),
         route(
+            "GET",
+            "/api/v1/ui/{module}",
+            Api,
+            "One module's screen as generic blocks, translated (Accept-Language): for any front end",
+            || get(api::api_ui),
+        ),
+        route(
             "POST",
             "/mcp",
             Mcp,
