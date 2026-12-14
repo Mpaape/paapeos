@@ -1,32 +1,33 @@
-//! Inbound adapter: the web interface and the JSON API.
+//! Inbound adapter: the web interface, the JSON API and the MCP endpoint.
 //!
 //! Pages are rendered on the server as plain HTML and CSS. There is no
 //! client-side script, so the same pages work on a phone, a desktop browser
-//! and a TV browser, and every module is also available as JSON under
-//! `/api/v1/` for native clients.
+//! and a TV browser. Every module is also available as JSON under `/api/v1/`
+//! for native clients, and as tools under `/mcp` for AI agents.
+//!
+//! Every route is declared once, in [`routes`]; controllers hold one function
+//! per route and no logic.
 
 mod context;
+mod controllers;
+mod mcp;
+pub mod routes;
 mod views;
 
-use axum::extract::{Path, Request, State};
+use axum::extract::Request;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Redirect, Response};
-use axum::routing::get;
-use axum::{Json, Router};
+use axum::response::{Html, IntoResponse, Response};
+use axum::Router;
 use maud::Markup;
-use paapeos_app::{
-    Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Service, Storage, Vault,
-};
+use paapeos_app::Service;
 use paapeos_core::config::Config;
 use paapeos_core::i18n::{I18n, Lang};
-use paapeos_core::model::{Agent, App, Module};
-use paapeos_core::Section;
+use paapeos_core::model::Module;
 use std::sync::Arc;
 use views::Ctx;
 
-const LANG_COOKIE: &str = "paapeos_lang";
-const STYLESHEET: &str = include_str!("../assets/app.css");
+pub(crate) const LANG_COOKIE: &str = "paapeos_lang";
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
      frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
@@ -37,10 +38,10 @@ pub struct AppState {
     pub version: &'static str,
 }
 
-type Shared = Arc<AppState>;
+pub(crate) type Shared = Arc<AppState>;
 
 impl AppState {
-    fn ctx(&self, headers: &HeaderMap, active: Module) -> Ctx<'_> {
+    pub(crate) fn ctx(&self, headers: &HeaderMap, active: Module) -> Ctx<'_> {
         Ctx {
             lang: lang_from(headers, self.config.default_lang()),
             i18n: &self.i18n,
@@ -50,38 +51,37 @@ impl AppState {
             active,
         }
     }
+
+    /// The document for agents: the owner's notes, then the live state.
+    pub(crate) async fn context_document(&self) -> String {
+        let snapshot = self.service.snapshot().await;
+        let notes =
+            self.config
+                .context
+                .notes_file
+                .as_ref()
+                .map(|path| match std::fs::read_to_string(path) {
+                    Ok(notes) => notes,
+                    Err(error) => format!(
+                        "The notes file {} could not be read: {error}",
+                        path.display()
+                    ),
+                });
+        context::render(
+            &self.config.server.title,
+            self.version,
+            notes.as_deref(),
+            &snapshot,
+        )
+    }
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/", get(overview))
-        .route("/apps", get(apps))
-        .route("/media", get(media))
-        .route("/code", get(code))
-        .route("/agents", get(agents))
-        .route("/infra", get(infra))
-        .route("/network", get(network))
-        .route("/storage", get(storage))
-        .route("/monitoring", get(monitoring))
-        .route("/ml", get(machine_learning))
-        .route("/vault", get(vault))
-        .route("/lang/{code}", get(set_lang))
-        .route("/assets/app.css", get(stylesheet))
-        .route("/healthz", get(healthz))
-        .route("/api/v1/version", get(api_version))
-        .route("/api/v1/context", get(api_context))
-        .route("/context.md", get(api_context))
-        .route("/api/v1/overview", get(api_overview))
-        .route("/api/v1/apps", get(api_apps))
-        .route("/api/v1/media", get(api_media))
-        .route("/api/v1/code", get(api_code))
-        .route("/api/v1/agents", get(api_agents))
-        .route("/api/v1/infra", get(api_infra))
-        .route("/api/v1/network", get(api_network))
-        .route("/api/v1/storage", get(api_storage))
-        .route("/api/v1/monitoring", get(api_monitoring))
-        .route("/api/v1/ml", get(api_machine_learning))
-        .route("/api/v1/vault", get(api_vault))
+    let mut router: Router<Shared> = Router::new();
+    for route in routes::catalog() {
+        router = router.route(route.path, (route.handler)());
+    }
+    router
         .with_state(Arc::new(state))
         .layer(middleware::from_fn(answer_own_probes))
 }
@@ -101,7 +101,7 @@ async fn answer_own_probes(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-fn page(markup: Markup) -> Response {
+pub(crate) fn page(markup: Markup) -> Response {
     (
         [
             (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
@@ -114,197 +114,8 @@ fn page(markup: Markup) -> Response {
         .into_response()
 }
 
-async fn overview(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.overview().await;
-    page(views::overview(
-        &state.ctx(&headers, Module::Overview),
-        &data,
-    ))
-}
-
-async fn apps(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.apps().await;
-    page(views::apps(&state.ctx(&headers, Module::Apps), &data))
-}
-
-async fn media(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.media().await;
-    page(views::media(&state.ctx(&headers, Module::Media), &data))
-}
-
-async fn code(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.code().await;
-    page(views::code(&state.ctx(&headers, Module::Code), &data))
-}
-
-async fn agents(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.agents().await;
-    page(views::agents(&state.ctx(&headers, Module::Agents), &data))
-}
-
-async fn network(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.network().await;
-    page(views::network(&state.ctx(&headers, Module::Network), &data))
-}
-
-async fn infra(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.infra().await;
-    page(views::infra(&state.ctx(&headers, Module::Infra), &data))
-}
-
-async fn storage(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.storage().await;
-    page(views::storage(&state.ctx(&headers, Module::Storage), &data))
-}
-
-async fn monitoring(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.monitoring().await;
-    page(views::monitoring(
-        &state.ctx(&headers, Module::Monitoring),
-        &data,
-    ))
-}
-
-async fn machine_learning(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.machine_learning().await;
-    page(views::machine_learning(
-        &state.ctx(&headers, Module::Ml),
-        &data,
-    ))
-}
-
-async fn vault(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let data = state.service.vault().await;
-    page(views::vault(&state.ctx(&headers, Module::Vault), &data))
-}
-
-async fn api_overview(State(state): State<Shared>) -> Json<Overview> {
-    Json(state.service.overview().await)
-}
-
-async fn api_apps(State(state): State<Shared>) -> Json<Section<Vec<App>>> {
-    Json(state.service.apps().await)
-}
-
-async fn api_media(State(state): State<Shared>) -> Json<Media> {
-    Json(state.service.media().await)
-}
-
-async fn api_code(State(state): State<Shared>) -> Json<Code> {
-    Json(state.service.code().await)
-}
-
-async fn api_agents(State(state): State<Shared>) -> Json<Section<Vec<Agent>>> {
-    Json(state.service.agents().await)
-}
-
-async fn api_network(State(state): State<Shared>) -> Json<Network> {
-    Json(state.service.network().await)
-}
-
-async fn api_infra(State(state): State<Shared>) -> Json<Infra> {
-    Json(state.service.infra().await)
-}
-
-async fn api_storage(State(state): State<Shared>) -> Json<Storage> {
-    Json(state.service.storage().await)
-}
-
-async fn api_monitoring(State(state): State<Shared>) -> Json<Monitoring> {
-    Json(state.service.monitoring().await)
-}
-
-async fn api_machine_learning(State(state): State<Shared>) -> Json<MachineLearning> {
-    Json(state.service.machine_learning().await)
-}
-
-async fn api_vault(State(state): State<Shared>) -> Json<Vault> {
-    Json(state.service.vault().await)
-}
-
-/// Everything an agent needs to work on this lab, as one Markdown document.
-async fn api_context(State(state): State<Shared>) -> Response {
-    let snapshot = state.service.snapshot().await;
-    let notes = state
-        .config
-        .context
-        .notes_file
-        .as_ref()
-        .map(|path| match std::fs::read_to_string(path) {
-            Ok(notes) => notes,
-            Err(error) => format!(
-                "The notes file {} could not be read: {error}",
-                path.display()
-            ),
-        });
-    let body = context::render(
-        &state.config.server.title,
-        state.version,
-        notes.as_deref(),
-        &snapshot,
-    );
-    (
-        [
-            (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-async fn api_version(State(state): State<Shared>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "name": "paapeos", "version": state.version }))
-}
-
-async fn healthz() -> &'static str {
-    "ok"
-}
-
-async fn stylesheet() -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
-        ],
-        STYLESHEET,
-    )
-        .into_response()
-}
-
-/// Remembers the chosen language and returns to the page the person was on.
-async fn set_lang(Path(code): Path<String>, headers: HeaderMap) -> Response {
-    let Some(lang) = Lang::parse(&code) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let back = headers
-        .get(header::REFERER)
-        .and_then(|value| value.to_str().ok())
-        .map(local_path)
-        .unwrap_or_else(|| "/".to_string());
-    let cookie = format!(
-        "{LANG_COOKIE}={}; Path=/; Max-Age=31536000; SameSite=Lax",
-        lang.code()
-    );
-    ([(header::SET_COOKIE, cookie)], Redirect::to(&back)).into_response()
-}
-
-/// Only the path of the referring page is kept, so the redirect stays on this site.
-fn local_path(referer: &str) -> String {
-    let after_scheme = referer
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(referer);
-    match after_scheme.find('/') {
-        Some(index) if !after_scheme[index..].starts_with("//") => {
-            after_scheme[index..].to_string()
-        }
-        _ => "/".to_string(),
-    }
-}
-
 /// The language cookie wins, then the browser's preference, then the default.
-fn lang_from(headers: &HeaderMap, default: Lang) -> Lang {
+pub(crate) fn lang_from(headers: &HeaderMap, default: Lang) -> Lang {
     let from_cookie = headers
         .get_all(header::COOKIE)
         .iter()
@@ -358,6 +169,107 @@ mod tests {
             .await
             .unwrap();
         (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    async fn post_mcp(body: &str) -> (StatusCode, serde_json::Value) {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = app().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn every_route_in_the_catalog_is_served() {
+        for route in routes::catalog() {
+            if route.method != "GET" || route.path.contains('{') {
+                continue;
+            }
+            let (status, _) = get_page(route.path, "accept-language", "en").await;
+            assert_eq!(status, StatusCode::OK, "{}", route.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_catalog_is_served_and_lists_itself() {
+        let (status, body) = get_page("/api/v1/routes", "accept", "application/json").await;
+        assert_eq!(status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let routes = json.as_array().expect("an array of routes");
+        assert_eq!(routes.len(), routes::catalog().len());
+        assert!(routes
+            .iter()
+            .any(|r| r["path"] == "/api/v1/routes" && r["method"] == "GET" && r["kind"] == "api"));
+        assert!(routes
+            .iter()
+            .any(|r| r["path"] == "/mcp" && r["method"] == "POST"));
+    }
+
+    #[tokio::test]
+    async fn mcp_initializes_with_a_version_the_client_asked_for() {
+        let (status, json) = post_mcp(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["id"], 1);
+        assert_eq!(json["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(json["result"]["serverInfo"]["name"], "paapeos");
+        let (_, json) = post_mcp(
+            r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#,
+        )
+        .await;
+        assert_eq!(json["result"]["protocolVersion"], "2025-06-18");
+    }
+
+    #[tokio::test]
+    async fn mcp_lists_every_tool_and_each_one_answers() {
+        let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#).await;
+        let tools = json["result"]["tools"].as_array().expect("tools");
+        assert_eq!(tools.len(), mcp::TOOLS.len());
+        for tool in mcp::TOOLS.iter() {
+            let body = format!(
+                r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"{}","arguments":{{}}}}}}"#,
+                tool.name
+            );
+            let (status, json) = post_mcp(&body).await;
+            assert_eq!(status, StatusCode::OK, "{}", tool.name);
+            assert_eq!(json["result"]["isError"], false, "{}", tool.name);
+            let text = json["result"]["content"][0]["text"].as_str().unwrap_or("");
+            assert!(!text.is_empty(), "{}", tool.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_refuses_what_it_does_not_know() {
+        let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#).await;
+        assert_eq!(json["error"]["code"], -32601);
+        let (_, json) = post_mcp(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reboot"}}"#,
+        )
+        .await;
+        assert_eq!(json["error"]["code"], -32602);
+        let (status, json) = post_mcp("not json").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["error"]["code"], -32700);
+    }
+
+    #[tokio::test]
+    async fn mcp_notifications_get_no_answer_and_get_is_not_offered() {
+        let (status, json) =
+            post_mcp(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert!(json.is_null());
+        let (status, _) = get_page("/mcp", "accept", "text/event-stream").await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[tokio::test]
@@ -456,14 +368,6 @@ mod tests {
         let live = body.find("## Needs attention").expect("live state follows");
         assert!(notes < live);
         assert!(body.contains("paapeOS 9.9.9"));
-    }
-
-    #[test]
-    fn redirects_never_leave_the_site() {
-        assert_eq!(local_path("http://a.test/infra"), "/infra");
-        assert_eq!(local_path("http://a.test"), "/");
-        assert_eq!(local_path("http://a.test//evil.test"), "/");
-        assert_eq!(local_path("nonsense"), "/");
     }
 
     #[test]

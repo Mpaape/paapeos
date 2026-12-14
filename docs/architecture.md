@@ -23,7 +23,7 @@ paapeOS is a small hexagonal application: a domain with ports in the middle, ada
 | `paapeos-core` | Domain model, the ports, the configuration schema, translations. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit and returns what a screen shows. | core |
 | `paapeos-providers` | Outbound adapters. One module per external service. | core |
-| `paapeos-web` | Inbound adapter. Renders use-case results as HTML or JSON. | core, app |
+| `paapeos-web` | Inbound adapter. A route catalog, controllers (pages, JSON API, MCP, system) and views. | core, app |
 | `paaped` | Reads the configuration, builds the configured providers, serves. | all |
 
 `paapeos-web` and `paapeos-app` never name a concrete provider, and `paapeos-providers` knows nothing about HTTP serving or HTML.
@@ -47,13 +47,13 @@ There is no fourth state and no default value. A view cannot render a number tha
 
 ## Adding a module
 
-Add the variant to `Module`, a use case to `paapeos-app`, a view and two routes (page and JSON) to `paapeos-web`, and the navigation text to the three files in `locales/`. Tests fail if a text key used by a view is missing in any language.
+Add the variant to `Module`, a use case to `paapeos-app`, a view, two controllers (page and JSON) and their two lines in the route catalog (`routes.rs`) to `paapeos-web`, an MCP tool, and the navigation text to the three files in `locales/`. Tests fail if a text key used by a view is missing in any language.
 
 ## Interface
 
 Pages are rendered on the server. There is no client-side script: the same HTML works on a phone, a desktop and a TV browser, and the content security policy forbids scripts entirely. Pages refresh on a timer set in the configuration.
 
-Native clients (desktop, mobile, TV) are meant to consume `/api/v1/`, which returns exactly what the pages render.
+Native clients (desktop, mobile, TV) are meant to consume `/api/v1/`, which returns exactly what the pages render. AI agents use `/api/v1/context` and the MCP endpoint at `/mcp`. See [api.md](api.md).
 
 ## Decisions
 

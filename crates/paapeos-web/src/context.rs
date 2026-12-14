@@ -1,6 +1,7 @@
 //! The lab described for an AI agent: one Markdown document with the owner's
 //! notes followed by the live state of every module.
 
+use crate::routes::{self, Kind};
 use paapeos_app::Snapshot;
 use paapeos_core::format;
 use paapeos_core::i18n::Lang;
@@ -329,12 +330,17 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
         ));
     });
 
+    out.push_str("\n## Routes\n\n");
     out.push_str(
-        "\n## API\n\n\
-         Read-only JSON under /api/v1/: overview, apps, agents, infra, storage, network, \
-         monitoring, media, code, ml, vault, version. Each section is \
-         {\"state\": \"ready\" | \"not_configured\" | \"failed\", \"data\": ...}. \
-         This document is /api/v1/context.\n",
+        "Read-only. Every JSON section is {\"state\": \"ready\" | \"not_configured\" | \"failed\", \"data\": ...}.\n",
     );
+    for route in routes::catalog() {
+        if matches!(route.kind, Kind::Api | Kind::Mcp) {
+            out.push_str(&format!(
+                "- {} {}: {}\n",
+                route.method, route.path, route.summary
+            ));
+        }
+    }
     out
 }
