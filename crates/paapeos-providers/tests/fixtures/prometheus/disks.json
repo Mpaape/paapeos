@@ -1,0 +1,228 @@
+{
+ "status": "success",
+ "data": {
+  "resultType": "vector",
+  "result": [
+   {
+    "metric": {
+     "__name__": "smartctl_device",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "model_name": "SSD 120GB",
+     "model_family": "unknown",
+     "protocol": "ATA",
+     "interface": "sat"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_smart_status",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_temperature",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "temperature_type": "current"
+    },
+    "value": [
+     1767225600.0,
+     "40"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_temperature",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "temperature_type": "drive_trip"
+    },
+    "value": [
+     1767225600.0,
+     "70"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_capacity_bytes",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart"
+    },
+    "value": [
+     1767225600.0,
+     "120034123776"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_power_on_seconds",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart"
+    },
+    "value": [
+     1767225600.0,
+     "3600000"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_attribute",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "attribute_name": "Reallocated_Sector_Ct",
+     "attribute_id": "5",
+     "attribute_value_type": "raw"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_attribute",
+     "device": "sda",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "attribute_name": "Current_Pending_Sector",
+     "attribute_id": "197",
+     "attribute_value_type": "raw"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device",
+     "device": "sdb",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "model_name": "Disk 8TB",
+     "model_family": "unknown",
+     "protocol": "ATA"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_smart_status",
+     "device": "sdb",
+     "instance": "10.0.0.20:9100",
+     "job": "smart"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_attribute",
+     "device": "sdb",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "attribute_name": "Reallocated_Sector_Ct",
+     "attribute_id": "5",
+     "attribute_value_type": "raw"
+    },
+    "value": [
+     1767225600.0,
+     "8"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartctl_device_attribute",
+     "device": "sdb",
+     "instance": "10.0.0.20:9100",
+     "job": "smart",
+     "attribute_name": "Current_Pending_Sector",
+     "attribute_id": "197",
+     "attribute_value_type": "raw"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartmon_device_info",
+     "disk": "/dev/sdb",
+     "instance": "10.0.0.30:9100",
+     "job": "node",
+     "type": "sat",
+     "device_model": "Old Disk 4TB"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartmon_device_smart_healthy",
+     "disk": "/dev/sdb",
+     "instance": "10.0.0.30:9100",
+     "job": "node",
+     "type": "sat"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartmon_temperature_celsius_raw_value",
+     "disk": "/dev/sdb",
+     "instance": "10.0.0.30:9100",
+     "job": "node",
+     "type": "sat",
+     "smart_id": "194"
+    },
+    "value": [
+     1767225600.0,
+     "51"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "smartmon_power_on_hours_raw_value",
+     "disk": "/dev/sdb",
+     "instance": "10.0.0.30:9100",
+     "job": "node",
+     "type": "sat",
+     "smart_id": "9"
+    },
+    "value": [
+     1767225600.0,
+     "40000"
+    ]
+   }
+  ]
+ }
+}

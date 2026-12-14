@@ -1,8 +1,14 @@
-//! Machines and filesystems from `node_exporter` metrics in Prometheus.
+//! Machines and filesystems from `node_exporter` metrics in Prometheus, and,
+//! when those metrics are there, storage pools and the SMART report of disks.
+//!
+//! Pools come from `node_zfs_zpool_state` (`node_exporter`) or
+//! `zfs_pool_health` (`zfs_exporter`); disks from `smartctl_exporter`
+//! (`smartctl_device_*`) or the `smartmon` text-file collector
+//! (`smartmon_*`). Without any of them the lists are empty.
 
 use crate::http::{base, bearer, json};
 use async_trait::async_trait;
-use paapeos_core::model::{Filesystem, Machine};
+use paapeos_core::model::{Disk, Filesystem, Machine, Pool};
 use paapeos_core::ports::{MachineProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
@@ -17,6 +23,11 @@ const MEMORY: &str = "100 * (1 - node_memory_MemAvailable_bytes / node_memory_Me
 const MEMORY_TOTAL: &str = "node_memory_MemTotal_bytes";
 const ROOT_AVAIL: &str = r#"max by (instance) (node_filesystem_avail_bytes{mountpoint="/"})"#;
 const ROOT_SIZE: &str = r#"max by (instance) (node_filesystem_size_bytes{mountpoint="/"})"#;
+/// Pool state and size, from `node_exporter` or `zfs_exporter`.
+const POOLS: &str =
+    r#"{__name__=~"node_zfs_zpool_state|zfs_pool_health|zfs_pool_size_bytes|zfs_pool_free_bytes"}"#;
+/// SMART metrics from `smartctl_exporter` or the `smartmon` text-file collector.
+const DISKS: &str = r#"{__name__=~"smartctl_device|smartctl_device_smart_status|smartctl_device_temperature|smartctl_device_capacity_bytes|smartctl_device_power_on_seconds|smartmon_device_info|smartmon_device_smart_healthy|smartmon_temperature_celsius_raw_value|smartmon_reallocated_sector_ct_raw_value|smartmon_current_pending_sector_raw_value|smartmon_power_on_hours_raw_value"} or smartctl_device_attribute{attribute_value_type="raw",attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector"}"#;
 const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|autofs|fuse.*|nfs.*|vfat|efivarfs",mountpoint!~"/var/lib/(kubelet|docker|containers|rancher)/.*|/run/.*|/boot.*"}"#;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +102,154 @@ impl MachineProvider for Prometheus {
         )?;
         Ok(build_filesystems(&names, &size, &avail))
     }
+
+    async fn pools(&self) -> ProviderResult<Vec<Pool>> {
+        let (names, samples) = futures::try_join!(self.query(NAMES), self.query(POOLS))?;
+        Ok(build_pools(&names, &samples))
+    }
+
+    async fn disks(&self) -> ProviderResult<Vec<Disk>> {
+        let (names, samples) = futures::try_join!(self.query(NAMES), self.query(DISKS))?;
+        Ok(build_disks(&names, &samples))
+    }
+}
+
+/// The name of the machine behind a metrics address: its `nodename`, or the
+/// address itself.
+fn machine_name(names: &[Sample], instance: &str) -> String {
+    names
+        .iter()
+        .find(|n| n.label("instance") == instance)
+        .map(|n| n.label("nodename"))
+        .filter(|nodename| !nodename.is_empty())
+        .unwrap_or(instance)
+        .to_string()
+}
+
+/// The states of `zfs_exporter`'s `zfs_pool_health`, by value.
+const ZFS_EXPORTER_STATES: [&str; 7] = [
+    "online",
+    "degraded",
+    "faulted",
+    "offline",
+    "unavail",
+    "removed",
+    "suspended",
+];
+
+/// One pool per machine and pool name, with the state whose sample is 1
+/// (`node_exporter`) or whose number `zfs_pool_health` gives
+/// (`zfs_exporter`). Pools without a state are left out.
+pub fn build_pools(names: &[Sample], samples: &[Sample]) -> Vec<Pool> {
+    let mut pools: BTreeMap<(String, String), Pool> = BTreeMap::new();
+    for sample in samples {
+        let instance = sample.label("instance");
+        let name = match sample.label("zpool") {
+            "" => sample.label("pool"),
+            zpool => zpool,
+        };
+        if instance.is_empty() || name.is_empty() {
+            continue;
+        }
+        let pool = pools
+            .entry((instance.to_string(), name.to_string()))
+            .or_insert_with(|| Pool {
+                machine: machine_name(names, instance),
+                name: name.to_string(),
+                state: String::new(),
+                size_bytes: None,
+                free_bytes: None,
+            });
+        match sample.label("__name__") {
+            "node_zfs_zpool_state" if sample.value >= 1.0 => {
+                pool.state = sample.label("state").to_ascii_lowercase();
+            }
+            "zfs_pool_health" => {
+                // A small non-negative whole number.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let index = sample.value.round().max(0.0) as usize;
+                pool.state = ZFS_EXPORTER_STATES
+                    .get(index)
+                    .map_or_else(|| "unknown".to_string(), |state| (*state).to_string());
+            }
+            "zfs_pool_size_bytes" => pool.size_bytes = whole_bytes(sample.value),
+            "zfs_pool_free_bytes" => pool.free_bytes = whole_bytes(sample.value),
+            _ => {}
+        }
+    }
+    let mut pools: Vec<Pool> = pools
+        .into_values()
+        .filter(|pool| !pool.state.is_empty())
+        .collect();
+    pools.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.name.cmp(&b.name)));
+    pools
+}
+
+/// One disk per machine and device, from either SMART exporter.
+pub fn build_disks(names: &[Sample], samples: &[Sample]) -> Vec<Disk> {
+    let mut disks: BTreeMap<(String, String), Disk> = BTreeMap::new();
+    for sample in samples {
+        let instance = sample.label("instance");
+        let device = match sample.label("device") {
+            "" => sample.label("disk"),
+            device => device,
+        };
+        let device = device.strip_prefix("/dev/").unwrap_or(device);
+        if instance.is_empty() || device.is_empty() {
+            continue;
+        }
+        let disk = disks
+            .entry((instance.to_string(), device.to_string()))
+            .or_insert_with(|| Disk {
+                machine: machine_name(names, instance),
+                device: device.to_string(),
+                model: None,
+                capacity_bytes: None,
+                smart_passed: None,
+                temperature_celsius: None,
+                reallocated_sectors: None,
+                pending_sectors: None,
+                power_on_hours: None,
+            });
+        let model = |label: &str| {
+            Some(sample.label(label).to_string()).filter(|m| !m.is_empty() && m != "unknown")
+        };
+        match sample.label("__name__") {
+            "smartctl_device" => disk.model = model("model_name").or(disk.model.take()),
+            "smartmon_device_info" => disk.model = model("device_model").or(disk.model.take()),
+            "smartctl_device_smart_status" | "smartmon_device_smart_healthy" => {
+                disk.smart_passed = Some(sample.value >= 1.0);
+            }
+            "smartctl_device_temperature" => {
+                if matches!(sample.label("temperature_type"), "" | "current") {
+                    disk.temperature_celsius = Some(sample.value);
+                }
+            }
+            "smartmon_temperature_celsius_raw_value" => {
+                disk.temperature_celsius = Some(sample.value);
+            }
+            "smartctl_device_capacity_bytes" => disk.capacity_bytes = whole_bytes(sample.value),
+            "smartctl_device_power_on_seconds" => {
+                disk.power_on_hours = whole_bytes(sample.value / 3600.0);
+            }
+            "smartmon_power_on_hours_raw_value" => disk.power_on_hours = whole_bytes(sample.value),
+            "smartmon_reallocated_sector_ct_raw_value" => {
+                disk.reallocated_sectors = whole_bytes(sample.value);
+            }
+            "smartmon_current_pending_sector_raw_value" => {
+                disk.pending_sectors = whole_bytes(sample.value);
+            }
+            "smartctl_device_attribute" => match sample.label("attribute_name") {
+                "Reallocated_Sector_Ct" => disk.reallocated_sectors = whole_bytes(sample.value),
+                "Current_Pending_Sector" => disk.pending_sectors = whole_bytes(sample.value),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let mut disks: Vec<Disk> = disks.into_values().collect();
+    disks.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.device.cmp(&b.device)));
+    disks
 }
 
 pub struct MachineSamples {
@@ -150,7 +309,7 @@ fn value_for(samples: &[Sample], instance: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// Prometheus reports sizes as floats; the model holds whole bytes.
+/// Prometheus reports sizes and counts as floats; the model holds whole numbers.
 fn whole_bytes(value: f64) -> Option<u64> {
     // Saturating cast of a finite, non-negative value.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -204,15 +363,7 @@ pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) ->
         avail: u64,
         root_mountpoint: Option<String>,
     }
-    let machine_for = |instance: &str| -> String {
-        names
-            .iter()
-            .find(|n| n.label("instance") == instance)
-            .map(|n| n.label("nodename"))
-            .filter(|nodename| !nodename.is_empty())
-            .unwrap_or(instance)
-            .to_string()
-    };
+    let machine_for = |instance: &str| machine_name(names, instance);
     let mut filesystems: Vec<Filesystem> = Vec::new();
     let mut pools: BTreeMap<(String, String), Pool> = BTreeMap::new();
     for sample in size {
@@ -281,6 +432,7 @@ pub fn build_filesystems(names: &[Sample], size: &[Sample], avail: &[Sample]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_core::model::Health;
     use serde_json::json;
 
     fn sample(labels: &[(&str, &str)], value: f64) -> Sample {
@@ -352,6 +504,71 @@ mod tests {
         assert_eq!(machines[1].name, "beta");
         assert!(!machines[1].up);
         assert_eq!(machines[1].cpu_percent, None, "no metric means no number");
+    }
+
+    fn fixture(name: &str) -> Vec<Sample> {
+        let path = format!(
+            "{}/tests/fixtures/prometheus/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let body: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        parse_vector(&body).unwrap()
+    }
+
+    #[test]
+    fn pools_come_from_either_zfs_exporter() {
+        let pools = build_pools(&fixture("names"), &fixture("pools"));
+        let found: Vec<(&str, &str, &str)> = pools
+            .iter()
+            .map(|p| (p.machine.as_str(), p.name.as_str(), p.state.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("backup-1", "cold", "degraded"),
+                ("nas-1", "tank", "online"),
+            ]
+        );
+        assert_eq!(pools[0].size_bytes, Some(4_000_000_000_000));
+        assert_eq!(pools[0].free_bytes, Some(1_000_000_000_000));
+        assert_eq!(pools[0].health(), Health::Degraded);
+        assert_eq!(pools[1].size_bytes, None);
+    }
+
+    #[test]
+    fn disks_come_from_either_smart_exporter() {
+        let disks = build_disks(&fixture("names"), &fixture("disks"));
+        let devices: Vec<(&str, &str)> = disks
+            .iter()
+            .map(|d| (d.machine.as_str(), d.device.as_str()))
+            .collect();
+        assert_eq!(
+            devices,
+            vec![("backup-1", "sdb"), ("nas-1", "sda"), ("nas-1", "sdb")]
+        );
+        let old = &disks[0];
+        assert_eq!(old.model.as_deref(), Some("Old Disk 4TB"));
+        assert_eq!(old.smart_passed, Some(false));
+        assert_eq!(old.temperature_celsius, Some(51.0));
+        assert_eq!(old.power_on_hours, Some(40_000));
+        assert_eq!(old.health(), Health::Down);
+        let sda = &disks[1];
+        assert_eq!(sda.model.as_deref(), Some("SSD 120GB"));
+        assert_eq!(sda.capacity_bytes, Some(120_034_123_776));
+        assert_eq!(sda.temperature_celsius, Some(40.0), "the current one");
+        assert_eq!(sda.power_on_hours, Some(1000));
+        assert_eq!(sda.health(), Health::Up);
+        let sdb = &disks[2];
+        assert_eq!(sdb.reallocated_sectors, Some(8));
+        assert_eq!(sdb.pending_sectors, Some(0));
+        assert_eq!(sdb.health(), Health::Degraded);
+    }
+
+    #[test]
+    fn no_storage_metrics_means_no_pools_and_no_disks() {
+        let empty: Vec<Sample> = Vec::new();
+        assert!(build_pools(&fixture("names"), &empty).is_empty());
+        assert!(build_disks(&fixture("names"), &empty).is_empty());
     }
 
     #[test]

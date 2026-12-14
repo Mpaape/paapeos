@@ -1,0 +1,135 @@
+{
+ "status": "success",
+ "data": {
+  "resultType": "vector",
+  "result": [
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "online",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "degraded",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "faulted",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "offline",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "removed",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "suspended",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_zfs_zpool_state",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "state": "unavail",
+     "zpool": "tank"
+    },
+    "value": [
+     1767225600.0,
+     "0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "zfs_pool_health",
+     "instance": "10.0.0.30:9100",
+     "job": "zfs",
+     "pool": "cold"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "zfs_pool_size_bytes",
+     "instance": "10.0.0.30:9100",
+     "job": "zfs",
+     "pool": "cold"
+    },
+    "value": [
+     1767225600.0,
+     "4000000000000.0"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "zfs_pool_free_bytes",
+     "instance": "10.0.0.30:9100",
+     "job": "zfs",
+     "pool": "cold"
+    },
+    "value": [
+     1767225600.0,
+     "1000000000000.0"
+    ]
+   }
+  ]
+ }
+}

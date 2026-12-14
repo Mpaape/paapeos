@@ -1,0 +1,36 @@
+{
+ "status": "success",
+ "data": {
+  "resultType": "vector",
+  "result": [
+   {
+    "metric": {
+     "__name__": "node_uname_info",
+     "instance": "10.0.0.20:9100",
+     "job": "node",
+     "nodename": "nas-1",
+     "sysname": "Linux",
+     "machine": "x86_64"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   },
+   {
+    "metric": {
+     "__name__": "node_uname_info",
+     "instance": "10.0.0.30:9100",
+     "job": "node",
+     "nodename": "backup-1",
+     "sysname": "Linux",
+     "machine": "x86_64"
+    },
+    "value": [
+     1767225600.0,
+     "1"
+    ]
+   }
+  ]
+ }
+}
