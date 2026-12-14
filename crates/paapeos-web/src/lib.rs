@@ -84,12 +84,14 @@ impl AppState {
                     ),
                 }
             });
-        context::render(
+        let mut document = context::render(
             &self.config.server.title,
             self.version,
             notes.as_deref(),
             &snapshot,
-        )
+        );
+        document.push_str(&context::inventory(&self.config.inventory));
+        document
     }
 }
 
@@ -390,6 +392,7 @@ mod tests {
             assert!(body.starts_with("# paapeOS: context for agents"), "{path}");
             assert!(body.contains("Nothing needs attention."), "{path}");
             assert!(body.contains("## Machines\n\nNot configured."), "{path}");
+            assert!(body.contains("## Inventory\n\nNo machine is declared."), "{path}");
         }
     }
 
@@ -424,6 +427,31 @@ mod tests {
         }
         let (status, _) = get_page("/api/v1/ui/nonsense", "accept-language", "en").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn the_inventory_lists_what_the_owner_declared() {
+        let host = paapeos_core::config::HostEntry {
+            name: "nas".to_string(),
+            address: Some("10.0.0.2".to_string()),
+            role: Some("storage".to_string()),
+            os: None,
+            hardware: None,
+            access: Some("ssh by key".to_string()),
+            runs: vec!["media server".to_string()],
+            notes: None,
+        };
+        let text = context::inventory(&[host]);
+        assert!(text.contains("- **nas** · 10.0.0.2 · storage\n"));
+        assert!(text.contains("  - runs: media server\n"));
+        assert!(text.contains("  - access: ssh by key\n"));
+    }
+
+    #[tokio::test]
+    async fn the_inventory_is_an_endpoint() {
+        let (status, body) = get_page("/api/v1/inventory", "accept", "application/json").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.trim(), "[]");
     }
 
     #[tokio::test]

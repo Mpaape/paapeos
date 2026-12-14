@@ -2,7 +2,7 @@
 //! same binary runs on any homelab.
 
 use crate::i18n::Lang;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
@@ -29,6 +29,9 @@ pub struct Config {
     pub apps: Vec<AppEntry>,
     #[serde(default)]
     pub agents: Vec<AgentEntry>,
+    /// The machines and devices of the installation, as the owner describes them.
+    #[serde(default)]
+    pub inventory: Vec<HostEntry>,
     #[serde(default)]
     pub network: Network,
     #[serde(default)]
@@ -288,6 +291,32 @@ pub struct AgentEntry {
     pub url: Option<String>,
     /// `namespace/name` of the cluster workload that runs the agent.
     pub workload: Option<String>,
+}
+
+/// One machine or device. Only the name is required; everything else is what
+/// the owner knows about it. Served as-is at `/api/v1/inventory`, so agents
+/// can look a machine up instead of being told about it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostEntry {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// What it is for: "cluster node", "NAS", "router"...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<String>,
+    /// How to reach it: "ssh by key as root", "web UI only"... Never a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<String>,
+    /// What runs on it, in the owner's words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

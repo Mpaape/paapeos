@@ -8,6 +8,7 @@ use axum::Json;
 use paapeos_app::{
     Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Storage, Vault,
 };
+use paapeos_core::config::HostEntry;
 use paapeos_core::model::{Agent, App, Module};
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::Section;
@@ -58,6 +59,11 @@ pub(crate) async fn api_vault(State(state): State<Shared>) -> Json<Vault> {
 
 pub(crate) async fn api_services(State(state): State<Shared>) -> Json<Vec<ServiceStatus>> {
     Json(state.service.services().await)
+}
+
+/// The machines and devices of the installation, as the owner declared them.
+pub(crate) async fn api_inventory(State(state): State<Shared>) -> Json<Vec<HostEntry>> {
+    Json(state.config.inventory.clone())
 }
 
 pub(crate) async fn api_adapters(State(state): State<Shared>) -> Json<Vec<AdapterInfo>> {

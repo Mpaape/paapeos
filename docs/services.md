@@ -90,3 +90,7 @@ The answer is `{ module, title, blocks }`. A block is one of `hero`, `table`, `c
 
 - `machines`, `alerts`, `checks`, `cluster`, `volumes` and `vault` take one service each. `models`, `code` and `media` take any number.
 - The health shown on the map is "the address answered". It does not yet say whether the adapter could read data; the module screens show that.
+
+## The inventory
+
+Services say what answers; the inventory says what the machines are. `[[inventory]]` entries in the configuration file (name, address, role, os, hardware, access, runs, notes) are served as they are at `GET /api/v1/inventory`, as the MCP tool `inventory` and as a section of the context for agents. It is declared, not discovered: it holds what no service can report, such as how a machine is reached.

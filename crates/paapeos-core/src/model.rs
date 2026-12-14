@@ -242,11 +242,21 @@ pub struct App {
     pub health: Health,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Model {
     pub id: String,
     pub owner: Option<String>,
     pub url: Option<String>,
+    /// Bytes of this model actually stored on the source. A hub may list a
+    /// model it mirrors without holding its files, so this is not the size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored_bytes: Option<u64>,
+    /// Bytes of everything the model has where it comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    /// The source's own word for the state of its copy (`ok`, `partial`, `syncing`...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

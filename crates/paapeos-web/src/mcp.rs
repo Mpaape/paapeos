@@ -21,7 +21,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
     }
 }
 
-pub const TOOLS: [Tool; 15] = [
+pub const TOOLS: [Tool; 16] = [
     tool(
         "lab_context",
         "Lab context",
@@ -82,6 +82,11 @@ pub const TOOLS: [Tool; 15] = [
         "services",
         "Service map",
         "Every registered service: its adapter, what it provides, the modules it feeds, where it runs and whether it answers.",
+    ),
+    tool(
+        "inventory",
+        "Inventory",
+        "The machines and devices of the lab as the owner declared them: address, role, OS, hardware, what runs there and how to reach each.",
     ),
     tool(
         "adapters",
@@ -185,6 +190,8 @@ async fn call_tool(state: &AppState, params: Option<&Value>) -> Result<Value, (i
         "vault" => serde_json::to_value(service.vault().await),
         "services" => serde_json::to_value(service.services().await)
             .map(|services| json!({ "services": services })),
+        "inventory" => serde_json::to_value(&state.config.inventory)
+            .map(|inventory| json!({ "inventory": inventory })),
         "adapters" => {
             serde_json::to_value(&state.adapters).map(|adapters| json!({ "adapters": adapters }))
         }

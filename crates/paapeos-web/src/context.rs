@@ -3,6 +3,7 @@
 
 use crate::routes::{self, Kind};
 use paapeos_app::Snapshot;
+use paapeos_core::config::HostEntry;
 use paapeos_core::format;
 use paapeos_core::i18n::Lang;
 use paapeos_core::model::{DnsOutcome, Health};
@@ -363,6 +364,37 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
                 "- {} {}: {}\n",
                 route.method, route.path, route.summary
             ));
+        }
+    }
+    out
+}
+
+/// The declared inventory as a section of the context document.
+pub fn inventory(hosts: &[HostEntry]) -> String {
+    let mut out = String::from("\n## Inventory\n\n");
+    if hosts.is_empty() {
+        out.push_str("No machine is declared.\n");
+    }
+    for host in hosts {
+        out.push_str(&format!("- **{}**", host.name));
+        let facts = [
+            host.address.as_deref(),
+            host.role.as_deref(),
+            host.os.as_deref(),
+            host.hardware.as_deref(),
+        ];
+        for fact in facts.into_iter().flatten() {
+            out.push_str(&format!(" · {fact}"));
+        }
+        out.push('\n');
+        if !host.runs.is_empty() {
+            out.push_str(&format!("  - runs: {}\n", host.runs.join(", ")));
+        }
+        if let Some(access) = &host.access {
+            out.push_str(&format!("  - access: {access}\n"));
+        }
+        if let Some(notes) = &host.notes {
+            out.push_str(&format!("  - {notes}\n"));
         }
     }
     out

@@ -842,20 +842,45 @@ pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
                 if models.is_empty() {
                     return tx.empty(title);
                 }
+                // A hub that reports what it really stores gets the columns
+                // that tell a listed model from a stored one.
+                let stores = models.iter().any(|model| model.stored_bytes.is_some());
+                let mut columns = vec![
+                    Column::text(tx.t("ml.model")),
+                    Column::text(tx.t("ml.owner")),
+                ];
+                if stores {
+                    columns.push(Column::number(tx.t("ml.stored")));
+                    columns.push(Column::number(tx.t("ml.upstream")));
+                    columns.push(Column::text(tx.t("ml.copy")));
+                }
+                let size = |bytes: Option<u64>| match bytes {
+                    Some(bytes) => Cell::text(format::bytes(tx.lang, bytes as f64)),
+                    None => Cell::Empty,
+                };
                 Block::Table {
                     title,
-                    note: None,
-                    columns: vec![
-                        Column::text(tx.t("ml.model")),
-                        Column::text(tx.t("ml.owner")),
-                    ],
+                    note: stores.then(|| tx.t("ml.stored_note")),
+                    columns,
                     rows: models
                         .iter()
                         .map(|model| {
-                            vec![
+                            let mut row = vec![
                                 Cell::link(model.id.as_str(), model.url.as_deref()),
                                 Cell::optional(model.owner.as_deref()),
-                            ]
+                            ];
+                            if stores {
+                                row.push(size(model.stored_bytes));
+                                row.push(size(model.total_bytes));
+                                row.push(match (model.stored_bytes, model.copy_state.as_deref()) {
+                                    (Some(0), _) => Cell::Warning {
+                                        text: tx.t("ml.copy_none"),
+                                    },
+                                    (_, Some(state)) => Cell::text(state),
+                                    (_, None) => Cell::Empty,
+                                });
+                            }
+                            row
                         })
                         .collect(),
                 }

@@ -11,7 +11,7 @@ use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
 use crate::http;
 use crate::kubernetes::Kubernetes;
-use crate::models::{Hub, OpenAiCompatible};
+use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
@@ -136,6 +136,14 @@ pub const ADAPTERS: &[Adapter] = &[
         build: hub,
     },
     Adapter {
+        name: "hangar",
+        summary: "Models of a Hangar hub, with how much of each is really stored",
+        capabilities: &[Capability::Models],
+        needs_url: true,
+        options: &[],
+        build: hangar,
+    },
+    Adapter {
         name: "forgejo",
         summary: "Repositories of a Forgejo or Gitea server",
         capabilities: &[Capability::Code],
@@ -226,6 +234,18 @@ fn vaultwarden(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 fn openai(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         models: Some(Arc::new(OpenAiCompatible::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            entry.token_file.clone(),
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn hangar(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        models: Some(Arc::new(Hangar::new(
             cx.client.clone(),
             url(entry),
             entry.name.as_deref(),

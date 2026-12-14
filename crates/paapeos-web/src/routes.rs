@@ -254,6 +254,13 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/api/v1/inventory",
+            Api,
+            "Machines and devices as the owner declared them: address, role, hardware, how to reach each",
+            || get(api::api_inventory),
+        ),
+        route(
+            "GET",
             "/api/v1/adapters",
             Api,
             "Kinds of service this build can talk to, with the options each accepts",

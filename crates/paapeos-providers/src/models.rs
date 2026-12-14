@@ -62,7 +62,7 @@ pub fn parse_openai_models(body: &Value) -> Vec<Model> {
             Some(Model {
                 id: text(item, "/id")?,
                 owner: text(item, "/owned_by"),
-                url: None,
+                ..Model::default()
             })
         })
         .collect();
@@ -143,6 +143,77 @@ pub fn parse_hub_models(body: &Value, hub_url: &str) -> Vec<Model> {
                 owner: id.split_once('/').map(|(owner, _)| owner.to_string()),
                 url: Some(format!("{hub_url}/{id}")),
                 id,
+                ..Model::default()
+            })
+        })
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models
+}
+
+/// A Hangar hub, read through its own API. Unlike the Hugging Face API it
+/// mirrors, this one says how much of each repository is really stored.
+pub struct Hangar {
+    client: Client,
+    url: String,
+    name: String,
+    token_file: Option<PathBuf>,
+}
+
+impl Hangar {
+    pub fn new(client: Client, url: &str, name: Option<&str>, token_file: Option<PathBuf>) -> Hangar {
+        let url = base(url);
+        Hangar {
+            name: name.map(str::to_string).unwrap_or_else(|| url.clone()),
+            client,
+            url,
+            token_file,
+        }
+    }
+}
+
+#[async_trait]
+impl ModelProvider for Hangar {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    async fn models(&self) -> ProviderResult<Vec<Model>> {
+        let mut request = self
+            .client
+            .get(format!("{}/api/hangar/v1/repos", self.url))
+            .query(&[("limit", "200")]);
+        if let Some(path) = &self.token_file {
+            request = request.bearer_auth(secret(path, "hub token").await?);
+        }
+        Ok(parse_hangar_repos(
+            &json(request, "Hangar").await?,
+            &self.url,
+        ))
+    }
+}
+
+pub fn parse_hangar_repos(body: &Value, hub_url: &str) -> Vec<Model> {
+    let mut models: Vec<Model> = body
+        .get("items")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| {
+            let id = text(item, "/id")?;
+            let mirrored = item.get("mirror").and_then(Value::as_bool).unwrap_or(false);
+            Some(Model {
+                owner: text(item, "/namespace"),
+                url: Some(format!("{hub_url}/{id}")),
+                stored_bytes: item.get("present_bytes").and_then(Value::as_u64),
+                total_bytes: item.get("size_bytes").and_then(Value::as_u64),
+                copy_state: if mirrored {
+                    text(item, "/mirror_status/status")
+                } else {
+                    Some("own".to_string())
+                },
+                id,
             })
         })
         .collect();
@@ -154,6 +225,22 @@ pub fn parse_hub_models(body: &Value, hub_url: &str) -> Vec<Model> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_hangar_repo_says_how_much_is_really_stored() {
+        let body = json!({"items": [
+            {"id": "b/mirrored", "namespace": "b", "mirror": true, "mirror_status": {"status": "partial"},
+             "present_bytes": 0, "size_bytes": 5000},
+            {"id": "a/mine", "namespace": "a", "mirror": false, "present_bytes": 7, "size_bytes": 7}
+        ]});
+        let models = parse_hangar_repos(&body, "http://h");
+        assert_eq!(models[0].id, "a/mine");
+        assert_eq!(models[0].copy_state.as_deref(), Some("own"));
+        assert_eq!(models[1].stored_bytes, Some(0));
+        assert_eq!(models[1].total_bytes, Some(5000));
+        assert_eq!(models[1].copy_state.as_deref(), Some("partial"));
+        assert_eq!(models[1].url.as_deref(), Some("http://h/b/mirrored"));
+    }
 
     #[test]
     fn reads_an_openai_model_list() {
