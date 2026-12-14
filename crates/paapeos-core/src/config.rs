@@ -71,6 +71,40 @@ pub struct Config {
     /// `[context]`: what the document for agents adds.
     #[serde(default)]
     pub context: Context,
+    /// `[actions]`: which actions are switched on, and where.
+    #[serde(default)]
+    pub actions: Actions,
+}
+
+/// `[actions]`: what an operator may do. Everything is off by default.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::config::Config;
+///
+/// let config = Config::from_toml("[actions]\nrestart_namespaces = [\"apps\"]\n").unwrap();
+/// assert!(config.actions.may_restart_in("apps"));
+/// assert!(!config.actions.may_restart_in("kube-system"));
+/// assert!(!Config::default().actions.may_restart_in("apps"));
+/// ```
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Actions {
+    /// The namespaces whose workloads an operator may restart. Empty (the
+    /// default) switches restarting off.
+    #[serde(default)]
+    pub restart_namespaces: Vec<String>,
+}
+
+impl Actions {
+    /// Whether workloads of `namespace` may be restarted.
+    #[must_use]
+    pub fn may_restart_in(&self, namespace: &str) -> bool {
+        self.restart_namespaces
+            .iter()
+            .any(|allowed| allowed == namespace)
+    }
 }
 
 /// One `[[apps]]` entry: a web app that is not discovered.
@@ -434,6 +468,13 @@ impl Config {
                 pair[0]
             )));
         }
+        for namespace in &self.actions.restart_namespaces {
+            if !WorkloadRef::is_cluster_name(namespace) || namespace.contains('.') {
+                return Err(ConfigError::Invalid(format!(
+                    "actions.restart_namespaces: \"{namespace}\" is not a namespace name"
+                )));
+            }
+        }
         for agent in &self.agents {
             if let Some(url) = &agent.url {
                 urls.push(("agents.url", url.as_str()));
@@ -544,5 +585,15 @@ mod tests {
         assert!(Config::from_toml(ok).is_ok());
         let bad = "[[agents]]\nname = \"A\"\nworkload = \"assistant\"\n";
         assert!(Config::from_toml(bad).is_err());
+    }
+
+    #[test]
+    fn restart_namespaces_must_be_namespace_names() {
+        assert!(Config::from_toml("[actions]\nrestart_namespaces = [\"web-apps\"]\n").is_ok());
+        for bad in ["", "Apps", "a/b", "a.b", "*"] {
+            let raw = format!("[actions]\nrestart_namespaces = [\"{bad}\"]\n");
+            assert!(Config::from_toml(&raw).is_err(), "{bad}");
+        }
+        assert!(Config::from_toml("[actions]\nrestart = true\n").is_err());
     }
 }

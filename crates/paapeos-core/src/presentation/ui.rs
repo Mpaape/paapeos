@@ -43,7 +43,7 @@
 //! assert_eq!(back, screen);
 //! ```
 
-use crate::model::{Health, Module};
+use crate::model::{Health, Module, WorkloadKind};
 use serde::{Deserialize, Serialize};
 
 /// Everything one module shows, in one language.
@@ -192,8 +192,34 @@ pub enum Cell {
         /// What is missing or wrong.
         text: String,
     },
+    /// A button that asks the server to carry out an action. The kernel only
+    /// puts one on a screen built for a caller who may carry it out; the
+    /// server checks again, and audits, when it is pressed.
+    Command {
+        /// What the button says.
+        label: String,
+        /// What pressing it asks for.
+        command: Command,
+    },
     /// Nothing to show; drawn as a dash.
     Empty,
+}
+
+/// An action a [`Cell::Command`] asks for. Each front end knows how to send
+/// it (the web pages post a form, a native client calls the JSON API).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Command {
+    /// Restart a cluster workload, one replica at a time.
+    RestartWorkload {
+        /// Its kind.
+        kind: WorkloadKind,
+        /// Its namespace.
+        namespace: String,
+        /// Its name.
+        name: String,
+    },
 }
 
 impl Cell {
@@ -362,6 +388,14 @@ mod tests {
                         Cell::Warning {
                             text: "missing".to_string(),
                         },
+                        Cell::Command {
+                            label: "Restart".to_string(),
+                            command: Command::RestartWorkload {
+                                kind: WorkloadKind::Deployment,
+                                namespace: "web".to_string(),
+                                name: "site".to_string(),
+                            },
+                        },
                         Cell::optional(None),
                     ]],
                 },
@@ -415,7 +449,11 @@ mod tests {
         assert_eq!(json["module"], "overview");
         assert_eq!(json["blocks"][0]["type"], "hero");
         assert_eq!(json["blocks"][1]["rows"][0][1]["type"], "code");
-        assert_eq!(json["blocks"][1]["rows"][0][7]["type"], "empty");
+        let command = &json["blocks"][1]["rows"][0][7];
+        assert_eq!(command["type"], "command");
+        assert_eq!(command["command"]["action"], "restart_workload");
+        assert_eq!(command["command"]["kind"], "Deployment");
+        assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");
     }

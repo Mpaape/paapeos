@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paapeos_core::async_trait` re-exports the attribute the port traits use.
 - `[workspace.lints]`: `missing_docs` is denied, `unsafe_code` forbidden, and broken intra-doc links, bare URLs, invalid HTML and code-block attributes and missing crate docs are errors for rustdoc; clippy denies missing `# Errors` and `# Panics` sections. Every public item of `paapeos-core` is documented, with doc-tests for the main types and every port; the other crates allow missing docs until they are documented.
 - CI builds the documentation with warnings as errors, and checks the workspace on the minimum supported Rust.
+- `paapeos-store`, the internal database: an audit log, the health history of every service and small key-value state, on one [redb](https://www.redb.org) file (`[state] path`) or in memory when no path is set. `[state] history_days` (7) and `sample_seconds` (60) set how much history is kept and how often it is sampled.
+- Domain types for access and actions: `Role` (`viewer`, `operator`), `Principal`, `WorkloadKind` (`Deployment`, `StatefulSet`, `DaemonSet`), `HealthSample`, `AuditOutcome::Requested`, `WorkloadRef::is_cluster_name`, and `model::time` for RFC 3339 timestamps.
+- The `HealthHistory` port, and `Providers::control` for the `WorkloadControl` port.
+- `[actions] restart_namespaces`: the namespaces whose workloads an operator may restart. Empty by default, which keeps restarting off.
+- `Cell::Command`, a screen cell that asks for an action (`Command::RestartWorkload`).
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed
@@ -26,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AdapterInfo` holds owned strings instead of `&'static str`, so it can be deserialized.
 - A card that leads to another module carries `Card::module` instead of a hard-coded path.
 - Public enums that are expected to grow are `#[non_exhaustive]`: the error types, `Block`, `Cell`, `CardStyle`, `Tone`, `Capability`, `AppSource` and `Lang`.
-- The minimum supported Rust (`rust-version`) is 1.88, what the locked dependencies require; it was wrongly 1.80.
+- The minimum supported Rust (`rust-version`) is 1.90, what the locked dependencies (redb 5) require; it was wrongly 1.80.
+- `WorkloadControl::restart` takes the workload's kind as well as its namespace and name.
 - `config.example.toml` and `deploy/kubernetes/config.toml` declare every service as `[[services]]`.
 
 ### Fixed

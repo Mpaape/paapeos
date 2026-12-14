@@ -7,7 +7,7 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-The oldest supported Rust is the `rust-version` in `Cargo.toml` (1.88, what the locked dependencies need); CI checks it.
+The oldest supported Rust is the `rust-version` in `Cargo.toml` (1.90, what the locked dependencies need); CI checks it.
 
 - Read [docs/architecture.md](docs/architecture.md) first: it says where a change belongs.
 - Parsing of provider responses lives in pure functions with tests. No test needs a network.

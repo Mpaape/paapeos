@@ -506,6 +506,41 @@ impl std::str::FromStr for WorkloadRef {
     }
 }
 
+impl WorkloadRef {
+    /// Whether `text` is a valid cluster object name: lowercase letters,
+    /// digits, `-` and `.`, starting and ending with a letter or digit, at
+    /// most 253 characters (an RFC 1123 subdomain). Names that are not are
+    /// refused before any request is built from them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::WorkloadRef;
+    ///
+    /// assert!(WorkloadRef::is_cluster_name("web-1"));
+    /// assert!(!WorkloadRef::is_cluster_name("../secrets"));
+    /// assert!(!WorkloadRef::is_cluster_name("Web"));
+    /// ```
+    #[must_use]
+    pub fn is_cluster_name(text: &str) -> bool {
+        let edge =
+            |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+        !text.is_empty()
+            && text.len() <= 253
+            && edge(text.chars().next())
+            && edge(text.chars().last())
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+    }
+
+    /// Whether both the namespace and the name are valid cluster names.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        WorkloadRef::is_cluster_name(&self.namespace) && WorkloadRef::is_cluster_name(&self.name)
+    }
+}
+
 impl std::fmt::Display for WorkloadRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.namespace, self.name)
@@ -515,7 +550,7 @@ impl std::fmt::Display for WorkloadRef {
 /// One thing someone did, or tried to do, through paapeOS.
 ///
 /// Every action that changes something is recorded, whether it succeeded or
-/// not, so the owner can see who did what (ADR 1).
+/// not, so the owner can see who did what (ADR 4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEvent {
     /// When it happened, as an RFC 3339 timestamp in UTC.
@@ -524,7 +559,7 @@ pub struct AuditEvent {
     pub actor: String,
     /// What was asked, as a dotted verb such as `workload.restart`.
     pub action: String,
-    /// What it was asked on, such as `ai/assistant`.
+    /// What it was asked on, such as `Deployment ai/assistant`.
     pub target: String,
     /// How it ended.
     pub outcome: AuditOutcome,
@@ -541,6 +576,213 @@ pub enum AuditOutcome {
     Refused(String),
     /// It was tried and failed, with the provider's error.
     Failed(String),
+    /// It was accepted and is being carried out. A second event with the
+    /// result follows: the request is written down before anything changes,
+    /// so an action is never carried out unrecorded.
+    Requested,
+}
+
+impl AuditOutcome {
+    /// The outcome as one word: `succeeded`, `refused`, `failed` or `requested`.
+    #[must_use]
+    pub fn slug(&self) -> &'static str {
+        match self {
+            AuditOutcome::Succeeded => "succeeded",
+            AuditOutcome::Refused(_) => "refused",
+            AuditOutcome::Failed(_) => "failed",
+            AuditOutcome::Requested => "requested",
+        }
+    }
+}
+
+/// A kind of cluster workload that can be restarted.
+///
+/// Serialized with the cluster's own spelling (`Deployment`); parsed from it
+/// in any case.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::WorkloadKind;
+///
+/// assert_eq!("statefulset".parse::<WorkloadKind>(), Ok(WorkloadKind::StatefulSet));
+/// assert_eq!(WorkloadKind::DaemonSet.as_str(), "DaemonSet");
+/// assert!("Pod".parse::<WorkloadKind>().is_err());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum WorkloadKind {
+    /// Stateless replicas.
+    Deployment,
+    /// Replicas with a stable identity and storage.
+    StatefulSet,
+    /// One replica on each node.
+    DaemonSet,
+}
+
+impl WorkloadKind {
+    /// Every kind, in a stable order.
+    pub const ALL: [WorkloadKind; 3] = [
+        WorkloadKind::Deployment,
+        WorkloadKind::StatefulSet,
+        WorkloadKind::DaemonSet,
+    ];
+
+    /// The cluster's name for the kind.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkloadKind::Deployment => "Deployment",
+            WorkloadKind::StatefulSet => "StatefulSet",
+            WorkloadKind::DaemonSet => "DaemonSet",
+        }
+    }
+}
+
+/// The text is not a workload kind that can be restarted. Holds the text.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("\"{0}\" is not Deployment, StatefulSet or DaemonSet")]
+pub struct WorkloadKindError(pub String);
+
+impl std::str::FromStr for WorkloadKind {
+    type Err = WorkloadKindError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        WorkloadKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str().eq_ignore_ascii_case(text))
+            .ok_or_else(|| WorkloadKindError(text.to_string()))
+    }
+}
+
+impl std::fmt::Display for WorkloadKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// What someone is allowed to do.
+///
+/// Ordered: a role includes everything the ones before it may do.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Role;
+///
+/// assert!(Role::Operator.may_act());
+/// assert!(!Role::Viewer.may_act());
+/// assert!(Role::Operator > Role::Viewer);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Role {
+    /// Reads every module.
+    Viewer,
+    /// Reads, and carries out actions.
+    Operator,
+}
+
+impl Role {
+    /// Whether this role may carry out actions that change something.
+    #[must_use]
+    pub fn may_act(self) -> bool {
+        self >= Role::Operator
+    }
+
+    /// The role as one word: `viewer` or `operator`.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Role::Viewer => "viewer",
+            Role::Operator => "operator",
+        }
+    }
+}
+
+/// Someone paapeOS recognised: an API token's or a session's owner.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Principal {
+    /// The name the owner gave the token. It is what the audit log records.
+    pub name: String,
+    /// What they may do.
+    pub role: Role,
+}
+
+/// How one service was doing at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthSample {
+    /// When it was sampled, as an RFC 3339 timestamp in UTC.
+    pub at: String,
+    /// What the service's health check said.
+    pub health: Health,
+}
+
+/// Time as paapeOS writes it down: RFC 3339, UTC, whole seconds.
+pub mod time {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Seconds since 1970-01-01T00:00:00Z, now. A clock set before 1970
+    /// reads as 0.
+    #[must_use]
+    pub fn now_unix() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs())
+    }
+
+    /// `unix` seconds as an RFC 3339 timestamp in UTC.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::time::rfc3339;
+    ///
+    /// assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+    /// assert_eq!(rfc3339(1_798_761_600), "2027-01-01T00:00:00Z");
+    /// ```
+    #[must_use]
+    pub fn rfc3339(unix: u64) -> String {
+        let days = unix / 86_400;
+        let seconds = unix % 86_400;
+        let (year, month, day) = civil_from_days(days);
+        format!(
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    }
+
+    /// The proleptic Gregorian date `days` after 1970-01-01 (Howard
+    /// Hinnant's `civil_from_days`, for non-negative days).
+    fn civil_from_days(days: u64) -> (u64, u64, u64) {
+        let z = days + 719_468;
+        let era = z / 146_097;
+        let day_of_era = z - era * 146_097;
+        let year_of_era =
+            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let mp = (5 * day_of_year + 2) / 153;
+        let day = day_of_year - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = year_of_era + era * 400 + u64::from(month <= 2);
+        (year, month, day)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn known_dates() {
+            assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+            assert_eq!(rfc3339(1_709_164_799), "2024-02-28T23:59:59Z");
+            assert_eq!(rfc3339(1_709_251_200), "2024-03-01T00:00:00Z");
+            assert_eq!(rfc3339(4_102_444_800), "2100-01-01T00:00:00Z");
+        }
+    }
 }
 
 #[cfg(test)]

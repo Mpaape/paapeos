@@ -6,8 +6,9 @@
 //!
 //! The **read** ports ([`MachineProvider`] to [`AppProber`]) are what every
 //! screen is built from. The **write** ports ([`WorkloadControl`],
-//! [`StateStore`], [`AuditLog`]) are declared for the release that adds
-//! actions behind sign-in, and have no implementation yet.
+//! [`StateStore`], [`AuditLog`], [`HealthHistory`]) carry out actions and
+//! keep paapeOS's own state; the use cases only reach them for a caller who
+//! may, and record every action (ADR 4).
 //!
 //! Every method is `async` through [`async_trait`](crate::async_trait), and
 //! every implementation must be `Send + Sync`: the use cases call ports
@@ -41,8 +42,9 @@
 //! [`Section::NotConfigured`]: crate::Section::NotConfigured
 
 use crate::model::{
-    Alert, App, AuditEvent, Check, ClusterNode, DnsOutcome, Filesystem, Health, Library, Machine,
-    Model, Playback, Repository, VaultStatus, Volume, Workload, WorkloadRef,
+    Alert, App, AuditEvent, Check, ClusterNode, DnsOutcome, Filesystem, Health, HealthSample,
+    Library, Machine, Model, Playback, Repository, VaultStatus, Volume, Workload, WorkloadKind,
+    WorkloadRef,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -288,16 +290,15 @@ pub trait AppProber: Send + Sync {
 
 /// Changes the state of cluster workloads. A **write** port.
 ///
-/// paapeOS reads by default (ADR 1). An implementation of this trait must
-/// only be reachable behind sign-in, and every call must be recorded in an
-/// [`AuditLog`], whatever its outcome. Nothing implements it yet: it fixes
-/// the contract the first actions will use.
+/// An implementation of this trait is only reached through the use cases,
+/// which check the caller's role and the allowed namespaces and record every
+/// call in an [`AuditLog`], whatever its outcome (ADR 4).
 ///
 /// # Examples
 ///
 /// ```
 /// use paapeos_core::async_trait;
-/// use paapeos_core::model::WorkloadRef;
+/// use paapeos_core::model::{WorkloadKind, WorkloadRef};
 /// use paapeos_core::ports::{ProviderError, ProviderResult, WorkloadControl};
 ///
 /// /// Refuses everything: what a read-only installation plugs in.
@@ -305,16 +306,16 @@ pub trait AppProber: Send + Sync {
 ///
 /// #[async_trait]
 /// impl WorkloadControl for ReadOnly {
-///     async fn restart(&self, workload: &WorkloadRef) -> ProviderResult<()> {
-///         Err(ProviderError::Unsupported(format!("{workload}: read-only")))
+///     async fn restart(&self, kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<()> {
+///         Err(ProviderError::Unsupported(format!("{kind} {workload}: read-only")))
 ///     }
 /// }
 /// ```
 #[async_trait]
 pub trait WorkloadControl: Send + Sync {
-    /// Restarts every replica of `workload`, one at a time, the way a
-    /// rolling restart does. Returns once the restart is requested, not when
-    /// it is finished.
+    /// Restarts every replica of the `kind` named `workload`, one at a time,
+    /// the way a rolling restart does. Returns once the restart is requested,
+    /// not when it is finished.
     ///
     /// # Errors
     ///
@@ -323,7 +324,7 @@ pub trait WorkloadControl: Send + Sync {
     /// not restart it, [`ProviderError::Unsupported`] when the workload kind
     /// cannot be restarted, and the other variants when the cluster cannot be
     /// asked.
-    async fn restart(&self, workload: &WorkloadRef) -> ProviderResult<()>;
+    async fn restart(&self, kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<()>;
 }
 
 /// Small pieces of state paapeOS keeps between runs. A **write** port.
@@ -440,6 +441,74 @@ pub trait AuditLog: Send + Sync {
     async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>>;
 }
 
+/// How each service was doing over time. A **write** port.
+///
+/// Samples are taken once per refresh cycle and kept for a configured time;
+/// older ones are pruned.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::model::{time, Health, HealthSample};
+/// use paapeos_core::ports::{HealthHistory, ProviderResult};
+/// use std::sync::Mutex;
+///
+/// #[derive(Default)]
+/// struct InMemory(Mutex<Vec<(String, u64, Health)>>);
+///
+/// #[async_trait]
+/// impl HealthHistory for InMemory {
+///     async fn record(&self, unix: u64, samples: &[(String, Health)]) -> ProviderResult<()> {
+///         let mut all = self.0.lock().unwrap();
+///         all.extend(samples.iter().map(|(id, health)| (id.clone(), unix, *health)));
+///         Ok(())
+///     }
+///     async fn history(&self, service: &str, limit: usize) -> ProviderResult<Vec<HealthSample>> {
+///         let all = self.0.lock().unwrap();
+///         Ok(all
+///             .iter()
+///             .rev()
+///             .filter(|(id, _, _)| id == service)
+///             .take(limit)
+///             .map(|(_, unix, health)| HealthSample { at: time::rfc3339(*unix), health: *health })
+///             .collect())
+///     }
+///     async fn prune(&self, before: u64) -> ProviderResult<usize> {
+///         let mut all = self.0.lock().unwrap();
+///         let count = all.len();
+///         all.retain(|(_, unix, _)| *unix >= before);
+///         Ok(count - all.len())
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait HealthHistory: Send + Sync {
+    /// Stores one sample per service, all taken at `unix` seconds. A service
+    /// is named by its id.
+    ///
+    /// # Errors
+    ///
+    /// When the samples cannot be stored.
+    async fn record(&self, unix: u64, samples: &[(String, Health)]) -> ProviderResult<()>;
+
+    /// The last `limit` samples of `service`, newest first. A service that
+    /// was never sampled has none.
+    ///
+    /// # Errors
+    ///
+    /// When the history cannot be read.
+    async fn history(&self, service: &str, limit: usize) -> ProviderResult<Vec<HealthSample>>;
+
+    /// Removes every sample taken before `before` (unix seconds) and returns
+    /// how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// When the history cannot be written.
+    async fn prune(&self, before: u64) -> ProviderResult<usize>;
+}
+
 /// The providers that are plugged in. `None` or empty means "not configured".
 ///
 /// The composition root fills it from the service registry and hands it to
@@ -464,6 +533,9 @@ pub struct Providers {
     pub checks: Option<Arc<dyn CheckProvider>>,
     /// The container cluster.
     pub cluster: Option<Arc<dyn ClusterProvider>>,
+    /// What restarts the cluster's workloads. A write port: the use cases
+    /// only call it for an operator, in an allowed namespace, and audit it.
+    pub control: Option<Arc<dyn WorkloadControl>>,
     /// Replicated volumes.
     pub volumes: Option<Arc<dyn VolumeProvider>>,
     /// Every model source, in configuration order.
