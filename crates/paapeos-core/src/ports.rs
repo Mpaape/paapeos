@@ -4,8 +4,8 @@
 //! whatever provider is configured; none of them is required.
 
 use crate::model::{
-    Alert, App, Check, ClusterNode, DnsOutcome, Filesystem, Health, Library, Machine, Model,
-    Playback, Repository, VaultStatus, Volume, Workload,
+    Alert, App, AuditEvent, Check, ClusterNode, DnsOutcome, Filesystem, Health, Library, Machine,
+    Model, Playback, Repository, VaultStatus, Volume, Workload, WorkloadRef,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -136,6 +136,160 @@ pub trait DnsClient: Send + Sync {
 pub trait AppProber: Send + Sync {
     /// Whether the app at `url` answers.
     async fn probe(&self, url: &str) -> Health;
+}
+
+/// Changes the state of cluster workloads. A **write** port.
+///
+/// paapeOS reads by default (ADR 1). An implementation of this trait must
+/// only be reachable behind sign-in, and every call must be recorded in an
+/// [`AuditLog`], whatever its outcome. Nothing implements it yet: it fixes
+/// the contract the first actions will use.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::model::WorkloadRef;
+/// use paapeos_core::ports::{ProviderError, ProviderResult, WorkloadControl};
+///
+/// /// Refuses everything: what a read-only installation plugs in.
+/// struct ReadOnly;
+///
+/// #[async_trait]
+/// impl WorkloadControl for ReadOnly {
+///     async fn restart(&self, workload: &WorkloadRef) -> ProviderResult<()> {
+///         Err(ProviderError::Unsupported(format!("{workload}: read-only")))
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait WorkloadControl: Send + Sync {
+    /// Restarts every replica of `workload`, one at a time, the way a
+    /// rolling restart does. Returns once the restart is requested, not when
+    /// it is finished.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when the workload does not exist,
+    /// [`ProviderError::Unauthorized`] when paapeOS's own credentials may
+    /// not restart it, [`ProviderError::Unsupported`] when the workload kind
+    /// cannot be restarted, and the other variants when the cluster cannot be
+    /// asked.
+    async fn restart(&self, workload: &WorkloadRef) -> ProviderResult<()>;
+}
+
+/// Small pieces of state paapeOS keeps between runs. A **write** port.
+///
+/// Keys are short slash-separated paths, such as `prefs/lang` or
+/// `cache/services`; values are opaque bytes the caller encodes. The store is
+/// not meant for secrets nor for large data.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::ports::{ProviderResult, StateStore};
+/// use std::collections::BTreeMap;
+/// use std::sync::Mutex;
+///
+/// /// Keeps everything in memory: enough for tests.
+/// #[derive(Default)]
+/// struct InMemory(Mutex<BTreeMap<String, Vec<u8>>>);
+///
+/// #[async_trait]
+/// impl StateStore for InMemory {
+///     async fn get(&self, key: &str) -> ProviderResult<Option<Vec<u8>>> {
+///         Ok(self.0.lock().unwrap().get(key).cloned())
+///     }
+///     async fn put(&self, key: &str, value: Vec<u8>) -> ProviderResult<()> {
+///         self.0.lock().unwrap().insert(key.to_string(), value);
+///         Ok(())
+///     }
+///     async fn delete(&self, key: &str) -> ProviderResult<()> {
+///         self.0.lock().unwrap().remove(key);
+///         Ok(())
+///     }
+///     async fn keys(&self, prefix: &str) -> ProviderResult<Vec<String>> {
+///         let map = self.0.lock().unwrap();
+///         Ok(map.keys().filter(|k| k.starts_with(prefix)).cloned().collect())
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait StateStore: Send + Sync {
+    /// The value stored under `key`, or `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn get(&self, key: &str) -> ProviderResult<Option<Vec<u8>>>;
+
+    /// Stores `value` under `key`, replacing what was there.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn put(&self, key: &str, value: Vec<u8>) -> ProviderResult<()>;
+
+    /// Removes `key`. Removing a key that does not exist is not an error.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn delete(&self, key: &str) -> ProviderResult<()>;
+
+    /// Every key that starts with `prefix`, sorted.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn keys(&self, prefix: &str) -> ProviderResult<Vec<String>>;
+}
+
+/// The record of who did what. A **write** port, append-only.
+///
+/// Every action that changes something is recorded before its result is
+/// returned to whoever asked, including refused and failed ones.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::model::AuditEvent;
+/// use paapeos_core::ports::{AuditLog, ProviderResult};
+/// use std::sync::Mutex;
+///
+/// #[derive(Default)]
+/// struct InMemory(Mutex<Vec<AuditEvent>>);
+///
+/// #[async_trait]
+/// impl AuditLog for InMemory {
+///     async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+///         self.0.lock().unwrap().push(event);
+///         Ok(())
+///     }
+///     async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+///         let events = self.0.lock().unwrap();
+///         Ok(events.iter().rev().take(limit).cloned().collect())
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait AuditLog: Send + Sync {
+    /// Appends one event. Events are never changed nor removed.
+    ///
+    /// # Errors
+    ///
+    /// When the event cannot be stored. The caller must then not report the
+    /// action as done: an action that cannot be audited is not carried out.
+    async fn record(&self, event: AuditEvent) -> ProviderResult<()>;
+
+    /// The last `limit` events, newest first.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be read.
+    async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>>;
 }
 
 /// The providers that are plugged in. `None` or empty means "not configured".

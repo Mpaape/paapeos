@@ -27,6 +27,8 @@ A client that only wants the model had to take all of it, and every new product 
 6. **The types are the API.** Every model, registry and screen type derives `Serialize` and `Deserialize`; the JSON the server sends is exactly what a Rust client reads back into the same types. Quantities in bytes are `u64`.
 7. **`#[non_exhaustive]` where adding a variant is an ordinary change.** Errors (`ProviderError`, `ConfigError`, `OptionError`, `I18nError`), screen pieces (`Block`, `Cell`, `CardStyle`, `Tone`), `Capability`, `AppSource` and `Lang`. A front end must draw something for a block it does not know, which is what a client built against an older core has to do anyway. `Module`, `Health`, `Section` and `DnsOutcome` stay exhaustive on purpose: a new module needs a use case and a page in every crate, and a fourth `Section` state would break the rule that keeps the data honest, so the compiler should flag every place that has to change. Structs are not marked: the other crates of the workspace build them with literals, and constructors for every type would cost more than they protect before 1.0.
 
+8. **Write ports are declared before they are used.** `WorkloadControl`, `StateStore` and `AuditLog` are in `ports` with their contract documented and no implementation. They are not part of `Providers` yet; the release that adds sign-in wires them in, as ADR 1 requires.
+
 ## Consequences
 
 - A client that only reads the model or the screens depends on `paapeos-core` alone and learns nothing about HTTP, HTML or product names.

@@ -1,6 +1,7 @@
 //! The configuration file. Everything environment-specific lives here, so the
 //! same binary runs on any homelab.
 
+use crate::model::WorkloadRef;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -301,12 +302,7 @@ impl Config {
         }
         for agent in &self.agents {
             if let Some(workload) = &agent.workload {
-                let valid = matches!(
-                    workload.split_once('/'),
-                    Some((namespace, name))
-                        if !namespace.is_empty() && !name.is_empty() && !name.contains('/')
-                );
-                if !valid {
+                if workload.parse::<WorkloadRef>().is_err() {
                     return Err(ConfigError::Invalid(format!(
                         "agents.workload \"{workload}\" must be namespace/name"
                     )));

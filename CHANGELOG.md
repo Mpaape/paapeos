@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ProviderError` has the variants `Timeout`, `Unauthorized`, `NotFound` and `Unsupported`, besides `Unreachable` and `Invalid`, with `kind()`, `message()` and `is_transient()`. HTTP 401/403 become `Unauthorized`, 404 `NotFound`, timeouts `Timeout`.
 - Every model, service-registry and screen type of `paapeos-core` (`Section`, `Machine`, `Screen`, `Block`, `Card`...) implements `Deserialize` as well as `Serialize`, so a Rust client reads the JSON API into the same types. Tests check that every screen survives a JSON round trip.
+- Write and state ports for the next release, as documented interfaces with no implementation yet: `WorkloadControl::restart`, `StateStore` (get, put, delete, keys) and `AuditLog` (record, recent), with the model types `WorkloadRef` and `AuditEvent`.
+- `paapeos_core::async_trait` re-exports the attribute the port traits use.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed

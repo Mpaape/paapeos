@@ -296,6 +296,90 @@ pub struct DnsResolver {
     pub health: Health,
 }
 
+/// A workload of the cluster, named the way the cluster names it.
+///
+/// Written `namespace/name` in the configuration file and in tool arguments;
+/// [`FromStr`](std::str::FromStr) and [`Display`](std::fmt::Display) convert
+/// between the two forms.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::WorkloadRef;
+///
+/// let workload: WorkloadRef = "ai/assistant".parse().unwrap();
+/// assert_eq!(workload.namespace, "ai");
+/// assert_eq!(workload.to_string(), "ai/assistant");
+/// assert!("assistant".parse::<WorkloadRef>().is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WorkloadRef {
+    /// The namespace the workload lives in.
+    pub namespace: String,
+    /// The workload's own name, unique in its namespace.
+    pub name: String,
+}
+
+/// The text is not `namespace/name`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("\"{0}\" must be namespace/name")]
+pub struct WorkloadRefError(pub String);
+
+impl std::str::FromStr for WorkloadRef {
+    type Err = WorkloadRefError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.split_once('/') {
+            Some((namespace, name))
+                if !namespace.is_empty() && !name.is_empty() && !name.contains('/') =>
+            {
+                Ok(WorkloadRef {
+                    namespace: namespace.to_string(),
+                    name: name.to_string(),
+                })
+            }
+            _ => Err(WorkloadRefError(text.to_string())),
+        }
+    }
+}
+
+impl std::fmt::Display for WorkloadRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.name)
+    }
+}
+
+/// One thing someone did, or tried to do, through paapeOS.
+///
+/// Every action that changes something is recorded, whether it succeeded or
+/// not, so the owner can see who did what (ADR 1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEvent {
+    /// When it happened, as an RFC 3339 timestamp in UTC.
+    pub at: String,
+    /// Who asked: a signed-in user, an API token's name, an agent.
+    pub actor: String,
+    /// What was asked, as a dotted verb such as `workload.restart`.
+    pub action: String,
+    /// What it was asked on, such as `ai/assistant`.
+    pub target: String,
+    /// How it ended.
+    pub outcome: AuditOutcome,
+}
+
+/// How an audited action ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", content = "detail", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuditOutcome {
+    /// The action was carried out.
+    Succeeded,
+    /// paapeOS refused it before trying, with the reason (not signed in, not allowed).
+    Refused(String),
+    /// It was tried and failed, with the provider's error.
+    Failed(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
