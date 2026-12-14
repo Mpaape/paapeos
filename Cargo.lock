@@ -842,6 +842,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "paapeos-client"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "paapeos-app",
+ "paapeos-core",
+ "paapeos-store",
+ "paapeos-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "paapeos-core"
 version = "0.8.0"
 dependencies = [

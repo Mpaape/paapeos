@@ -1,0 +1,108 @@
+//! What can go wrong when talking to a paapeOS server.
+
+/// An error from [`Client`](crate::Client).
+///
+/// Messages never include the token, and name the path rather than the full
+/// URL.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClientError {
+    /// The configuration cannot make a client: a bad server address, an
+    /// unreadable or invalid CA file, a token that cannot go in a header.
+    #[error("invalid client configuration: {0}")]
+    Config(String),
+    /// The server could not be reached: connection refused, DNS, TLS.
+    #[error("cannot reach the server: {0}")]
+    Unreachable(String),
+    /// The server took longer than the configured time limit.
+    #[error("the server did not answer in time ({0})")]
+    Timeout(String),
+    /// HTTP 401: no token, or a token the server does not accept.
+    #[error("not signed in: {0}")]
+    Unauthorized(String),
+    /// HTTP 403: signed in, but not allowed.
+    #[error("not allowed: {0}")]
+    Forbidden(String),
+    /// HTTP 404: no such route, module or service.
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// Any other status that is not a success.
+    #[error("the server answered HTTP {status}: {message}")]
+    Status {
+        /// The HTTP status code.
+        status: u16,
+        /// The server's `error` field, or the path.
+        message: String,
+    },
+    /// The answer is not what this client expects (a newer or older server).
+    #[error("unexpected answer from {path}: {message}")]
+    Decode {
+        /// The path that was asked.
+        path: String,
+        /// What did not match.
+        message: String,
+    },
+    /// The MCP endpoint answered with a JSON-RPC error.
+    #[error("MCP error {code}: {message}")]
+    Mcp {
+        /// The JSON-RPC error code.
+        code: i64,
+        /// The server's message.
+        message: String,
+    },
+}
+
+impl ClientError {
+    /// A short, stable name for the kind of error, for `--json` output and
+    /// exit codes: `config`, `unreachable`, `timeout`, `unauthorized`,
+    /// `forbidden`, `not_found`, `status`, `decode` or `mcp`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ClientError::Config(_) => "config",
+            ClientError::Unreachable(_) => "unreachable",
+            ClientError::Timeout(_) => "timeout",
+            ClientError::Unauthorized(_) => "unauthorized",
+            ClientError::Forbidden(_) => "forbidden",
+            ClientError::NotFound(_) => "not_found",
+            ClientError::Status { .. } => "status",
+            ClientError::Decode { .. } => "decode",
+            ClientError::Mcp { .. } => "mcp",
+        }
+    }
+
+    /// The error for a status that is not a success, with the server's
+    /// message when its body carried one.
+    pub(crate) fn from_status(status: u16, path: &str, body: &str) -> ClientError {
+        let message = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("error")
+                    .and_then(|error| error.as_str().map(str::to_string))
+            })
+            .unwrap_or_else(|| path.to_string());
+        match status {
+            401 => ClientError::Unauthorized(message),
+            403 => ClientError::Forbidden(message),
+            404 => ClientError::NotFound(message),
+            408 | 504 => ClientError::Timeout(message),
+            _ => ClientError::Status { status, message },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_takes_the_server_message_when_there_is_one() {
+        let error = ClientError::from_status(401, "/api/v1/whoami", r#"{"error":"sign in"}"#);
+        assert_eq!(error, ClientError::Unauthorized("sign in".into()));
+        let error = ClientError::from_status(404, "/api/v1/history/x", "");
+        assert_eq!(error, ClientError::NotFound("/api/v1/history/x".into()));
+        let error = ClientError::from_status(500, "/x", "oops");
+        assert_eq!(error.kind(), "status");
+    }
+}

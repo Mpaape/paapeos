@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `paapeos-client`: a typed, documented HTTP client for the JSON API and the MCP endpoint. It reads answers into the server's own types, sends the API token as `Authorization: Bearer`, has a time limit, uses rustls with an optional extra CA bundle, never follows a redirect, and reports `ClientError` variants (`Unauthorized`, `Forbidden`, `NotFound`, `Timeout`, `Unreachable`, `Decode`, `Mcp`...). Tests run it against the real router with fake providers on a loopback port.
 - The aggregate types of `paapeos-app` (`Overview`, `Infra`, `Storage`, `Network`, `Monitoring`, `Media`, `Code`, `MachineLearning`, `Vault`, `Snapshot`...) implement `Deserialize`, so a Rust client reads the JSON API into them.
 - `ProviderError` has the variants `Timeout`, `Unauthorized`, `NotFound` and `Unsupported`, besides `Unreachable` and `Invalid`, with `kind()`, `message()` and `is_transient()`. HTTP 401/403 become `Unauthorized`, 404 `NotFound`, timeouts `Timeout`.
 - Every model, service-registry and screen type of `paapeos-core` (`Section`, `Machine`, `Screen`, `Block`, `Card`...) implements `Deserialize` as well as `Serialize`, so a Rust client reads the JSON API into the same types. Tests check that every screen survives a JSON round trip.
