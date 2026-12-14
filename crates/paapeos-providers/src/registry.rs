@@ -9,14 +9,14 @@ use crate::alertmanager::Alertmanager;
 use crate::dns::UdpDns;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
-use crate::http;
-use crate::kubernetes::Kubernetes;
+use crate::http::{self, HttpSettings};
+use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
 use crate::vaultwarden::Vaultwarden;
-use paapeos_core::config::{self, Config, Http, ServiceEntry};
+use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     MachineProvider, MediaProvider, ModelProvider, Providers, VaultProvider, VolumeProvider,
@@ -30,7 +30,7 @@ use std::time::Duration;
 /// What every adapter gets to build itself.
 pub struct Build<'a> {
     pub client: &'a Client,
-    pub http: &'a Http,
+    pub http: &'a HttpSettings,
 }
 
 /// What one service plugs into paapeOS.
@@ -205,7 +205,7 @@ fn gatus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 }
 
 fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    let cluster = config::Kubernetes {
+    let cluster = KubernetesSettings {
         url: entry.url.clone(),
         token_file: entry.token_file.clone(),
         ca_file: entry.string("ca_file")?.map(PathBuf::from),
@@ -330,21 +330,24 @@ pub fn adapters() -> Vec<AdapterInfo> {
 
 /// Builds every configured service. Fails on the first service that is wrong,
 /// naming it, so a bad configuration never starts half-working.
-pub fn build(config: &Config) -> Result<(Providers, Vec<ServiceInfo>), String> {
-    let client = http::client(&config.http, None).map_err(|error| error.to_string())?;
+pub fn build(
+    services: &[ServiceEntry],
+    http_settings: &HttpSettings,
+) -> Result<(Providers, Vec<ServiceInfo>), String> {
+    let client = http::client(http_settings, None).map_err(|error| error.to_string())?;
     let cx = Build {
         client: &client,
-        http: &config.http,
+        http: http_settings,
     };
     let mut providers = Providers {
         prober: Some(Arc::new(HttpProber::new(client.clone())) as Arc<dyn AppProber>),
         dns: Some(Arc::new(UdpDns::new(Duration::from_secs(
-            config.http.timeout_seconds.clamp(1, 3),
+            http_settings.timeout_seconds.clamp(1, 3),
         ))) as Arc<dyn DnsClient>),
         ..Providers::default()
     };
-    let mut services = Vec::new();
-    for entry in config.all_services() {
+    let mut built = Vec::new();
+    for entry in services {
         let fail = |reason: String| format!("services \"{}\": {reason}", entry.id);
         let Some(adapter) = find(&entry.adapter) else {
             let known: Vec<&str> = ADAPTERS.iter().map(|adapter| adapter.name).collect();
@@ -365,10 +368,10 @@ pub fn build(config: &Config) -> Result<(Providers, Vec<ServiceInfo>), String> {
                 unknown.join(", ")
             )));
         }
-        let plug = (adapter.build)(&entry, &cx).map_err(&fail)?;
+        let plug = (adapter.build)(entry, &cx).map_err(&fail)?;
         let capabilities = plug.capabilities();
         plug_in(&mut providers, plug).map_err(&fail)?;
-        services.push(ServiceInfo {
+        built.push(ServiceInfo {
             name: entry.display_name().to_string(),
             adapter: adapter.name.to_string(),
             modules: modules_of(&capabilities),
@@ -379,7 +382,7 @@ pub fn build(config: &Config) -> Result<(Providers, Vec<ServiceInfo>), String> {
             id: entry.id.clone(),
         });
     }
-    Ok((providers, services))
+    Ok((providers, built))
 }
 
 fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
@@ -417,7 +420,8 @@ mod tests {
     use super::*;
 
     fn built(raw: &str) -> Result<(Providers, Vec<ServiceInfo>), String> {
-        build(&Config::from_toml(raw).expect("valid file"))
+        let config = paapeos_core::config::Config::from_toml(raw).expect("valid file");
+        build(&config.services, &HttpSettings::default())
     }
 
     #[test]
@@ -467,15 +471,5 @@ mod tests {
         assert!(built(option).err().unwrap().contains("colour"));
         let no_token = "[[services]]\nid = \"x\"\nadapter = \"plex\"\nurl = \"http://m\"\n";
         assert!(built(no_token).err().unwrap().contains("token_file"));
-    }
-
-    #[test]
-    fn the_older_providers_form_still_builds() {
-        let raw =
-            "[providers.gatus]\nurl = \"http://g\"\n[providers.huggingface]\nuser = \"someone\"\n";
-        let (providers, services) = built(raw).expect("builds");
-        assert!(providers.checks.is_some());
-        assert_eq!(providers.models.len(), 1);
-        assert_eq!(services[1].adapter, "hf-hub");
     }
 }

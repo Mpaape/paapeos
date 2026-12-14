@@ -17,6 +17,7 @@ mod controllers;
 mod mcp;
 mod render;
 pub mod routes;
+pub mod settings;
 mod views;
 
 use axum::extract::Request;
@@ -28,9 +29,10 @@ use maud::Markup;
 use paapeos_app::screens::Texts;
 use paapeos_app::Service;
 use paapeos_core::config::Config;
-use paapeos_core::i18n::{I18n, Lang};
 use paapeos_core::model::Module;
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::AdapterInfo;
+pub use settings::ServerSettings;
 use std::sync::Arc;
 use views::Ctx;
 
@@ -42,7 +44,10 @@ pub struct AppState {
     pub service: Service,
     /// The kinds of service this build can talk to.
     pub adapters: Vec<AdapterInfo>,
+    /// The kernel's part of the configuration.
     pub config: Config,
+    /// The `[server]` section.
+    pub server: ServerSettings,
     pub i18n: I18n,
     pub version: &'static str,
 }
@@ -52,11 +57,11 @@ pub(crate) type Shared = Arc<AppState>;
 impl AppState {
     pub(crate) fn ctx(&self, headers: &HeaderMap, active: Module) -> Ctx<'_> {
         Ctx {
-            lang: lang_from(headers, self.config.default_lang()),
+            lang: lang_from(headers, self.server.default_lang),
             i18n: &self.i18n,
-            title: &self.config.server.title,
+            title: &self.server.title,
             version: self.version,
-            refresh_seconds: self.config.server.refresh_seconds,
+            refresh_seconds: self.server.refresh_seconds,
             active,
         }
     }
@@ -66,7 +71,7 @@ impl AppState {
         Texts {
             i18n: &self.i18n,
             lang,
-            site: &self.config.server.title,
+            site: &self.server.title,
             adapters: &self.adapters,
         }
     }
@@ -85,7 +90,7 @@ impl AppState {
                 }
             });
         let mut document = context::render(
-            &self.config.server.title,
+            &self.server.title,
             self.version,
             notes.as_deref(),
             &snapshot,
@@ -153,14 +158,34 @@ pub(crate) fn lang_from(headers: &HeaderMap, default: Lang) -> Lang {
             headers
                 .get(header::ACCEPT_LANGUAGE)
                 .and_then(|value| value.to_str().ok())
-                .and_then(Lang::from_accept_language)
+                .and_then(accept_language)
         })
         .unwrap_or(default)
+}
+
+/// The first supported language of an `Accept-Language` header, by quality.
+pub(crate) fn accept_language(header: &str) -> Option<Lang> {
+    let mut candidates: Vec<(f32, usize, Lang)> = header
+        .split(',')
+        .enumerate()
+        .filter_map(|(position, part)| {
+            let mut pieces = part.split(';');
+            let lang = Lang::parse(pieces.next()?)?;
+            let quality = pieces
+                .find_map(|p| p.trim().strip_prefix("q="))
+                .and_then(|q| q.trim().parse::<f32>().ok())
+                .unwrap_or(1.0);
+            Some((quality, position, lang))
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    candidates.first().map(|candidate| candidate.2)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use axum::body::Body;
     use axum::http::Request;
     use paapeos_app::Providers;
@@ -172,6 +197,7 @@ mod tests {
             service: Service::new(Providers::default(), Vec::new(), Duration::from_millis(50)),
             adapters: Vec::new(),
             config: Config::default(),
+            server: ServerSettings::default(),
             i18n: I18n::load().expect("locales"),
             version: "test",
         })
@@ -313,9 +339,9 @@ mod tests {
     #[tokio::test]
     async fn every_module_page_renders_without_any_provider() {
         for module in Module::ALL {
-            let (status, body) = get_page(module.path(), "accept-language", "en").await;
-            assert_eq!(status, StatusCode::OK, "{}", module.path());
-            assert!(body.contains("<main"), "{}", module.path());
+            let (status, body) = get_page(routes::page_path(module), "accept-language", "en").await;
+            assert_eq!(status, StatusCode::OK, "{}", routes::page_path(module));
+            assert!(body.contains("<main"), "{}", routes::page_path(module));
         }
     }
 
@@ -465,5 +491,15 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(json["title"], i18n.t(lang, "nav.vault"));
         }
+    }
+
+    #[test]
+    fn accept_language_honours_quality_then_order() {
+        assert_eq!(
+            accept_language("de-DE,pt-BR;q=0.8,en;q=0.9"),
+            Some(Lang::En)
+        );
+        assert_eq!(accept_language("es,en"), Some(Lang::Es));
+        assert_eq!(accept_language("de,fr"), None);
     }
 }

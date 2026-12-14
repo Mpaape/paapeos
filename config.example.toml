@@ -11,54 +11,98 @@ refresh_seconds = 30       # 0 turns automatic refresh off
 timeout_seconds = 5
 # extra_ca_files = ["/etc/paapeos/internal-ca.crt"]   # trust an internal certificate authority
 
+# ---- Services -------------------------------------------------------------
+# The registry: one block per service. `adapter` says what kind of service it
+# is (`paaped --adapters` lists them); several services of the same kind are
+# fine for models, code and media. `id` is short, unique and lowercase.
+# Optional on every service: `name`, `token_file`, `runs_on` (where it runs,
+# in your own words), `category` (also list it among the apps, in this
+# category) and `health_path` (asked to learn whether it answers).
+#
+# The older `[providers.*]` blocks still work but are deprecated: paaped logs
+# a warning and reads each one as the service below with the same id.
+
 # Machines and filesystems, from node_exporter metrics.
-[providers.prometheus]
+[[services]]
+id = "prometheus"
+adapter = "prometheus"
 url = "http://prometheus.example.internal:9090"
 
 # Firing alerts.
-[providers.alertmanager]
+[[services]]
+id = "alertmanager"
+adapter = "alertmanager"
 url = "http://alertmanager.example.internal:9093"
+# [services.options]
 # filter = ['severity=~"warning|critical"']
 # ignore = ["Watchdog", "InfoInhibitor"]
 
 # Health checks.
-[providers.gatus]
+[[services]]
+id = "gatus"
+adapter = "gatus"
 url = "http://gatus.example.internal:8080"
 
 # Cluster nodes, workloads and apps exposed by Ingress. Read-only.
 # Inside a cluster no further setting is needed.
-[providers.kubernetes]
-discover_ingresses = true
-longhorn = false
+[[services]]
+id = "kubernetes"
+adapter = "kubernetes"
 # url = "https://kubernetes.example.internal:6443"
 # token_file = "/etc/paapeos/kubernetes-token"
+[services.options]
+discover_ingresses = true
+longhorn = false
 # ca_file = "/etc/paapeos/kubernetes-ca.crt"
 
 # Password vault status. paapeOS never reads secrets.
-[providers.vaultwarden]
+[[services]]
+id = "vault"
+adapter = "vaultwarden"
 url = "https://vault.example.internal"
 
 # Models served by any OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs...).
-# [providers.openai]
-# url = "http://ollama.example.internal:11434"
+# [[services]]
+# id = "ollama"
+# adapter = "openai"
 # name = "Ollama"
-# api_key_file = "/etc/paapeos/model-server-key"
+# url = "http://ollama.example.internal:11434"
+# token_file = "/etc/paapeos/model-server-key"
 
-# Public models of a Hugging Face user or organization.
-# [providers.huggingface]
-# user = "your-user"
+# Models of a Hugging Face-compatible hub.
+# [[services]]
+# id = "hub"
+# name = "Model hub"
+# adapter = "hf-hub"              # huggingface.co or any compatible hub
+# url = "http://hub.example.internal:8080"
+# token_file = "/etc/paapeos/secrets/hub-token"
+# runs_on = "nas"
+# category = "ai"
+# health_path = "/readyz"
+# [services.options]
+# author = "your-user"
 
 # Repositories of a Forgejo or Gitea server. The token needs read scope only.
-# [providers.forgejo]
-# url = "https://git.example.internal"
+# [[services]]
+# id = "git"
+# adapter = "forgejo"
 # name = "Forgejo"
+# url = "https://git.example.internal"
 # token_file = "/etc/paapeos/forgejo-token"
 
 # Libraries and what is playing on a Plex server.
-# [providers.plex]
-# url = "http://media.example.internal:32400"
+# [[services]]
+# id = "media"
+# adapter = "plex"
 # name = "Plex"
+# url = "http://media.example.internal:32400"
 # token_file = "/etc/paapeos/plex-token"
+
+# Any other service with an address: mapped and checked, nothing is read from it.
+# [[services]]
+# id = "wiki"
+# adapter = "web"
+# url = "https://wiki.example.internal"
 
 # Apps that are not discovered automatically.
 [[apps]]
@@ -84,7 +128,7 @@ category = "media"
 [[agents]]
 name = "Assistant"
 role = "Household assistant"
-workload = "ai/assistant"                    # namespace/name; needs [providers.kubernetes]
+workload = "ai/assistant"                    # namespace/name; needs a kubernetes service
 url = "http://assistant.example.internal"
 
 # DNS servers to compare. Every app host, plus the names listed here, is
@@ -105,24 +149,3 @@ address = "192.0.2.54:53"
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]
 # notes_file = "/etc/paapeos/context.md"
-
-# ---- Services -------------------------------------------------------------
-# The registry: one block per service. `adapter` says what kind of service it
-# is (`paaped --adapters` lists them); several services of the same kind are
-# fine for models, code and media. The `[providers.*]` blocks above are the
-# older, one-of-each form of the same thing and keep working.
-#
-# [[services]]
-# id = "hub"                      # short and unique; names the service in the API
-# name = "Model hub"
-# adapter = "hf-hub"              # huggingface.co or any compatible hub
-# url = "http://hub.example.internal:8080"
-# token_file = "/etc/paapeos/secrets/hub-token"
-# runs_on = "nas"                 # where it runs, in your own words
-# category = "ai"                 # also list it among the apps, in this category
-# health_path = "/readyz"         # asked to learn whether it answers
-#
-# [[services]]
-# id = "wiki"
-# adapter = "web"                 # mapped and checked; nothing is read from it
-# url = "https://wiki.example.internal"

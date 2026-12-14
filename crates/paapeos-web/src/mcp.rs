@@ -141,7 +141,7 @@ fn initialize(state: &AppState, params: Option<&Value>) -> Value {
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": {
             "name": "paapeos",
-            "title": state.config.server.title,
+            "title": state.server.title,
             "version": state.version,
         },
         "instructions": "Read-only view of a homelab. Call lab_context first: it holds the owner's rules and the live state. The other tools return one module each as JSON, where every section is ready, not_configured or failed.",

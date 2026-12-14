@@ -9,15 +9,15 @@ use crate::{
     Attention, AttentionKind, Code, Infra, MachineLearning, Media, Monitoring, Network, Overview,
     Storage, Vault,
 };
-use paapeos_core::format;
-use paapeos_core::i18n::{I18n, Lang};
 use paapeos_core::model::{
     Agent, App, AppSource, Check, DnsOutcome, Health, Machine, Module, Workload,
 };
-use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
-use paapeos_core::ui::{
+use paapeos_core::presentation::format;
+use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, Column, Fact, Meter, Screen, Status, Tone,
 };
+use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 
 /// Who a screen is written for: the language, and what this installation is.
@@ -211,7 +211,7 @@ fn attention_card(tx: &Texts, item: &Attention) -> Card {
             vec![item.detail.clone()]
         },
         status: Some(tx.status(item.severity)),
-        url: Some(item.module.path().to_string()),
+        module: Some(item.module),
         ..Card::default()
     }
 }

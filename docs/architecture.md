@@ -10,7 +10,8 @@ paapeOS is a small hexagonal application: a domain with ports in the middle, ada
                  │ paapeos-app      use cases: one per module                │
                  │      │                                                    │
                  │      ▼                                                    │
-                 │ paapeos-core     model · ports (traits) · config · i18n   │
+                 │ paapeos-core     domain: model · ports · config           │
+                 │                  presentation: screens · i18n · format    │
                  │      ▲                                                    │
                  │      │ implements                                         │
                  │ paapeos-providers  Prometheus · Alertmanager · Gatus ·    │──▶ your services
@@ -20,13 +21,13 @@ paapeOS is a small hexagonal application: a domain with ports in the middle, ada
 
 | Crate | Role | Depends on |
 |---|---|---|
-| `paapeos-core` | Domain model, the ports, the configuration schema, translations. No I/O. | nothing internal |
+| `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit and returns what a screen shows. | core |
-| `paapeos-providers` | Outbound adapters. One module per external service. | core |
-| `paapeos-web` | Inbound adapter. A route catalog, controllers (pages, JSON API, MCP, system) and views. | core, app |
-| `paaped` | Reads the configuration, builds the configured providers, serves. | all |
+| `paapeos-providers` | Outbound adapters. One module per external service. Reads `[http]`, and migrates the deprecated `[providers]` section into services. | core |
+| `paapeos-web` | Inbound adapter. A route catalog, controllers (pages, JSON API, MCP, system) and views. Reads `[server]`. | core, app |
+| `paaped` | Splits the configuration file between the layers, builds the configured providers, serves. | all |
 
-`paapeos-web` and `paapeos-app` never name a concrete provider, and `paapeos-providers` knows nothing about HTTP serving or HTML.
+`paapeos-web` and `paapeos-app` never name a concrete provider, and `paapeos-providers` knows nothing about HTTP serving or HTML. Inside `paapeos-core`, the domain never uses `presentation`, and nothing in the core knows about routes, HTTP headers or product names ([ADR 3](adr/0003-core-as-a-stable-api.md)).
 
 ## The rule that keeps it honest
 
@@ -42,12 +43,12 @@ There is no fourth state and no default value. A view cannot render a number tha
 
 1. If an existing port fits (for example `CheckProvider` for another health-check tool), implement it in a new module of `paapeos-providers`. Otherwise add a port to `paapeos-core::ports` first.
 2. Keep parsing in a pure function that takes the response body, and test it with a small fixture.
-3. Add its settings to `paapeos-core::config` and to `config.example.toml` (a test parses that file).
-4. Build it in `paaped::build_providers`.
+3. Read its settings from the service's `options` (see `ServiceEntry`), and document them in `config.example.toml` (a test parses that file).
+4. Add one entry to `ADAPTERS` in `paapeos-providers::registry`.
 
 ## Adding a module
 
-Add the variant to `Module`, a use case to `paapeos-app`, a view, two controllers (page and JSON) and their two lines in the route catalog (`routes.rs`) to `paapeos-web`, an MCP tool, and the navigation text to the three files in `locales/`. Tests fail if a text key used by a view is missing in any language.
+Add the variant to `Module` and its translation key to `presentation::i18n::TextKey`, a use case to `paapeos-app`, two controllers (page and JSON), their two lines in the route catalog and the page path (`routes.rs`) to `paapeos-web`, an MCP tool, and the navigation text to the three files in `locales/`. Tests fail if a text key used by a view is missing in any language.
 
 ## Interface
 

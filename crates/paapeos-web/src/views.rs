@@ -2,9 +2,9 @@
 //! here knows a module's content: screens arrive as blocks (see `render`).
 
 use maud::{html, Markup, DOCTYPE};
-use paapeos_core::format;
-use paapeos_core::i18n::{I18n, Lang};
 use paapeos_core::model::Module;
+use paapeos_core::presentation::format;
+use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 
 pub struct Ctx<'a> {
     pub lang: Lang,
@@ -43,7 +43,7 @@ pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
                         ul class="rail-links" {
                             @for module in Module::ALL {
                                 li {
-                                    a href=(module.path()) aria-current=[(module == cx.active).then_some("page")] {
+                                    a href=(crate::routes::page_path(module)) aria-current=[(module == cx.active).then_some("page")] {
                                         (cx.t(module.text_key()))
                                     }
                                 }

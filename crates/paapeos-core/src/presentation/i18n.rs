@@ -1,7 +1,47 @@
 //! Translations. English, Spanish and Portuguese ship in the binary.
 
-use serde::Serialize;
+use crate::model::{Health, Module};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
+
+/// A domain value that has a name people read, kept in `locales/`.
+///
+/// The domain enums carry no translation keys themselves: naming things for
+/// people is presentation, so the keys are attached here.
+pub trait TextKey {
+    /// The translation key of the value's name, such as `health.up`.
+    fn text_key(&self) -> &'static str;
+}
+
+impl TextKey for Health {
+    fn text_key(&self) -> &'static str {
+        match self {
+            Health::Up => "health.up",
+            Health::Degraded => "health.degraded",
+            Health::Down => "health.down",
+            Health::Unknown => "health.unknown",
+        }
+    }
+}
+
+impl TextKey for Module {
+    fn text_key(&self) -> &'static str {
+        match self {
+            Module::Overview => "nav.overview",
+            Module::Apps => "nav.apps",
+            Module::Media => "nav.media",
+            Module::Code => "nav.code",
+            Module::Agents => "nav.agents",
+            Module::Network => "nav.network",
+            Module::Infra => "nav.infra",
+            Module::Storage => "nav.storage",
+            Module::Monitoring => "nav.monitoring",
+            Module::Ml => "nav.ml",
+            Module::Vault => "nav.vault",
+            Module::Services => "nav.services",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,31 +78,21 @@ impl Lang {
         }
     }
 
-    /// The first supported language of an `Accept-Language` header, by quality.
-    pub fn from_accept_language(header: &str) -> Option<Lang> {
-        let mut candidates: Vec<(f32, usize, Lang)> = header
-            .split(',')
-            .enumerate()
-            .filter_map(|(position, part)| {
-                let mut pieces = part.split(';');
-                let lang = Lang::parse(pieces.next()?)?;
-                let quality = pieces
-                    .find_map(|p| p.trim().strip_prefix("q="))
-                    .and_then(|q| q.trim().parse::<f32>().ok())
-                    .unwrap_or(1.0);
-                Some((quality, position, lang))
-            })
-            .collect();
-        candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        candidates.first().map(|candidate| candidate.2)
-    }
-
     fn source(self) -> &'static str {
         match self {
-            Lang::En => include_str!("../../../locales/en.toml"),
-            Lang::Es => include_str!("../../../locales/es.toml"),
-            Lang::Pt => include_str!("../../../locales/pt.toml"),
+            Lang::En => include_str!("../../../../locales/en.toml"),
+            Lang::Es => include_str!("../../../../locales/es.toml"),
+            Lang::Pt => include_str!("../../../../locales/pt.toml"),
         }
+    }
+}
+
+/// Reads a language tag such as `pt` or `pt-BR`, as [`Lang::parse`] does.
+impl<'de> Deserialize<'de> for Lang {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let tag = String::deserialize(deserializer)?;
+        Lang::parse(&tag)
+            .ok_or_else(|| serde::de::Error::custom(format!("\"{tag}\" is not one of en, es, pt")))
     }
 }
 
@@ -146,16 +176,6 @@ mod tests {
         assert_eq!(Lang::parse("es_ES"), Some(Lang::Es));
         assert_eq!(Lang::parse("EN"), Some(Lang::En));
         assert_eq!(Lang::parse("de"), None);
-    }
-
-    #[test]
-    fn accept_language_honours_quality_then_order() {
-        assert_eq!(
-            Lang::from_accept_language("de-DE,pt-BR;q=0.8,en;q=0.9"),
-            Some(Lang::En)
-        );
-        assert_eq!(Lang::from_accept_language("es,en"), Some(Lang::Es));
-        assert_eq!(Lang::from_accept_language("de,fr"), None);
     }
 
     #[test]

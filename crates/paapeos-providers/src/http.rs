@@ -1,12 +1,34 @@
-use paapeos_core::config::Http;
+//! The HTTP client every adapter shares, and the `[http]` section of the
+//! configuration file that tunes it.
+
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::{Client, RequestBuilder};
+use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How the adapters talk to the services: the `[http]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HttpSettings {
+    /// Time limit for each request to a provider.
+    pub timeout_seconds: u64,
+    /// Extra certificate authorities (PEM) to trust, e.g. an internal CA.
+    pub extra_ca_files: Vec<PathBuf>,
+}
+
+impl Default for HttpSettings {
+    fn default() -> Self {
+        HttpSettings {
+            timeout_seconds: 5,
+            extra_ca_files: Vec::new(),
+        }
+    }
+}
+
 /// Builds the HTTP client shared by the providers.
-pub fn client(config: &Http, extra_ca: Option<&PathBuf>) -> ProviderResult<Client> {
+pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResult<Client> {
     let mut builder = Client::builder()
         .timeout(Duration::from_secs(config.timeout_seconds.max(1)))
         .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));

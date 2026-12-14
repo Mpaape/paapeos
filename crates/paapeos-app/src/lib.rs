@@ -12,8 +12,8 @@ use paapeos_core::model::{
     Workload,
 };
 use paapeos_core::ports::ProviderResult;
+use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
-use paapeos_core::ui::Screen;
 use paapeos_core::Section;
 use serde::Serialize;
 use std::future::Future;

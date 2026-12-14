@@ -163,6 +163,9 @@ pub struct Card {
     pub footer: Option<String>,
     /// Where the whole card leads.
     pub url: Option<String>,
+    /// The module the whole card leads to, when it leads inside paapeOS. Each
+    /// front end turns it into its own kind of link; `url` wins when both are set.
+    pub module: Option<Module>,
     /// A button inside the card.
     pub action: Option<Action>,
 }

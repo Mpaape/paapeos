@@ -4,8 +4,8 @@ use crate::{page, render, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use paapeos_core::i18n::Lang;
 use paapeos_core::model::Module;
+use paapeos_core::presentation::i18n::Lang;
 
 /// Every module page is the same three steps: ask the kernel for the screen,
 /// in the reader's language, and draw its blocks.

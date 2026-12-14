@@ -2,9 +2,8 @@
 //!
 //! Read-only: only `get` and `list` calls are made.
 
-use crate::http::{self, base, json, text};
+use crate::http::{self, base, json, text, HttpSettings};
 use async_trait::async_trait;
-use paapeos_core::config;
 use paapeos_core::model::{App, AppSource, ClusterNode, Health, Volume, Workload};
 use paapeos_core::ports::{ClusterProvider, ProviderError, ProviderResult, VolumeProvider};
 use reqwest::Client;
@@ -16,6 +15,21 @@ const IN_CLUSTER_TOKEN: &str = "/var/run/secrets/kubernetes.io/serviceaccount/to
 const IN_CLUSTER_CA: &str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 const ROLE_PREFIX: &str = "node-role.kubernetes.io/";
 
+/// Where the cluster's API is and how to authenticate to it.
+#[derive(Debug, Clone, Default)]
+pub struct KubernetesSettings {
+    /// API server URL. Defaults to the in-cluster address.
+    pub url: Option<String>,
+    /// Defaults to the service account token mounted in the pod.
+    pub token_file: Option<PathBuf>,
+    /// Defaults to the cluster CA mounted in the pod.
+    pub ca_file: Option<PathBuf>,
+    /// List Ingress hosts as apps.
+    pub discover_ingresses: bool,
+    /// Read Longhorn volumes for the storage module.
+    pub longhorn: bool,
+}
+
 pub struct Kubernetes {
     client: Client,
     url: String,
@@ -25,8 +39,8 @@ pub struct Kubernetes {
 
 impl Kubernetes {
     pub fn from_config(
-        cluster: &config::Kubernetes,
-        http_config: &config::Http,
+        cluster: &KubernetesSettings,
+        http_config: &HttpSettings,
     ) -> ProviderResult<Kubernetes> {
         // Outside a cluster (explicit URL) the CA comes from `ca_file` or the system roots.
         let ca_file = match (&cluster.ca_file, &cluster.url) {

@@ -37,16 +37,6 @@ impl Health {
             Health::Unknown => "unknown",
         }
     }
-
-    /// The translation key of the state's name.
-    pub fn text_key(self) -> &'static str {
-        match self {
-            Health::Up => "health.up",
-            Health::Degraded => "health.degraded",
-            Health::Down => "health.down",
-            Health::Unknown => "health.unknown",
-        }
-    }
 }
 
 /// The modules of paapeOS. Each one is a screen and a JSON endpoint.
@@ -100,43 +90,8 @@ impl Module {
         }
     }
 
-    pub fn path(self) -> &'static str {
-        match self {
-            Module::Overview => "/",
-            Module::Apps => "/apps",
-            Module::Media => "/media",
-            Module::Code => "/code",
-            Module::Agents => "/agents",
-            Module::Network => "/network",
-            Module::Infra => "/infra",
-            Module::Storage => "/storage",
-            Module::Monitoring => "/monitoring",
-            Module::Ml => "/ml",
-            Module::Vault => "/vault",
-            Module::Services => "/services",
-        }
-    }
-
     pub fn from_slug(slug: &str) -> Option<Module> {
         Module::ALL.into_iter().find(|module| module.slug() == slug)
-    }
-
-    /// The translation key of the module's name.
-    pub fn text_key(self) -> &'static str {
-        match self {
-            Module::Overview => "nav.overview",
-            Module::Apps => "nav.apps",
-            Module::Media => "nav.media",
-            Module::Code => "nav.code",
-            Module::Agents => "nav.agents",
-            Module::Network => "nav.network",
-            Module::Infra => "nav.infra",
-            Module::Storage => "nav.storage",
-            Module::Monitoring => "nav.monitoring",
-            Module::Ml => "nav.ml",
-            Module::Vault => "nav.vault",
-            Module::Services => "nav.services",
-        }
     }
 }
 
@@ -365,13 +320,5 @@ mod tests {
         assert_eq!(workload(1, 2).health(), Health::Degraded);
         assert_eq!(workload(0, 2).health(), Health::Down);
         assert_eq!(workload(0, 0).health(), Health::Unknown);
-    }
-
-    #[test]
-    fn every_module_has_a_distinct_path() {
-        let mut paths: Vec<_> = Module::ALL.iter().map(|m| m.path()).collect();
-        paths.sort_unstable();
-        paths.dedup();
-        assert_eq!(paths.len(), Module::ALL.len());
     }
 }

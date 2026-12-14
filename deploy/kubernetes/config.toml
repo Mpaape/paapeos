@@ -1,6 +1,10 @@
-# Minimal in-cluster configuration. Add the providers you run; see config.example.toml.
+# Minimal in-cluster configuration. Add the services you run; see config.example.toml.
 [server]
 default_lang = "en"
 
-[providers.kubernetes]
+[[services]]
+id = "kubernetes"
+adapter = "kubernetes"
+
+[services.options]
 discover_ingresses = true

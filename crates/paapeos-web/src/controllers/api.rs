@@ -80,7 +80,7 @@ pub(crate) async fn api_ui(
     let Some(module) = Module::from_slug(&slug) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let lang = lang_from(&headers, state.config.default_lang());
+    let lang = lang_from(&headers, state.server.default_lang);
     Json(state.service.screen(module, &state.texts(lang)).await).into_response()
 }
 

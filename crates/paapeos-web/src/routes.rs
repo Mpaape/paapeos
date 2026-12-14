@@ -5,6 +5,7 @@
 use crate::controllers::{api, mcp, pages, system};
 use crate::Shared;
 use axum::routing::{get, post, MethodRouter};
+use paapeos_core::model::Module;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,25 @@ const fn route(
         kind,
         summary,
         handler,
+    }
+}
+
+/// The address of a module's page. Routes are a concern of this crate, not of
+/// the kernel, which only knows modules by their slug.
+pub fn page_path(module: Module) -> &'static str {
+    match module {
+        Module::Overview => "/",
+        Module::Apps => "/apps",
+        Module::Media => "/media",
+        Module::Code => "/code",
+        Module::Agents => "/agents",
+        Module::Network => "/network",
+        Module::Infra => "/infra",
+        Module::Storage => "/storage",
+        Module::Monitoring => "/monitoring",
+        Module::Ml => "/ml",
+        Module::Vault => "/vault",
+        Module::Services => "/services",
     }
 }
 
@@ -301,4 +321,25 @@ pub fn as_json() -> Value {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_module_has_its_own_page_in_the_catalog() {
+        let pages: Vec<&str> = catalog()
+            .iter()
+            .filter(|route| route.kind == Kind::Page)
+            .map(|route| route.path)
+            .collect();
+        let mut paths: Vec<&str> = Module::ALL.iter().map(|m| page_path(*m)).collect();
+        for path in &paths {
+            assert!(pages.contains(path), "{path} is not a page route");
+        }
+        paths.sort_unstable();
+        paths.dedup();
+        assert_eq!(paths.len(), Module::ALL.len());
+    }
 }

@@ -1,13 +1,16 @@
 //! Composition root: reads the configuration, builds the configured
 //! providers and serves the web interface.
 
+mod settings;
+
 use anyhow::Context;
 use clap::Parser;
 use paapeos_app::Service;
 use paapeos_core::config::{AppEntry, Config};
-use paapeos_core::i18n::I18n;
-use paapeos_providers::registry;
+use paapeos_core::presentation::i18n::I18n;
+use paapeos_providers::{legacy, registry};
 use paapeos_web::AppState;
+use settings::Settings;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -42,15 +45,24 @@ async fn main() -> anyhow::Result<()> {
     }
     let raw = std::fs::read_to_string(&cli.config)
         .with_context(|| format!("cannot read {}", cli.config.display()))?;
-    let config = Config::from_toml(&raw)?;
-    let (providers, services) = registry::build(&config).map_err(anyhow::Error::msg)?;
+    let Settings {
+        config,
+        server,
+        http,
+        uses_legacy_providers,
+    } = Settings::from_toml(&raw)?;
+    if uses_legacy_providers {
+        tracing::warn!("{}: {}", cli.config.display(), legacy::DEPRECATION);
+    }
+    let (providers, services) =
+        registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     if cli.check {
         println!("{}: configuration is valid", cli.config.display());
         return Ok(());
     }
 
-    let listen = config.server.listen.clone();
-    let limit = Duration::from_secs(config.http.timeout_seconds.max(1) + 1);
+    let listen = server.listen.clone();
+    let limit = Duration::from_secs(http.timeout_seconds.max(1) + 1);
     let state = AppState {
         service: Service::new(providers, declared_apps(&config), limit)
             .with_agents(config.agents.clone())
@@ -59,6 +71,7 @@ async fn main() -> anyhow::Result<()> {
         adapters: registry::adapters(),
         i18n: I18n::load().map_err(anyhow::Error::msg)?,
         config,
+        server,
         version: env!("CARGO_PKG_VERSION"),
     };
     let listener = tokio::net::TcpListener::bind(&listen)
@@ -74,7 +87,7 @@ async fn main() -> anyhow::Result<()> {
 /// The `[[apps]]` list, plus every service that asked to be listed as an app.
 fn declared_apps(config: &Config) -> Vec<AppEntry> {
     let mut apps = config.apps.clone();
-    for service in config.all_services() {
+    for service in &config.services {
         if let (Some(category), Some(url)) = (&service.category, &service.url) {
             apps.push(AppEntry {
                 name: service.display_name().to_string(),

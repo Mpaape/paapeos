@@ -1,6 +1,6 @@
 //! Number formatting that respects the reader's language.
 
-use crate::i18n::Lang;
+use super::i18n::Lang;
 
 const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
 

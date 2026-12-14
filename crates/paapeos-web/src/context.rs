@@ -4,9 +4,9 @@
 use crate::routes::{self, Kind};
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
-use paapeos_core::format;
-use paapeos_core::i18n::Lang;
 use paapeos_core::model::{DnsOutcome, Health};
+use paapeos_core::presentation::format;
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::Section;
 
 const LANG: Lang = Lang::En;

@@ -5,7 +5,7 @@
 use crate::views::{hue, layout, meter, monogram, page_head, usage_bar, Ctx};
 use maud::{html, Markup};
 use paapeos_core::model::Health;
-use paapeos_core::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
 
 fn status_pill(health: Health, label: &str) -> Markup {
     html! {
@@ -40,6 +40,14 @@ fn cell_class(cell: &Cell, numeric: bool) -> Option<&'static str> {
     }
 }
 
+/// Where a card leads: its own address, or the page of the module it names.
+fn href(card: &Card) -> Option<String> {
+    card.url.clone().or_else(|| {
+        card.module
+            .map(|module| crate::routes::page_path(module).to_string())
+    })
+}
+
 fn poster(card: &Card) -> Markup {
     let inner = html! {
         span class="poster-mono" aria-hidden="true" { (monogram(&card.title)) }
@@ -50,7 +58,7 @@ fn poster(card: &Card) -> Markup {
     };
     let accent = format!("--hue:{}", hue(&card.title));
     html! {
-        @match &card.url {
+        @match &href(card) {
             Some(url) => { a class="poster" href=(url) rel="noopener noreferrer" style=(accent) { (inner) } },
             None => { div class="poster" style=(accent) { (inner) } },
         }
@@ -62,7 +70,7 @@ fn panel(card: &Card) -> Markup {
         article class="card" {
             header class="card-head" {
                 h3 {
-                    @match &card.url {
+                    @match &href(card) {
                         Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
                         None => { (card.title) },
                     }
@@ -96,7 +104,7 @@ fn alert(card: &Card) -> Markup {
         @for line in &card.lines { span class="attention-detail" { (line) } }
     };
     html! {
-        @match &card.url {
+        @match &href(card) {
             Some(url) => { a class=(class) href=(url) { (inner) } },
             None => { article class=(class) { (inner) } },
         }
@@ -218,7 +226,7 @@ pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::ui::{Column, Status};
+    use paapeos_core::presentation::ui::{Column, Status};
 
     #[test]
     fn a_table_is_drawn_from_its_cells_alone() {

@@ -75,7 +75,7 @@ This is the only change that touches the kernel: a trait in `ports`, a variant i
 
 ## Screens and front ends
 
-A screen is a list of blocks (`paapeos-core::ui`): a hero, tables, cards and notices, with text already translated. The built-in web pages are one renderer of those blocks; a phone, TV or desktop app is another. A front end never names a service and never needs a release when a service or an adapter is added.
+A screen is a list of blocks (`paapeos_core::presentation::ui`): a hero, tables, cards and notices, with text already translated. The built-in web pages are one renderer of those blocks; a phone, TV or desktop app is another. A front end never names a service and never needs a release when a service or an adapter is added.
 
 Since 0.7 every screen is built this way. The web layer holds one renderer (`render.rs`) and no module-specific view. Any other front end reads the same screen from the API:
 
