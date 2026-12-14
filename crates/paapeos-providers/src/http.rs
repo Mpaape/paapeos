@@ -50,21 +50,34 @@ pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResu
 
 /// Sends a request and reads a JSON body, naming the provider in any error.
 pub(crate) async fn json(request: RequestBuilder, provider: &str) -> ProviderResult<Value> {
-    let response = request
-        .send()
-        .await
-        .map_err(|error| ProviderError::Unreachable(format!("{provider}: {}", describe(&error))))?;
+    let response = request.send().await.map_err(|error| {
+        let message = format!("{provider}: {}", describe(&error));
+        if error.is_timeout() {
+            ProviderError::Timeout(message)
+        } else {
+            ProviderError::Unreachable(message)
+        }
+    })?;
     let status = response.status();
     if !status.is_success() {
-        return Err(ProviderError::Unreachable(format!(
-            "{provider}: HTTP {}",
-            status.as_u16()
-        )));
+        return Err(status_error(provider, status.as_u16()));
     }
     response
         .json::<Value>()
         .await
         .map_err(|error| ProviderError::Invalid(format!("{provider}: {}", describe(&error))))
+}
+
+/// The error for an HTTP status that is not a success.
+pub(crate) fn status_error(provider: &str, status: u16) -> ProviderError {
+    let message = format!("{provider}: HTTP {status}");
+    match status {
+        401 | 403 => ProviderError::Unauthorized(message),
+        404 | 410 => ProviderError::NotFound(message),
+        405 | 501 => ProviderError::Unsupported(message),
+        408 | 504 => ProviderError::Timeout(message),
+        _ => ProviderError::Unreachable(message),
+    }
 }
 
 /// A short reason, without the URL (which may carry credentials in its query).
@@ -97,4 +110,30 @@ pub(crate) fn text(value: &Value, pointer: &str) -> Option<String> {
         .pointer(pointer)
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statuses_map_to_typed_errors() {
+        assert!(matches!(
+            status_error("x", 401),
+            ProviderError::Unauthorized(_)
+        ));
+        assert!(matches!(
+            status_error("x", 403),
+            ProviderError::Unauthorized(_)
+        ));
+        assert!(matches!(status_error("x", 404), ProviderError::NotFound(_)));
+        assert!(matches!(status_error("x", 504), ProviderError::Timeout(_)));
+        assert!(matches!(
+            status_error("x", 501),
+            ProviderError::Unsupported(_)
+        ));
+        let error = status_error("gatus", 500);
+        assert!(matches!(error, ProviderError::Unreachable(_)));
+        assert_eq!(error.to_string(), "gatus: HTTP 500");
+    }
 }

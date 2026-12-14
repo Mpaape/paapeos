@@ -19,6 +19,7 @@ pub struct Screen {
 /// One piece of a screen. A block with an empty `title` has no heading.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Block {
     /// The headline of a screen: one sentence, a state and a few numbers.
     Hero {
@@ -81,6 +82,7 @@ impl Column {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Cell {
     Text {
         text: String,
@@ -141,6 +143,7 @@ impl Cell {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum CardStyle {
     /// A tile to open or recognise something: an app, a library.
     Poster,
@@ -190,6 +193,7 @@ pub struct Action {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Tone {
     Empty,
     Good,

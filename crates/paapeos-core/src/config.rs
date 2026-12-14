@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ConfigError {
     #[error("invalid configuration: {0}")]
     Parse(String),
@@ -74,6 +75,14 @@ pub struct ServiceEntry {
     pub options: toml::Table,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OptionError {
+    /// The option is present with a value of the wrong type.
+    #[error("options.{key} must be {expected}")]
+    WrongType { key: String, expected: &'static str },
+}
+
 impl ServiceEntry {
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
@@ -88,7 +97,7 @@ impl ServiceEntry {
         })
     }
 
-    pub fn string(&self, key: &str) -> Result<Option<String>, String> {
+    pub fn string(&self, key: &str) -> Result<Option<String>, OptionError> {
         match self.options.get(key) {
             None => Ok(None),
             Some(toml::Value::String(text)) => Ok(Some(text.clone())),
@@ -96,7 +105,7 @@ impl ServiceEntry {
         }
     }
 
-    pub fn boolean(&self, key: &str) -> Result<Option<bool>, String> {
+    pub fn boolean(&self, key: &str) -> Result<Option<bool>, OptionError> {
         match self.options.get(key) {
             None => Ok(None),
             Some(toml::Value::Boolean(value)) => Ok(Some(*value)),
@@ -104,7 +113,7 @@ impl ServiceEntry {
         }
     }
 
-    pub fn strings(&self, key: &str) -> Result<Option<Vec<String>>, String> {
+    pub fn strings(&self, key: &str) -> Result<Option<Vec<String>>, OptionError> {
         let Some(value) = self.options.get(key) else {
             return Ok(None);
         };
@@ -130,8 +139,11 @@ impl ServiceEntry {
             .collect()
     }
 
-    fn wrong(&self, key: &str, expected: &str) -> String {
-        format!("options.{key} must be {expected}")
+    fn wrong(&self, key: &str, expected: &'static str) -> OptionError {
+        OptionError::WrongType {
+            key: key.to_string(),
+            expected,
+        }
     }
 }
 

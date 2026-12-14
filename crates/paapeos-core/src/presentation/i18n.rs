@@ -45,6 +45,7 @@ impl TextKey for Module {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Lang {
     En,
     Es,
@@ -96,6 +97,14 @@ impl<'de> Deserialize<'de> for Lang {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum I18nError {
+    /// A translation file embedded in the binary is not a flat TOML table of strings.
+    #[error("locales/{}.toml: {reason}", lang.code())]
+    Parse { lang: Lang, reason: String },
+}
+
 #[derive(Debug, Clone)]
 pub struct I18n {
     tables: HashMap<Lang, HashMap<String, String>>,
@@ -103,11 +112,14 @@ pub struct I18n {
 
 impl I18n {
     /// Loads the translations embedded in the binary.
-    pub fn load() -> Result<I18n, String> {
+    pub fn load() -> Result<I18n, I18nError> {
         let mut tables = HashMap::new();
         for lang in Lang::ALL {
-            let table: HashMap<String, String> = toml::from_str(lang.source())
-                .map_err(|error| format!("locales/{}.toml: {error}", lang.code()))?;
+            let table: HashMap<String, String> =
+                toml::from_str(lang.source()).map_err(|error| I18nError::Parse {
+                    lang,
+                    reason: error.to_string(),
+                })?;
             tables.insert(lang, table);
         }
         Ok(I18n { tables })

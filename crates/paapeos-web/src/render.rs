@@ -28,7 +28,8 @@ fn cell(cell: &Cell) -> Markup {
             }
         },
         Cell::Warning { text } => html! { span class="missing" { (text) } },
-        Cell::Empty => html! { "–" },
+        // An empty cell, or a kind of cell this front end does not know yet.
+        _ => html! { "–" },
     }
 }
 
@@ -181,6 +182,7 @@ fn block(block: &Block) -> Markup {
                             CardStyle::Poster => { (poster(item)) },
                             CardStyle::Panel => { (panel(item)) },
                             CardStyle::Alert => { (alert(item)) },
+                            _ => { (panel(item)) },
                         }
                     }
                 }
@@ -196,7 +198,7 @@ fn block(block: &Block) -> Markup {
             let class = match tone {
                 Tone::Failed => "empty failed",
                 Tone::Good => "empty good",
-                Tone::Empty | Tone::NotConfigured => "empty",
+                _ => "empty",
             };
             let strong = matches!(tone, Tone::NotConfigured | Tone::Failed);
             html! {
@@ -210,6 +212,8 @@ fn block(block: &Block) -> Markup {
                 }
             }
         }
+        // A kind of block this front end does not know yet draws nothing.
+        _ => html! {},
     }
 }
 

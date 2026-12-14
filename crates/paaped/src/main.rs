@@ -69,7 +69,7 @@ async fn main() -> anyhow::Result<()> {
             .with_network(config.network.clone())
             .with_services(services),
         adapters: registry::adapters(),
-        i18n: I18n::load().map_err(anyhow::Error::msg)?,
+        i18n: I18n::load()?,
         config,
         server,
         version: env!("CARGO_PKG_VERSION"),

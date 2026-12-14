@@ -10,14 +10,60 @@ use crate::model::{
 use async_trait::async_trait;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ProviderError {
-    /// The provider could not be reached or refused the request.
+    /// The provider did not answer within the time limit.
+    #[error("{0}")]
+    Timeout(String),
+    /// The provider refused the credentials paapeOS sent, or sent none.
+    #[error("{0}")]
+    Unauthorized(String),
+    /// The provider does not have what was asked for.
+    #[error("{0}")]
+    NotFound(String),
+    /// The provider could not be reached, or failed to answer.
     #[error("{0}")]
     Unreachable(String),
-    /// The provider answered with something paapeOS cannot read.
+    /// The provider answered with something paapeOS cannot read, or paapeOS
+    /// is configured in a way that cannot work (a missing token file).
     #[error("{0}")]
     Invalid(String),
+    /// The provider does not offer this operation.
+    #[error("{0}")]
+    Unsupported(String),
+}
+
+impl ProviderError {
+    pub fn message(&self) -> &str {
+        match self {
+            ProviderError::Timeout(message)
+            | ProviderError::Unauthorized(message)
+            | ProviderError::NotFound(message)
+            | ProviderError::Unreachable(message)
+            | ProviderError::Invalid(message)
+            | ProviderError::Unsupported(message) => message,
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ProviderError::Timeout(_) => "timeout",
+            ProviderError::Unauthorized(_) => "unauthorized",
+            ProviderError::NotFound(_) => "not_found",
+            ProviderError::Unreachable(_) => "unreachable",
+            ProviderError::Invalid(_) => "invalid",
+            ProviderError::Unsupported(_) => "unsupported",
+        }
+    }
+
+    /// Whether asking again later may succeed without any change.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            ProviderError::Timeout(_) | ProviderError::Unreachable(_)
+        )
+    }
 }
 
 pub type ProviderResult<T> = Result<T, ProviderError>;

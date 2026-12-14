@@ -7,6 +7,7 @@ use serde::Serialize;
 /// What a service can give paapeOS. Each capability is one port in `ports`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Capability {
     Machines,
     Alerts,

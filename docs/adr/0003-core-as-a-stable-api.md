@@ -23,6 +23,9 @@ A client that only wants the model had to take all of it, and every new product 
    - `[providers]` is read by `paapeos_providers::legacy`, which turns each block into the generic `ServiceEntry`. The kernel only knows `[[services]]`.
 4. **The file format does not change.** `paaped` splits the file: it takes `[server]`, `[http]` and `[providers]` out, hands the rest to `Config::from_table`, puts the migrated services first and validates again. Every key keeps its name and meaning, and unknown keys are still refused. A file that uses `[providers]` logs a deprecation warning; the bundled examples use `[[services]]`.
 
+5. **Errors are typed.** `ProviderError` tells `Timeout`, `Unauthorized`, `NotFound`, `Unreachable`, `Invalid` and `Unsupported` apart, so a client can react to the kind (retry, ask for a token) instead of parsing text. Reading a service option fails with `OptionError`, loading translations with `I18nError`; no public function returns `Result<_, String>`.
+6. **`#[non_exhaustive]` where adding a variant is an ordinary change.** Errors (`ProviderError`, `ConfigError`, `OptionError`, `I18nError`), screen pieces (`Block`, `Cell`, `CardStyle`, `Tone`), `Capability`, `AppSource` and `Lang`. A front end must draw something for a block it does not know, which is what a client built against an older core has to do anyway. `Module`, `Health`, `Section` and `DnsOutcome` stay exhaustive on purpose: a new module needs a use case and a page in every crate, and a fourth `Section` state would break the rule that keeps the data honest, so the compiler should flag every place that has to change. Structs are not marked: the other crates of the workspace build them with literals, and constructors for every type would cost more than they protect before 1.0.
+
 ## Consequences
 
 - A client that only reads the model or the screens depends on `paapeos-core` alone and learns nothing about HTTP, HTML or product names.
@@ -30,6 +33,7 @@ A client that only wants the model had to take all of it, and every new product 
 - Paths in `use` statements changed (`paapeos_core::ui` is now `paapeos_core::presentation::ui`). Inside the workspace this is one mechanical edit; the crate is not published yet.
 - The JSON of a card that links to a module has `"module": "apps"` and no `url`. The built-in pages render the same link as before.
 - `[providers]` will be removed in a later release; until then it costs one module in `paapeos-providers`.
+- Matching on a `#[non_exhaustive]` enum outside the core needs a wildcard arm. The built-in renderer draws an unknown block as nothing and an unknown cell as a dash.
 
 ## Alternatives
 

@@ -182,9 +182,13 @@ fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 }
 
 fn alertmanager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    let filter = entry.strings("filter")?.unwrap_or_default();
+    let filter = entry
+        .strings("filter")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
     let ignore = entry
-        .strings("ignore")?
+        .strings("ignore")
+        .map_err(|e| e.to_string())?
         .unwrap_or_else(|| vec!["Watchdog".to_string(), "InfoInhibitor".to_string()]);
     Ok(Plug {
         alerts: Some(Arc::new(Alertmanager::new(
@@ -208,9 +212,18 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let cluster = KubernetesSettings {
         url: entry.url.clone(),
         token_file: entry.token_file.clone(),
-        ca_file: entry.string("ca_file")?.map(PathBuf::from),
-        discover_ingresses: entry.boolean("discover_ingresses")?.unwrap_or(true),
-        longhorn: entry.boolean("longhorn")?.unwrap_or(false),
+        ca_file: entry
+            .string("ca_file")
+            .map_err(|e| e.to_string())?
+            .map(PathBuf::from),
+        discover_ingresses: entry
+            .boolean("discover_ingresses")
+            .map_err(|e| e.to_string())?
+            .unwrap_or(true),
+        longhorn: entry
+            .boolean("longhorn")
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false),
     };
     let kubernetes =
         Arc::new(Kubernetes::from_config(&cluster, cx.http).map_err(|error| error.to_string())?);
@@ -256,7 +269,7 @@ fn hangar(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 }
 
 fn hub(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    let author = entry.string("author")?;
+    let author = entry.string("author").map_err(|e| e.to_string())?;
     if let Some(author) = &author {
         let valid = !author.is_empty()
             && author

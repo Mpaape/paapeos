@@ -156,8 +156,8 @@ fn host_of(url: &str) -> &str {
 /// Discovered apps are named after their host; show its first label as the title.
 fn display_name(app: &App) -> &str {
     match app.source {
-        AppSource::Declared => app.name.as_str(),
         AppSource::Discovered => app.name.split('.').next().unwrap_or(app.name.as_str()),
+        _ => app.name.as_str(),
     }
 }
 
