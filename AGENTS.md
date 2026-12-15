@@ -38,7 +38,8 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-web` | HTTP API, MCP, web UI; route catalog is the single source |
 | `crates/paapeos-client` | Rust client for the API |
 | `crates/paapeos-cli` | `paapeos` command line and terminal UI |
-| `crates/paaped` | the server binary |
+| `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
+| `crates/paaped` | the server binary; its `tests/` hold the end-to-end tests (a real server and real agents) |
 | `docs/` | Diátaxis: tutorials, how-to, reference, explanation, ADRs |
 | `docs/roadmap.md` | what comes next and in which order |
 
@@ -62,8 +63,24 @@ green. Update `CHANGELOG.md` and the docs in the same change.
 
 ## Next (0.10), in this order
 
-1. Machine pool and enrolment, task scheduler and runner adapters.
-2. App and section manifests, per-app permissions, event bus
+1. Machine pool and enrolment, task scheduler and runner adapters: in
+   place (the agent, the Kubernetes Job runner, the API, the CLI, the web
+   pages). See
+   [docs/explanation/pool-and-scheduler.md](docs/explanation/pool-and-scheduler.md);
+   the contract is ADR 9 and ADR 10, and its acceptance tests are in
+   `crates/paaped/tests/pool_*.rs`. Weakening one of them to make a change
+   pass is not allowed.
+2. Identity: single sign-on. paapeOS is an OpenID Connect relying party for
+   people (any standards-compliant provider; none is assumed) and keeps
+   tokens for machines and agents. Roles come from provider groups. The
+   apps it lists should sign in through the same provider, so nobody
+   re-authenticates per app. Nothing downstream may invent its own login.
+3. App and section manifests, per-app permissions, event bus
    (draft: [docs/reference/widget-manifest.md](docs/reference/widget-manifest.md)).
-3. The visual shell (desktop and phone), drawn from the API.
-4. Modules as apps: library, news, finance, health, study, games.
+4. Communications: one outbound port with channel adapters (SMTP e-mail,
+   push, webhook, the in-app notification centre). A message has a kind
+   (alert, notice, transactional, digest) and policy routes kinds to
+   channels; apps publish events and never talk to a mail server or a push
+   service themselves. Delivery is recorded and retried.
+5. The visual shell (desktop and phone), drawn from the API.
+6. Modules as apps: library, news, finance, health, study, games.

@@ -8,7 +8,7 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 
 - **Nada é inventado.** Todo número vem de um serviço. Módulo sem serviço aparece como "não configurado"; se o serviço falha, o erro aparece.
 - **Agnóstico.** Nada de uma rede específica está no código. Tudo fica em um arquivo de configuração, e todo serviço é opcional.
-- **Primeiro lê; só age quando permitido.** Nunca lê segredos. A única ação, reiniciar uma carga de trabalho, exige um token de operador, fica desligada até você listar os namespaces permitidos e cada tentativa vai para um registro de auditoria.
+- **Primeiro lê; só age quando permitido.** Nunca lê segredos. Toda ação (reiniciar uma carga de trabalho, e as tarefas e máquinas da pool de máquinas) exige um token de operador, fica desligada até você ligá-la e cada tentativa vai para um registro de auditoria.
 - **Um binário estático**, escrito em Rust. Um pequeno banco embutido próprio (auditoria, histórico de saúde), nenhum externo. Páginas geradas no servidor que se instalam no celular como app, sem framework e com um único service worker pequeno.
 - **Toda interface desenha as mesmas telas**: as páginas web, a linha de comando e interface de terminal `paapeos`, e qualquer outro cliente da API JSON.
 - **Inglês, espanhol e português**, escolhidos pelo navegador ou com um clique.
@@ -29,6 +29,7 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 | Machine learning | Modelos que você serve e publica | servidores compatíveis com OpenAI, hubs compatíveis com Hugging Face, Hangar |
 | Cofre | Se o cofre de senhas responde | Vaultwarden |
 | Serviços | O mapa de serviços: cada serviço registrado, o que alimenta e se responde, com o histórico de saúde | o arquivo de configuração |
+| Pool | Máquinas que entraram na pool para rodar tarefas, com carga atual e capacidade livre; tarefas, e por que cada uma roda onde roda | `paapeos-agent` em qualquer máquina, nós do Kubernetes |
 
 Cada módulo é uma página, um endpoint JSON em `/api/v1/`, uma tela em blocos genéricos em `/api/v1/ui/{module}` e uma ferramenta MCP. As máquinas em si, como você as descreve em `[[inventory]]`, ficam em `/api/v1/inventory`.
 
@@ -55,6 +56,17 @@ paapeos tui               # a interface interativa
 ```
 
 Veja [como usar](docs/how-to/use-the-cli.md) e [todos os comandos](docs/reference/cli.md).
+
+## Pool de máquinas
+
+Qualquer máquina (Linux, macOS ou Windows, qualquer arquitetura, com ou sem GPU) entra na pool rodando um único programa, o `paapeos-agent`, que só abre conexão para o servidor. Uma tarefa diz do que precisa (processadores, memória, arquitetura, GPUs, rótulos) e nunca nomeia uma máquina: o agendador escolhe uma e mostra por quê. Desligada por padrão.
+
+```sh
+paapeos pool enroll                                   # um token de uso único e a linha para rodar na máquina
+paapeos tasks run --profile builds --cpu 4 --memory 8G -f -- cargo test --locked
+```
+
+Comece por [adicionar uma máquina à pool](docs/tutorials/add-a-machine-to-the-pool.md); depois [inscrever uma máquina](docs/how-to/enroll-a-machine.md), [rodar uma tarefa](docs/how-to/run-a-task.md) e [como o agendador decide](docs/explanation/pool-and-scheduler.md).
 
 ## Para agentes de IA
 
