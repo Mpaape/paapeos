@@ -1180,6 +1180,33 @@ async fn a4_an_input_that_does_not_match_fails_the_task_without_retry() {
     assert_eq!(detail.attempts[0].state, AttemptState::Refused);
 }
 
+/// Fetching a task's inputs (a large git clone) may take longer than the
+/// time a fetched attempt has to start: the heartbeats that hold it keep
+/// it.
+#[tokio::test]
+async fn an_attempt_held_while_its_inputs_are_fetched_still_starts() {
+    let lab = lab();
+    let pool = &lab.pool;
+    let mut agent = Agent::enrol(pool, "builder").await;
+    agent.beat(pool, &[]).await;
+    let id = lab.submit("compile", RetryPolicy::Never, 1000).await;
+    pool.tick().await.unwrap();
+    let work = agent.fetch(pool).await.unwrap();
+    let timing = pool.settings().timing;
+    // Ten minutes of preparation, past the time to start many times over.
+    for _ in 0..60 {
+        lab.clock.advance(10);
+        let beat = agent.beat(pool, &[work.attempt]).await;
+        assert_eq!(beat.renewed, vec![work.attempt]);
+        assert!(beat.fence.is_empty());
+        pool.tick().await.unwrap();
+    }
+    assert!(600 > timing.dispatch_timeout_seconds);
+    assert_eq!(lab.state(id).await, TaskState::Dispatched);
+    assert!(agent.start(pool, work.attempt).await.unwrap());
+    assert_eq!(lab.state(id).await, TaskState::Running);
+}
+
 #[tokio::test]
 async fn a_refusal_for_another_reason_runs_the_attempt_again() {
     let lab = lab();

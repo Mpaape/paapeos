@@ -109,7 +109,8 @@ walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool
 Seconds. `lease_seconds` is at least twice `heartbeat_seconds`;
 `lease_margin_seconds` at least `heartbeat_seconds`; `stale_after_seconds`
 more than `heartbeat_seconds`; `offline_after_seconds` more than
-`stale_after_seconds`; `poll_seconds` less than `lease_seconds`.
+`stale_after_seconds`; `poll_seconds` less than `lease_seconds`;
+`dispatch_timeout_seconds` at least `lease_seconds`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -119,7 +120,7 @@ more than `heartbeat_seconds`; `offline_after_seconds` more than
 | `stale_after_seconds` | `35` | How old a machine's newest sample may be for it to take new work. |
 | `offline_after_seconds` | `120` | How long without contact before a machine is offline. |
 | `reserve_timeout_seconds` | `120` | How long a reserved attempt may wait for its machine to fetch it. |
-| `dispatch_timeout_seconds` | `60` | How long a fetched attempt may wait for its agent to start it. |
+| `dispatch_timeout_seconds` | `60` | How long a fetched attempt may wait for its agent to start it after the last heartbeat that held it: an agent that fetches inputs keeps the attempt with every heartbeat, and gives it up when its lease runs out without one. |
 | `poll_seconds` | `25` | The longest an agent's request for work is held open. |
 | `aging_seconds` | `600` | How long a waiting task waits before it climbs one priority class. |
 | `hold_after_seconds` | `900` | How long a task that fits nowhere waits before a machine is held for it. |

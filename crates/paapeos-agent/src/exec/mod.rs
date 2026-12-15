@@ -206,9 +206,48 @@ impl Stop {
 pub struct Control {
     /// Stop it, and why.
     pub stop: Option<Stop>,
-    /// When its lease runs out: kill it then, unless renewed. `None` until
-    /// the server accepted its start.
+    /// When its lease runs out: kill it then, unless renewed. Before the
+    /// server accepted its start, when the agent stops preparing it. `None`
+    /// when it has none.
     pub lease: Option<Instant>,
+}
+
+impl Control {
+    /// Why the attempt must stop at `now`: what it was told, or a fence
+    /// once its lease ran out. `None` when it goes on.
+    #[must_use]
+    pub fn stop_at(&self, now: Instant) -> Option<Stop> {
+        self.stop.or_else(|| {
+            self.lease
+                .filter(|lease| now >= *lease)
+                .map(|_| Stop::Fence)
+        })
+    }
+}
+
+/// Waits until `control` says to stop, or its lease runs out (a fence).
+/// When nobody can tell it anything any more, it is forgotten.
+pub async fn stopped(control: &mut watch::Receiver<Control>) -> Stop {
+    loop {
+        let now = *control.borrow_and_update();
+        if let Some(stop) = now.stop_at(Instant::now()) {
+            return stop;
+        }
+        let lapsed = async {
+            match now.lease {
+                Some(lease) => tokio::time::sleep_until(lease).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            changed = control.changed() => {
+                if changed.is_err() {
+                    return Stop::Forget;
+                }
+            }
+            () = lapsed => return Stop::Fence,
+        }
+    }
 }
 
 /// How a supervised command ended.

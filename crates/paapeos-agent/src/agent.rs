@@ -575,11 +575,13 @@ impl Session {
                 incarnation: self.incarnation,
                 wait_seconds: self.timing().poll_seconds,
             };
+            // The server hands an attempt out after this request was sent.
+            let asked = Instant::now();
             match self.agent.client.pool_work(&request).await {
                 Ok(answer) => {
                     backoff.reset();
                     if let Some(dispatch) = answer.work {
-                        self.take(dispatch, permit);
+                        self.take(dispatch, asked, permit);
                     }
                 }
                 Err(error) => {
@@ -599,15 +601,25 @@ impl Session {
         }
     }
 
-    /// Takes an attempt the server handed out, unless it is not for this
-    /// session or already held (a repeated dispatch starts nothing new).
-    fn take(self: &Arc<Self>, dispatch: Dispatch, permit: OwnedSemaphorePermit) {
+    /// Takes an attempt the server handed out in answer to a request sent
+    /// at `asked`, unless it is not for this session or already held (a
+    /// repeated dispatch starts nothing new).
+    ///
+    /// Until it starts, the attempt has a lease too: the server keeps a
+    /// dispatched attempt while the heartbeats say the agent holds it, and
+    /// gives it up otherwise, so preparing it (fetching its inputs) stops
+    /// when that lease runs out. It is counted from `asked`, which is never
+    /// later than when the server handed it out.
+    fn take(self: &Arc<Self>, dispatch: Dispatch, asked: Instant, permit: OwnedSemaphorePermit) {
         let reference = dispatch.attempt;
         if reference.machine != self.machine || reference.incarnation != self.incarnation {
             tracing::warn!(attempt = %reference, "ignored an attempt for another machine or session");
             return;
         }
-        let (sender, control) = watch::channel(Control::default());
+        let (sender, control) = watch::channel(Control {
+            stop: None,
+            lease: Some(asked + Duration::from_secs(self.timing().lease_seconds)),
+        });
         {
             let mut table = self.lock_held();
             if table.contains_key(&reference.key()) {
@@ -681,7 +693,7 @@ impl Session {
         };
         let reference = dispatch.attempt;
         let key = reference.key();
-        if let Some(stop) = control.borrow().stop {
+        if let Some(stop) = control.borrow().stop_at(Instant::now()) {
             return Self::before_start(stop);
         }
         let Some(executor) = self.agent.executors.get(dispatch.runner).cloned() else {
@@ -724,8 +736,11 @@ impl Session {
         };
         let placed = tokio::select! {
             placed = self.agent.inputs.place(&dispatch.inputs, scratch) => placed,
-            () = async { while control.borrow_and_update().stop.is_none() { if control.changed().await.is_err() { break; } } } => {
-                return control.borrow().stop.and_then(Self::before_start);
+            stop = exec::stopped(&mut control) => {
+                if stop == Stop::Fence {
+                    tracing::warn!(attempt = %reference, "its lease ran out while its inputs were fetched: given up");
+                }
+                return Self::before_start(stop);
             }
         };
         if let Err(refusal) = placed {
@@ -744,7 +759,7 @@ impl Session {
             Ok(prepared) => prepared,
             Err(refusal) => return refuse(refusal.kind, refusal.reason),
         };
-        if let Some(stop) = control.borrow().stop {
+        if let Some(stop) = control.borrow().stop_at(Instant::now()) {
             return Self::before_start(stop);
         }
 

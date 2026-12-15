@@ -55,7 +55,8 @@ what they have and how busy they are, and the scheduler chooses.
 - An agent runs an attempt only after the server accepted its start. A
   reserved or dispatched attempt that times out was never started: it is
   `abandoned`, and the task goes back to the queue in its old place,
-  whatever its policy.
+  whatever its policy. A dispatched attempt the agent still prepares is
+  kept by every heartbeat that names it, however long its inputs take.
 - A running attempt holds a **lease** that every heartbeat renews. When the
   server stops hearing from the machine, the attempt becomes `uncertain`,
   never `failed`. The agent fences itself when it cannot renew: it kills

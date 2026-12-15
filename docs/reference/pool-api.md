@@ -415,6 +415,9 @@ attempt the agent holds.
 
 - `renewed`: their leases now last `lease_seconds` more. The agent counts
   that from when it **sent** the heartbeat, so its deadline comes first.
+  A dispatched attempt the agent still prepares (fetching its inputs) is
+  renewed too: the server keeps it for `dispatch_timeout_seconds` more, and
+  the agent gives up preparing it when its own lease runs out.
 - `fence`: kill them now and report nothing; they are not current.
 - `cancel`: ask them to stop, kill them after the grace period, report
   `cancelled`.

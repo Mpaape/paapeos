@@ -76,7 +76,9 @@ impl Timing {
     /// Checks the rules between the durations: every one at least one
     /// second; a lease of at least two heartbeats; a margin of at least one
     /// heartbeat; stale after more than one heartbeat; offline after stale;
-    /// a poll shorter than the lease.
+    /// a poll shorter than the lease; a time to start no shorter than the
+    /// lease (an agent preparing an attempt counts that lease, and must
+    /// give it up before the server does).
     ///
     /// # Errors
     ///
@@ -117,6 +119,10 @@ impl Timing {
             (
                 self.poll_seconds < self.lease_seconds,
                 "poll_seconds must be less than lease_seconds",
+            ),
+            (
+                self.dispatch_timeout_seconds >= self.lease_seconds,
+                "dispatch_timeout_seconds must be at least lease_seconds",
             ),
         ];
         match rules.iter().find(|(holds, _)| !holds) {
@@ -161,6 +167,10 @@ mod tests {
             },
             Timing {
                 poll_seconds: 45,
+                ..base
+            },
+            Timing {
+                dispatch_timeout_seconds: 44,
                 ..base
             },
         ];

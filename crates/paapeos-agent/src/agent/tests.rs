@@ -282,6 +282,11 @@ struct Running {
 
 impl Running {
     async fn start(fake: Fake) -> Running {
+        Running::start_with_git(fake, None).await
+    }
+
+    /// An agent whose machine has `git` (a program of the test's).
+    async fn start_with_git(fake: Fake, git: Option<PathBuf>) -> Running {
         let url = serve(fake.clone()).await;
         let dir = TempDir::new("agent");
         let paths = AgentPaths::new(dir.0.join("agent"));
@@ -310,7 +315,7 @@ impl Running {
             registration,
             executors: Executors::new(vec![Arc::new(ProcessExecutor::default())]),
             secrets: Secrets::new(paths.secrets_dir()),
-            inputs: Inputs::new(paths.bundles_dir(), None),
+            inputs: Inputs::new(paths.bundles_dir(), git),
             paths,
             grace: Duration::from_millis(500),
             log_buffer_bytes: 1 << 20,
@@ -669,6 +674,65 @@ async fn a_tampered_bundle_is_refused_before_the_attempt_starts() {
     );
     assert_eq!(fake.starts(), 0, "asked to start a tampered attempt");
     assert!(!marker.exists());
+    running.stop().await.unwrap();
+}
+
+/// The attempts the last heartbeat the server saw named.
+fn last_held(fake: &Script) -> Option<Vec<AttemptRef>> {
+    fake.events()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::Heartbeat { held, .. } => Some(held),
+            _ => None,
+        })
+}
+
+/// Fetching inputs may take longer than the lease: the attempt is kept
+/// while the heartbeats that hold it reach the server. Once they do not,
+/// the agent gives up preparing it when its lease runs out, as the server
+/// gives it up: nothing is started or reported.
+#[cfg(unix)]
+#[tokio::test]
+async fn preparing_an_attempt_lasts_while_the_heartbeats_keep_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fake = Fake::default();
+    let tools = TempDir::new("slow-git");
+    let git = tools.0.join("git");
+    std::fs::write(&git, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let running = Running::start_with_git(fake.clone(), Some(git)).await;
+    let mut task = dispatch(shell("true", Vec::new()));
+    task.inputs = vec![Input::Git {
+        url: "https://example.org/source.git".into(),
+        commit: "a".repeat(40),
+        path: None,
+    }];
+    let attempt = task.attempt;
+    fake.work.lock().unwrap().push_back(task);
+    running
+        .until(10, "a heartbeat holding it", |fake| {
+            last_held(fake).is_some_and(|held| held.len() == 1)
+        })
+        .await;
+    // Twice the lease later, renewed by every heartbeat, it is still held.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let held = last_held(&fake).unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].task, attempt.task);
+    assert_eq!(fake.starts(), 0);
+
+    // The heartbeats no longer reach the server: given up within the lease.
+    *fake.mode.lock().unwrap() = Some(Mode::Unreachable);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    *fake.mode.lock().unwrap() = Some(Mode::Normal);
+    running
+        .until(5, "a heartbeat holding nothing", |fake| {
+            last_held(fake).is_some_and(|held| held.is_empty())
+        })
+        .await;
+    assert_eq!(fake.starts(), 0, "started an attempt the server gave up");
+    assert!(fake.reports().is_empty(), "{:?}", fake.reports());
     running.stop().await.unwrap();
 }
 

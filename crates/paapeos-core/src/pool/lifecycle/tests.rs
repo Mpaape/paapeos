@@ -640,6 +640,50 @@ fn a_heartbeat_ignores_a_stale_sample_and_fences_what_it_does_not_know() {
     assert_eq!(beat.renewed.len(), 1);
 }
 
+/// Fetching a task's inputs may take longer than the time to start it: an
+/// agent that holds the dispatched attempt keeps it, while one that stops
+/// saying so loses it.
+#[test]
+fn a_held_dispatched_attempt_is_kept_while_it_is_prepared() {
+    let timing = timing();
+    let machine = online(machine(1));
+    let (task, attempt, _) = reserve_on(&never(1), &machine, NOW);
+    let (task, mut attempt) = dispatch(&task, &attempt, NOW, &timing).unwrap();
+    let reference = attempt.reference();
+    let mut now = NOW;
+    // Ten minutes of preparation, one heartbeat every ten seconds.
+    while now < NOW + 600 {
+        now += 10;
+        assert_eq!(expire(&task, &attempt, now, &timing), None, "at {now}");
+        let beat = heartbeat(
+            &machine,
+            1,
+            None,
+            &[reference],
+            &[(task.clone(), attempt.clone())],
+            now,
+            &timing,
+        )
+        .unwrap();
+        assert!(beat.fence.is_empty());
+        assert_eq!(beat.renewed.len(), 1);
+        attempt = beat.renewed[0].clone();
+        assert_eq!(attempt.state, AttemptState::Dispatched);
+        assert_eq!(attempt.deadline_unix, now + timing.dispatch_timeout_seconds);
+    }
+    // It still starts, with its lease.
+    let Ok(Start::Run(_, running)) = start(&task, &attempt, &reference, 1, now + 1, &timing) else {
+        panic!("not started");
+    };
+    assert_eq!(running.deadline_unix, now + 1 + timing.lease_seconds);
+
+    // Without heartbeats it is given up once the time to start passed.
+    let silent = attempt.deadline_unix;
+    assert_eq!(expire(&task, &attempt, silent, &timing), None);
+    let (_, abandoned) = expire(&task, &attempt, silent + 1, &timing).unwrap();
+    assert_eq!(abandoned.state, AttemptState::Abandoned);
+}
+
 #[test]
 fn cancel_during_dispatch_settles_three_ways() {
     let timing = timing();

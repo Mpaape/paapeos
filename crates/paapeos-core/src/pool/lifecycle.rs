@@ -393,14 +393,18 @@ pub fn start(
     Ok(Start::Run(moved(task, TaskState::Running, now), next))
 }
 
-/// Renews the lease of the running attempt `reference` names, from a
-/// heartbeat received at `now`.
+/// Renews the attempt `reference` names, from a heartbeat received at
+/// `now`: a running attempt's lease, or the time a dispatched one may still
+/// take to start. An agent that holds a dispatched attempt prepares it
+/// (fetches its inputs, which may take longer than
+/// [`Timing::dispatch_timeout_seconds`]), and keeps it while it says so in
+/// every heartbeat.
 ///
 /// # Errors
 ///
 /// [`TransitionError::NotCurrent`], and [`TransitionError::AttemptState`]
-/// unless it runs: an uncertain attempt's lease is not renewed, because
-/// its agent must already have killed it.
+/// unless it runs or is dispatched: an uncertain attempt's lease is not
+/// renewed, because its agent must already have killed it.
 pub fn renew(
     task: &Task,
     attempt: &Attempt,
@@ -410,15 +414,19 @@ pub fn renew(
     timing: &Timing,
 ) -> Result<Attempt, TransitionError> {
     check_current(task, attempt, reference, machine_incarnation)?;
-    if attempt.state != AttemptState::Running {
-        return Err(TransitionError::AttemptState {
-            attempt: attempt.key(),
-            state: attempt.state,
-            action: "renew",
-        });
-    }
+    let seconds = match attempt.state {
+        AttemptState::Running => timing.lease_seconds,
+        AttemptState::Dispatched => timing.dispatch_timeout_seconds,
+        state => {
+            return Err(TransitionError::AttemptState {
+                attempt: attempt.key(),
+                state,
+                action: "renew",
+            })
+        }
+    };
     let mut next = attempt.clone();
-    next.deadline_unix = attempt.deadline_unix.max(now + timing.lease_seconds);
+    next.deadline_unix = attempt.deadline_unix.max(now + seconds);
     next.version += 1;
     Ok(next)
 }
@@ -748,7 +756,9 @@ pub struct Heartbeat {
     pub machine: Machine,
     /// The sample that was not newer than the one kept, and was ignored.
     pub ignored_sample: Option<StaleSample>,
-    /// The attempts whose lease was renewed, to write.
+    /// The attempts that were renewed, to write: running ones keep their
+    /// lease, dispatched ones still being prepared their time to start
+    /// ([`renew`]).
     pub renewed: Vec<Attempt>,
     /// The attempts the agent holds that it must kill and forget: the
     /// server does not know them, or they are no longer current.
@@ -802,9 +812,8 @@ pub fn heartbeat(
             )
         });
         match verdict {
+            // Running, or fetched and still being prepared.
             Some((_, Ok(attempt))) => renewed.push(attempt),
-            // Fetched but not started yet: nothing to renew, nothing to kill.
-            Some((AttemptState::Dispatched, Err(TransitionError::AttemptState { .. }))) => {}
             _ => fence.push(*reference),
         }
     }

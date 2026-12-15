@@ -579,9 +579,10 @@ impl Pool {
 
     /// A heartbeat of machine `caller`: a sample of its load (ignored when
     /// it is not newer than the one kept) and the attempts its agent holds.
-    /// The leases of its current running attempts are renewed; the answer
-    /// names the attempts to kill and forget (not current, or unknown) and
-    /// those to stop because they were cancelled.
+    /// The leases of its current running attempts are renewed, and so is
+    /// the time its dispatched attempts may take to start while it prepares
+    /// them; the answer names the attempts to kill and forget (not current,
+    /// or unknown) and those to stop because they were cancelled.
     ///
     /// # Errors
     ///
