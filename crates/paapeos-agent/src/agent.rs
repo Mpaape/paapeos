@@ -864,8 +864,8 @@ impl Session {
     }
 
     /// Asks the server to start `reference`, again while it cannot be
-    /// reached (for at most a minute: an attempt not started by then is
-    /// given up by the server).
+    /// reached or answers with a conflict (for at most a minute: an attempt
+    /// not started by then is given up by the server).
     async fn start(&self, reference: AttemptRef) -> Started {
         let mut backoff = Backoff::new(Duration::from_millis(500), Duration::from_secs(5));
         let give_up = Instant::now() + Duration::from_secs(60);
@@ -891,14 +891,15 @@ impl Session {
                                 "the server did not confirm the start ({error}); nothing ran"
                             ))
                         }
-                        Some(_) => {
+                        Some(kind) if !kind.is_transient() => {
                             tracing::warn!(attempt = %reference, %error, "start refused");
                             return Started::Forget;
                         }
-                        None if self.ended().is_some() || Instant::now() > give_up => {
+                        // Unreachable, or a conflict: asked again.
+                        _ if self.ended().is_some() || Instant::now() > give_up => {
                             return Started::Forget
                         }
-                        None => tokio::time::sleep(backoff.wait()).await,
+                        _ => tokio::time::sleep(backoff.wait()).await,
                     }
                 }
             }
@@ -1003,7 +1004,8 @@ impl Session {
                 }
                 Err(error) => {
                     self.on_error(&error);
-                    if error.refusal().is_some() {
+                    // A conflict is asked again, as an unreachable server.
+                    if error.refusal().is_some_and(|kind| !kind.is_transient()) {
                         tracing::warn!(attempt = %reference, %error, "report refused: forgotten");
                         return;
                     }

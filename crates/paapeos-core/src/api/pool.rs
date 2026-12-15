@@ -550,6 +550,16 @@ pub enum PoolRefusalKind {
     Unknown,
 }
 
+impl PoolRefusalKind {
+    /// Whether asking again, unchanged, may get past the refusal: a
+    /// conflict with another writer. Every other kind is final for the
+    /// call as it is.
+    #[must_use]
+    pub fn is_transient(self) -> bool {
+        matches!(self, PoolRefusalKind::Conflict)
+    }
+}
+
 /// The body of a refused call of the pool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PoolRefusal {
@@ -584,6 +594,24 @@ mod tests {
             4 << 30,
             vec![RunnerKind::Process],
         )
+    }
+
+    #[test]
+    fn only_a_conflict_is_worth_asking_again() {
+        assert!(PoolRefusalKind::Conflict.is_transient());
+        for kind in [
+            PoolRefusalKind::Disabled,
+            PoolRefusalKind::Invalid,
+            PoolRefusalKind::Policy,
+            PoolRefusalKind::Enrolment,
+            PoolRefusalKind::NotCurrent,
+            PoolRefusalKind::OldIncarnation,
+            PoolRefusalKind::State,
+            PoolRefusalKind::NotFound,
+            PoolRefusalKind::Unknown,
+        ] {
+            assert!(!kind.is_transient(), "{kind:?}");
+        }
     }
 
     #[test]

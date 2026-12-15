@@ -64,6 +64,9 @@ struct Script {
     not_current: Mutex<bool>,
     /// Refuse sessions: the credential was revoked.
     revoked: Mutex<bool>,
+    /// Refuse this many starts, then reports, with a conflict.
+    conflicting_starts: Mutex<u32>,
+    conflicting_reports: Mutex<u32>,
     incarnation: AtomicU64,
     events: Mutex<Vec<Event>>,
 }
@@ -222,6 +225,9 @@ async fn start(Axum(fake): Axum<Fake>, Json(body): Json<StartRequest>) -> Respon
         return unreachable();
     }
     fake.record(Event::Start(body.attempt));
+    if take_one(&fake.conflicting_starts) {
+        return refuse(PoolRefusalKind::Conflict);
+    }
     Json(StartResponse {
         run: fake.start_runs.lock().unwrap().unwrap_or(true),
         lease_seconds: timing().lease_seconds,
@@ -250,10 +256,21 @@ async fn report(Axum(fake): Axum<Fake>, Json(body): Json<ReportRequest>) -> Resp
     if *fake.not_current.lock().unwrap() {
         return refuse(PoolRefusalKind::NotCurrent);
     }
+    if take_one(&fake.conflicting_reports) {
+        return refuse(PoolRefusalKind::Conflict);
+    }
     Json(ReportResponse {
         task: TaskState::Succeeded,
     })
     .into_response()
+}
+
+/// Takes one from `count`, if there is one left.
+fn take_one(count: &Mutex<u32>) -> bool {
+    let mut count = count.lock().unwrap();
+    let left = *count > 0;
+    *count = count.saturating_sub(1);
+    left
 }
 
 async fn serve(fake: Fake) -> String {
@@ -465,6 +482,33 @@ async fn a_task_runs_and_its_output_and_result_reach_the_server() {
     assert!(running.work_dir_is_empty());
     let status = Status::load(&running.dir.0.join("agent").join("status.json")).unwrap();
     assert_eq!(status.machine, MachineId(1));
+    running.stop().await.unwrap();
+}
+
+/// A conflict on the start or on the report (someone changed the same
+/// records first) is asked again: the attempt runs and its result is
+/// delivered, never forgotten.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_conflict_on_the_start_or_the_report_is_asked_again() {
+    let fake = Fake::default();
+    *fake.conflicting_starts.lock().unwrap() = 1;
+    *fake.conflicting_reports.lock().unwrap() = 1;
+    let running = Running::start(fake.clone()).await;
+    fake.work
+        .lock()
+        .unwrap()
+        .push_back(dispatch(shell("exit 0", Vec::new())));
+    running
+        .until(20, "the report asked again", |fake| {
+            fake.reports().len() >= 2
+        })
+        .await;
+    assert_eq!(fake.starts(), 2);
+    for (attempt, outcome) in fake.reports() {
+        assert_eq!(attempt.task, TaskId(7));
+        assert_eq!(outcome, Outcome::Succeeded { exit_code: Some(0) });
+    }
     running.stop().await.unwrap();
 }
 
