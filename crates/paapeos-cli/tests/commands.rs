@@ -15,9 +15,11 @@ use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
 use paapeos_web::{router, AppState, ServerSettings};
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
@@ -71,12 +73,16 @@ async fn serve() -> String {
             restart_namespaces: vec!["web".into()],
         })
         .with_audit(Arc::new(MemoryStore::default()));
+    // Sessions in memory, as a server without `[state] path` keeps them.
+    let store = Arc::new(MemoryStore::default());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings::default(),
-        auth: Auth::from_settings(&settings).unwrap(),
+        auth: Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(store.clone(), store, false),
         i18n: I18n::load().unwrap(),
         version: "test",
     });
@@ -95,6 +101,13 @@ fn scratch(name: &str) -> PathBuf {
 /// Runs `paapeos <args>` with no configuration file, and returns what it
 /// printed, or its error.
 async fn run(args: &[&str], config: &Path) -> Result<String, CliError> {
+    let mut out = Vec::new();
+    run_into(args, config, &mut out).await?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+/// Runs `paapeos <args>` and writes what it prints to `out` as it goes.
+async fn run_into(args: &[&str], config: &Path, out: &mut dyn Write) -> Result<(), CliError> {
     let cli = Cli::try_parse_from(std::iter::once("paapeos").chain(args.iter().copied()))
         .expect("arguments parse");
     let file = UserConfig::load(config).unwrap();
@@ -104,9 +117,143 @@ async fn run(args: &[&str], config: &Path) -> Result<String, CliError> {
         config.to_path_buf(),
         &Environment::default(),
     );
-    let mut out = Vec::new();
-    execute(&cli, &settings, &mut out).await?;
-    Ok(String::from_utf8(out).unwrap())
+    execute(&cli, &settings, out).await
+}
+
+/// What a command printed so far, readable from another task while it
+/// runs.
+#[derive(Clone, Default)]
+struct Printed(Arc<Mutex<Vec<u8>>>);
+
+impl Printed {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+
+    /// The user code in the approval link the command printed, once it
+    /// did.
+    fn user_code(&self) -> Option<String> {
+        let text = self.text();
+        let (_, after) = text.split_once("?code=")?;
+        let code: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        (code.len() == 9).then_some(code)
+    }
+}
+
+impl Write for Printed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One HTTP/1.1 exchange on a connection of its own, as a browser would
+/// make it: the status, the first `Set-Cookie` up to its attributes, and
+/// the body.
+async fn browser(
+    url: &str,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    form: &str,
+) -> (u16, Option<String>, String) {
+    let host = url.trim_start_matches("http://");
+    let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
+    let mut request = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\
+         user-agent: Mozilla/5.0 (Android 14; Mobile) Firefox/133.0\r\n\
+         content-type: application/x-www-form-urlencoded\r\ncontent-length: {}\r\n",
+        form.len()
+    );
+    if let Some(cookie) = cookie {
+        request.push_str(&format!("cookie: {cookie}\r\n"));
+    }
+    request.push_str("\r\n");
+    request.push_str(form);
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    let answer = String::from_utf8(answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let cookie = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("set-cookie").then_some(value)
+        })
+        .and_then(|value| value.trim().split(';').next())
+        .map(str::to_string);
+    (status, cookie, body.to_string())
+}
+
+/// A person signs in with `token` in a browser and decides on the device
+/// showing `user_code`; the status of the decision.
+async fn decide_in_a_browser(url: &str, token: &str, user_code: &str, decision: &str) -> u16 {
+    let (signed_in, cookie, _) = browser(
+        url,
+        "POST",
+        "/login",
+        None,
+        &format!("token={token}&next=%2F"),
+    )
+    .await;
+    assert_eq!(signed_in, 303);
+    let cookie = cookie.expect("a session cookie");
+    let (_, _, page) = browser(
+        url,
+        "GET",
+        &format!("/device?code={user_code}"),
+        Some(&cookie),
+        "",
+    )
+    .await;
+    let marker = "name=\"csrf\" value=\"";
+    let start = page.find(marker).expect("the approval form") + marker.len();
+    let csrf = &page[start..start + 64];
+    let (status, _, _) = browser(
+        url,
+        "POST",
+        "/device",
+        Some(&cookie),
+        &format!("code={user_code}&role=viewer&decision={decision}&csrf={csrf}"),
+    )
+    .await;
+    status
+}
+
+/// Runs `paapeos login --device` while a person decides on another
+/// device, as soon as the code is printed.
+async fn login_by_device(
+    url: &str,
+    config: &Path,
+    decision: &'static str,
+) -> (Result<(), CliError>, String, u16) {
+    let printed = Printed::default();
+    let person = {
+        let printed = printed.clone();
+        let url = url.to_string();
+        tokio::spawn(async move {
+            let code = loop {
+                if let Some(code) = printed.user_code() {
+                    break code;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            decide_in_a_browser(&url, OPERATOR, &code, decision).await
+        })
+    };
+    let mut out = printed.clone();
+    let result = run_into(&["--url", url, "login", "--device"], config, &mut out).await;
+    let decided = person.await.unwrap();
+    (result, printed.text(), decided)
 }
 
 #[tokio::test]
@@ -323,4 +470,100 @@ async fn completions_are_generated_for_every_shell() {
         let script = String::from_utf8(out).unwrap();
         assert!(script.contains("restart"), "{shell}");
     }
+}
+
+#[tokio::test]
+async fn login_by_device_saves_the_credential_another_device_approved() {
+    let url = serve().await;
+    let dir = scratch("login-device");
+    let config = dir.join("config.toml");
+    let (result, printed, decided) = login_by_device(&url, &config, "approve").await;
+    result.unwrap();
+    assert_eq!(decided, 200);
+    assert!(printed.contains(&format!("{url}/device")), "{printed}");
+    assert!(printed.contains("laptop (viewer)"), "{printed}");
+    let file = UserConfig::load(&config).unwrap();
+    assert_eq!(file.url.as_deref(), Some(url.as_str()));
+    let credential = file.token.expect("the credential is saved");
+    assert!(credential.starts_with("paapeos_device_"));
+    assert!(
+        !printed.contains(&credential),
+        "the credential is never printed"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // With the file alone, commands act as the approver, with the role
+    // granted.
+    let me: Value =
+        serde_json::from_str(&run(&["whoami", "--json"], &config).await.unwrap()).unwrap();
+    assert_eq!(
+        (me["name"].as_str(), me["role"].as_str()),
+        (Some("laptop"), Some("viewer"))
+    );
+    let list = run(&["sessions", "list"], &config).await.unwrap();
+    assert!(list.contains("laptop · viewer"), "{list}");
+    assert!(list.contains("in memory"), "{list}");
+    let value: Value =
+        serde_json::from_str(&run(&["sessions", "list", "--json"], &config).await.unwrap())
+            .unwrap();
+    assert_eq!(value["persistent"], false);
+    let sessions = value["sessions"]["data"].as_array().unwrap();
+    let mine = sessions
+        .iter()
+        .find(|session| session["current"] == true)
+        .expect("this device");
+    assert_eq!(mine["kind"], "device");
+    let id = mine["id"].as_str().unwrap().to_string();
+    assert!(!value.to_string().contains(&credential));
+
+    // A viewer may not revoke another token's device; an operator may.
+    let elsewhere = dir.join("elsewhere.toml");
+    let hidden = run(
+        &["--url", &url, "--token", VIEWER, "sessions", "revoke", &id],
+        &elsewhere,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(hidden.exit_code(), 4);
+    let revoked = run(
+        &[
+            "--url", &url, "--token", OPERATOR, "sessions", "revoke", &id,
+        ],
+        &elsewhere,
+    )
+    .await
+    .unwrap();
+    assert!(revoked.contains(&id), "{revoked}");
+    let gone = run(&["whoami"], &config).await.unwrap_err();
+    assert_eq!(gone.exit_code(), 3, "the credential no longer works");
+    let again = run(
+        &[
+            "--url", &url, "--token", OPERATOR, "sessions", "revoke", &id,
+        ],
+        &elsewhere,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(again.exit_code(), 4);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn login_by_device_stops_when_the_other_device_denies_it() {
+    let url = serve().await;
+    let dir = scratch("login-denied");
+    let config = dir.join("config.toml");
+    let (result, printed, decided) = login_by_device(&url, &config, "deny").await;
+    assert_eq!(decided, 200);
+    let error = result.unwrap_err();
+    assert_eq!(error.exit_code(), 6, "{error}");
+    assert!(error.to_string().contains("denied"), "{error}");
+    assert!(printed.contains("Waiting for approval"), "{printed}");
+    assert!(!config.exists(), "nothing is written");
+    let _ = std::fs::remove_dir_all(&dir);
 }
