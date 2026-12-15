@@ -1,0 +1,313 @@
+//! Events: what happened, typed, in the order it happened (ADR 14).
+//!
+//! Apps and built-in modules publish an [`EventKind`]; the bus appends it
+//! to the durable log ([`EventLog`](crate::ports::EventLog)), which gives
+//! it a sequence number and a time, and then wakes the subscribers: the
+//! notification centre and the event streams of clients. A subscriber
+//! reads the log from its own cursor, so a slow one never makes the bus
+//! hold more in memory, and one that falls behind the log's retention is
+//! told how many events it missed.
+//!
+//! An event is not the audit log: the audit log records every action with
+//! its actor and outcome and keeps everything; the event log is a bounded
+//! feed of what changed, for people and programs to follow.
+
+use crate::apps::{AppId, LocalId, Severity, Version};
+use crate::model::{AuditOutcome, Health};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// What happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EventKind {
+    /// A service or an app went from one health to another.
+    HealthChanged {
+        /// What changed: a service id, or `app:<id>` for an app.
+        subject: String,
+        /// Its health before; `unknown` the first time.
+        from: Health,
+        /// Its health now.
+        to: Health,
+    },
+    /// An audited action ended: carried out, failed or refused.
+    ActionRan {
+        /// The audit log's name of the action, such as `workload.restart`.
+        action: String,
+        /// What it acted on.
+        target: String,
+        /// Who asked.
+        actor: String,
+        /// How it ended.
+        outcome: AuditOutcome,
+    },
+    /// An operator installed an app.
+    AppInstalled {
+        /// The app.
+        app: AppId,
+        /// Its version.
+        version: Version,
+        /// Who installed it.
+        actor: String,
+    },
+    /// An operator updated an app.
+    AppUpdated {
+        /// The app.
+        app: AppId,
+        /// Its version before.
+        from: Version,
+        /// Its version now.
+        to: Version,
+        /// Who updated it.
+        actor: String,
+    },
+    /// An operator removed an app.
+    AppRemoved {
+        /// The app.
+        app: AppId,
+        /// Who removed it.
+        actor: String,
+    },
+    /// An operator enabled or disabled an app.
+    AppStateChanged {
+        /// The app.
+        app: AppId,
+        /// Whether it is enabled now.
+        enabled: bool,
+        /// Who changed it.
+        actor: String,
+    },
+    /// A task of the pool reached a final state.
+    TaskFinished {
+        /// The task's id.
+        task: u64,
+        /// Its final state, as the API names it (`succeeded`, `failed`...).
+        state: String,
+    },
+    /// An app reported one of the events its manifest declares.
+    AppEvent {
+        /// The app.
+        app: AppId,
+        /// The declared event's id.
+        event: LocalId,
+        /// What it is about; a later event with the same `event` and `key`
+        /// and `resolved` clears it.
+        key: String,
+        /// One sentence, as the app wrote it.
+        text: String,
+        /// How serious the declaration says it is.
+        severity: Severity,
+        /// Whether the condition is over.
+        resolved: bool,
+        /// Where to read more, `http` or `https`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
+}
+
+impl EventKind {
+    /// The topic a person subscribes to in order to be notified of it.
+    #[must_use]
+    pub fn topic(&self) -> Topic {
+        match self {
+            EventKind::HealthChanged { .. } => Topic::Health,
+            EventKind::ActionRan { .. } => Topic::Actions,
+            EventKind::AppInstalled { .. }
+            | EventKind::AppUpdated { .. }
+            | EventKind::AppRemoved { .. }
+            | EventKind::AppStateChanged { .. } => Topic::Apps,
+            EventKind::TaskFinished { .. } => Topic::Tasks,
+            EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
+        }
+    }
+
+    /// The event's name in the API and in event streams, such as
+    /// `health_changed`.
+    #[must_use]
+    pub fn slug(&self) -> &'static str {
+        match self {
+            EventKind::HealthChanged { .. } => "health_changed",
+            EventKind::ActionRan { .. } => "action_ran",
+            EventKind::AppInstalled { .. } => "app_installed",
+            EventKind::AppUpdated { .. } => "app_updated",
+            EventKind::AppRemoved { .. } => "app_removed",
+            EventKind::AppStateChanged { .. } => "app_state_changed",
+            EventKind::TaskFinished { .. } => "task_finished",
+            EventKind::AppEvent { .. } => "app_event",
+        }
+    }
+}
+
+/// One event of the log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// Its place in the log, from 1, never reused.
+    pub seq: u64,
+    /// When it was appended, RFC 3339 in UTC.
+    pub at: String,
+    /// What happened.
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+/// What a person may subscribe to. Nobody is subscribed to anything by
+/// default: nobody receives a notification they did not ask for.
+///
+/// Written `health`, `actions`, `apps`, `tasks` or `app:<id>`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::events::Topic;
+///
+/// let topic: Topic = "app:personal-finance".parse()?;
+/// assert_eq!(topic.to_string(), "app:personal-finance");
+/// assert!("everything".parse::<Topic>().is_err());
+/// # Ok::<(), paapeos_core::events::TopicError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Topic {
+    /// A service or an app changed health.
+    Health,
+    /// An audited action ended.
+    Actions,
+    /// Apps were installed, updated, removed, enabled or disabled.
+    Apps,
+    /// A task of the pool finished.
+    Tasks,
+    /// The events of one app, when it was granted `notify`.
+    App(AppId),
+}
+
+/// The topics that are not about one app.
+pub const TOPICS: [Topic; 4] = [Topic::Health, Topic::Actions, Topic::Apps, Topic::Tasks];
+
+/// A text that is not a topic.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("\"{0}\" is not a topic: health, actions, apps, tasks or app:<app id>")]
+pub struct TopicError(pub String);
+
+impl std::str::FromStr for Topic {
+    type Err = TopicError;
+
+    fn from_str(text: &str) -> Result<Topic, TopicError> {
+        match text {
+            "health" => Ok(Topic::Health),
+            "actions" => Ok(Topic::Actions),
+            "apps" => Ok(Topic::Apps),
+            "tasks" => Ok(Topic::Tasks),
+            _ => text
+                .strip_prefix("app:")
+                .and_then(|id| AppId::new(id).ok())
+                .map(Topic::App)
+                .ok_or_else(|| TopicError(text.chars().take(64).collect())),
+        }
+    }
+}
+
+impl fmt::Display for Topic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Topic::Health => f.write_str("health"),
+            Topic::Actions => f.write_str("actions"),
+            Topic::Apps => f.write_str("apps"),
+            Topic::Tasks => f.write_str("tasks"),
+            Topic::App(id) => write!(f, "app:{id}"),
+        }
+    }
+}
+
+impl Serialize for Topic {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Topic {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Topic, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// The most topics one person subscribes to.
+pub const SUBSCRIPTIONS_MAX: usize = 64;
+
+/// One notification of one person: an event they subscribed to, and
+/// whether they read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    /// Its id: the event's sequence number, unique per person.
+    pub id: u64,
+    /// Whether the person read it.
+    pub read: bool,
+    /// What happened.
+    pub event: Event,
+}
+
+/// A page of the event log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPage {
+    /// The events after the cursor asked for, oldest first.
+    pub events: Vec<Event>,
+    /// The cursor to ask with next: the last event's `seq`, or the cursor
+    /// given when there was nothing new.
+    pub next: u64,
+    /// How many events after the cursor were dropped by the retention
+    /// before they could be read. Zero when nothing was missed.
+    pub missed: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_serialize_flat_with_their_kind() {
+        let event = Event {
+            seq: 7,
+            at: "2026-12-15T10:00:00Z".to_string(),
+            kind: EventKind::HealthChanged {
+                subject: "metrics".to_string(),
+                from: Health::Up,
+                to: Health::Down,
+            },
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "health_changed");
+        assert_eq!(json["seq"], 7);
+        assert_eq!(json["to"], "down");
+        let back: Event = serde_json::from_value(json).unwrap();
+        assert_eq!(back, event);
+        assert_eq!(event.kind.topic(), Topic::Health);
+        assert_eq!(event.kind.slug(), "health_changed");
+    }
+
+    #[test]
+    fn topics_round_trip_and_refuse_the_rest() {
+        for text in ["health", "actions", "apps", "tasks", "app:wiki"] {
+            let topic: Topic = text.parse().unwrap();
+            assert_eq!(topic.to_string(), text);
+        }
+        for bad in ["", "app:", "app:../x", "APPS", "app:Wiki", "all"] {
+            assert!(bad.parse::<Topic>().is_err(), "{bad}");
+        }
+        let long = "x".repeat(10_000);
+        assert!(long.parse::<Topic>().unwrap_err().0.len() <= 64);
+    }
+
+    #[test]
+    fn app_events_go_to_the_app_s_topic() {
+        let kind = EventKind::AppEvent {
+            app: AppId::new("wiki").unwrap(),
+            event: LocalId::new("page_changed").unwrap(),
+            key: "home".to_string(),
+            text: "The home page changed.".to_string(),
+            severity: Severity::Info,
+            resolved: false,
+            url: None,
+        };
+        assert_eq!(kind.topic(), Topic::App(AppId::new("wiki").unwrap()));
+    }
+}

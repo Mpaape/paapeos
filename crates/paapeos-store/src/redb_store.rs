@@ -13,14 +13,18 @@
 //!
 //! redb calls block, so every call runs on tokio's blocking pool.
 
+use crate::platform;
 use crate::pool::{self as records, inverted, Entry, Table, Tables, TablesMut};
 use crate::{health_code, health_from, store_error};
+use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::async_trait;
+use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic};
 use paapeos_core::model::{time, AuditEvent, Health, HealthSample};
 use paapeos_core::pool::{
     Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
     SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
 };
+use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
     AuditLog, HealthHistory, MachineRegistry, ProviderError, ProviderResult, StateStore, TaskStore,
 };
@@ -394,6 +398,104 @@ impl HealthHistory for RedbStore {
 }
 
 #[async_trait]
+impl AppStore for RedbStore {
+    async fn apps(&self) -> ProviderResult<Vec<AppRecord>> {
+        self.pool(|tables| platform::apps(tables)).await
+    }
+
+    async fn app(&self, id: &AppId) -> ProviderResult<Option<AppRecord>> {
+        let id = id.clone();
+        self.pool(move |tables| platform::app(tables, &id)).await
+    }
+
+    async fn put_app(&self, record: AppRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        self.pool_write(move |tables| platform::put_app(tables, &record, expected))
+            .await
+    }
+
+    async fn remove_app(&self, id: &AppId, expected: u64) -> ProviderResult<bool> {
+        let id = id.clone();
+        self.pool_write(move |tables| platform::remove_app(tables, &id, expected))
+            .await
+    }
+
+    async fn manifests(&self, id: &AppId) -> ProviderResult<Vec<ManifestRevision>> {
+        let id = id.clone();
+        self.pool(move |tables| platform::manifests(tables, &id))
+            .await
+    }
+}
+
+#[async_trait]
+impl EventLog for RedbStore {
+    async fn append(&self, kind: EventKind, unix: u64, retention: u64) -> ProviderResult<Event> {
+        self.pool_write(move |tables| platform::append(tables, kind, unix, retention))
+            .await
+    }
+
+    async fn read(&self, after: u64, limit: usize) -> ProviderResult<EventPage> {
+        self.pool(move |tables| platform::read_events(tables, after, limit))
+            .await
+    }
+
+    async fn last(&self) -> ProviderResult<u64> {
+        self.pool(|tables| platform::last_event(tables)).await
+    }
+}
+
+#[async_trait]
+impl NotificationStore for RedbStore {
+    async fn subscriptions(&self, user: &str) -> ProviderResult<Vec<Topic>> {
+        let user = user.to_string();
+        self.pool(move |tables| platform::subscriptions(tables, &user))
+            .await
+    }
+
+    async fn set_subscriptions(&self, user: &str, topics: Vec<Topic>) -> ProviderResult<()> {
+        let user = user.to_string();
+        self.pool_write(move |tables| platform::set_subscriptions(tables, &user, &topics))
+            .await
+    }
+
+    async fn subscribers(&self) -> ProviderResult<Vec<(String, Vec<Topic>)>> {
+        self.pool(|tables| platform::subscribers(tables)).await
+    }
+
+    async fn deliver(&self, event: &Event, users: &[String], keep: usize) -> ProviderResult<()> {
+        let (event, users) = (event.clone(), users.to_vec());
+        self.pool_write(move |tables| platform::deliver(tables, &event, &users, keep))
+            .await
+    }
+
+    async fn delivered(&self) -> ProviderResult<u64> {
+        self.pool(|tables| platform::delivered(tables)).await
+    }
+
+    async fn notifications(
+        &self,
+        user: &str,
+        unread_only: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Notification>> {
+        let user = user.to_string();
+        self.pool(move |tables| platform::notifications(tables, &user, unread_only, limit))
+            .await
+    }
+
+    async fn unread(&self, user: &str) -> ProviderResult<u64> {
+        let user = user.to_string();
+        self.pool(move |tables| platform::unread(tables, &user))
+            .await
+    }
+
+    async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64> {
+        let user = user.to_string();
+        self.pool_write(move |tables| platform::mark_read(tables, &user, id))
+            .await
+    }
+}
+
+#[async_trait]
 impl MachineRegistry for RedbStore {
     async fn machines(&self) -> ProviderResult<Vec<Machine>> {
         self.pool(|tables| records::machines(tables)).await
@@ -521,6 +623,71 @@ mod tests {
     async fn keeps_state() {
         let file = TempFile::new("state");
         contract::state(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn keeps_installed_apps_and_their_manifests() {
+        let file = TempFile::new("apps");
+        crate::platform::contract::apps(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn keeps_a_bounded_event_log() {
+        let file = TempFile::new("events");
+        crate::platform::contract::events(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn delivers_notifications_once() {
+        let file = TempFile::new("notifications");
+        let store = RedbStore::open(&file.0).unwrap();
+        crate::platform::contract::notifications(&store, &store).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn apps_events_and_notifications_survive_a_reopen() {
+        use paapeos_core::events::{EventKind, Topic};
+        let file = TempFile::new("platform-reopen");
+        {
+            let store = RedbStore::open(&file.0).unwrap();
+            assert!(store
+                .put_app(crate::platform::contract::record(1, "1.0.0"), None)
+                .await
+                .unwrap());
+            let event = store
+                .append(
+                    EventKind::TaskFinished {
+                        task: 1,
+                        state: "succeeded".into(),
+                    },
+                    10,
+                    100,
+                )
+                .await
+                .unwrap();
+            store
+                .set_subscriptions("ana", vec![Topic::Tasks])
+                .await
+                .unwrap();
+            store.deliver(&event, &["ana".into()], 10).await.unwrap();
+        }
+        let store = RedbStore::open(&file.0).unwrap();
+        assert_eq!(store.apps().await.unwrap().len(), 1);
+        assert_eq!(store.last().await.unwrap(), 1);
+        assert_eq!(store.delivered().await.unwrap(), 1);
+        assert_eq!(store.unread("ana").await.unwrap(), 1);
+        let next = store
+            .append(
+                EventKind::TaskFinished {
+                    task: 2,
+                    state: "failed".into(),
+                },
+                11,
+                100,
+            )
+            .await
+            .unwrap();
+        assert_eq!(next.seq, 2, "sequence numbers are never reused");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

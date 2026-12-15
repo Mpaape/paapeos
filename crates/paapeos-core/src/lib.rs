@@ -3,6 +3,7 @@
 pub mod api;
 pub mod apps;
 pub mod config;
+pub mod events;
 pub mod model;
 pub mod pool;
 pub mod ports;

@@ -1,13 +1,17 @@
 //! Everything in memory: what runs when no `[state] path` is set.
 
+use crate::platform;
 use crate::pool::{self as records, inverted, within, Entry, Table, Tables, TablesMut};
 use crate::{health_code, health_from};
+use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::async_trait;
+use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, HealthSample};
 use paapeos_core::pool::{
     Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
     SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
 };
+use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
     AuditLog, HealthHistory, MachineRegistry, ProviderResult, StateStore, TaskStore,
 };
@@ -282,6 +286,93 @@ impl HealthHistory for MemoryStore {
 }
 
 #[async_trait]
+impl AppStore for MemoryStore {
+    async fn apps(&self) -> ProviderResult<Vec<AppRecord>> {
+        self.pool(platform::apps)
+    }
+
+    async fn app(&self, id: &AppId) -> ProviderResult<Option<AppRecord>> {
+        let id = id.clone();
+        self.pool(move |tables| platform::app(tables, &id))
+    }
+
+    async fn put_app(&self, record: AppRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        self.pool_write(move |tables| platform::put_app(tables, &record, expected))
+    }
+
+    async fn remove_app(&self, id: &AppId, expected: u64) -> ProviderResult<bool> {
+        let id = id.clone();
+        self.pool_write(move |tables| platform::remove_app(tables, &id, expected))
+    }
+
+    async fn manifests(&self, id: &AppId) -> ProviderResult<Vec<ManifestRevision>> {
+        let id = id.clone();
+        self.pool(move |tables| platform::manifests(tables, &id))
+    }
+}
+
+#[async_trait]
+impl EventLog for MemoryStore {
+    async fn append(&self, kind: EventKind, unix: u64, retention: u64) -> ProviderResult<Event> {
+        self.pool_write(move |tables| platform::append(tables, kind, unix, retention))
+    }
+
+    async fn read(&self, after: u64, limit: usize) -> ProviderResult<EventPage> {
+        self.pool(move |tables| platform::read_events(tables, after, limit))
+    }
+
+    async fn last(&self) -> ProviderResult<u64> {
+        self.pool(platform::last_event)
+    }
+}
+
+#[async_trait]
+impl NotificationStore for MemoryStore {
+    async fn subscriptions(&self, user: &str) -> ProviderResult<Vec<Topic>> {
+        let user = user.to_string();
+        self.pool(move |tables| platform::subscriptions(tables, &user))
+    }
+
+    async fn set_subscriptions(&self, user: &str, topics: Vec<Topic>) -> ProviderResult<()> {
+        let user = user.to_string();
+        self.pool_write(move |tables| platform::set_subscriptions(tables, &user, &topics))
+    }
+
+    async fn subscribers(&self) -> ProviderResult<Vec<(String, Vec<Topic>)>> {
+        self.pool(platform::subscribers)
+    }
+
+    async fn deliver(&self, event: &Event, users: &[String], keep: usize) -> ProviderResult<()> {
+        let (event, users) = (event.clone(), users.to_vec());
+        self.pool_write(move |tables| platform::deliver(tables, &event, &users, keep))
+    }
+
+    async fn delivered(&self) -> ProviderResult<u64> {
+        self.pool(platform::delivered)
+    }
+
+    async fn notifications(
+        &self,
+        user: &str,
+        unread_only: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Notification>> {
+        let user = user.to_string();
+        self.pool(move |tables| platform::notifications(tables, &user, unread_only, limit))
+    }
+
+    async fn unread(&self, user: &str) -> ProviderResult<u64> {
+        let user = user.to_string();
+        self.pool(move |tables| platform::unread(tables, &user))
+    }
+
+    async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64> {
+        let user = user.to_string();
+        self.pool_write(move |tables| platform::mark_read(tables, &user, id))
+    }
+}
+
+#[async_trait]
 impl MachineRegistry for MemoryStore {
     async fn machines(&self) -> ProviderResult<Vec<Machine>> {
         self.pool(records::machines)
@@ -372,6 +463,22 @@ mod tests {
     #[tokio::test]
     async fn keeps_state() {
         contract::state(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn keeps_installed_apps_and_their_manifests() {
+        crate::platform::contract::apps(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn keeps_a_bounded_event_log() {
+        crate::platform::contract::events(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn delivers_notifications_once() {
+        let store = MemoryStore::default();
+        crate::platform::contract::notifications(&store, &store).await;
     }
 
     #[tokio::test]

@@ -1,4 +1,6 @@
 //! The machine pool's records (ADR 9), kept the same way by every store.
+//! The installed apps, the event log and the notifications (ADR 12, ADR 14)
+//! use the same tables; their logic is in the `platform` module.
 //!
 //! Every table maps bytes to bytes, and the logic here is written once over
 //! [`Tables`]: the redb store runs it inside one write transaction, the
@@ -65,11 +67,18 @@ pub(crate) enum Table {
     Logs,
     LogMarks,
     LogBytes,
+    Apps,
+    AppManifests,
+    Events,
+    EventMeta,
+    Subscriptions,
+    Notifications,
+    NotifyMeta,
 }
 
 impl Table {
     /// Every table, to create them when a file is opened.
-    pub(crate) const ALL: [Table; 15] = [
+    pub(crate) const ALL: [Table; 22] = [
         Table::Meta,
         Table::Machines,
         Table::Names,
@@ -85,6 +94,13 @@ impl Table {
         Table::Logs,
         Table::LogMarks,
         Table::LogBytes,
+        Table::Apps,
+        Table::AppManifests,
+        Table::Events,
+        Table::EventMeta,
+        Table::Subscriptions,
+        Table::Notifications,
+        Table::NotifyMeta,
     ];
 
     /// Its name in the file.
@@ -105,6 +121,13 @@ impl Table {
             Table::Logs => "pool_logs",
             Table::LogMarks => "pool_log_marks",
             Table::LogBytes => "pool_log_bytes",
+            Table::Apps => "apps",
+            Table::AppManifests => "app_manifests",
+            Table::Events => "events",
+            Table::EventMeta => "event_meta",
+            Table::Subscriptions => "notify_subscriptions",
+            Table::Notifications => "notifications",
+            Table::NotifyMeta => "notify_meta",
         }
     }
 }
@@ -166,7 +189,7 @@ pub(crate) fn within(key: &[u8], from: Bound<&[u8]>, to: Bound<&[u8]>) -> bool {
 
 // ---------------------------------------------------------------- encoding
 
-fn number_key(number: u64) -> [u8; 8] {
+pub(crate) fn number_key(number: u64) -> [u8; 8] {
     number.to_be_bytes()
 }
 
@@ -196,23 +219,23 @@ fn damaged(what: &str) -> ProviderError {
     ProviderError::Invalid(format!("state store: pool: {what} is damaged"))
 }
 
-fn number(bytes: &[u8], what: &str) -> ProviderResult<u64> {
+pub(crate) fn number(bytes: &[u8], what: &str) -> ProviderResult<u64> {
     <[u8; 8]>::try_from(bytes)
         .map(u64::from_be_bytes)
         .map_err(|_| damaged(what))
 }
 
-fn encode<T: Serialize>(value: &T) -> ProviderResult<Vec<u8>> {
+pub(crate) fn encode<T: Serialize>(value: &T) -> ProviderResult<Vec<u8>> {
     serde_json::to_vec(value)
         .map_err(|error| ProviderError::Invalid(format!("state store: pool: {error}")))
 }
 
-fn decode<T: DeserializeOwned>(bytes: &[u8], what: &str) -> ProviderResult<T> {
+pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8], what: &str) -> ProviderResult<T> {
     serde_json::from_slice(bytes)
         .map_err(|error| ProviderError::Invalid(format!("state store: pool: {what}: {error}")))
 }
 
-fn read<T: DeserializeOwned>(
+pub(crate) fn read<T: DeserializeOwned>(
     tables: &impl Tables,
     table: Table,
     key: &[u8],
@@ -224,7 +247,7 @@ fn read<T: DeserializeOwned>(
         .transpose()
 }
 
-fn everything(tables: &impl Tables, table: Table) -> ProviderResult<Vec<Entry>> {
+pub(crate) fn everything(tables: &impl Tables, table: Table) -> ProviderResult<Vec<Entry>> {
     tables.scan(table, Bound::Unbounded, Bound::Unbounded, false, usize::MAX)
 }
 
@@ -1447,9 +1470,20 @@ mod tests {
         assert!(attempt_key(TaskId(1), 300) < attempt_key(TaskId(2), 0));
         assert!(log_key(TaskId(1), 1, u64::MAX) < log_key(TaskId(1), 2, 0));
         assert_ne!(idempotency_key("ab", "c"), idempotency_key("a", "bc"));
-        assert_eq!(Table::ALL.len(), 15);
+        assert_eq!(Table::ALL.len(), 22);
         let names: std::collections::BTreeSet<_> = Table::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(names.len(), Table::ALL.len());
-        assert!(names.iter().all(|name| name.starts_with("pool_")));
+        // The pool's tables, then the platform's; none takes the name of
+        // the state, audit or health tables.
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.starts_with("pool_"))
+                .count(),
+            15
+        );
+        assert!(names
+            .iter()
+            .all(|name| !["state", "audit", "health"].contains(name)));
     }
 }

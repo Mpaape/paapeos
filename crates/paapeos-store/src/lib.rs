@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod memory;
+mod platform;
 mod pool;
 mod redb_store;
 mod settings;
@@ -11,7 +12,8 @@ pub use settings::StateSettings;
 
 use paapeos_core::model::Health;
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, PoolStore, ProviderError, ProviderResult, StateStore,
+    AppStore, AuditLog, EventLog, HealthHistory, NotificationStore, PoolStore, ProviderError,
+    ProviderResult, StateStore,
 };
 use std::sync::Arc;
 
@@ -27,12 +29,28 @@ pub struct Stores {
     /// The machine pool's machines, tokens, tasks, attempts and output
     /// (ADR 9). Its tables exist whether or not `[pool]` is enabled.
     pub pool: Arc<dyn PoolStore>,
+    /// The installed apps and their manifests (ADR 12). Empty until an
+    /// operator installs one.
+    pub apps: Arc<dyn AppStore>,
+    /// The event log (ADR 14).
+    pub events: Arc<dyn EventLog>,
+    /// Subscriptions and notifications of each person.
+    pub notifications: Arc<dyn NotificationStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
 
 impl Stores {
-    fn of<T: StateStore + AuditLog + HealthHistory + PoolStore + 'static>(
+    fn of<
+        T: StateStore
+            + AuditLog
+            + HealthHistory
+            + PoolStore
+            + AppStore
+            + EventLog
+            + NotificationStore
+            + 'static,
+    >(
         store: T,
         persistent: bool,
     ) -> Stores {
@@ -41,7 +59,10 @@ impl Stores {
             state: store.clone(),
             audit: store.clone(),
             history: store.clone(),
-            pool: store,
+            pool: store.clone(),
+            apps: store.clone(),
+            events: store.clone(),
+            notifications: store,
             persistent,
         }
     }
