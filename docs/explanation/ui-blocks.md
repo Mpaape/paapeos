@@ -49,9 +49,11 @@ Health is always one of `up`, `degraded`, `down` or `unknown`, next to a label
 in the reader's language, so colour is never the only sign.
 
 In JSON, blocks and cells carry their kind in a `type` field. `Block`,
-`Cell`, `CardStyle` and `Tone` are `#[non_exhaustive]`: a front end draws a
-kind it does not know as nothing, or as plain text, and keeps working when
-the server is newer than the front end.
+`Cell`, `Command`, `CardStyle` and `Tone` are `#[non_exhaustive]`, and each
+reads a kind it does not know into its `Unknown` variant instead of failing
+the whole screen. A front end draws an unknown block as nothing, an unknown
+cell as a dash and an unknown tone as plain text, and keeps working when the
+server is newer than the front end.
 
 ## Who draws them
 

@@ -368,6 +368,10 @@ impl Service {
         };
         let refusal = if !actor.role.may_act() {
             Some("only an operator may restart workloads".to_string())
+        } else if !WorkloadKind::ALL.contains(&kind) {
+            Some(format!(
+                "{kind} is not a kind of workload that can be restarted"
+            ))
         } else if !workload.is_valid() {
             Some("the namespace or the name is not a valid cluster name".to_string())
         } else if !self.actions.may_restart_in(&workload.namespace) {
@@ -1616,8 +1620,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(invalid.outcome.slug(), "refused");
+        let unknown = service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::Unknown,
+                site(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(unknown.outcome, AuditOutcome::Refused(ref why) if why.contains("not a kind of workload"))
+        );
         assert!(control.calls().is_empty());
-        assert_eq!(store.recent(10).await.unwrap().len(), 3);
+        assert_eq!(store.recent(10).await.unwrap().len(), 4);
     }
 
     #[tokio::test]

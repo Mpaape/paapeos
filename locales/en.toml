@@ -145,6 +145,7 @@
 "auth.login_failed" = "That token is not valid."
 "attention.job" = "Scheduled job failing"
 "attention.storage" = "Storage problem"
+"attention.other" = "Needs attention"
 "common.yes" = "yes"
 "common.no" = "no"
 "jobs.scheduled" = "Scheduled jobs"

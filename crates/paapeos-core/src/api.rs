@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 /// What kind of problem an [`Attention`] item is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AttentionKind {
     /// A firing alert.
     Alert,
@@ -41,6 +42,10 @@ pub enum AttentionKind {
     Job,
     /// A storage pool that is not online, or a disk whose SMART check failed.
     Storage,
+    /// A kind this build does not know, sent by a newer server. The kernel
+    /// never uses it.
+    #[serde(other)]
+    Other,
 }
 
 impl AttentionKind {
@@ -56,6 +61,7 @@ impl AttentionKind {
             AttentionKind::Provider => "attention.provider",
             AttentionKind::Job => "attention.job",
             AttentionKind::Storage => "attention.storage",
+            AttentionKind::Other => "attention.other",
         }
     }
 }
@@ -252,4 +258,23 @@ pub struct Snapshot {
     pub vault: Vault,
     /// Every declared service with its health.
     pub services: Vec<ServiceStatus>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_attention_kind_from_a_newer_server_is_other() {
+        let item: Attention = serde_json::from_value(serde_json::json!({
+            "kind": "certificate",
+            "severity": "degraded",
+            "title": "site",
+            "detail": "expires in 3 days",
+            "module": "network"
+        }))
+        .unwrap();
+        assert_eq!(item.kind, AttentionKind::Other);
+        assert_eq!(item.kind.text_key(), "attention.other");
+    }
 }

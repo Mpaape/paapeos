@@ -542,6 +542,10 @@ pub enum AppSource {
     Declared,
     /// Found by a provider (for example a Kubernetes Ingress).
     Discovered,
+    /// A source this build does not know, sent by a newer server. The kernel
+    /// never uses it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Something a person opens: a web app reachable at a URL.
@@ -891,7 +895,7 @@ pub struct AuditEvent {
 }
 
 /// How an audited action ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", content = "detail", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AuditOutcome {
@@ -905,6 +909,48 @@ pub enum AuditOutcome {
     /// result follows: the request is written down before anything changes,
     /// so an action is never carried out unrecorded.
     Requested,
+    /// An outcome this build does not know, read from a newer server or a
+    /// newer state file, whatever its detail. The kernel never records one.
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for AuditOutcome {
+    /// Reads `{"result": ..., "detail": ...}`. A `result` this build does not
+    /// know is [`AuditOutcome::Unknown`], with or without a detail of any
+    /// shape, so a newer server's log still reads.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Detail {
+            Text(String),
+            Other(serde::de::IgnoredAny),
+        }
+
+        #[derive(Deserialize)]
+        struct Wire {
+            result: String,
+            #[serde(default)]
+            detail: Option<Detail>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        let text = |detail: Option<Detail>| match detail {
+            Some(Detail::Text(text)) => Ok(text),
+            _ => Err(D::Error::custom(format!(
+                "the \"{}\" outcome needs a text detail",
+                wire.result
+            ))),
+        };
+        Ok(match wire.result.as_str() {
+            "succeeded" => AuditOutcome::Succeeded,
+            "requested" => AuditOutcome::Requested,
+            "refused" => AuditOutcome::Refused(text(wire.detail)?),
+            "failed" => AuditOutcome::Failed(text(wire.detail)?),
+            _ => AuditOutcome::Unknown,
+        })
+    }
 }
 
 impl AuditOutcome {
@@ -916,6 +962,7 @@ impl AuditOutcome {
             AuditOutcome::Refused(_) => "refused",
             AuditOutcome::Failed(_) => "failed",
             AuditOutcome::Requested => "requested",
+            AuditOutcome::Unknown => "unknown",
         }
     }
 }
@@ -943,6 +990,11 @@ pub enum WorkloadKind {
     StatefulSet,
     /// One replica on each node.
     DaemonSet,
+    /// A kind this build does not know, sent by a newer server. It is never
+    /// parsed from text, is not in [`WorkloadKind::ALL`], and the restart use
+    /// case refuses it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl WorkloadKind {
@@ -960,6 +1012,7 @@ impl WorkloadKind {
             WorkloadKind::Deployment => "Deployment",
             WorkloadKind::StatefulSet => "StatefulSet",
             WorkloadKind::DaemonSet => "DaemonSet",
+            WorkloadKind::Unknown => "Unknown",
         }
     }
 }
@@ -998,8 +1051,9 @@ impl std::fmt::Display for WorkloadKind {
 /// assert!(Role::Operator.may_act());
 /// assert!(!Role::Viewer.may_act());
 /// assert!(Role::Operator > Role::Viewer);
+/// assert!(Role::Viewer > Role::Unknown && !Role::Unknown.may_act());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Role {
@@ -1007,6 +1061,34 @@ pub enum Role {
     Viewer,
     /// Reads, and carries out actions.
     Operator,
+    /// A role this build does not know, sent by a newer server. It ranks
+    /// below every other role and may do nothing; a token configured with a
+    /// role paapeOS does not know is refused when the configuration loads.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Role {
+    /// Where the role stands: [`Role::Unknown`] below [`Role::Viewer`].
+    fn rank(self) -> u8 {
+        match self {
+            Role::Unknown => 0,
+            Role::Viewer => 1,
+            Role::Operator => 2,
+        }
+    }
+}
+
+impl PartialOrd for Role {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Role {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
 }
 
 impl Role {
@@ -1022,6 +1104,7 @@ impl Role {
         match self {
             Role::Viewer => "viewer",
             Role::Operator => "operator",
+            Role::Unknown => "unknown",
         }
     }
 }
@@ -1113,6 +1196,43 @@ pub mod time {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_from_a_newer_server_are_read_as_unknown() {
+        let read = |word: &str| serde_json::Value::String(word.to_string());
+        let role: Role = serde_json::from_value(read("admin")).unwrap();
+        assert_eq!(role, Role::Unknown);
+        assert!(!role.may_act() && role < Role::Viewer);
+        let kind: WorkloadKind = serde_json::from_value(read("CronJob")).unwrap();
+        assert_eq!(kind, WorkloadKind::Unknown);
+        assert!(!WorkloadKind::ALL.contains(&kind));
+        assert!("Unknown".parse::<WorkloadKind>().is_err());
+        let source: AppSource = serde_json::from_value(read("imported")).unwrap();
+        assert_eq!(source, AppSource::Unknown);
+        let outcome: AuditOutcome =
+            serde_json::from_value(serde_json::json!({"result": "postponed", "detail": "x"}))
+                .unwrap();
+        assert_eq!(outcome, AuditOutcome::Unknown);
+        for outcome in [
+            AuditOutcome::Succeeded,
+            AuditOutcome::Requested,
+            AuditOutcome::Refused("not an operator".into()),
+            AuditOutcome::Failed("HTTP 403".into()),
+        ] {
+            let json = serde_json::to_value(&outcome).unwrap();
+            assert_eq!(
+                serde_json::from_value::<AuditOutcome>(json).unwrap(),
+                outcome
+            );
+        }
+        assert!(
+            serde_json::from_value::<AuditOutcome>(serde_json::json!({"result": "failed"}))
+                .is_err()
+        );
+        // Known values keep their meaning.
+        let role: Role = serde_json::from_value(read("operator")).unwrap();
+        assert_eq!(role, Role::Operator);
+    }
 
     #[test]
     fn worst_prefers_the_more_severe_state() {

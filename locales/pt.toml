@@ -145,6 +145,7 @@
 "auth.login_failed" = "Esse token não é válido."
 "attention.job" = "Tarefa agendada com falha"
 "attention.storage" = "Problema de armazenamento"
+"attention.other" = "Precisa de atenção"
 "common.yes" = "sim"
 "common.no" = "não"
 "jobs.scheduled" = "Tarefas agendadas"

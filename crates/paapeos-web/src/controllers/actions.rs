@@ -179,6 +179,8 @@ fn describe(event: &AuditEvent) -> (Tone, &'static str, Option<&str>) {
         AuditOutcome::Succeeded => (Tone::Good, "action.succeeded", None),
         AuditOutcome::Refused(reason) => (Tone::Failed, "action.refused", Some(reason)),
         AuditOutcome::Failed(reason) => (Tone::Failed, "action.failed", Some(reason)),
-        _ => (Tone::Good, "action.succeeded", None),
+        AuditOutcome::Requested => (Tone::Good, "action.succeeded", None),
+        // An outcome this build does not know: claim nothing.
+        _ => (Tone::Failed, "action.failed", None),
     }
 }

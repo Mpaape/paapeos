@@ -43,6 +43,10 @@ pub enum Capability {
     Wanted,
     /// Requests for films and series waiting for approval.
     Requests,
+    /// A capability this build does not know, sent by a newer server. It is
+    /// not in [`Capability::ALL`], feeds no module and no adapter has it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Capability {
@@ -78,6 +82,7 @@ impl Capability {
             Capability::Downloads => "downloads",
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
+            Capability::Unknown => "unknown",
         }
     }
 
@@ -105,6 +110,7 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
+            Capability::Unknown => &[],
         }
     }
 
@@ -174,6 +180,10 @@ pub enum TokenUse {
     Optional,
     /// It cannot work without `token_file`.
     Required,
+    /// A use this build does not know, sent by a newer server. The kernel
+    /// never uses it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A kind of service paapeOS knows how to talk to.
@@ -221,6 +231,18 @@ pub fn modules_of(capabilities: &[Capability]) -> Vec<Module> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capability_from_a_newer_server_is_unknown() {
+        fn read<T: serde::de::DeserializeOwned>(word: &str) -> T {
+            serde_json::from_value(serde_json::Value::String(word.into())).unwrap()
+        }
+        let capability: Capability = read("backups");
+        assert_eq!(capability, Capability::Unknown);
+        assert!(capability.modules().is_empty() && !Capability::ALL.contains(&capability));
+        let token: TokenUse = read("rotating");
+        assert_eq!(token, TokenUse::Unknown);
+    }
 
     #[test]
     fn every_capability_feeds_a_module_and_has_a_distinct_slug() {

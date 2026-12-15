@@ -208,6 +208,15 @@ impl Auth {
                     entry.name
                 ));
             }
+            if entry.role == Role::Unknown {
+                // `Role` reads a word it does not know as `Unknown`, so a
+                // newer server's answer still parses; in the configuration
+                // that is a mistake, not a role with no rights.
+                return Err(format!(
+                    "auth.tokens: \"{}\" has a role that is not viewer or operator",
+                    entry.name
+                ));
+            }
             if tokens.iter().any(|(_, known)| known.name == entry.name) {
                 return Err(format!("auth.tokens: \"{}\" is listed twice", entry.name));
             }
@@ -514,10 +523,8 @@ mod tests {
                 + &entry("y", "operator", "a-token-0123456789abcdef"))
         ));
         assert!(toml::from_str::<AuthSettings>("mode = \"closed\"\n").is_err());
-        assert!(toml::from_str::<AuthSettings>(
-            "[[tokens]]\nname = \"x\"\nrole = \"admin\"\nsha256 = \"\"\n"
-        )
-        .is_err());
+        assert!(refused(&entry("x", "admin", "a-token-0123456789abcdef")));
+        assert!(refused(&entry("x", "unknown", "a-token-0123456789abcdef")));
         assert!(Auth::from_settings(&AuthSettings::default()).is_ok());
     }
 

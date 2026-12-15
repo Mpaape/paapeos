@@ -10,8 +10,13 @@
 //! with `serde`: a Rust client deserializes them into these very types. In
 //! JSON, blocks and cells carry their kind in a `type` field.
 //!
-//! [`Block`], [`Cell`], [`CardStyle`] and [`Tone`] are `#[non_exhaustive]`: a
-//! front end draws a kind it does not know as nothing, or as plain text.
+//! [`Block`], [`Cell`], [`Command`], [`CardStyle`] and [`Tone`] are
+//! `#[non_exhaustive]`, and each has an `Unknown` variant that a kind this
+//! build does not know is read into (`#[serde(other)]`). A client built
+//! against an older core therefore still reads a screen from a newer server:
+//! the unknown block or cell is dropped to `Unknown`, which a front end draws
+//! as nothing (a block), a dash (a cell) or plain text, instead of failing
+//! the whole screen.
 //!
 //! # Examples
 //!
@@ -106,6 +111,11 @@ pub enum Block {
         /// Something to copy or quote, such as a configuration snippet or an error.
         code: Option<String>,
     },
+    /// A kind of block this build does not know, sent by a newer server.
+    /// Its fields are dropped when it is read; a front end draws it as
+    /// nothing. The kernel never builds one.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A number and what it counts, as in "3 machines".
@@ -210,6 +220,11 @@ pub enum Cell {
     },
     /// Nothing to show; drawn as a dash.
     Empty,
+    /// A kind of cell this build does not know, sent by a newer server.
+    /// Its fields are dropped when it is read; a front end draws it as
+    /// [`Cell::Empty`]. The kernel never builds one.
+    #[serde(other)]
+    Unknown,
 }
 
 /// An action a [`Cell::Command`] asks for. Each front end knows how to send
@@ -227,6 +242,11 @@ pub enum Command {
         /// Its name.
         name: String,
     },
+    /// An action this build does not know, sent by a newer server. A front
+    /// end shows the cell's label without a button. The kernel never builds
+    /// one.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Cell {
@@ -284,6 +304,10 @@ pub enum CardStyle {
     Panel,
     /// Something that needs a person; `status` carries how serious it is.
     Alert,
+    /// A style this build does not know, sent by a newer server; drawn as
+    /// [`CardStyle::Panel`]. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One card. Only the title is required; a front end leaves out what is `None`.
@@ -352,11 +376,65 @@ pub enum Tone {
     NotConfigured,
     /// The provider failed; the notice carries its error.
     Failed,
+    /// A tone this build does not know, sent by a newer server; drawn as
+    /// plain text. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_from_a_newer_server_still_reads() {
+        // Kinds this build does not know are read as `Unknown`, so a client
+        // built against an older core draws the rest of the screen.
+        let json = serde_json::json!({
+            "module": "overview",
+            "title": "Overview",
+            "blocks": [
+                {"type": "future_block", "title": "New", "anything": [1, 2]},
+                {"type": "notice", "title": "", "tone": "future_tone", "text": "x",
+                 "detail": null, "code": null},
+                {"type": "cards", "title": "", "style": "future_style", "cards": []},
+                {"type": "table", "title": "T", "note": null,
+                 "columns": [{"label": "A", "numeric": false}],
+                 "rows": [[
+                    {"type": "future_cell", "value": 3},
+                    {"type": "command", "label": "Go",
+                     "command": {"action": "future_action", "id": 7}}
+                 ]]}
+            ]
+        });
+        let screen: Screen = serde_json::from_value(json).expect("reads");
+        assert_eq!(screen.blocks[0], Block::Unknown);
+        assert!(matches!(
+            screen.blocks[1],
+            Block::Notice {
+                tone: Tone::Unknown,
+                ..
+            }
+        ));
+        assert!(matches!(
+            screen.blocks[2],
+            Block::Cards {
+                style: CardStyle::Unknown,
+                ..
+            }
+        ));
+        let Block::Table { rows, .. } = &screen.blocks[3] else {
+            panic!("a table");
+        };
+        assert_eq!(rows[0][0], Cell::Unknown);
+        assert!(matches!(
+            rows[0][1],
+            Cell::Command {
+                command: Command::Unknown,
+                ..
+            }
+        ));
+    }
 
     /// A screen with every kind of block and cell, as a client receives it.
     fn every_piece() -> Screen {
