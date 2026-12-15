@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Releases carry the `paapeos` command ready to run: `paapeos-<version>-<target>.tar.gz` for `x86_64`/`aarch64-unknown-linux-musl` (static) and `x86_64`/`aarch64-apple-darwin`, and `paapeos-<version>-x86_64-pc-windows-msvc.zip`.
+- The container image is published with an SBOM and SLSA build provenance (`mode=max`) and signed with cosign, keyless (Sigstore, through GitHub OIDC). `SHA256SUMS` covers every release file and is signed too (`SHA256SUMS.sigstore.json`). [docs/how-to/verify-a-release.md](docs/how-to/verify-a-release.md) shows how to check the checksums, the signatures, the SBOM and the provenance.
 - `deny.toml` and a `cargo deny` job in CI: RustSec advisories and yanked crates fail, licenses must be permissive (MIT, Apache-2.0, BSD, ISC, Unicode, Zlib, MPL-2.0), duplicate versions warn, and crates.io is the only source.
 - Dependabot proposes weekly updates for the cargo dependencies, the GitHub Actions and the base image of the Dockerfile.
 - Documentation in the Diátaxis model, indexed in [docs/README.md](docs/README.md): tutorials (first deploy with Docker Compose, first deploy on Kubernetes, a first adapter), how-to guides (add a service, turn on token sign-in, allow the restart action, connect an agent over MCP, use the command line and terminal interface on Linux, macOS and Windows, install the app on a phone, run with systemd, install offline, update, publish a release), reference (every configuration key with its default, the HTTP API, the MCP tools, the command line, the adapters) and explanation (hexagonal architecture with a Mermaid diagram, UI in blocks, the security model, why Rust).
@@ -69,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The release workflow runs the CI checks (it calls `ci.yml`) before it builds anything, and refuses a tag whose version has no section in `CHANGELOG.md`. The release notes are that section, followed by the image digest; jobs build, push, sign and publish separately, each with only the permissions it needs, and `cross` is pinned to 0.2.5.
+- The offline image archives (`paapeos-image-<version>-<arch>.tar`, same names as before) are copied from the image that was pushed and signed instead of being built a second time.
 - The workspace crates are marked `publish = false`: they are built from this repository, not published to crates.io.
 - Every GitHub Action is pinned by its full commit SHA with the version in a comment. Workflows have no permissions by default, each job asks only for what it needs, and checkouts keep no credentials.
 - CI runs doc-tests as a step of their own, checks the minimum Rust read from `rust-version` in `Cargo.toml` (so the two cannot drift apart), and builds and tests the `paapeos` command on Linux as well as macOS and Windows. `.github/actions/setup-rust` installs the pinned toolchain in every job.

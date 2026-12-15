@@ -1,0 +1,101 @@
+# How to verify a release
+
+Every release is built by the release workflow
+(`.github/workflows/release.yml`) from a tag `vX.Y.Z`, after the same checks
+as CI. It publishes three things you can check before you run them:
+
+| What | How it is protected |
+|---|---|
+| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip`, `paapeos-image-*.tar`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
+| Container image `ghcr.io/<owner>/paapeos:X.Y.Z` | signed with cosign, with an SBOM (SPDX) and SLSA build provenance attached |
+| Release notes | the version's section of `CHANGELOG.md` and the image digest |
+
+The signatures are *keyless*: there is no key to download. Sigstore issues a
+short-lived certificate to the release workflow through GitHub's OIDC
+provider and records the signature in its public transparency log (Rekor).
+Verifying checks that the file or image was signed by **that workflow, in
+that repository, for that tag**, and nothing else.
+
+You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+3 or newer for the signatures, and Docker with Buildx to read the SBOM and
+the provenance. Replace `<owner>` with the GitHub account that publishes
+paapeOS and `X.Y.Z` with the version.
+
+```sh
+OWNER=<owner>
+VERSION=X.Y.Z
+IDENTITY="https://github.com/$OWNER/paapeos/.github/workflows/release.yml@refs/tags/v$VERSION"
+ISSUER="https://token.actions.githubusercontent.com"
+```
+
+## Check downloaded files
+
+1. Download `SHA256SUMS`, `SHA256SUMS.sigstore.json` and the files you want
+   from the release page into one directory.
+
+2. Check that `SHA256SUMS` was signed by the release workflow:
+
+   ```sh
+   cosign verify-blob SHA256SUMS \
+     --bundle SHA256SUMS.sigstore.json \
+     --certificate-identity "$IDENTITY" \
+     --certificate-oidc-issuer "$ISSUER"
+   ```
+
+   It prints `Verified OK`. Anything else means the file was changed or was
+   not signed by that workflow: do not use the release.
+
+3. Check the files against it:
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS      # Linux
+   shasum -a 256 --check --ignore-missing SHA256SUMS  # macOS
+   ```
+
+   On Windows, compare `Get-FileHash paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`
+   with its line in `SHA256SUMS`.
+
+## Check the container image
+
+1. Check the signature. Prefer the digest from the release notes (`@sha256:...`)
+   to the tag, since a tag can be moved:
+
+   ```sh
+   cosign verify "ghcr.io/$OWNER/paapeos:$VERSION" \
+     --certificate-identity "$IDENTITY" \
+     --certificate-oidc-issuer "$ISSUER"
+   ```
+
+   cosign prints the verified claims as JSON and exits with 0.
+
+2. Read the SBOM, the list of everything in the image:
+
+   ```sh
+   docker buildx imagetools inspect "ghcr.io/$OWNER/paapeos:$VERSION" \
+     --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
+   ```
+
+3. Read the provenance, how and from what the image was built (the
+   repository, the commit, the workflow and its parameters):
+
+   ```sh
+   docker buildx imagetools inspect "ghcr.io/$OWNER/paapeos:$VERSION" \
+     --format '{{ json (index .Provenance "linux/amd64").SLSA }}'
+   ```
+
+## Check an offline image archive
+
+`paapeos-image-X.Y.Z-<arch>.tar` is copied from the image that was pushed and
+signed, not built again, so it holds the same configuration and layers as
+the platform image in the registry. Check it with `SHA256SUMS` as above
+before `docker load` or `ctr images import`.
+
+## In a cluster
+
+To refuse unsigned images in Kubernetes, use an admission policy that runs
+the same check, such as the Sigstore
+[policy-controller](https://docs.sigstore.dev/policy-controller/overview/)
+or Kyverno's `verifyImages`, with the identity and issuer above (a regular
+expression on the identity, such as
+`^https://github.com/<owner>/paapeos/\.github/workflows/release\.yml@refs/tags/v`,
+accepts every release).

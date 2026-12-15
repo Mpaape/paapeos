@@ -23,6 +23,7 @@ crate documentation.
 - [Run with systemd](how-to/run-with-systemd.md)
 - [Install without a registry](how-to/install-offline.md)
 - [Update paapeOS](how-to/update.md)
+- [Verify a release](how-to/verify-a-release.md): checksums, signatures, SBOM and provenance
 - [Publish a release](how-to/publish-a-release.md) (maintainers)
 
 ## Reference: look it up

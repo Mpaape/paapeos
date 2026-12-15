@@ -6,7 +6,14 @@ works from any machine that can reach the server.
 
 ## Install it
 
-The command is built from source with Rust (1.90 or newer, from
+Each release has the command ready to run, as
+`paapeos-<version>-<target>.tar.gz` for Linux (`x86_64`/`aarch64-unknown-linux-musl`,
+static) and macOS (`x86_64`/`aarch64-apple-darwin`) and
+`paapeos-<version>-x86_64-pc-windows-msvc.zip` for Windows. Check it against
+`SHA256SUMS` ([Verify a release](verify-a-release.md)), unpack it and put
+`paapeos` (`paapeos.exe`) on the `PATH`.
+
+Or build it from source with Rust (1.90 or newer, from
 [rustup.rs](https://rustup.rs)):
 
 ```sh
@@ -15,8 +22,8 @@ cargo install --path crates/paapeos-cli     # from a clone of this repository
 
 This installs `paapeos` (`paapeos.exe` on Windows) into `~/.cargo/bin`
 (`%USERPROFILE%\.cargo\bin` on Windows), which rustup puts on the `PATH`.
-CI also builds it for macOS and Windows on every push and keeps the binaries
-as workflow artifacts.
+CI also builds it for Linux, macOS and Windows on every push and keeps the
+binaries as workflow artifacts.
 
 ## Sign in
 
