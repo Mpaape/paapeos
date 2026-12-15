@@ -51,8 +51,14 @@ by the action itself, which records the refusal.
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
 | `GET` | `/login` | page | public | Sign in: exchange an API token for a browser session |
-| `POST` | `/login` | page | public | Sign in form (token, next): sets an HttpOnly session cookie |
+| `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
+| `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
+| `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
+| `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
+| `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
+| `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
+| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
 
 ### JSON API (clients, scripts and agents)
@@ -64,6 +70,10 @@ by the action itself, which records the refusal.
 | `GET` | `/api/v1/routes` | api | read | This catalog |
 | `GET` | `/api/v1/version` | api | public | Server name and version |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the token's name and role |
+| `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
+| `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
+| `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
+| `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
 | `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({namespace, kind, name}); operator only, audited |
@@ -131,7 +141,11 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 | 401 | no token or session where one is needed, or a bearer token that is not valid (`WWW-Authenticate: Bearer`) |
 | 403 | the action was refused (body: the audit event), or a browser form without its CSRF token |
 
-People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). A page asked for without a session in token mode redirects there.
+People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), or on `/login/device` by approving the browser from a device that is already signed in. A page asked for without a session in token mode redirects to `/login`.
+
+A session ends after `[auth] session_hours`; with "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, and survives a restart when `[state] path` is set. Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 9](../adr/0009-remembered-devices.md).
+
+A program that signed in from another device (`paapeos login`) sends its own credential, `paapeos_device_<id>_<secret>`, as a bearer token, exactly like an API token. It acts with the role it was granted and ends when it is revoked, when it goes unused for `remember_idle_days`, after `remember_max_days`, or when the token of the person who approved it leaves the configuration or changes role.
 
 
 How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
@@ -184,6 +198,66 @@ The access mode and who the caller is (`name` and `role` are `null` for an anony
 
 
 How to allow it: [Allow the restart action](../how-to/allow-restart.md).
+
+## Sessions and devices
+
+### `GET /api/v1/sessions`
+
+The sessions the caller may see: every one for an operator, those opened with the caller's own token for a viewer. Never a secret nor a digest. `persistent` says whether sessions survive a restart (`[state] path` is set).
+
+```json
+{ "persistent": true,
+  "sessions": { "state": "ready", "data": [
+    { "id": "4f1c…", "name": "phone", "role": "operator", "kind": "browser",
+      "device": "Firefox · Android", "approved_from": null, "remember": true,
+      "created_at": "2026-12-14T18:00:00Z", "last_used_at": "2026-12-15T08:10:00Z",
+      "expires_at": "2027-01-14T08:10:00Z", "current": false } ] } }
+```
+
+`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did. `expires_at` is when it ends unless it is used again.
+
+### `DELETE /api/v1/sessions/{id}`
+
+Revokes one session the caller may see: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
+
+### `POST /api/v1/device/code`
+
+A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), and `client_id`, accepted and ignored.
+
+```sh
+curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/device/code
+```
+
+```json
+{ "device_code": "9b2e….c41f…", "user_code": "BCDF-GHJK",
+  "verification_uri": "https://paapeos.homelab.example/device",
+  "verification_uri_complete": "https://paapeos.homelab.example/device?code=BCDF-GHJK",
+  "expires_in": 600, "interval": 5, "qr_svg": "<svg …>" }
+```
+
+`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once and each place may ask 5 times a minute (`429 too_many_requests` with `Retry-After`).
+
+### `POST /api/v1/device/token`
+
+The device polls, no faster than `interval`, with `grant_type=urn:ietf:params:oauth:grant-type:device_code` and its `device_code` in the form body. Once approved it gets, once, a credential of its own:
+
+```json
+{ "access_token": "paapeos_device_….", "token_type": "Bearer", "expires_in": 2592000,
+  "session": "4f1c…", "name": "phone", "role": "viewer" }
+```
+
+Until then the answer is `400` with `{"error": …, "error_description": …}` as RFC 6749 §5.2 writes it:
+
+| `error` | Meaning |
+|---|---|
+| `authorization_pending` | nobody decided yet: ask again after `interval` |
+| `slow_down` | polled too soon: wait 5 seconds more from now on |
+| `access_denied` | a person denied it |
+| `expired_token` | it expired before it was approved |
+| `invalid_grant` | not a device code this server handed out, or already collected |
+| `unsupported_grant_type`, `invalid_request` | the form is wrong |
+
+`temporarily_unavailable` (503) means the server has no session store or cannot write its audit log. Requests, approvals, denials and expiries are audited (`device.request`, `device.approve`, `device.deny`, `device.expire`).
 
 ## Sections
 
