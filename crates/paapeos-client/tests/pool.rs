@@ -46,15 +46,16 @@ fn note(seen: &Shared, route: &str, headers: &HeaderMap) {
     seen.calls.lock().unwrap().push((route.to_string(), token));
 }
 
+/// A refusal as the server words it: the pool's `{kind, message}` and the
+/// `error` every other refusal of the API carries.
 fn refuse(status: StatusCode, kind: PoolRefusalKind, message: &str) -> Response {
-    (
-        status,
-        Json(PoolRefusal {
-            kind,
-            message: message.into(),
-        }),
-    )
-        .into_response()
+    let mut body = serde_json::to_value(PoolRefusal {
+        kind,
+        message: message.into(),
+    })
+    .unwrap();
+    body["error"] = message.into();
+    (status, Json(body)).into_response()
 }
 
 fn timing() -> AgentTiming {
@@ -233,6 +234,22 @@ async fn machines(State(seen): State<Shared>, headers: HeaderMap) -> Response {
     .into_response()
 }
 
+async fn machine_one(
+    State(seen): State<Shared>,
+    Path(id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    note(&seen, &format!("machine {id}"), &headers);
+    if id != 1 {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            PoolRefusalKind::NotFound,
+            "no such machine",
+        );
+    }
+    Json(machine_view()).into_response()
+}
+
 async fn enrolments(
     State(seen): State<Shared>,
     headers: HeaderMap,
@@ -391,7 +408,10 @@ async fn serve() -> (String, Shared) {
             "/api/v1/pool/machines/{id}/labels",
             axum::routing::put(labels),
         )
-        .route("/api/v1/pool/machines/{id}", axum::routing::delete(remove))
+        .route(
+            "/api/v1/pool/machines/{id}",
+            get(machine_one).delete(remove),
+        )
         .route("/api/v1/tasks", post(submit).get(task_list))
         .route("/api/v1/tasks/{id}", get(task_detail))
         .route("/api/v1/tasks/{id}/logs", get(task_logs))
@@ -566,6 +586,10 @@ async fn an_operator_manages_machines_and_tasks() {
     let list = operator.pool_machines().await.unwrap();
     assert!(list.enabled);
     assert_eq!(list.machines[0].machine.name, "node-1");
+    let one = operator.pool_machine(MachineId(1)).await.unwrap();
+    assert_eq!(one.machine.name, "node-1");
+    let missing = operator.pool_machine(MachineId(9)).await.unwrap_err();
+    assert_eq!(missing.refusal(), Some(PoolRefusalKind::NotFound));
     let drained = operator.drain_machine(MachineId(1), true).await.unwrap();
     assert!(drained.machine.drain);
     let labels = BTreeMap::from([("zone".to_string(), "attic".to_string())]);
@@ -619,6 +643,8 @@ async fn an_operator_manages_machines_and_tasks() {
         [
             "enrolments",
             "machines",
+            "machine 1",
+            "machine 9",
             "drain 1 true",
             "labels 1",
             "remove 1",

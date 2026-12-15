@@ -44,7 +44,7 @@ async fn main() -> Result<(), ClientError> {
 The pool's routes have methods of their own, with the contract types of
 `paapeos_core::api::pool` as bodies and answers:
 
-- operators and viewers: `pool_machines`, `create_enrolment`,
+- operators and viewers: `pool_machines`, `pool_machine`, `create_enrolment`,
   `drain_machine`, `set_machine_labels`, `remove_machine`, `submit_task`,
   `tasks`, `task`, `task_logs`, `cancel_task`, `retry_task`;
 - a machine's agent, with its own credential: `pool_join` (no sign-in, an

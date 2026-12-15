@@ -98,6 +98,16 @@ impl Client {
         self.get("api/v1/pool/machines").await
     }
 
+    /// `GET /api/v1/pool/machines/{id}`: one machine of the pool.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Refused`] for a machine the
+    /// pool does not have.
+    pub async fn pool_machine(&self, machine: MachineId) -> Result<MachineView, ClientError> {
+        self.get(&format!("api/v1/pool/machines/{machine}")).await
+    }
+
     /// `POST /api/v1/pool/enrolments` (operator): a single-use enrolment
     /// token, shown this once, for the agent of a machine that joins.
     ///
