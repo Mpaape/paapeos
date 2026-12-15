@@ -866,12 +866,12 @@ mod tests {
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 2).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Browser, 2).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
         lab.logins
             .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Viewer), 3)
             .await
             .unwrap();
-        let Poll::Approved(grant) = lab.logins.poll("r", &digest(1), SessionKind::Device, 9).await.unwrap() else {
+        let Poll::Approved(grant) = lab.logins.poll("r", &digest(1), SessionKind::Browser, 9).await.unwrap() else {
             panic!("approved");
         };
         assert_eq!(grant.principal.role, Role::Viewer);
