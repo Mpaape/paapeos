@@ -18,6 +18,7 @@ crate documentation.
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Allow the restart action](how-to/allow-restart.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
+- [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
 - [Run with systemd](how-to/run-with-systemd.md)
@@ -34,10 +35,13 @@ crate documentation.
 - [Command line](reference/cli.md): every command, option, variable and exit code
 - [Command line and terminal parity](reference/cli-tui-parity.md): which command reaches each route
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
+- [Screen blocks](reference/blocks.md): everything a widget can draw
+- [App and widget manifest](reference/widget-manifest.md) ([português](reference/widget-manifest.pt-BR.md)): draft for 0.10
 
 ## Explanation: understand
 
 - [Architecture](explanation/architecture.md): the hexagon, a request end to end, where a change belongs
+- [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
 - [Security model](explanation/security.md): threat model, tokens, actions and audit

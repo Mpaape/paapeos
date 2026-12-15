@@ -1,0 +1,788 @@
+diff --git a/config.example.toml b/config.example.toml
+index 9d65fd5..db250ae 100644
+--- a/config.example.toml
++++ b/config.example.toml
+@@ -164,6 +164,15 @@ url = "https://vault.example.internal"
+ # url = "http://requests.example.internal:5055"
+ # token_file = "/etc/paapeos/seerr-key"
+ 
++# Unread entries per feed of an RSS reader with the Miniflux API.
++# [[services]]
++# id = "news"
++# name = "News"
++# adapter = "rss-reader"
++# url = "http://rss.example.internal:8080"
++# health_path = "/healthcheck"
++# token_file = "/etc/paapeos/miniflux-token"
++
+ # Any other service with an address: mapped and checked, nothing is read from it.
+ # [[services]]
+ # id = "wiki"
+diff --git a/crates/paapeos-app/src/lib.rs b/crates/paapeos-app/src/lib.rs
+index 827db53..911ce72 100644
+--- a/crates/paapeos-app/src/lib.rs
++++ b/crates/paapeos-app/src/lib.rs
+@@ -4,10 +4,10 @@ use futures::future::join_all;
+ use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
+ use paapeos_core::model::{
+     time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, ClusterNode, Disk,
+-    DnsAnswer, DnsName, DnsOutcome, DnsResolver, Downloads, Filesystem, Health, HealthSample,
+-    IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool, Principal,
+-    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
+-    WorkloadRef,
++    DnsAnswer, DnsName, DnsOutcome, DnsResolver, Downloads, Feeds, Filesystem, Health,
++    HealthSample, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback,
++    Pool, Principal, Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
++    WorkloadKind, WorkloadRef,
+ };
+ use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult};
+ use paapeos_core::presentation::ui::Screen;
+@@ -226,6 +226,9 @@ pub struct Media {
+     pub wanted: Vec<MediaSource<Wanted>>,
+     /// Requests waiting for approval.
+     pub requests: Vec<MediaSource<Requests>>,
++    /// Unread entries of RSS readers.
++    #[serde(default)]
++    pub feeds: Vec<MediaSource<Feeds>>,
+ }
+ 
+ /// The vault module: whether the password vault answers.
+@@ -1161,13 +1164,20 @@ impl Service {
+                 data: section(Some(provider.requests()), limit).await,
+             }
+         }));
+-        let (servers, downloads, wanted, requests) =
+-            tokio::join!(servers, downloads, wanted, requests);
++        let feeds = join_all(p.feeds.iter().map(|provider| async move {
++            MediaSource {
++                name: provider.name(),
++                data: section(Some(provider.feeds()), limit).await,
++            }
++        }));
++        let (servers, downloads, wanted, requests, feeds) =
++            tokio::join!(servers, downloads, wanted, requests, feeds);
+         Media {
+             servers,
+             downloads,
+             wanted,
+             requests,
++            feeds,
+         }
+     }
+ 
+diff --git a/crates/paapeos-app/src/screens.rs b/crates/paapeos-app/src/screens.rs
+index 44a49f8..2b5acee 100644
+--- a/crates/paapeos-app/src/screens.rs
++++ b/crates/paapeos-app/src/screens.rs
+@@ -10,7 +10,7 @@ use crate::{
+     Network, Overview, Storage, Vault,
+ };
+ use paapeos_core::model::{
+-    Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, IngressRoute, Jobs,
++    Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Feeds, Health, IngressRoute, Jobs,
+     LoadBalancer, Machine, Module, Pool, Principal, Requests, VolumeClaim, Wanted, Workload,
+     WorkloadKind,
+ };
+@@ -413,7 +413,8 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
+     let nothing = data.servers.is_empty()
+         && data.downloads.is_empty()
+         && data.wanted.is_empty()
+-        && data.requests.is_empty();
++        && data.requests.is_empty()
++        && data.feeds.is_empty();
+     if nothing {
+         blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Media)));
+     }
+@@ -484,6 +485,9 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
+     for source in &data.requests {
+         blocks.push(requests_block(tx, source));
+     }
++    for source in &data.feeds {
++        blocks.push(feeds_block(tx, source));
++    }
+     tx.screen(Module::Media, blocks)
+ }
+ 
+@@ -660,6 +664,39 @@ fn requests_block(tx: &Texts, source: &MediaSource<Requests>) -> Block {
+     )
+ }
+ 
++fn feeds_block(tx: &Texts, source: &MediaSource<Feeds>) -> Block {
++    tx.section(
++        format!("{} · {}", source.name, tx.t("media.feeds")),
++        &source.data,
++        tx.hint_for(Capability::Feeds),
++        |title, feeds| {
++            if feeds.items.is_empty() {
++                return tx.note(title, Tone::Good, "media.all_read");
++            }
++            Block::Table {
++                title,
++                note: Some(tx.count("media.unread_total", feeds.unread)),
++                columns: vec![
++                    Column::text(tx.t("media.feed")),
++                    Column::text(tx.t("media.category")),
++                    Column::number(tx.t("media.unread")),
++                ],
++                rows: feeds
++                    .items
++                    .iter()
++                    .map(|feed| {
++                        vec![
++                            Cell::link(feed.title.as_str(), feed.site_url.as_deref()),
++                            Cell::optional(feed.category.as_deref()),
++                            Cell::text(feed.unread.to_string()),
++                        ]
++                    })
++                    .collect(),
++            }
++        },
++    )
++}
++
+ /// The code screen: the repositories of every code host.
+ pub fn code(tx: &Texts, data: &Code) -> Screen {
+     let mut blocks = Vec::new();
+@@ -1697,6 +1734,7 @@ mod tests {
+                         downloads: Vec::new(),
+                         wanted: Vec::new(),
+                         requests: Vec::new(),
++                        feeds: Vec::new(),
+                     },
+                 ),
+                 code(tx, &Code { hosts: Vec::new() }),
+@@ -2134,6 +2172,7 @@ mod tests {
+                     pending: 1,
+                 }),
+             }],
++            feeds: Vec::new(),
+         };
+         let screen = with(Lang::En, &[], |tx| media(tx, &data));
+         let titles = table_titles(&screen);
+@@ -2158,6 +2197,36 @@ mod tests {
+         )));
+     }
+ 
++    #[test]
++    fn media_shows_unread_feeds() {
++        use paapeos_core::model::Feed;
++        let data = Media {
++            servers: Vec::new(),
++            downloads: Vec::new(),
++            wanted: Vec::new(),
++            requests: Vec::new(),
++            feeds: vec![MediaSource {
++                name: "News".to_string(),
++                data: Section::Ready(Feeds {
++                    items: vec![Feed {
++                        title: "Example blog".to_string(),
++                        category: Some("All".to_string()),
++                        site_url: Some("https://blog.example.com".to_string()),
++                        unread: 3,
++                    }],
++                    unread: 3,
++                }),
++            }],
++        };
++        let screen = with(Lang::En, &[], |tx| media(tx, &data));
++        assert_eq!(table_titles(&screen), vec!["News · Feeds"]);
++        let json = serde_json::to_value(&screen).unwrap();
++        let row = &json["blocks"][0]["rows"][0];
++        assert_eq!(row[0]["type"], "link");
++        assert_eq!(row[2]["text"], "3");
++        assert_eq!(json["blocks"][0]["note"], "3 unread entries in all");
++    }
++
+     #[test]
+     fn libraries_are_counted_and_named_in_the_readers_language() {
+         use crate::MediaServer;
+@@ -2185,6 +2254,7 @@ mod tests {
+             downloads: Vec::new(),
+             wanted: Vec::new(),
+             requests: Vec::new(),
++            feeds: Vec::new(),
+         };
+         let screen = with(Lang::Pt, &[], |tx| media(tx, &data));
+         let json = serde_json::to_string(&screen).unwrap();
+diff --git a/crates/paapeos-cli/src/args.rs b/crates/paapeos-cli/src/args.rs
+index 47f0f58..06e337b 100644
+--- a/crates/paapeos-cli/src/args.rs
++++ b/crates/paapeos-cli/src/args.rs
+@@ -92,7 +92,7 @@ pub enum Command {
+     Storage,
+     /// Firing alerts and health checks.
+     Monitoring,
+-    /// Media libraries, playback, downloads and requests.
++    /// Media libraries, playback, downloads, requests and unread feeds.
+     Media,
+     /// Repositories on the code hosts.
+     Code,
+diff --git a/crates/paapeos-core/src/model.rs b/crates/paapeos-core/src/model.rs
+index b170c8c..151eb42 100644
+--- a/crates/paapeos-core/src/model.rs
++++ b/crates/paapeos-core/src/model.rs
+@@ -723,6 +723,28 @@ pub struct Requests {
+     pub pending: u64,
+ }
+ 
++/// One feed of an RSS reader and how many of its entries are unread.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub struct Feed {
++    /// The feed's title, as the reader shows it.
++    pub title: String,
++    /// The category the feed is filed under, when it has one.
++    pub category: Option<String>,
++    /// The site the feed belongs to.
++    pub site_url: Option<String>,
++    /// Entries not read yet.
++    pub unread: u64,
++}
++
++/// What an RSS reader has not read yet.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub struct Feeds {
++    /// The feeds with unread entries, most unread first.
++    pub items: Vec<Feed>,
++    /// Unread entries in all feeds together.
++    pub unread: u64,
++}
++
+ /// A long-running AI agent: an assistant, a coding agent, a memory server.
+ #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+ pub struct Agent {
+diff --git a/crates/paapeos-core/src/ports.rs b/crates/paapeos-core/src/ports.rs
+index da1cbf7..136b664 100644
+--- a/crates/paapeos-core/src/ports.rs
++++ b/crates/paapeos-core/src/ports.rs
+@@ -42,9 +42,9 @@
+ //! [`Section::NotConfigured`]: crate::Section::NotConfigured
+ 
+ use crate::model::{
+-    Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Downloads, Filesystem, Health,
+-    HealthSample, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback, Pool,
+-    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
++    Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Downloads, Feeds, Filesystem,
++    Health, HealthSample, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback,
++    Pool, Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
+     WorkloadRef,
+ };
+ use async_trait::async_trait;
+@@ -381,6 +381,20 @@ pub trait RequestProvider: Send + Sync {
+     async fn requests(&self) -> ProviderResult<Requests>;
+ }
+ 
++/// An RSS reader: how many entries of each feed are unread.
++#[async_trait]
++pub trait FeedProvider: Send + Sync {
++    /// Human-readable name of the reader, shown as the heading.
++    fn name(&self) -> String;
++
++    /// The feeds with unread entries, most unread first, and the total.
++    ///
++    /// # Errors
++    ///
++    /// A [`ProviderError`] when the reader cannot be asked.
++    async fn feeds(&self) -> ProviderResult<Feeds>;
++}
++
+ /// Asks DNS servers for names. Built in, not a capability of a service.
+ #[async_trait]
+ pub trait DnsClient: Send + Sync {
+@@ -669,4 +683,6 @@ pub struct Providers {
+     pub wanted: Vec<Arc<dyn WantedProvider>>,
+     /// Every request manager, in configuration order.
+     pub requests: Vec<Arc<dyn RequestProvider>>,
++    /// Every RSS reader, in configuration order.
++    pub feeds: Vec<Arc<dyn FeedProvider>>,
+ }
+diff --git a/crates/paapeos-core/src/service.rs b/crates/paapeos-core/src/service.rs
+index 2abb7ed..5762fad 100644
+--- a/crates/paapeos-core/src/service.rs
++++ b/crates/paapeos-core/src/service.rs
+@@ -43,11 +43,13 @@ pub enum Capability {
+     Wanted,
+     /// Requests for films and series waiting for approval.
+     Requests,
++    /// Unread entries of an RSS reader.
++    Feeds,
+ }
+ 
+ impl Capability {
+     /// Every capability, in the order the API lists them.
+-    pub const ALL: [Capability; 12] = [
++    pub const ALL: [Capability; 13] = [
+         Capability::Machines,
+         Capability::Alerts,
+         Capability::Checks,
+@@ -60,6 +62,7 @@ impl Capability {
+         Capability::Downloads,
+         Capability::Wanted,
+         Capability::Requests,
++        Capability::Feeds,
+     ];
+ 
+     /// The name of the capability in the JSON API and in error messages.
+@@ -78,6 +81,7 @@ impl Capability {
+             Capability::Downloads => "downloads",
+             Capability::Wanted => "wanted",
+             Capability::Requests => "requests",
++            Capability::Feeds => "feeds",
+         }
+     }
+ 
+@@ -104,7 +108,8 @@ impl Capability {
+             Capability::Media
+             | Capability::Downloads
+             | Capability::Wanted
+-            | Capability::Requests => &[Module::Media],
++            | Capability::Requests
++            | Capability::Feeds => &[Module::Media],
+         }
+     }
+ 
+@@ -122,6 +127,7 @@ impl Capability {
+                 | Capability::Downloads
+                 | Capability::Wanted
+                 | Capability::Requests
++                | Capability::Feeds
+         )
+     }
+ }
+diff --git a/crates/paapeos-providers/src/lib.rs b/crates/paapeos-providers/src/lib.rs
+index ba68f4f..b294979 100644
+--- a/crates/paapeos-providers/src/lib.rs
++++ b/crates/paapeos-providers/src/lib.rs
+@@ -14,5 +14,6 @@ pub mod probe;
+ pub mod prometheus;
+ pub mod qbittorrent;
+ pub mod registry;
++pub mod rss_reader;
+ pub mod seerr;
+ pub mod vaultwarden;
+diff --git a/crates/paapeos-providers/src/registry.rs b/crates/paapeos-providers/src/registry.rs
+index 5421b0f..276da73 100644
+--- a/crates/paapeos-providers/src/registry.rs
++++ b/crates/paapeos-providers/src/registry.rs
+@@ -17,13 +17,14 @@ use crate::plex::Plex;
+ use crate::probe::HttpProber;
+ use crate::prometheus::Prometheus;
+ use crate::qbittorrent::{Login, QBittorrent};
++use crate::rss_reader::RssReader;
+ use crate::seerr::Seerr;
+ use crate::vaultwarden::Vaultwarden;
+ use paapeos_core::config::ServiceEntry;
+ use paapeos_core::ports::{
+     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
+-    DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
+-    VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
++    DownloadProvider, FeedProvider, MachineProvider, MediaProvider, ModelProvider, Providers,
++    RequestProvider, VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
+ };
+ use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
+ use reqwest::Client;
+@@ -71,6 +72,8 @@ pub struct Plug {
+     pub wanted: Option<Arc<dyn WantedProvider>>,
+     /// Media requests waiting for approval.
+     pub requests: Option<Arc<dyn RequestProvider>>,
++    /// Unread entries of an RSS reader.
++    pub feeds: Option<Arc<dyn FeedProvider>>,
+ }
+ 
+ impl Plug {
+@@ -89,6 +92,7 @@ impl Plug {
+             (Capability::Downloads, self.downloads.is_some()),
+             (Capability::Wanted, self.wanted.is_some()),
+             (Capability::Requests, self.requests.is_some()),
++            (Capability::Feeds, self.feeds.is_some()),
+         ];
+         present
+             .into_iter()
+@@ -243,6 +247,15 @@ pub const ADAPTERS: &[Adapter] = &[
+         token: TokenUse::Required,
+         build: seerr,
+     },
++    Adapter {
++        name: "rss-reader",
++        summary: "Unread entries per feed of an RSS reader with the Miniflux API",
++        capabilities: &[Capability::Feeds],
++        needs_url: true,
++        options: &[],
++        token: TokenUse::Required,
++        build: rss_reader,
++    },
+     Adapter {
+         name: "web",
+         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
+@@ -486,6 +499,18 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+     })
+ }
+ 
++fn rss_reader(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
++    Ok(Plug {
++        feeds: Some(Arc::new(RssReader::new(
++            cx.client.clone(),
++            url(entry),
++            entry.name.as_deref(),
++            required_token(entry)?,
++        ))),
++        ..Plug::default()
++    })
++}
++
+ fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
+     Ok(Plug::default())
+ }
+@@ -648,6 +673,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
+     providers.downloads.extend(plug.downloads);
+     providers.wanted.extend(plug.wanted);
+     providers.requests.extend(plug.requests);
++    providers.feeds.extend(plug.feeds);
+     Ok(())
+ }
+ 
+@@ -770,6 +796,21 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn an_rss_reader_plugs_into_the_media_module() {
++        let raw = "[[services]]\nid = \"news\"\nadapter = \"rss-reader\"\nurl = \"http://10.0.0.30:8080\"\ntoken_file = \"/run/secrets/miniflux\"\n";
++        let (providers, services) = built(raw).expect("builds");
++        assert_eq!(providers.feeds.len(), 1);
++        assert_eq!(services[0].capabilities, vec![Capability::Feeds]);
++        assert_eq!(
++            services[0].modules,
++            vec![paapeos_core::model::Module::Media]
++        );
++        let no_token =
++            "[[services]]\nid = \"news\"\nadapter = \"rss-reader\"\nurl = \"http://r\"\n";
++        assert!(built(no_token).err().unwrap().contains("token_file"));
++    }
++
+     #[test]
+     fn a_public_hub_needs_an_author() {
+         let bare = "[[services]]\nid = \"hf\"\nadapter = \"hf-hub\"\n";
+diff --git a/crates/paapeos-providers/src/rss_reader.rs b/crates/paapeos-providers/src/rss_reader.rs
+new file mode 100644
+index 0000000..fe69a57
+--- /dev/null
++++ b/crates/paapeos-providers/src/rss_reader.rs
+@@ -0,0 +1,179 @@
++//! Unread entries of an RSS reader that speaks the Miniflux API v1, with an
++//! API token sent as `X-Auth-Token`.
++//!
++//! Two calls per refresh: `GET /v1/feeds/counters` for the unread count of
++//! each feed id, and `GET /v1/feeds` for the title and category of each id.
++
++use crate::http::{base, json, secret, text};
++use async_trait::async_trait;
++use paapeos_core::model::{Feed, Feeds};
++use paapeos_core::ports::{FeedProvider, ProviderError, ProviderResult};
++use reqwest::Client;
++use serde_json::Value;
++use std::collections::HashMap;
++use std::path::PathBuf;
++
++/// Most feeds listed on the screen; the total still counts every feed.
++const SHOWN: usize = 20;
++
++/// An RSS reader with the Miniflux API.
++pub struct RssReader {
++    client: Client,
++    url: String,
++    name: String,
++    token_file: PathBuf,
++}
++
++impl RssReader {
++    /// A reader at `url`, asked with the API token in `token_file`.
++    pub fn new(client: Client, url: &str, name: Option<&str>, token_file: PathBuf) -> RssReader {
++        RssReader {
++            client,
++            url: base(url),
++            name: name.unwrap_or("Feeds").to_string(),
++            token_file,
++        }
++    }
++
++    async fn get(&self, token: &str, path: &str) -> ProviderResult<Value> {
++        let request = self
++            .client
++            .get(format!("{}{path}", self.url))
++            .header("X-Auth-Token", token);
++        json(request, "rss-reader").await
++    }
++}
++
++#[async_trait]
++impl FeedProvider for RssReader {
++    fn name(&self) -> String {
++        self.name.clone()
++    }
++
++    async fn feeds(&self) -> ProviderResult<Feeds> {
++        // Read on every call, so a rotated token is picked up.
++        let token = secret(&self.token_file, "API token").await?;
++        let (counters, feeds) = futures::try_join!(
++            self.get(&token, "/v1/feeds/counters"),
++            self.get(&token, "/v1/feeds"),
++        )?;
++        let unread = parse_unread(&counters)?;
++        let feeds = parse_feeds(&feeds)?;
++        Ok(join(&unread, &feeds))
++    }
++}
++
++/// A feed as `GET /v1/feeds` lists it, before its count is known.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ListedFeed {
++    /// The feed's id, the key of the counters.
++    pub id: u64,
++    /// The feed, with `unread` at zero.
++    pub feed: Feed,
++}
++
++/// Reads `unreads` out of `GET /v1/feeds/counters`: feed id to unread count.
++///
++/// # Errors
++///
++/// [`ProviderError::Invalid`] when the body has no `unreads` object.
++pub fn parse_unread(body: &Value) -> ProviderResult<HashMap<u64, u64>> {
++    let unreads = body
++        .get("unreads")
++        .and_then(Value::as_object)
++        .ok_or_else(|| {
++            ProviderError::Invalid("rss-reader: unexpected response, no unreads".to_string())
++        })?;
++    Ok(unreads
++        .iter()
++        .filter_map(|(id, count)| Some((id.parse().ok()?, count.as_u64()?)))
++        .collect())
++}
++
++/// Reads `GET /v1/feeds`.
++///
++/// # Errors
++///
++/// [`ProviderError::Invalid`] when the body is not a list.
++pub fn parse_feeds(body: &Value) -> ProviderResult<Vec<ListedFeed>> {
++    let items = body.as_array().ok_or_else(|| {
++        ProviderError::Invalid("rss-reader: unexpected response, no feed list".to_string())
++    })?;
++    Ok(items
++        .iter()
++        .filter_map(|item| {
++            Some(ListedFeed {
++                id: item.get("id")?.as_u64()?,
++                feed: Feed {
++                    title: text(item, "/title")?,
++                    category: text(item, "/category/title").filter(|c| !c.is_empty()),
++                    site_url: text(item, "/site_url").filter(|u| !u.is_empty()),
++                    unread: 0,
++                },
++            })
++        })
++        .collect())
++}
++
++/// The feeds with unread entries, most unread first (then by title), and
++/// the total of every feed, listed or not.
++#[must_use]
++pub fn join(unread: &HashMap<u64, u64>, feeds: &[ListedFeed]) -> Feeds {
++    let total = unread.values().sum();
++    let mut items: Vec<Feed> = feeds
++        .iter()
++        .filter_map(|listed| {
++            let count = *unread.get(&listed.id)?;
++            (count > 0).then(|| Feed {
++                unread: count,
++                ..listed.feed.clone()
++            })
++        })
++        .collect();
++    items.sort_by(|a, b| b.unread.cmp(&a.unread).then_with(|| a.title.cmp(&b.title)));
++    items.truncate(SHOWN);
++    Feeds {
++        items,
++        unread: total,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn fixture(name: &str) -> Value {
++        let path = format!(
++            "{}/tests/fixtures/rss-reader/{name}.json",
++            env!("CARGO_MANIFEST_DIR")
++        );
++        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
++    }
++
++    #[test]
++    fn unread_counts_are_joined_to_their_feeds() {
++        let unread = parse_unread(&fixture("counters")).unwrap();
++        let feeds = parse_feeds(&fixture("feeds")).unwrap();
++        assert_eq!(feeds.len(), 3);
++        let joined = join(&unread, &feeds);
++        assert_eq!(joined.unread, 15);
++        assert_eq!(
++            joined.items.len(),
++            2,
++            "a feed with nothing unread is left out"
++        );
++        assert_eq!(joined.items[0].title, "Release notes");
++        assert_eq!(joined.items[0].unread, 12);
++        assert_eq!(joined.items[0].category.as_deref(), Some("Software"));
++        assert_eq!(
++            joined.items[1].site_url.as_deref(),
++            Some("https://blog.example.com")
++        );
++    }
++
++    #[test]
++    fn an_unexpected_answer_is_an_error() {
++        assert!(parse_unread(&serde_json::json!({"error_message": "x"})).is_err());
++        assert!(parse_feeds(&serde_json::json!({"error_message": "x"})).is_err());
++    }
++}
+diff --git a/crates/paapeos-providers/tests/fixtures/rss-reader/counters.json b/crates/paapeos-providers/tests/fixtures/rss-reader/counters.json
+new file mode 100644
+index 0000000..591b409
+--- /dev/null
++++ b/crates/paapeos-providers/tests/fixtures/rss-reader/counters.json
+@@ -0,0 +1,4 @@
++{
++  "reads": { "1": 40, "2": 3, "3": 18 },
++  "unreads": { "1": 3, "2": 12, "3": 0 }
++}
+diff --git a/crates/paapeos-providers/tests/fixtures/rss-reader/feeds.json b/crates/paapeos-providers/tests/fixtures/rss-reader/feeds.json
+new file mode 100644
+index 0000000..4c47e25
+--- /dev/null
++++ b/crates/paapeos-providers/tests/fixtures/rss-reader/feeds.json
+@@ -0,0 +1,26 @@
++[
++  {
++    "id": 1,
++    "user_id": 1,
++    "title": "Example blog",
++    "site_url": "https://blog.example.com",
++    "feed_url": "https://blog.example.com/feed.xml",
++    "category": { "id": 1, "title": "All", "user_id": 1 }
++  },
++  {
++    "id": 2,
++    "user_id": 1,
++    "title": "Release notes",
++    "site_url": "https://releases.example.com",
++    "feed_url": "https://releases.example.com/atom.xml",
++    "category": { "id": 2, "title": "Software", "user_id": 1 }
++  },
++  {
++    "id": 3,
++    "user_id": 1,
++    "title": "Quiet feed",
++    "site_url": "",
++    "feed_url": "https://quiet.example.com/rss",
++    "category": { "id": 1, "title": "All", "user_id": 1 }
++  }
++]
+diff --git a/crates/paapeos-web/src/context.rs b/crates/paapeos-web/src/context.rs
+index 25bdcbb..9566907 100644
+--- a/crates/paapeos-web/src/context.rs
++++ b/crates/paapeos-web/src/context.rs
+@@ -383,6 +383,7 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
+         && media.downloads.is_empty()
+         && media.wanted.is_empty()
+         && media.requests.is_empty()
++        && media.feeds.is_empty()
+     {
+         out.push_str("Not configured.\n");
+     }
+@@ -425,6 +426,20 @@ pub fn render(title: &str, version: &str, notes: Option<&str>, snapshot: &Snapsh
+             ));
+         }
+     }
++    for source in &media.feeds {
++        match &source.data {
++            Section::Ready(feeds) => {
++                out.push_str(&format!(
++                    "- {}: {} unread entries\n",
++                    source.name, feeds.unread
++                ));
++            }
++            Section::NotConfigured => {}
++            Section::Failed(error) => {
++                out.push_str(&format!("- {}: failed to load ({error})\n", source.name));
++            }
++        }
++    }
+     for server in &snapshot.media.servers {
+         match &server.libraries {
+             Section::Ready(libraries) => {
+diff --git a/crates/paapeos-web/src/mcp.rs b/crates/paapeos-web/src/mcp.rs
+index 6ab70ce..8b4727c 100644
+--- a/crates/paapeos-web/src/mcp.rs
++++ b/crates/paapeos-web/src/mcp.rs
+@@ -70,7 +70,7 @@ pub const TOOLS: [Tool; 16] = [
+     tool(
+         "media",
+         "Media",
+-        "Media libraries with their size and what is playing.",
++        "Media libraries, playback, downloads, requests and unread feeds.",
+     ),
+     tool("code", "Code", "Repositories on the code host."),
+     tool(
+diff --git a/locales/en.toml b/locales/en.toml
+index 5301198..6cb0b74 100644
+--- a/locales/en.toml
++++ b/locales/en.toml
+@@ -335,3 +335,12 @@
+ "tui.copied" = "Copied: {command}"
+ "tui.restarting" = "Restarting {target}…"
+ "tui.failed" = "Could not load: {error}"
++"capability.feeds" = "Feeds"
++"adapter.rss-reader" = "Unread entries per feed of an RSS reader with the Miniflux API"
++"media.feeds" = "Feeds"
++"media.feed" = "Feed"
++"media.category" = "Category"
++"media.unread" = "Unread"
++"media.all_read" = "Everything is read."
++"media.unread_total.one" = "{count} unread entry in all"
++"media.unread_total.other" = "{count} unread entries in all"
+diff --git a/locales/es.toml b/locales/es.toml
+index 6e971e3..66ffa7d 100644
+--- a/locales/es.toml
++++ b/locales/es.toml
+@@ -335,3 +335,12 @@
+ "tui.copied" = "Copiado: {command}"
+ "tui.restarting" = "Reiniciando {target}…"
+ "tui.failed" = "No se pudo cargar: {error}"
++"capability.feeds" = "Fuentes RSS"
++"adapter.rss-reader" = "Entradas sin leer por fuente de un lector RSS con la API de Miniflux"
++"media.feeds" = "Fuentes RSS"
++"media.feed" = "Fuente"
++"media.category" = "Categoría"
++"media.unread" = "Sin leer"
++"media.all_read" = "Todo está leído."
++"media.unread_total.one" = "{count} entrada sin leer en total"
++"media.unread_total.other" = "{count} entradas sin leer en total"
+diff --git a/locales/pt.toml b/locales/pt.toml
+index 747c466..972d066 100644
+--- a/locales/pt.toml
++++ b/locales/pt.toml
+@@ -335,3 +335,12 @@
+ "tui.copied" = "Copiado: {command}"
+ "tui.restarting" = "Reiniciando {target}…"
+ "tui.failed" = "Não foi possível carregar: {error}"
++"capability.feeds" = "Feeds"
++"adapter.rss-reader" = "Itens não lidos por feed de um leitor RSS com a API do Miniflux"
++"media.feeds" = "Feeds"
++"media.feed" = "Feed"
++"media.category" = "Categoria"
++"media.unread" = "Não lidos"
++"media.all_read" = "Tudo foi lido."
++"media.unread_total.one" = "{count} item não lido no total"
++"media.unread_total.other" = "{count} itens não lidos no total"

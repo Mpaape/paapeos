@@ -1,0 +1,69 @@
+# Working on paapeOS (for AI agents and new contributors)
+
+Read this first. It holds the premises every change must respect, where things
+live, and the checks a change must pass. Human contributors: the same rules
+apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Premises (not negotiable)
+
+1. **Rust, always.** The kernel, adapters, clients, CLI, TUI and any helper
+   that ships with paapeOS are Rust. No shell or Python glue in the product.
+2. **Agnostic.** paapeOS runs on anyone's homelab. Kubernetes, Docker, Plex,
+   Forgejo and every other product are *means*, reached through adapters; the
+   core (`paapeos-core`) never names a product or a transport.
+3. **Built like an operating system, inside out.** Kernel and API first, then
+   users and permissions, audit, drivers (adapters), the app/package model,
+   the event bus, and only then the visual shell. The shell draws what the
+   API exposes and holds no logic of its own.
+4. **A pool of machines, tasks placed by a scheduler.** Machines of any kind
+   (architecture, OS, CPU, RAM, GPU) can join the pool easily. Work is never
+   pinned to a machine by hand: a task declares what it needs, machines
+   announce capacity and live load, and the scheduler chooses.
+5. **Nothing private in this repository.** It is public. No real IP
+   addresses, host names, domains, people, e-mail or secrets. Examples use
+   documentation ranges (`192.0.2.0/24`) and `example.org`. Site-specific
+   configuration and credentials live with the operator (their own git
+   server and secret vault), never here.
+6. **Nothing mocked.** Every screen shows real data from a real adapter, or
+   says plainly that a module is not configured.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `crates/paapeos-core` | domain types, ports (traits), presentation blocks; no I/O |
+| `crates/paapeos-store` | internal database (redb): users, tokens, audit, history |
+| `crates/paapeos-app` | use cases; composes ports |
+| `crates/paapeos-providers` | adapters to real services |
+| `crates/paapeos-web` | HTTP API, MCP, web UI; route catalog is the single source |
+| `crates/paapeos-client` | Rust client for the API |
+| `crates/paapeos-cli` | `paapeos` command line and terminal UI |
+| `crates/paaped` | the server binary |
+| `docs/` | Diátaxis: tutorials, how-to, reference, explanation, ADRs |
+| `docs/roadmap.md` | what comes next and in which order |
+
+To add a widget or app, start with
+[docs/how-to/build-a-native-widget.md](docs/how-to/build-a-native-widget.md)
+and [docs/explanation/widgets-and-apps.md](docs/explanation/widgets-and-apps.md).
+A design decision gets an ADR in `docs/adr/` (copy `template.md`).
+
+## Before you push
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+```
+
+All four must pass locally; CI runs the same and more (cargo-deny, the three
+operating systems). Work on a branch and merge to `main` only when CI is
+green. Update `CHANGELOG.md` and the docs in the same change.
+
+## Next (0.10), in this order
+
+1. Machine pool and enrolment, task scheduler and runner adapters.
+2. App and section manifests, per-app permissions, event bus
+   (draft: [docs/reference/widget-manifest.md](docs/reference/widget-manifest.md)).
+3. The visual shell (desktop and phone), drawn from the API.
+4. Modules as apps: library, news, finance, health, study, games.
