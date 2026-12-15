@@ -26,6 +26,12 @@ Two modules are not adapters for one product:
 - `http` holds the HTTP client every adapter shares: one time limit, extra
   certificate authorities, and redirects only to the same host.
 
+One module is not a `[[services]]` adapter: `kubernetes_jobs` is the machine
+pool's cluster runner (the `TaskRunner` port), configured by
+`[pool.kubernetes]`. It runs attempts as Kubernetes Jobs pinned to the node
+the pool's scheduler chose, and describes the cluster's nodes as machines of
+the pool.
+
 Parsing is kept in pure functions (`prometheus::parse_vector`,
 `alertmanager::parse_alerts`, `gatus::parse_checks`...), so it is tested
 against JSON fixtures without a network.
