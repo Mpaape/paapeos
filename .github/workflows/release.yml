@@ -90,7 +90,7 @@ jobs:
           if-no-files-found: error
 
   cli:
-    name: paapeos ${{ matrix.target }}
+    name: paapeos and paapeos-agent ${{ matrix.target }}
     needs: [meta, checks]
     runs-on: ${{ matrix.os }}
     permissions:
@@ -133,23 +133,31 @@ jobs:
         env:
           BUILDER: ${{ matrix.builder }}
           TARGET: ${{ matrix.target }}
-        run: '"$BUILDER" build --release --locked --target "$TARGET" -p paapeos-cli'
+        run: '"$BUILDER" build --release --locked --target "$TARGET" -p paapeos-cli -p paapeos-agent'
       - name: Package
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          name="paapeos-$VERSION-$TARGET"
-          mkdir -p "pkg/$name" dist
-          cp LICENSE README.md "pkg/$name/"
-          if [[ "$TARGET" == *windows* ]]; then
-            cp "target/$TARGET/release/paapeos.exe" "pkg/$name/"
-            (cd pkg && 7z a -tzip "../dist/$name.zip" "$name")
-          else
-            cp "target/$TARGET/release/paapeos" "pkg/$name/"
-            tar -C pkg -czf "dist/$name.tar.gz" "$name"
-          fi
+          # The command, then the machine agent, each in its own archive.
+          for bin in paapeos paapeos-agent; do
+            name="$bin-$VERSION-$TARGET"
+            mkdir -p "pkg/$name" dist
+            cp LICENSE "pkg/$name/"
+            if [[ "$bin" == paapeos-agent ]]; then
+              cp crates/paapeos-agent/README.md "pkg/$name/README.md"
+            else
+              cp README.md "pkg/$name/"
+            fi
+            if [[ "$TARGET" == *windows* ]]; then
+              cp "target/$TARGET/release/$bin.exe" "pkg/$name/"
+              (cd pkg && 7z a -tzip "../dist/$name.zip" "$name")
+            else
+              cp "target/$TARGET/release/$bin" "pkg/$name/"
+              tar -C pkg -czf "dist/$name.tar.gz" "$name"
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-cli-${{ matrix.target }}
