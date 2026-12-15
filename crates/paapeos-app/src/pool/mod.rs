@@ -36,6 +36,7 @@ mod tasks;
 mod tests;
 
 pub use scheduler::TickReport;
+pub use tasks::{LOGS_PAGE_MAX, TASKS_PAGE_MAX};
 pub use secret::{hash_secret, CREDENTIAL_PREFIX, ENROLMENT_PREFIX};
 
 use paapeos_core::api::pool::{AgentTiming, PoolRefusal, PoolRefusalKind};

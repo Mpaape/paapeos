@@ -39,7 +39,7 @@ impl Pool {
     /// operator in `attempt_uncertain`.
     ///
     /// Then the queue is placed with the pure
-    /// [`plan`](paapeos_core::pool::plan) over what the store holds, and
+    /// [`plan`] over what the store holds, and
     /// each placement is reserved in one compare-and-swap transaction (the
     /// task, its new attempt and the machine's version), so a placement
     /// decided on a view someone else changed meanwhile is never committed:

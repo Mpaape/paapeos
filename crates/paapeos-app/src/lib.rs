@@ -231,6 +231,7 @@ pub struct Service {
     services: Vec<ServiceInfo>,
     services_cache: Cached<Vec<ServiceStatus>>,
     caches: Caches,
+    pool: Option<Arc<pool::Pool>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -272,7 +273,22 @@ impl Service {
             services: Vec::new(),
             services_cache: Cached::new(PROBE_TTL),
             caches: Caches::new(),
+            pool: None,
         }
+    }
+
+    /// The machine pool's use cases, when `[pool] enabled = true`. Without
+    /// it, the pool's routes say the pool is off.
+    #[must_use]
+    pub fn with_pool(mut self, pool: Arc<pool::Pool>) -> Service {
+        self.pool = Some(pool);
+        self
+    }
+
+    /// The machine pool, when it is on.
+    #[must_use]
+    pub fn pool(&self) -> Option<&Arc<pool::Pool>> {
+        self.pool.as_ref()
     }
 
     /// The services built from `[[services]]`, for the service map and the

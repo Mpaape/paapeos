@@ -1533,3 +1533,16 @@ async fn lists_are_paged() {
     assert_eq!(last.tasks.len(), 1);
     assert!(last.next.is_none());
 }
+
+#[test]
+fn the_service_carries_the_pool_only_when_given_one() {
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    );
+    assert!(service.pool().is_none());
+    let lab = lab();
+    let service = service.with_pool(Arc::new(lab.pool));
+    assert!(service.pool().is_some_and(|pool| pool.settings().enabled));
+}
