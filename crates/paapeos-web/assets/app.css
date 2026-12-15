@@ -294,6 +294,21 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 .login .button { margin-top: var(--sp-3); }
 .notice-inline { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--r-md); font-weight: 600; }
 .notice-inline.failed { background: var(--bad-soft); color: var(--bad); }
+.login .remember { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.login .remember input { min-height: 0; width: 22px; height: 22px; padding: 0; accent-color: var(--accent); }
+.login select { min-height: 48px; padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink); font: inherit; }
+.login.approve { max-width: 28rem; }
+.or { display: flex; align-items: center; gap: var(--sp-3); color: var(--soft); font-size: var(--fs-sm); }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.user-code { font-family: var(--mono); font-size: var(--fs-2xl); font-weight: 800; letter-spacing: .12em; text-align: center; }
+.user-code.small { font-size: var(--fs-lg); letter-spacing: .08em; }
+.qr-link { display: block; align-self: center; width: min(240px, 70vw); }
+.qr { display: block; width: 100%; height: auto; border-radius: var(--r-md); }
+.approve-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4); max-width: 40rem; }
+.approve-facts dt { color: var(--soft); }
+.approve-facts dd { font-weight: 600; }
+.decide { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
+td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); font-weight: 400; }
 
 /* ---- Phones and narrow windows ---------------------------------------- */
 @media (max-width: 899px) {

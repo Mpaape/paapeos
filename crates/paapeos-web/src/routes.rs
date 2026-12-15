@@ -2,7 +2,7 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{actions, api, mcp, pages, session, system};
+use crate::controllers::{actions, api, device, mcp, pages, session, system};
 use crate::Shared;
 use axum::routing::{delete, get, post, MethodRouter};
 use paapeos_core::model::Module;
@@ -277,6 +277,38 @@ pub fn catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "GET",
+            "/login/device",
+            Page,
+            "Sign in from another device: the code and QR code to approve, looked at again until approved",
+            || get(device::waiting_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/login/device",
+            Page,
+            "Ask for a code to be approved from a signed-in device; same site only",
+            || post(device::start),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/device",
+            Page,
+            "Approve a device (code): shows what asks to sign in; changes nothing",
+            || get(device::approve_page),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/device",
+            Page,
+            "Approve or deny a device (code, role, decision, csrf); audited",
+            || post(device::decide),
+        )
+        .with(Access::Act),
+        route(
             "POST",
             "/actions/restart",
             Page,
@@ -316,6 +348,22 @@ pub fn catalog() -> Vec<Route> {
             "Who the caller is: the access mode, and the token's name and role",
             || get(api::api_whoami),
         ),
+        route(
+            "POST",
+            "/api/v1/device/code",
+            Api,
+            "Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code",
+            || post(device::api_code),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/device/token",
+            Api,
+            "Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749",
+            || post(device::api_token),
+        )
+        .with(Access::Public),
         route(
             "GET",
             "/api/v1/sessions",

@@ -6,6 +6,9 @@
 //! length, a line's points) are SVG attributes; colours are classes.
 
 use crate::auth::{Auth, Caller};
+use paapeos_app::device_login::Waiting as WaitingDevice;
+use paapeos_core::model::{time, Principal, Role};
+use paapeos_core::session::SessionKind;
 use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use maud::{html, Markup, DOCTYPE};
@@ -271,6 +274,11 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
 /// A page with no navigation: a single card in the middle, for signing in
 /// and for the offline page.
 fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+    bare_with(cx, heading, 0, body)
+}
+
+/// [`bare`] that loads itself again every `refresh` seconds (0: never).
+fn bare_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
     let content = html! {
         main id="main" class="bare" {
             div class="bare-card" {
@@ -282,7 +290,7 @@ fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
             }
         }
     };
-    document(cx, heading, 0, "bare-page", &content)
+    document(cx, heading, refresh, "bare-page", &content)
 }
 
 pub(crate) fn page_head(title: &str, module: Option<Module>) -> Markup {
@@ -373,6 +381,13 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
             }
             button type="submit" class="button primary wide" { (icon("key")) span { (title) } }
         }
+        @if auth.has_device_login() {
+            p class="or" { span { (cx.t("auth.or")) } }
+            form method="post" action="/login/device" class="login" {
+                button type="submit" class="button wide" { (icon("devices")) span { (cx.t("device.sign_in_other")) } }
+                p class="hint" { (cx.t("device.sign_in_other_hint")) }
+            }
+        }
     };
     bare(cx, title, body)
 }
@@ -384,6 +399,9 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Markup {
     let body = html! {
         (page_head(title, None))
         p class="lead" { (cx.t("sessions.lead")) }
+        @if auth.has_device_login() {
+            p { a class="button" href="/device" { (icon("devices")) span { (cx.t("device.approve_title")) } } }
+        }
         @if auth.remembers() {
             p class="note" { (session_terms(cx, auth, "sessions.persistent_terms")) }
         } @else if auth.has_sessions() {
@@ -419,6 +437,10 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Markup {
                                             span class="tags" {
                                                 @if session.current { span class="tag" { (cx.t("sessions.this_device")) } }
                                                 @if session.remember { span class="tag" { (cx.t("sessions.remembered")) } }
+                                                @if session.kind == SessionKind::Device { span class="tag" { (cx.t("sessions.program")) } }
+                                            }
+                                            @if let Some(from) = &session.approved_from {
+                                                span class="sub" { (cx.t("sessions.approved_from").replace("{device}", if from.is_empty() { cx.t("sessions.unknown_device") } else { from })) }
                                             }
                                         }
                                         td data-label=(cx.t("sessions.who")) {
@@ -461,6 +483,213 @@ pub(crate) fn sessions_problem(cx: &Ctx, problem: &str) -> Markup {
         (page_head(title, None))
         (state_note("state failed", "alert", cx.t("sessions.revoke_failed"), Some(problem)))
         p { a class="button" href="/sessions" { (icon("devices")) span { (title) } } }
+    };
+    layout_with(cx, title, 0, body)
+}
+
+/// Why the page of a browser signing in from another device shows no code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceProblem {
+    /// Nothing: no request was made yet.
+    None,
+    /// A person denied the request.
+    Denied,
+    /// The request expired, or was already used.
+    Expired,
+    /// Too many requests from here lately, or too many waiting.
+    TooMany,
+    /// Not available on this server now.
+    Unavailable,
+}
+
+impl DeviceProblem {
+    fn text_key(self) -> Option<&'static str> {
+        match self {
+            DeviceProblem::None => None,
+            DeviceProblem::Denied => Some("device.denied"),
+            DeviceProblem::Expired => Some("device.expired"),
+            DeviceProblem::TooMany => Some("device.too_many"),
+            DeviceProblem::Unavailable => Some("device.unavailable"),
+        }
+    }
+}
+
+/// The page of a browser that wants to sign in from another device, before
+/// it has a code: what will happen, and the button that asks for one.
+pub(crate) fn device_start(cx: &Ctx, auth: &Auth, problem: DeviceProblem) -> Markup {
+    let title = cx.t("device.sign_in_other");
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("device.start_lead")) }
+        @if let Some(key) = problem.text_key() {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
+        }
+        @if auth.has_device_login() {
+            form method="post" action="/login/device" class="login" {
+                button type="submit" class="button primary wide" { (icon("devices")) span { (cx.t("device.get_code")) } }
+            }
+        } @else {
+            p class="hint" { (cx.t("device.unavailable")) }
+        }
+        p { a href="/login" { (cx.t("device.use_token")) } }
+    };
+    bare(cx, title, body)
+}
+
+/// What the waiting page shows.
+pub(crate) struct Waiting<'a> {
+    /// The user code, in two groups of four.
+    pub(crate) user_code: &'a str,
+    /// The approval page.
+    pub(crate) uri: &'a str,
+    /// The approval page with the code in it.
+    pub(crate) complete: &'a str,
+    /// The QR code of `complete`, an SVG image.
+    pub(crate) qr: Option<&'a str>,
+    /// When the code expires, in unix seconds.
+    pub(crate) expires_at: u64,
+    /// Seconds before the page looks again.
+    pub(crate) refresh: u64,
+}
+
+/// The page of a browser waiting to be approved: the code, where to enter
+/// it and its QR code. It loads itself again until the request is decided.
+pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Markup {
+    let title = cx.t("device.waiting_title");
+    let expires = format::timestamp(&time::rfc3339(waiting.expires_at));
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("device.waiting_lead").replace("{uri}", waiting.uri)) }
+        p class="user-code" aria-label=(cx.t("device.code_label")) { (waiting.user_code) }
+        @if let Some(qr) = waiting.qr {
+            a class="qr-link" href=(waiting.complete) { (maud::PreEscaped(qr)) }
+        }
+        p class="hint" {
+            (cx.t("device.expires").replace("{time}", &expires).replace("{seconds}", &waiting.refresh.to_string()))
+        }
+        p { a class="button wide" href=(crate::auth::DEVICE_LOGIN_PATH) { (icon("refresh")) span { (cx.t("device.check_now")) } } }
+    };
+    bare_with(cx, title, waiting.refresh, body)
+}
+
+/// What the approval page shows.
+pub(crate) enum ApproveView<'a> {
+    /// The field to enter a code, filled with `code`.
+    Enter {
+        /// What to fill the field with.
+        code: &'a str,
+    },
+    /// No request waits with `code`.
+    NotFound {
+        /// The code that was entered.
+        code: &'a str,
+    },
+    /// What asks, and the form to approve or deny it.
+    Confirm {
+        /// The request.
+        waiting: WaitingDevice,
+        /// Who decides, with the role their session acts with.
+        approver: Principal,
+        /// Whether the caller can send the form: a browser session.
+        may_decide: bool,
+    },
+    /// The decision was recorded.
+    Done {
+        /// Approved, or denied.
+        approved: bool,
+    },
+    /// Something went wrong: the text key that says what.
+    Problem(&'static str),
+}
+
+/// The roles `approver` may grant, the lowest first.
+fn grantable(approver: &Principal) -> Vec<Role> {
+    [Role::Viewer, Role::Operator]
+        .into_iter()
+        .filter(|role| *role <= approver.role)
+        .collect()
+}
+
+fn enter_code(cx: &Ctx, code: &str) -> Markup {
+    html! {
+        form method="get" action="/device" class="login approve" {
+            label for="code" { (cx.t("device.enter_code")) }
+            input id="code" name="code" type="text" required autocomplete="off" autocapitalize="characters"
+                spellcheck="false" inputmode="text" maxlength="12" value=(code) placeholder="BCDF-GHJK";
+            button type="submit" class="button primary" { (icon("check")) span { (cx.t("device.continue")) } }
+        }
+    }
+}
+
+/// The page where a signed-in person approves a new device.
+pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
+    let title = cx.t("device.approve_title");
+    let body = html! {
+        (page_head(title, None))
+        @match view {
+            ApproveView::Enter { code } => {
+                p class="lead" { (cx.t("device.approve_lead")) }
+                (enter_code(cx, code))
+            },
+            ApproveView::NotFound { code } => {
+                (state_note("state failed", "alert", cx.t("device.not_found"), None))
+                (enter_code(cx, code))
+            },
+            ApproveView::Problem(key) => {
+                (state_note("state failed", "alert", cx.t(key), None))
+                p { a class="button" href="/device" { (icon("refresh")) span { (cx.t("device.continue")) } } }
+            },
+            ApproveView::Done { approved } => {
+                @if *approved {
+                    (state_note("state good", "check", cx.t("device.approved"), None))
+                } @else {
+                    (state_note("state empty", "close", cx.t("device.denied_here"), None))
+                }
+                p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
+            },
+            ApproveView::Confirm { waiting, approver, may_decide } => {
+                p class="lead" { (cx.t("device.confirm_lead")) }
+                section class="shelf" {
+                    dl class="approve-facts" {
+                        dt { (cx.t("device.code_label")) }
+                        dd { span class="user-code small" { (waiting.user_code) } }
+                        dt { (cx.t("device.what")) }
+                        dd {
+                            @if waiting.device.is_empty() { (cx.t("sessions.unknown_device")) } @else { (waiting.device) }
+                            " · "
+                            (cx.t(match waiting.kind { SessionKind::Device => "device.kind.device", _ => "device.kind.browser" }))
+                        }
+                        dt { (cx.t("device.from")) }
+                        dd { @if waiting.from.is_empty() { "—" } @else { (waiting.from) } }
+                        dt { (cx.t("device.requested")) }
+                        dd { (format::timestamp(&time::rfc3339(waiting.requested_at))) }
+                        dt { (cx.t("device.grant")) }
+                        dd { (approver.name) }
+                    }
+                }
+                @if *may_decide {
+                    @if let Some(csrf) = cx.csrf() {
+                        form method="post" action="/device" class="login approve" {
+                            input type="hidden" name="csrf" value=(csrf);
+                            input type="hidden" name="code" value=(waiting.user_code);
+                            label for="role" { (cx.t("device.role")) }
+                            select id="role" name="role" aria-describedby="role-hint" {
+                                @for role in grantable(approver) {
+                                    option value=(role.slug()) selected[role == Role::Viewer] { (cx.t(&format!("role.{}", role.slug()))) }
+                                }
+                            }
+                            p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
+                            div class="decide" {
+                                button type="submit" name="decision" value="approve" class="button primary" { (icon("check")) span { (cx.t("device.approve")) } }
+                                button type="submit" name="decision" value="deny" class="button danger" { (icon("close")) span { (cx.t("device.deny")) } }
+                            }
+                        }
+                    }
+                } @else {
+                    p class="note" { (cx.t("device.no_session")) }
+                }
+            },
+        }
     };
     layout_with(cx, title, 0, body)
 }
