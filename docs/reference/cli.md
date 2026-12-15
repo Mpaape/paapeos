@@ -156,6 +156,14 @@ One service's health samples, newest first (30 by default). The service is its i
 
 Who the server thinks you are: the token's name and role, and the access mode. `--json`: `/api/v1/whoami`.
 
+### `paapeos sessions list`
+
+The browsers and devices signed in to the server that the token may see: every one for an operator token, the token's own otherwise. Each row has the session's id, the device (marked when it is this device, a program signed in with `paapeos login`, or remembered), who it signed in as, when it was last used and when it ends unless it is used again. A note says so when the server keeps sessions in memory, where they end with the server. Never a secret. `--json` prints `GET /api/v1/sessions`.
+
+### `paapeos sessions revoke <id>`
+
+Signs one browser or device out at its next request; the others stay signed in. The server audits it (`session.revoke`). Exit code 4 for a session that does not exist or that the token may not see. See [stay signed in on your devices](../how-to/stay-signed-in.md).
+
 ### `paapeos routes`
 
 Every route the server answers, with its access rule. `--json`: `/api/v1/routes`.
@@ -185,12 +193,27 @@ paapeos call restart_workload '{"namespace":"web","kind":"Deployment","name":"si
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
 
-### `paapeos login`
+### `paapeos login [--device | --prompt]`
 
-Saves the server's address and a token in the configuration file, after checking the token against the server (`/api/v1/whoami`); nothing is written for a token the server does not accept. The token comes from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or, at last, a prompt that does not echo. Any other token setting in the file is removed.
+Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed.
+
+**Approved from another device.** In a terminal, when no token is given, `paapeos login` asks the server for a code and shows it with the address to approve it, then waits:
+
+```text
+$ paapeos login --url https://paapeos.homelab.example
+On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
+Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
+Waiting for approval; the code expires in 10 min…
+● Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
+```
+
+A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos sessions`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
+
+**With a token.** A token from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or standard input, or typed at the prompt `--prompt` shows (it does not echo), is checked against the server (`/api/v1/whoami`) first; nothing is written for a token the server does not accept.
 
 ```sh
 paapeos login --url https://paapeos.homelab.example
+paapeos login --url https://paapeos.homelab.example --prompt
 paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homelab/paapeos"
 ```
 
