@@ -485,6 +485,22 @@ async fn a_task_runs_and_its_output_and_result_reach_the_server() {
     running.stop().await.unwrap();
 }
 
+/// A process the agent lost track of after it started may have done
+/// anything: it is reported fenced (its task's policy decides), never
+/// refused as if nothing ran, which would requeue a `never` task.
+#[test]
+fn a_process_lost_after_it_started_is_never_reported_refused() {
+    let log = || -> SharedLog { Arc::new(Mutex::new(LogBuffer::new(Vec::new(), 1 << 10))) };
+    let (outcome, _) = Session::after_supervision(Ended::Lost("no child".into()), log()).unwrap();
+    assert!(
+        matches!(&outcome, Outcome::Fenced { reason } if reason.contains("not known")),
+        "{outcome:?}"
+    );
+    let (outcome, _) =
+        Session::after_supervision(Ended::NotStarted("cannot start".into()), log()).unwrap();
+    assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
+}
+
 /// A conflict on the start or on the report (someone changed the same
 /// records first) is asked again: the attempt runs and its result is
 /// delivered, never forgotten.

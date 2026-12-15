@@ -813,6 +813,12 @@ impl Session {
         let _ = done.send(true);
         let _ = shipper.await;
         tracing::info!(attempt = %reference, ?ended, "ended");
+        Self::after_supervision(ended, log)
+    }
+
+    /// What a supervised attempt comes to, by how it `ended`, with its
+    /// output. Something that may have run is never reported refused.
+    fn after_supervision(ended: Ended, log: SharedLog) -> Step {
         let outcome = match ended {
             Ended::Exited {
                 success: true,
@@ -859,6 +865,14 @@ impl Session {
                 kind: RefusalKind::RunnerUnavailable,
                 reason,
             },
+            Ended::Lost(error) => {
+                let reason = format!(
+                    "the agent lost track of the process after it started ({error}): \
+                     killed, what it did is not known"
+                );
+                logs::note(&log, &reason);
+                Outcome::Fenced { reason }
+            }
         };
         Some((outcome, Some(log)))
     }

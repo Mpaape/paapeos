@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A scheduling pass worked out each machine's free capacity again for every waiting task, going through every attempt that holds capacity (and, for a storage group, through them again for every member), on the threads that answer heartbeats: 100 machines, 2000 tasks and 2000 attempts took seconds, and minutes with storage groups. A pass now keeps what is free on every machine and works it out again only for the machines a placement touches, the shared disk once per group, so it costs about tasks times machines; it runs on a blocking thread.
 - Removing a machine settled its attempts and deleted it in two steps, so a pass in between could reserve on it what the settling had just given back, an attempt left pointing at a machine that no longer existed. The machine is now drained first (a pass that decided before loses its commit on the machine's version).
 - The agent forgot a finished attempt's report, and gave up a start, when the server answered `conflict` (others changed the same records first; the server says to ask again): a `never` task that succeeded ended uncertain. A conflict is now asked again like an unreachable server (`PoolRefusalKind::is_transient`).
+- A failed wait on a process the agent had already started was reported `refused` (nothing ran), so the server put a `never` task back in the queue though its process may have run. The agent now kills the tree and reports it fenced: what it did is not known.
 
 ## [0.9.0] - 2026-12-15
 

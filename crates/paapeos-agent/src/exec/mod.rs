@@ -270,6 +270,9 @@ pub enum Ended {
     StoppedBeforeStart(Stop),
     /// It could not be started at all: nothing ran.
     NotStarted(String),
+    /// It was started, then waiting on it failed (this error): its tree
+    /// was killed, and what it did is not known.
+    Lost(String),
 }
 
 /// Runs `prepared` until it ends, its time limit passes, its lease runs
@@ -327,7 +330,7 @@ pub async fn supervise(
             status = child.wait() => {
                 break match status {
                     Ok(status) => exited(status),
-                    Err(error) => Ended::NotStarted(format!("lost the process: {error}")),
+                    Err(error) => Ended::Lost(error.to_string()),
                 };
             }
             () = tokio::time::sleep_until(deadline) => break Ended::TimedOut(timeout),
