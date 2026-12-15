@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Remember this device.** Browser sessions are kept in the state file (`[state] path`) behind a new `SessionStore` port, so they survive a restart. On `/login`, "Remember this device" makes a session renew itself as it is used, ending after `[auth] remember_idle_days` (30) without use and after `remember_max_days` (90, at most 400) in any case; unticked, a session lasts `session_hours` as before. With sessions in memory the page says so and offers nothing longer. Only SHA-256 digests of session secrets are stored. A browser's secret is replaced every 15 minutes of use; the replaced one is accepted 60 seconds more for other tabs, and coming back later ends the session (audited as `session.use`). A session ends when its token leaves the configuration, gets another hash or another role. A state file of 0.9.0 gains the sessions table when opened. [ADR 9](docs/adr/0009-remembered-devices.md), [how-to](docs/how-to/stay-signed-in.md).
+- **Devices** (`/sessions`): the browsers and programs signed in, with the device, last use and end, "This device", "Sign out here" and "Revoke" for each other one; `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` and `paapeos sessions list|revoke`. Revoking is audited (`session.revoke`).
+- **Sign in on a new device** by approving it from one already signed in, as in the OAuth 2.0 device authorization grant (RFC 8628): `POST /api/v1/device/code` and `POST /api/v1/device/token`, "Sign in from another device" on `/login` (`/login/device`) and "Approve a device" (`/device`), which shows the code, the device, where it asked from and when, and grants a role no higher than the approver's. The approval link comes with a QR code drawn as SVG on the server (crate `qrcodegen`, MIT). Codes last 10 minutes, work once and are kept as digests; requests are limited per address and per approver, and audited (`device.request`, `device.approve`, `device.deny`, `device.expire`). [How-to](docs/how-to/sign-in-on-a-new-device.md).
+- `paapeos login` without a token, in a terminal, or with `--device`, shows a code to approve on another device, waits, and saves a credential of this device (`paapeos_device_…`) in the configuration file; `--prompt` asks for a token instead. `paapeos-client` gains `device_code`, `device_token`, `sessions` and `revoke_session`.
+- `[server] public_url`, the address the approval links and their QR code start with; else the request's `Host` and `X-Forwarded-Proto`.
+
+### Changed
+
+- paaped serves with the peer's address (`into_make_service_with_connect_info`), so the approval page can say where a request came from.
+- The session renewal never runs on what the service worker keeps (`/offline`, `/sw.js`, the manifest, `/assets/`), and an answer that carries a new session secret is `no-store`.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added
