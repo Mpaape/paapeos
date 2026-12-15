@@ -68,7 +68,14 @@ What stays public in token mode: `/healthz`, the interface's files
 language and refresh switches, `/api/v1/version` and the sign-in page. The
 full list is the `public` rows of [the API reference](../reference/api.md#routes).
 
+To stay signed in on a phone across restarts, and to sign in on a new
+device without typing a token, see [stay signed in on your
+devices](stay-signed-in.md) and [sign in on a new
+device](sign-in-on-a-new-device.md).
+
 ## Revoking a token
 
-Remove its entry and restart. Sessions live in memory, so a restart also
-signs every browser out.
+Remove its entry and restart. Every session opened with the token ends with
+it, and so do the devices it approved. To sign out a single browser or
+device instead, revoke it under **Devices** or with `paapeos sessions
+revoke`.

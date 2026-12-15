@@ -1,0 +1,98 @@
+# How to sign in on a new device
+
+A new browser, a television or a terminal can sign in to paapeOS without
+anyone typing or pasting a token: the new device shows a short code, and
+you approve it from a phone or computer where you are already signed in.
+This is the device authorization grant of OAuth 2.0
+([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)); the reasons and the
+threats it answers are in [ADR 9](../adr/0009-remembered-devices.md).
+
+You need one device already signed in with a browser. With `[state]
+path` set, the new device also stays signed in across restarts of the
+server; see [stay signed in on your devices](stay-signed-in.md).
+
+## Optional: set the public address
+
+The approval link and its QR code start with the address the new device
+used to reach paapeOS. Behind a reverse proxy, or when that address is not
+the one your phone uses, set it:
+
+```toml
+[server]
+public_url = "https://paapeos.homelab.example"
+```
+
+## A browser or a television
+
+1. On the new device, open paapeOS. On the sign-in page, choose **Sign in
+   from another device**.
+2. It shows a code such as `BCDF-GHJK`, the address to approve it and a QR
+   code of that address with the code in it. The page checks every few
+   seconds by itself.
+3. On your phone, scan the QR code, or open **Devices** and then **Approve a
+   device**, and type the code.
+4. The phone shows what asks: a browser or a program, its rough name, the
+   address it came from and when it asked. Approve it only if you started
+   this sign-in yourself, on a device in front of you that shows this same
+   code.
+5. Choose the role to grant, at most your own: an operator grants viewer or
+   operator, a viewer only viewer. Press **Approve**.
+6. Within a few seconds the new device is signed in and appears under
+   **Devices**. It is remembered when the server keeps sessions in its
+   state file.
+
+## The command line
+
+```sh
+paapeos login --url https://paapeos.homelab.example
+```
+
+In a terminal, with no token given, `paapeos login` asks for a code and
+prints it with the address and the link:
+
+```text
+On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
+Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
+Waiting for approval; the code expires in 10 min…
+```
+
+Approve it on your phone as above. The command then saves the server's
+address and a credential of this device (`paapeos_device_…`) in its
+configuration file, readable only by you, and later commands use it as
+they would a token. Use `paapeos login --device` to ask for a code even
+when a token is set or the output is not a terminal, and `paapeos login
+--prompt` to type a token instead. See [the command
+reference](../reference/cli.md).
+
+Any other program can do the same with two requests, described in [the API
+reference](../reference/api.md#sessions-and-devices): `POST
+/api/v1/device/code`, then `POST /api/v1/device/token` every `interval`
+seconds until it gets its credential.
+
+## When it does not work
+
+| The new device says | Why, and what to do |
+|---|---|
+| The code expired or was already used | A code lasts 10 minutes and works once. Get a new one. |
+| The request was denied | Someone pressed **Deny**. Get a new code if that was a mistake. |
+| Too many codes were asked for from here | Each address may ask 5 times a minute, and at most 16 devices wait at once. Wait a minute. |
+| Not available on this server now | The server has no session store or cannot write its audit log; its log says why. |
+
+| The approving phone says | Why, and what to do |
+|---|---|
+| No device is waiting with this code | It was mistyped, has expired, or was used. Check the code on the new device. |
+| To approve, use a browser where you signed in | Approving needs a browser session, not a token sent by a program. Sign in on the phone first. |
+| You cannot grant a role above your own | A viewer can only grant viewer. |
+| Too many codes were looked up | More than 10 codes in a minute. Wait a minute. |
+
+A restart of the server cancels the codes that are waiting: ask again.
+
+## Signing the device out
+
+Every device signed in this way is listed under **Devices** and by
+`paapeos sessions list`, with the device that approved it. Revoke it there
+or with `paapeos sessions revoke <id>`. It also ends when it goes unused
+for `remember_idle_days`, after `remember_max_days`, or when the token of
+the person who approved it leaves the configuration or changes role.
+Requests, approvals, denials and expiries are in the audit log as
+`device.request`, `device.approve`, `device.deny` and `device.expire`.

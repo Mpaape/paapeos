@@ -16,6 +16,8 @@ crate documentation.
 
 - [Add a service](how-to/add-a-service.md)
 - [Turn on token sign-in](how-to/enable-token-login.md)
+- [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
+- [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
 - [Allow the restart action](how-to/allow-restart.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
