@@ -817,7 +817,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         assert_eq!(response.headers()[header::LOCATION], "/infra");
         let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-        assert!(cookie.starts_with("paapeos_theme=dark;") && cookie.contains("Secure"));
+        assert!(cookie.starts_with("paapeos_theme=dark;") && !cookie.contains("Secure"));
 
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_theme=dark")]).await;
         assert!(body.contains("data-theme=\"dark\""));
@@ -837,12 +837,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_language_cookie_is_secure() {
+    async fn the_language_cookie_sticks_over_plain_http() {
+        // Browsers drop a `Secure` cookie set over `http://`; the choice of
+        // language must work for a server reached over HTTP on a LAN.
         let (_, headers, _) = get_full(app(), "/lang/pt", &[]).await;
-        assert!(headers[header::SET_COOKIE]
-            .to_str()
-            .unwrap()
-            .contains("; Secure"));
+        let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.starts_with("paapeos_lang=pt;"), "{cookie}");
+        assert!(!cookie.contains("Secure"), "{cookie}");
     }
 
     #[tokio::test]

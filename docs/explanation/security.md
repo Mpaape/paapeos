@@ -50,7 +50,7 @@ Even in open mode, actions need an operator token.
 - On Kubernetes it asks for `get` and `list` on nodes, deployments, statefulsets, daemonsets, cronjobs, jobs, persistent volume claims, services, ingresses and Longhorn volumes, and `patch` on workloads only when the owner grants it for restarts, per namespace. It never reads Secrets or ConfigMaps. The comments of `deploy/kubernetes/paapeos.yaml` say what each resource is read for.
 - It holds no credential for the password vault and cannot read what is in it.
 - It makes no outbound request except to the providers in your configuration. The Hugging Face provider, when configured, calls `huggingface.co`.
-- Every answer carries a content security policy that allows scripts only from the server itself (the service worker and the line that installs it, [ADR 5](../adr/0005-installable-app-and-service-worker.md)) and no inline script or style, plus `nosniff`, `Referrer-Policy: same-origin` and `Cache-Control: no-store` (files of the interface excepted). Preference cookies are `Secure` and hold no secret.
+- Every answer carries a content security policy that allows scripts only from the server itself (the service worker and the line that installs it, [ADR 5](../adr/0005-installable-app-and-service-worker.md)) and no inline script or style, plus `nosniff`, `Referrer-Policy: same-origin` and `Cache-Control: no-store` (files of the interface excepted). Preference cookies (language, theme, refresh) hold no secret and are not `Secure`, so they keep working on a server reached over plain HTTP; the session cookie is `Secure`.
 
 ## What it does not do yet
 

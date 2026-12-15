@@ -83,10 +83,15 @@ impl Prefs {
     }
 }
 
-/// A cookie that keeps a choice for a year. `Secure`, like the session
-/// cookie: browsers keep it on HTTPS and on `localhost`.
+/// A cookie that keeps a choice for a year.
+///
+/// It is deliberately not `Secure`: it holds no secret (a language, a theme,
+/// whether to refresh), and browsers drop a `Secure` cookie set by a plain
+/// `http://` origin other than `localhost`, so the choice would never stick
+/// on a server reached over HTTP on the local network. The session cookie,
+/// which does hold a secret, stays `Secure`.
 pub(crate) fn cookie(name: &str, value: &str) -> String {
-    format!("{name}={value}; Path=/; Max-Age=31536000; SameSite=Lax; Secure")
+    format!("{name}={value}; Path=/; Max-Age=31536000; SameSite=Lax")
 }
 
 #[cfg(test)]
@@ -129,7 +134,9 @@ mod tests {
     }
 
     #[test]
-    fn preference_cookies_are_secure() {
-        assert!(cookie(THEME_COOKIE, "dark").contains("; Secure"));
+    fn preference_cookies_work_over_plain_http() {
+        let cookie = cookie(THEME_COOKIE, "dark");
+        assert!(!cookie.contains("Secure"), "{cookie}");
+        assert!(cookie.contains("SameSite=Lax") && cookie.contains("Path=/"));
     }
 }
