@@ -1,0 +1,106 @@
+manifest_version = 1
+
+[app]
+id = "personal-finance"
+version = "1.2.0"
+name = "Personal finance"
+names = { es = "Finanzas personales", pt = "Finanças pessoais" }
+summary = "Bills due, account balances and the month's budget."
+summaries = { es = "Facturas por pagar, saldos y el presupuesto del mes.", pt = "Contas a pagar, saldos e o orçamento do mês." }
+section = "finance"
+icon = "wallet"
+levels = ["shortcut", "health", "overview", "screen", "actions", "notifications", "search"]
+paapeos = ">=0.10.0, <0.11"
+homepage = "https://finance.example.com"
+license = "MIT"
+authors = ["Example Author"]
+
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[permissions]
+reads = ["machines"]
+notify = true
+
+[health]
+path = "/paapeos/v1/health"
+expect_status = [200]
+interval_seconds = 60
+timeout_seconds = 3
+
+[[widgets]]
+id = "bills"
+placement = "screen"
+title = "Bills"
+titles = { es = "Facturas", pt = "Contas" }
+screen = "bills"
+blocks = ["hero", "table", "notice"]
+refresh_seconds = 60
+
+[[widgets]]
+id = "budget"
+placement = "section"
+title = "Budget"
+titles = { es = "Presupuesto", pt = "Orçamento" }
+screen = "budget"
+blocks = ["cards", "notice"]
+
+[[widgets]]
+id = "due_soon"
+placement = "overview"
+title = "Bills due soon"
+screen = "due_soon"
+blocks = ["cards"]
+
+[[actions]]
+id = "mark_paid"
+label = "Mark as paid"
+labels = { es = "Marcar como pagada", pt = "Marcar como paga" }
+role = "operator"
+confirm = "Mark {bill} as paid?"
+confirms = { es = "¿Marcar {bill} como pagada?", pt = "Marcar {bill} como paga?" }
+audit = { verb = "bill.mark_paid", target = "bill {bill}" }
+
+[[actions.params]]
+name = "bill"
+type = "string"
+label = "Bill"
+max_length = 64
+
+[[actions]]
+id = "archive"
+label = "Archive the month"
+role = "operator"
+confirm = "Archive {month}?"
+audit = { verb = "month.archive", target = "{month}" }
+danger = true
+
+[[actions.params]]
+name = "month"
+type = "choice"
+choices = ["current", "previous"]
+
+[[actions.params]]
+name = "note"
+type = "string"
+required = false
+audited = false
+
+[[events]]
+id = "bill_due"
+title = "A bill is due in three days"
+titles = { es = "Una factura vence en tres días", pt = "Uma conta vence em três dias" }
+severity = "warning"
+notify = "opt_in"
+attention = true
+
+[[events]]
+id = "budget_exceeded"
+title = "A budget category is over its limit"
+severity = "info"
+
+[search]
+kinds = ["bill", "account"]
+min_query = 2
+max_results = 10

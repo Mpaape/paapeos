@@ -1,9 +1,14 @@
-# DRAFT manifest, target paapeOS 0.10. paapeOS 0.9 does not read this file.
+# An app manifest (manifest_version 1, read by paapeOS 0.10 and later).
 #
 # An HTTP app: a separate program that speaks the paapeOS app protocol
 # (paapeos-app/1). It serves this manifest as JSON at
-# GET /.well-known/paapeos/manifest, its screens as ui::Screen JSON, and
-# carries out actions that paapeOS has already checked and audited.
+# GET /.well-known/paapeos/manifest, its screens as screen-block JSON, and
+# carries out actions that paapeOS has already checked and audited. An
+# operator installs it with its address:
+#
+#     paapeos app install --url http://192.0.2.40:8080 --grant-all
+#
+# The section `finance` must be declared in [[sections]] first.
 
 manifest_version = 1
 
@@ -15,7 +20,7 @@ names = { es = "Finanzas personales", pt = "Finanças pessoais" }
 summary = "Bills due, account balances and the month's budget."
 summaries = { es = "Facturas por pagar, saldos y el presupuesto del mes.", pt = "Contas a pagar, saldos e o orçamento do mês." }
 section = "finance"
-icon = "static/icon.svg"
+icon = "wallet"
 levels = ["shortcut", "health", "overview", "screen", "actions", "notifications", "search"]
 paapeos = ">=0.10.0, <0.11"
 homepage = "https://finance.example.com"
@@ -26,11 +31,8 @@ kind = "http"
 protocol = "paapeos-app/1"
 
 [permissions]
-# It fills no core capability and reads none: it only serves its own screens.
-provides = []
-reads = []
-# The secret paapeOS sends as a bearer token to the app, and the app checks.
-secrets = ["app_token"]
+# It reads no core capability: it only serves its own screens. It asks that
+# its events may become notifications.
 notify = true
 
 [health]
