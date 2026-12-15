@@ -47,13 +47,10 @@ pub(crate) fn enforcement() -> Enforcement {
     }
 }
 
-/// The agent's identity of a machine whose system id is `source` (see
-/// `paapeos-agent`'s `identity` module): the same function, so the same
-/// host is the same machine.
+/// The agent's identity of a machine whose system id is `source`: the
+/// one function both use, so the same host is the same machine.
 pub(crate) fn identity(source: &str) -> String {
-    hex(&Sha256::digest(
-        format!("paapeos-agent machine identity\0{}", source.trim()).as_bytes(),
-    ))
+    paapeos_core::pool::physical_identity(source)
 }
 
 fn hex(bytes: &[u8]) -> String {

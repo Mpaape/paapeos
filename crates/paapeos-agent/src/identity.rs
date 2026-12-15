@@ -17,15 +17,14 @@
 //! Cloned virtual machines often share the system's id; give each one its
 //! own with `join --identity`.
 
-use sha2::{Digest as _, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The identity derived from `source`: 64 hexadecimal digits.
+/// The identity derived from `source`: 64 hexadecimal digits, by the one
+/// function the cluster runner uses too
+/// ([`paapeos_core::pool::physical_identity`]).
 #[must_use]
 pub fn derive(source: &str) -> String {
-    hex(&Sha256::digest(
-        format!("paapeos-agent machine identity\0{}", source.trim()).as_bytes(),
-    ))
+    paapeos_core::pool::physical_identity(source)
 }
 
 /// The identity of the machine the agent runs on, from the system's id

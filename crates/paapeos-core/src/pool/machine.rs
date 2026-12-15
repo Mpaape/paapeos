@@ -1095,9 +1095,35 @@ impl Machine {
     }
 }
 
+/// The physical identity of the host whose system id (the machine id of
+/// its installation) is `source`: 64 hexadecimal digits. The agent derives
+/// it on the host and the cluster runner from a node's status, with this
+/// one function, so the same host is one machine whichever way it joins.
+#[must_use]
+pub fn physical_identity(source: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+    let digest = Sha256::digest(format!("paapeos-agent machine identity\0{}", source.trim()));
+    digest.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The identity is a contract between the agent and the cluster
+    /// runner (and every pool that already holds identities): pinned.
+    #[test]
+    fn the_physical_identity_is_pinned() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let expected = "fedfab65e58ebd9d86884519fb065d0625d08288528bfef1986f5325c058e8e4";
+        assert_eq!(physical_identity(id), expected);
+        assert_eq!(physical_identity(&format!(" {id}\n")), expected);
+        assert_ne!(physical_identity("another"), expected);
+    }
 
     pub(crate) fn registration() -> Registration {
         Registration::new(
