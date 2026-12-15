@@ -44,6 +44,7 @@ comments, and a test parses it, so it always matches this page.
 | `default_lang` | `"en"`, `"es"`, `"pt"` | `"en"` | Language used when the browser asks for none of the supported ones. |
 | `refresh_seconds` | integer | `30` | Seconds between automatic page refreshes; `0` turns it off. Each reader can also turn it off. |
 | `deadline_seconds` | integer | `3` | Seconds a page waits for its data (at least 1). When they take longer, the page says it is still loading and asks again; the load goes on meanwhile. |
+| `public_url` | string | none | The address people use to reach paapeOS, such as `https://paapeos.example.org`: an `http://` or `https://` address, which may end with a path. Starts the links to approve a device that signs in from another one, and their QR code. Without it they start with the request's `Host`, and `X-Forwarded-Proto` when a reverse proxy sets it. |
 
 ## `[http]`
 
@@ -57,8 +58,20 @@ comments, and a test parses it, so it always matches this page.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mode` | `"open"`, `"token"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. |
-| `session_hours` | integer | `12` | How long a browser stays signed in (at least 1). Sessions live in memory and end on restart. |
+| `session_hours` | integer | `12` | How long a browser stays signed in when the device is not remembered, from 1 to 9600. |
+| `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. |
+| `remember_max_days` | integer | `90` | The longest a remembered device stays signed in, used or not, from 1 to 400 (browsers keep a cookie 400 days at most). Also how long a program signed in with `paapeos login` keeps its credential at most. |
 | `tokens` | list of tables | `[]` | The API tokens, as `[[auth.tokens]]` below. Token mode needs at least one. |
+
+Sessions are kept in the `[state]` file when `path` is set: they survive a
+restart, and "Remember this device" on the sign-in page lets a browser stay
+signed in up to `remember_max_days`, renewed as it is used. Without `path`
+they are kept in memory: every session lasts `session_hours` or until the
+server restarts, and the sign-in page offers nothing longer. A session ends
+when the token it was opened with leaves the configuration, gets another
+hash or another role. See [stay signed in on your
+devices](../how-to/stay-signed-in.md) and [ADR
+9](../adr/0009-remembered-devices.md).
 
 ### `[[auth.tokens]]`
 
@@ -83,7 +96,7 @@ See [allow the restart action](../how-to/allow-restart.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `path` | path | none | The redb file for the audit log and the health history. Without it they are kept in memory and lost on restart. One process at a time may open it. |
+| `path` | path | none | The redb file for the audit log, the health history and the browser sessions. Without it they are kept in memory and lost on restart. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
 may ask for at most 10 actions a minute, refusals included, and only the
