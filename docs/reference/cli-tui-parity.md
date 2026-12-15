@@ -32,6 +32,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |
 | `GET` | `/services` | `paapeos services` | TUI | module **services** |
+| `GET` | `/pool` | `paapeos pool` | TUI | tab **pool** |
+| `GET` | `/pool/enrol` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/pool/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/lang/{code}` | `--lang` | Gap | chosen once with --lang when the interface starts |
 | `GET` | `/theme/{mode}` | `--no-color` | Gap | the terminal's own colours |
 | `GET` | `/refresh/{state}` | `paapeos tui` | Gap | paapeos tui --interval sets how often it refreshes |
@@ -39,6 +43,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
+| `POST` | `/actions/command` | `paapeos restart`, `paapeos pool enroll`, `drain`, `resume`, `paapeos tasks run`, `cancel`, `retry` | Gap | the web interface's forms and buttons; the terminal interface restarts with its dialog and only reads the pool |
 | `GET` | `/api/v1/context` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/context.md` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/api/v1/routes` | `paapeos routes` | Gap | a reference, not a state |

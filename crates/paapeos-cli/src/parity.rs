@@ -67,6 +67,10 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/ml", "ml", Tui::Module("ml")),
     entry("GET", "/vault", "vault", Tui::Module("vault")),
     entry("GET", "/services", "services", Tui::Module("services")),
+    entry("GET", "/pool", "pool", Tui::Module("pool")),
+    entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
+    entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
+    entry("GET", "/pool/tasks/{id}", "tasks show", Tui::Module("pool")),
     entry(
         "GET",
         "/lang/{code}",
@@ -104,6 +108,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("sign out with paapeos logout"),
     ),
     entry("POST", "/actions/restart", "restart", Tui::RestartDialog),
+    entry(
+        "POST",
+        "/actions/command",
+        "tasks run",
+        Tui::Gap("the web interface's forms and buttons; the terminal interface restarts with its dialog and only reads the pool"),
+    ),
     entry(
         "GET",
         "/api/v1/context",
