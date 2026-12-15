@@ -175,7 +175,7 @@ The task never names a machine: it says what it needs.
 | `requirements.arch` | any | `amd64`, `arm64`, `arm`, `x86`, `riscv64`, `ppc64le`, `s390x`, `loongarch64` |
 | `requirements.os` | any | `linux`, `macos`, `windows`, `freebsd` |
 | `requirements.gpu` | none | `{"count", "vendor", "min_memory_bytes"}`; each device reserved by id |
-| `requirements.labels` | none | the machine must have each, with this value; keys under `self.` match what machines say of themselves |
+| `requirements.labels` | none | the machine must have each, with this value; keys under `self.` match what machines say of themselves; keys under `self.cluster.` (a node's name) are refused, since they would name one machine |
 | `requirements.preferred_labels` | none | only break a tie between machines that score the same |
 | `requirements.runners` | any that fits | `process`, `container`, `cluster` |
 | `requirements.isolation` | `best_effort` | `required`: only a runner that enforces every limit asked for (processor, memory, time; disk when `disk_bytes` > 0; network when `network` is `none`). With `network` `none`, only a runner that cuts the network, whatever the isolation |

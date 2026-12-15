@@ -139,6 +139,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `max_gpus` | integer | `0` | The most GPUs a task may ask for. |
 | `max_timeout_seconds` | integer | no limit | The longest time limit. |
 | `machine_labels` | table | `{}` | Operator labels every machine that runs its tasks must have. Labels under `self.` are refused: machines announce those. |
+| `allowed_labels` | list of strings | any | The label keys its tasks may require or prefer, besides its `machine_labels`. |
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
 | `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |

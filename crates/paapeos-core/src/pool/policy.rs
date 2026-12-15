@@ -149,6 +149,10 @@ pub struct Profile {
     /// to each task's required labels; labels under `self.` are refused,
     /// since machines announce them.
     pub machine_labels: BTreeMap<String, String>,
+    /// The label keys its tasks may require or prefer, besides its
+    /// `machine_labels`; `None` allows any. Lets an operator keep a profile
+    /// from choosing machines by labels it was not meant to use.
+    pub allowed_labels: Option<Vec<String>>,
     /// The secrets its tasks may refer to, by name.
     pub secrets: Vec<String>,
     /// `required` makes every task of the profile require its limits
@@ -208,6 +212,12 @@ pub enum PolicyError {
         /// The profile's value.
         wanted: String,
     },
+    /// The task requires or prefers a label the profile does not allow.
+    #[error("the profile does not allow tasks to choose machines by the label {key}")]
+    LabelNotAllowed {
+        /// The label.
+        key: String,
+    },
     /// The task wants the network and the profile forbids it.
     #[error("the profile does not allow network access")]
     Network,
@@ -246,6 +256,13 @@ impl Profile {
             }
         }
         validate_operator_labels("machine_labels", &self.machine_labels)?;
+        let allowed: BTreeMap<String, String> = self
+            .allowed_labels
+            .iter()
+            .flatten()
+            .map(|key| (key.clone(), String::new()))
+            .collect();
+        super::validate::validate_labels("allowed_labels", &allowed)?;
         for (index, secret) in self.secrets.iter().enumerate() {
             validate_name(&format!("secrets[{index}]"), secret)?;
         }
@@ -395,6 +412,16 @@ impl Profile {
             return Err(PolicyError::Secret {
                 name: name.to_string(),
             });
+        }
+        if let Some(allowed) = &self.allowed_labels {
+            if let Some(key) = requirements
+                .labels
+                .keys()
+                .chain(requirements.preferred_labels.keys())
+                .find(|key| !allowed.contains(key) && !self.machine_labels.contains_key(*key))
+            {
+                return Err(PolicyError::LabelNotAllowed { key: key.clone() });
+            }
         }
         for (key, wanted) in &self.machine_labels {
             match requirements.labels.get(key) {
@@ -617,6 +644,48 @@ mod tests {
             strict.admit(&elsewhere),
             Err(PolicyError::Label { .. })
         ));
+    }
+
+    /// C3: a profile may list the labels its tasks choose machines by.
+    #[test]
+    fn a_profile_may_limit_the_labels_its_tasks_choose_by() {
+        let limited = Profile {
+            allowed_labels: Some(vec!["zone".into(), "self.tool.cargo".into()]),
+            ..builds()
+        };
+        let mut fine = process("cargo");
+        fine.requirements
+            .labels
+            .insert("self.tool.cargo".into(), "1.100".into());
+        fine.requirements
+            .preferred_labels
+            .insert("zone".into(), "a".into());
+        // Its own machine label is always allowed.
+        fine.requirements
+            .labels
+            .insert("trust".into(), "builds".into());
+        assert!(limited.admit(&fine).is_ok());
+        for preferred in [false, true] {
+            let mut other = process("cargo");
+            let labels = if preferred {
+                &mut other.requirements.preferred_labels
+            } else {
+                &mut other.requirements.labels
+            };
+            labels.insert("gpu.room".into(), "b".into());
+            assert_eq!(
+                limited.admit(&other),
+                Err(PolicyError::LabelNotAllowed {
+                    key: "gpu.room".into()
+                })
+            );
+        }
+        assert!(Profile {
+            allowed_labels: Some(vec![String::new()]),
+            ..builds()
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]

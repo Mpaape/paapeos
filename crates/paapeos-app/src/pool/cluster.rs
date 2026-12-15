@@ -48,8 +48,8 @@ pub const RUNNER_ACTOR: &str = "runner:cluster";
 /// Labels under this prefix describe the cluster node a machine is (its
 /// node's name, which the runner pins attempts to) and are written by the
 /// server's runner only: an agent that announces one is refused, so they
-/// can be trusted to come from the cluster.
-pub const CLUSTER_LABEL_PREFIX: &str = "self.cluster.";
+/// can be trusted to come from the cluster, and a task may not ask for one.
+pub use paapeos_core::pool::CLUSTER_LABEL_PREFIX;
 
 /// Machines of the runner's nodes are numbered from here, far from the
 /// numbers the store gives machines that join.

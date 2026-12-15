@@ -86,5 +86,5 @@ pub use task::{
 pub use timing::{Timing, TimingError};
 pub use validate::{
     is_self_label, limits, validate_labels, validate_name, validate_operator_labels,
-    validate_self_labels, ValidationError, SELF_LABEL_PREFIX,
+    validate_self_labels, ValidationError, CLUSTER_LABEL_PREFIX, SELF_LABEL_PREFIX,
 };

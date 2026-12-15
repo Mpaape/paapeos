@@ -291,6 +291,12 @@ pub fn validate_labels(
 /// may not announce one.
 pub const SELF_LABEL_PREFIX: &str = "self.";
 
+/// Labels under this prefix describe the cluster node a machine is (the
+/// node's name, which the server's cluster runner pins attempts to). Only
+/// that runner writes them: an agent may not announce one, and a task may
+/// not ask for one, since that would pin it to a machine by hand.
+pub const CLUSTER_LABEL_PREFIX: &str = "self.cluster.";
+
 /// Whether `key` is a label the machine announces about itself.
 ///
 /// # Examples

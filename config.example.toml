@@ -236,6 +236,7 @@ commands = ["cargo", "make"]
 max_cpu_millis = 8000            # 8 processors
 max_memory_bytes = 17179869184   # 16 GiB
 machine_labels = { trust = "builds" }
+# allowed_labels = ["zone", "self.tool.cargo"]   # labels its tasks may choose machines by
 
 # The server can run container tasks itself as Kubernetes Jobs: the cluster's
 # nodes join the pool as machines with the "cluster" runner, the scheduler

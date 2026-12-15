@@ -7,7 +7,7 @@
 use super::machine::{Arch, Enforcement, Os, RunnerKind};
 use super::validate::{
     limits, truncate, validate_labels, validate_name, validate_payload, validate_range,
-    validate_text, ValidationError,
+    validate_text, ValidationError, CLUSTER_LABEL_PREFIX,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -309,6 +309,25 @@ impl Requirements {
         }
         validate_labels("requirements.labels", &self.labels)?;
         validate_labels("requirements.preferred_labels", &self.preferred_labels)?;
+        // The node a machine is: asking for it would pin the task to one
+        // machine by hand, which a task never does.
+        for (field, labels) in [
+            ("requirements.labels", &self.labels),
+            ("requirements.preferred_labels", &self.preferred_labels),
+        ] {
+            if let Some(key) = labels
+                .keys()
+                .find(|key| key.starts_with(CLUSTER_LABEL_PREFIX))
+            {
+                return Err(ValidationError::Rule {
+                    field: format!("{field}.{key}"),
+                    rule: format!(
+                        "labels under {CLUSTER_LABEL_PREFIX} name one machine: a task says what it \
+                         needs, never where it runs"
+                    ),
+                });
+            }
+        }
         for (index, runner) in self.runners.iter().enumerate() {
             if *runner == RunnerKind::Unknown {
                 return Err(unknown(&format!("requirements.runners[{index}]")));
@@ -1196,6 +1215,31 @@ mod tests {
             EnvVar::secret("REGISTRY_TOKEN", "registry-token"),
         ];
         TaskRequest::new("build-1", "build", "builds", TaskSpec::Process(spec))
+    }
+
+    /// A task never names a machine: the label the cluster runner writes
+    /// with a node's name cannot be asked for, required or preferred.
+    #[test]
+    fn a_task_cannot_ask_for_a_cluster_node_by_name() {
+        for preferred in [false, true] {
+            let mut pinned = request();
+            let labels = if preferred {
+                &mut pinned.requirements.preferred_labels
+            } else {
+                &mut pinned.requirements.labels
+            };
+            labels.insert("self.cluster.node".into(), "node-b".into());
+            let error = pinned.validate().unwrap_err();
+            assert!(
+                matches!(&error, ValidationError::Rule { field, .. } if field.ends_with("self.cluster.node")),
+                "{error:?}"
+            );
+        }
+        let mut tool = request();
+        tool.requirements
+            .labels
+            .insert("self.tool.cargo".into(), "1.100".into());
+        assert_eq!(tool.validate(), Ok(()));
     }
 
     #[test]
