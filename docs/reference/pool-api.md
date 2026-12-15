@@ -178,7 +178,7 @@ The task never names a machine: it says what it needs.
 | `requirements.labels` | none | the machine must have each, with this value; keys under `self.` match what machines say of themselves |
 | `requirements.preferred_labels` | none | only break a tie between machines that score the same |
 | `requirements.runners` | any that fits | `process`, `container`, `cluster` |
-| `requirements.isolation` | `best_effort` | `required`: only a runner that enforces every limit asked for (processor, memory, time; disk when `disk_bytes` > 0; network when `network` is `none`) |
+| `requirements.isolation` | `best_effort` | `required`: only a runner that enforces every limit asked for (processor, memory, time; disk when `disk_bytes` > 0; network when `network` is `none`). With `network` `none`, only a runner that cuts the network, whatever the isolation |
 | `requirements.network` | `allowed` | `none` forbids it |
 | `retry` | `never` | `never`: an attempt whose outcome is not known leaves the task waiting for an operator; `idempotent`: it may run again, up to `max_attempts` |
 | `max_attempts` | `3` | 1 to 10 |

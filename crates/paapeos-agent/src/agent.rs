@@ -30,9 +30,7 @@ use paapeos_core::api::pool::{
     AgentTiming, Dispatch, HeartbeatRequest, LogsRequest, PoolRefusalKind, ReportRequest,
     SessionRequest, SessionResponse, StartRequest, WorkRequest,
 };
-use paapeos_core::pool::{
-    AttemptKey, AttemptRef, Isolation, MachineId, Outcome, RefusalKind, Registration,
-};
+use paapeos_core::pool::{AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -698,10 +696,12 @@ impl Session {
                 format!("the {} runner cannot run this spec", dispatch.runner),
             );
         }
+        // Every limit with required isolation; no network whenever the task
+        // must have none, whatever its isolation.
         let missing = executor
             .enforces()
-            .missing(&dispatch.requirements.wanted_limits());
-        if dispatch.requirements.isolation == Isolation::Required && !missing.is_empty() {
+            .missing(&dispatch.requirements.must_enforce());
+        if !missing.is_empty() {
             let names: Vec<&str> = missing.iter().map(|limit| limit.slug()).collect();
             return refuse(
                 RefusalKind::LimitUnavailable,

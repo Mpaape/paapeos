@@ -114,7 +114,8 @@ what they have and how busy they are, and the scheduler chooses.
   disk, time, network). A task with `isolation = "required"` only goes to a
   runner that enforces every limit it asks for; with no such machine it
   waits, with that reason. It never runs unenforced. `best_effort` is the
-  default.
+  default. No network is never best effort: a task that must have none
+  goes only to a runner that cuts it, whatever its isolation.
 - Scratch disk is scheduled. Machines that share storage name a
   shared-storage group, whose free space is counted once.
 - `[pool.profiles.<name>]` is the operator's policy: allowed commands, or

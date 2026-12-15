@@ -3,8 +3,9 @@
 //!
 //! [`schedule`] places one task. It **filters** every machine (online and
 //! reconciled, not drained, architecture, system, a runner that can carry
-//! out the spec and, for `isolation = "required"`, enforce every limit the
-//! task asks for, labels, then the free processor, memory, scratch disk,
+//! out the spec and enforce what the task must have enforced: every limit
+//! it asks for with `isolation = "required"`, and no network whenever it
+//! must have none; labels, then the free processor, memory, scratch disk,
 //! attempt slots and GPU devices after every commitment), then **scores**
 //! the ones left by the slack they keep and how few attempts they run,
 //! with a small penalty for taking a machine's free GPUs with a task that
@@ -29,7 +30,7 @@
 use super::attempt::{AttemptKey, Commitment};
 use super::capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, Resource};
 use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, RunnerKind};
-use super::task::{Isolation, Task, TaskId, TaskState};
+use super::task::{Task, TaskId, TaskState};
 use super::timing::Timing;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -294,8 +295,9 @@ fn static_reasons(
     }
 
     // Runners that can carry out the spec and that the task accepts, in a
-    // stable order; with required isolation, only those that enforce every
-    // limit asked for.
+    // stable order; only those that enforce every limit the task must have
+    // enforced (all it asks for with required isolation, the network when
+    // it must have none).
     let mut fitting: Vec<_> = machine
         .runners
         .iter()
@@ -306,10 +308,8 @@ fn static_reasons(
     let runner = if fitting.is_empty() {
         reasons.push(Reason::Runner);
         None
-    } else if needs.isolation == Isolation::BestEffort {
-        fitting.first().map(|runner| runner.kind)
     } else {
-        let wanted = needs.wanted_limits();
+        let wanted = needs.must_enforce();
         match fitting
             .iter()
             .find(|runner| runner.enforces.missing(&wanted).is_empty())

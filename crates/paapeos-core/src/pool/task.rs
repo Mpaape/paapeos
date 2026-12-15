@@ -132,8 +132,9 @@ pub enum NetworkAccess {
     /// It may (the default).
     #[default]
     Allowed,
-    /// It must not; with `isolation = "required"`, only a runner that can
-    /// cut the network runs it.
+    /// It must not: only a runner that cuts the network runs it, whatever
+    /// its isolation. A promise of no network that nothing keeps is no
+    /// promise.
     None,
     /// A value this build does not know, sent by a newer client; refused on
     /// submit.
@@ -231,6 +232,35 @@ impl Requirements {
             disk: self.disk_bytes > 0,
             time: true,
             network: self.network == NetworkAccess::None,
+        }
+    }
+
+    /// The limits a runner must enforce to run the task at all: every one
+    /// it asks for with `isolation = "required"`; otherwise only the
+    /// network, when it must have none (best effort never means running a
+    /// task with no network on a runner that cannot cut it).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::pool::{Isolation, NetworkAccess, Requirements};
+    ///
+    /// let relaxed = Requirements::default();
+    /// assert_eq!(relaxed.must_enforce(), Default::default());
+    /// let offline = Requirements { network: NetworkAccess::None, ..Requirements::default() };
+    /// assert!(offline.must_enforce().network && !offline.must_enforce().cpu);
+    /// let sealed = Requirements { isolation: Isolation::Required, ..offline };
+    /// assert_eq!(sealed.must_enforce(), sealed.wanted_limits());
+    /// ```
+    #[must_use]
+    pub fn must_enforce(&self) -> Enforcement {
+        if self.isolation == Isolation::BestEffort {
+            Enforcement {
+                network: self.network == NetworkAccess::None,
+                ..Enforcement::default()
+            }
+        } else {
+            self.wanted_limits()
         }
     }
 

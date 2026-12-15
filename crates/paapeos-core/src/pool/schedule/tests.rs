@@ -1,7 +1,8 @@
 use super::*;
 use crate::pool::testing::{machine, online, task, timing, view, with_gpus, Cases, NOW};
 use crate::pool::{
-    Allocatable, ContainerSpec, Enforcement, GpuRequest, NetworkAccess, Priority, Runner, TaskSpec,
+    Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, Priority,
+    Runner, TaskSpec,
 };
 
 const GIB: u64 = 1 << 30;
@@ -238,9 +239,10 @@ fn required_isolation_only_goes_where_every_limit_is_enforced() {
         }]
     );
     assert!(!waits(&decision).waits_for_capacity());
-    // Best effort runs on the same machine.
+    // Best effort with the network allowed runs on the same machine.
     let mut relaxed = sealed.clone();
     relaxed.requirements.isolation = Isolation::BestEffort;
+    relaxed.requirements.network = NetworkAccess::Allowed;
     assert_eq!(
         placed(&schedule(&relaxed, &view(&machines, &[], &timing))),
         MachineId(1)
@@ -254,6 +256,52 @@ fn required_isolation_only_goes_where_every_limit_is_enforced() {
     let machines = [partial, full];
     let decision = schedule(&sealed, &view(&machines, &[], &timing));
     assert_eq!(placed(&decision), MachineId(2));
+}
+
+/// Edge case: a task that must have no network is never run where the
+/// network cannot be cut, even with `best_effort` isolation (the default):
+/// it waits, with the reason.
+#[test]
+fn no_network_is_enforced_whatever_the_isolation() {
+    use crate::pool::{Profile, TaskRequest};
+    let timing = timing();
+    let profile = Profile {
+        commands: vec!["make".into()],
+        network: Some(false),
+        ..Profile::default()
+    };
+    let mut request = TaskRequest::new(
+        "offline",
+        "build",
+        "sealed",
+        TaskSpec::Process(crate::pool::ProcessSpec::new("make")),
+    );
+    request.requirements.network = NetworkAccess::None;
+    let requirements = profile.admit(&request).unwrap();
+    assert_eq!(requirements.isolation, Isolation::BestEffort);
+    let offline = Task::new(TaskId(1), request, requirements, "operator", NOW);
+    let process_only = online(machine(1));
+    let machines = [process_only];
+    let decision = schedule(&offline, &view(&machines, &[], &timing));
+    assert_eq!(
+        waits(&decision).verdicts[0].reasons,
+        vec![Reason::Isolation {
+            missing: vec![Limit::Network]
+        }]
+    );
+    // A runner that cuts the network takes it.
+    let mut both = online(machine(2));
+    both.runners.push(Runner {
+        kind: RunnerKind::Container,
+        enforces: Enforcement::all(),
+    });
+    let mut sealed_web = offline.clone();
+    sealed_web.spec = TaskSpec::Container(ContainerSpec::new("registry.example.org/web:1"));
+    let machines = [machines[0].clone(), both];
+    assert_eq!(
+        placed(&schedule(&sealed_web, &view(&machines, &[], &timing))),
+        MachineId(2)
+    );
 }
 
 #[test]

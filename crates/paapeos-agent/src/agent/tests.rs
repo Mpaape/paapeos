@@ -17,8 +17,8 @@ use paapeos_core::api::pool::{
     WorkResponse,
 };
 use paapeos_core::pool::{
-    Arch, Digest, EnvVar, Input, LogStream, Os, ProcessSpec, Requirements, RunnerKind, TaskId,
-    TaskSpec, TaskState,
+    Arch, Digest, EnvVar, Input, Isolation, LogStream, Os, ProcessSpec, Requirements, RunnerKind,
+    TaskId, TaskSpec, TaskState,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -697,6 +697,40 @@ async fn required_isolation_without_enforcement_is_refused() {
                 kind: RefusalKind::LimitUnavailable,
                 reason
             } if reason.contains("cpu, memory")
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(fake.starts(), 0);
+    assert!(!marker.exists());
+    running.stop().await.unwrap();
+}
+
+/// A task that must have no network is refused by a runner that cannot cut
+/// it, even with best-effort isolation: never run with the network.
+#[cfg(unix)]
+#[tokio::test]
+async fn no_network_without_enforcement_is_refused_whatever_the_isolation() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("ran");
+    let mut task = dispatch(shell(
+        "touch \"$MARK\"",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    ));
+    task.requirements.isolation = Isolation::BestEffort;
+    task.requirements.network = paapeos_core::pool::NetworkAccess::None;
+    fake.work.lock().unwrap().push_back(task);
+    running
+        .until(10, "the refusal", |fake| !fake.reports().is_empty())
+        .await;
+    let (_, outcome) = fake.reports()[0].clone();
+    assert!(
+        matches!(
+            &outcome,
+            Outcome::Refused {
+                kind: RefusalKind::LimitUnavailable,
+                reason
+            } if reason.contains("network")
         ),
         "{outcome:?}"
     );
