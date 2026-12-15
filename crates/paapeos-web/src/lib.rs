@@ -6,6 +6,7 @@ mod controllers;
 mod icons;
 mod mcp;
 mod prefs;
+mod qr;
 mod render;
 pub mod routes;
 pub mod settings;
