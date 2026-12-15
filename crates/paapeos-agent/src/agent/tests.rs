@@ -401,6 +401,7 @@ fn dispatch(spec: TaskSpec) -> Dispatch {
 }
 
 /// Waits for `path` to hold a whole line, and returns it.
+#[cfg(unix)]
 async fn read_line(path: &Path) -> String {
     for _ in 0..200 {
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -421,7 +422,102 @@ fn shell(script: &str, env: Vec<EnvVar>) -> TaskSpec {
     TaskSpec::Process(spec)
 }
 
-#[cfg(unix)]
+/// The arguments that make this test binary run only [`tree_program`].
+const TREE_ARGS: [&str; 4] = [
+    "agent::tests::tree_program",
+    "--exact",
+    "--ignored",
+    "--nocapture",
+];
+
+/// What the tests that must hold on every system (Windows too) run as a
+/// task, instead of a shell: this test binary again, running only this
+/// test in a role. The `parent` starts a `child`, which starts a
+/// `grandchild`; each appends `<role> <pid>` to `TREE_MARK`, then sleeps
+/// for two minutes. Run by anything else, it does nothing.
+#[test]
+#[ignore = "the program the tests run as a task, on every system"]
+fn tree_program() {
+    let (Ok(role), Ok(mark)) = (std::env::var("TREE_ROLE"), std::env::var("TREE_MARK")) else {
+        return;
+    };
+    let next = match role.as_str() {
+        "parent" => Some("child"),
+        "child" => Some("grandchild"),
+        _ => None,
+    };
+    let child = next.map(|next| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(TREE_ARGS)
+            .env("TREE_ROLE", next)
+            .env("TREE_MARK", &mark)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&mark)
+            .unwrap();
+        writeln!(file, "{role} {}", std::process::id()).unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(120));
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// The task that runs [`tree_program`] as its `parent`, writing to `mark`.
+fn tree(mark: &Path) -> TaskSpec {
+    let program = std::env::current_exe().unwrap();
+    let mut spec = ProcessSpec::new(&program.display().to_string());
+    spec.args = TREE_ARGS.iter().map(ToString::to_string).collect();
+    spec.env = vec![
+        EnvVar::plain("TREE_ROLE", "parent"),
+        EnvVar::plain("TREE_MARK", &mark.display().to_string()),
+    ];
+    TaskSpec::Process(spec)
+}
+
+/// Waits for the whole tree of [`tree_program`] to write to `mark`, and
+/// returns the process ids: parent, child, grandchild.
+async fn tree_pids(mark: &Path) -> Vec<String> {
+    for _ in 0..400 {
+        let text = std::fs::read_to_string(mark).unwrap_or_default();
+        let pids: BTreeMap<String, String> = text
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(role, pid)| (role.to_string(), pid.to_string()))
+            .collect();
+        if let (Some(parent), Some(child), Some(grandchild)) = (
+            pids.get("parent"),
+            pids.get("child"),
+            pids.get("grandchild"),
+        ) {
+            return vec![parent.clone(), child.clone(), grandchild.clone()];
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the tree never wrote {}", mark.display());
+}
+
+/// The attempt the fake server saw started.
+fn started(fake: &Script) -> AttemptRef {
+    fake.events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Start(attempt) => Some(attempt),
+            _ => None,
+        })
+        .unwrap()
+}
+
 fn alive(pid: &str) -> bool {
     let pid: u32 = pid.parse().unwrap();
     let mut system = sysinfo::System::new();
@@ -436,9 +532,8 @@ fn alive(pid: &str) -> bool {
         })
 }
 
-#[cfg(unix)]
 async fn eventually_dead(pid: &str) {
-    for _ in 0..100 {
+    for _ in 0..200 {
         if !alive(pid) {
             return;
         }
@@ -528,28 +623,24 @@ async fn a_conflict_on_the_start_or_the_report_is_asked_again() {
     running.stop().await.unwrap();
 }
 
-/// A1, the agent's side: a partition outlasts the lease, the agent kills
-/// the attempt's whole process tree and reports it fenced (never a
-/// success); the server, which moved on, refuses that late report, and the
-/// agent forgets it.
-#[cfg(unix)]
+/// A1, the agent's side, on every system: a partition outlasts the lease,
+/// the agent kills the attempt's whole process tree (a grandchild too) and
+/// reports it fenced (never a success); the server, which moved on,
+/// refuses that late report, and the agent forgets it.
 #[tokio::test]
 async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
-    let marker = running.marker("pids");
-    fake.work.lock().unwrap().push_back(dispatch(shell(
-        "sleep 120 & echo $$ $! > \"$MARK\"; wait",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    )));
-    let pids = read_line(&marker).await;
-    let (shell_pid, child_pid) = pids.split_once(' ').unwrap();
-    assert!(alive(shell_pid) && alive(child_pid));
+    let marker = running.marker("tree");
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
+    let pids = tree_pids(&marker).await;
+    assert!(pids.iter().all(|pid| alive(pid)));
 
     *fake.mode.lock().unwrap() = Some(Mode::Unreachable);
     let cut = Instant::now();
-    eventually_dead(shell_pid).await;
-    eventually_dead(child_pid).await;
+    for pid in &pids {
+        eventually_dead(pid).await;
+    }
     let took = cut.elapsed();
     assert!(took <= Duration::from_secs(4), "killed after {took:?}");
 
@@ -582,19 +673,17 @@ async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
 
 /// What a fenced attempt printed, and why it was killed, reach the server
 /// once it answers again, before the report.
-#[cfg(unix)]
 #[tokio::test]
 async fn the_output_of_a_fenced_attempt_is_sent_when_the_server_is_back() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
-    let marker = running.marker("pid");
-    fake.work.lock().unwrap().push_back(dispatch(shell(
-        "echo $$ > \"$MARK\"; exec sleep 120",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    )));
-    let pid = read_line(&marker).await;
+    let marker = running.marker("tree");
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
+    let pids = tree_pids(&marker).await;
     *fake.mode.lock().unwrap() = Some(Mode::Unreachable);
-    eventually_dead(&pid).await;
+    for pid in &pids {
+        eventually_dead(pid).await;
+    }
     // Longer than the few tries the agent gives its output on its own.
     tokio::time::sleep(Duration::from_secs(5)).await;
     *fake.mode.lock().unwrap() = Some(Mode::Normal);
@@ -619,74 +708,54 @@ async fn the_output_of_a_fenced_attempt_is_sent_when_the_server_is_back() {
     running.stop().await.unwrap();
 }
 
-#[cfg(unix)]
+/// On every system: an attempt the server fences loses its whole process
+/// tree and is never reported.
 #[tokio::test]
 async fn an_attempt_the_server_fences_is_killed_and_never_reported() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
-    let marker = running.marker("pid");
-    let task = dispatch(shell(
-        "echo $$ > \"$MARK\"; exec sleep 120",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    ));
-    fake.work.lock().unwrap().push_back(task);
-    let pid = read_line(&marker).await;
-    let started = fake
-        .events()
-        .into_iter()
-        .find_map(|event| match event {
-            Event::Start(attempt) => Some(attempt),
-            _ => None,
-        })
-        .unwrap();
-    fake.fence.lock().unwrap().push(started);
-    eventually_dead(&pid).await;
+    let marker = running.marker("tree");
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
+    let pids = tree_pids(&marker).await;
+    fake.fence.lock().unwrap().push(started(&fake));
+    for pid in &pids {
+        eventually_dead(pid).await;
+    }
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(fake.reports().is_empty());
     running.stop().await.unwrap();
 }
 
-#[cfg(unix)]
+/// On every system: a cancelled attempt loses its whole process tree and
+/// is reported cancelled.
 #[tokio::test]
 async fn a_cancelled_attempt_stops_and_is_reported_cancelled() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
-    let marker = running.marker("pid");
-    fake.work.lock().unwrap().push_back(dispatch(shell(
-        "echo $$ > \"$MARK\"; exec sleep 120",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    )));
-    let pid = read_line(&marker).await;
-    let started = fake
-        .events()
-        .into_iter()
-        .find_map(|event| match event {
-            Event::Start(attempt) => Some(attempt),
-            _ => None,
-        })
-        .unwrap();
-    fake.cancel.lock().unwrap().push(started);
+    let marker = running.marker("tree");
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
+    let pids = tree_pids(&marker).await;
+    let attempt = started(&fake);
+    fake.cancel.lock().unwrap().push(attempt);
     running
         .until(10, "the cancel report", |fake| !fake.reports().is_empty())
         .await;
-    assert_eq!(fake.reports()[0], (started, Outcome::Cancelled));
-    eventually_dead(&pid).await;
+    assert_eq!(fake.reports()[0], (attempt, Outcome::Cancelled));
+    for pid in &pids {
+        eventually_dead(pid).await;
+    }
     running.stop().await.unwrap();
 }
 
 /// Cancelled during dispatch, as the server sees it: the start is answered
 /// "do not run", and nothing runs or is reported.
-#[cfg(unix)]
 #[tokio::test]
 async fn an_attempt_cancelled_before_its_start_never_runs() {
     let fake = Fake::default();
     *fake.start_runs.lock().unwrap() = Some(false);
     let running = Running::start(fake.clone()).await;
     let marker = running.marker("ran");
-    fake.work.lock().unwrap().push_back(dispatch(shell(
-        "touch \"$MARK\"",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    )));
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
     running
         .until(10, "the start", |fake| fake.starts() == 1)
         .await;
@@ -698,7 +767,6 @@ async fn an_attempt_cancelled_before_its_start_never_runs() {
 
 /// A4, the agent's side: a bundle whose content is not what its digest
 /// names is refused before the agent even asks to start the attempt.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_tampered_bundle_is_refused_before_the_attempt_starts() {
     let fake = Fake::default();
@@ -712,10 +780,7 @@ async fn a_tampered_bundle_is_refused_before_the_attempt_starts() {
     )
     .unwrap();
     let marker = running.marker("ran");
-    let mut task = dispatch(shell(
-        "touch \"$MARK\"",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    ));
+    let mut task = dispatch(tree(&marker));
     task.inputs = vec![Input::Bundle { digest, path: None }];
     fake.work.lock().unwrap().push_back(task);
     running
@@ -798,16 +863,12 @@ async fn preparing_an_attempt_lasts_while_the_heartbeats_keep_it() {
 
 /// A task that requires a limit this machine cannot enforce is refused,
 /// never run unenforced.
-#[cfg(unix)]
 #[tokio::test]
 async fn required_isolation_without_enforcement_is_refused() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
     let marker = running.marker("ran");
-    let mut task = dispatch(shell(
-        "touch \"$MARK\"",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    ));
+    let mut task = dispatch(tree(&marker));
     task.requirements.isolation = Isolation::Required;
     fake.work.lock().unwrap().push_back(task);
     running
@@ -831,16 +892,12 @@ async fn required_isolation_without_enforcement_is_refused() {
 
 /// A task that must have no network is refused by a runner that cannot cut
 /// it, even with best-effort isolation: never run with the network.
-#[cfg(unix)]
 #[tokio::test]
 async fn no_network_without_enforcement_is_refused_whatever_the_isolation() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
     let marker = running.marker("ran");
-    let mut task = dispatch(shell(
-        "touch \"$MARK\"",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    ));
+    let mut task = dispatch(tree(&marker));
     task.requirements.isolation = Isolation::BestEffort;
     task.requirements.network = paapeos_core::pool::NetworkAccess::None;
     fake.work.lock().unwrap().push_back(task);
@@ -863,21 +920,20 @@ async fn no_network_without_enforcement_is_refused_whatever_the_isolation() {
     running.stop().await.unwrap();
 }
 
-/// A heartbeat refused as coming from an older incarnation: what ran is
-/// killed and forgotten, and a new session opens.
-#[cfg(unix)]
+/// On every system: a heartbeat refused as coming from an older
+/// incarnation: what ran is killed, whole tree, and forgotten, and a new
+/// session opens.
 #[tokio::test]
 async fn an_old_incarnation_kills_what_it_held_and_opens_a_new_session() {
     let fake = Fake::default();
     let running = Running::start(fake.clone()).await;
-    let marker = running.marker("pid");
-    fake.work.lock().unwrap().push_back(dispatch(shell(
-        "echo $$ > \"$MARK\"; exec sleep 120",
-        vec![EnvVar::plain("MARK", &marker.display().to_string())],
-    )));
-    let pid = read_line(&marker).await;
+    let marker = running.marker("tree");
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
+    let pids = tree_pids(&marker).await;
     *fake.old_incarnation.lock().unwrap() = true;
-    eventually_dead(&pid).await;
+    for pid in &pids {
+        eventually_dead(pid).await;
+    }
     running
         .until(15, "a second session", |fake| {
             fake.events().contains(&Event::Session(2))
