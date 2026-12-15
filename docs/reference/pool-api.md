@@ -262,7 +262,7 @@ the values the server knows of, on a best-effort basis.
 | `stale` | | its newest sample is too old |
 | `not_reconciled` | | it has not reported since the server started |
 | `draining` | | an operator drains it |
-| `arch`, `os` | `wanted`, `has` | not the architecture or system the task needs |
+| `arch`, `os` | `wanted`, `has` | not the architecture or system the task needs, compared with what the runner that would run it runs on (`has`): a runner's `platform` when it has one (a container engine that runs Linux in a virtual machine on macOS or Windows), else the machine's own |
 | `runner` | | no runner of it carries out the spec (or fetches the task's inputs: the cluster runner fetches none), or none the task accepts |
 | `isolation` | `missing` | the task requires limits no fitting runner enforces |
 | `label` | `key`, `wanted`, `has` | a required label is missing or has another value |
@@ -362,7 +362,7 @@ digits), not the identity.
     "labels": {"self.zone": "attic", "self.tool.cargo": "1.100"},
     "runners": [
       {"kind": "process", "enforces": {"time": true}},
-      {"kind": "container", "enforces": {"cpu": true, "memory": true, "time": true, "network": true}}
+      {"kind": "container", "enforces": {"cpu": true, "memory": true, "time": true, "network": true}, "platform": {"os": "linux", "arch": "amd64"}}
     ],
     "allocatable": {"cpu_millis": 14000, "memory_bytes": 60129542144, "disk_bytes": 500000000000, "max_tasks": 8},
     "storage_group": null,

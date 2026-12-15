@@ -157,8 +157,8 @@ flowchart TD
     task(["a queued task"]) --> filter
     subgraph filter["1. Filter: every reason is kept"]
         f1["online, reconciled, not draining"]
-        f2["architecture, system"]
-        f3["a runner for the spec the task accepts;<br/>with isolation required, one that enforces every limit asked for"]
+        f2["a runner for the spec the task accepts,<br/>on the architecture and system it asks for<br/>(a runner's platform: Linux containers on a Mac)"]
+        f3["with isolation required, one that enforces every limit asked for"]
         f4["required labels (an operator's, or self.* where the task asks for them)"]
         f5["fits at all: allocatable ≥ request, enough matching GPUs"]
         f6["fits now: processor, memory, scratch disk, a slot,<br/>free GPU devices, after every commitment"]

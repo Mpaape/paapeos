@@ -126,6 +126,10 @@ what they have and how busy they are, and the scheduler chooses.
 
 ### Limits and policy
 
+- A task's architecture and system are compared with what the runner that
+  would run it runs on: a runner may announce a platform of its own (a
+  container engine that runs Linux in a virtual machine on macOS or
+  Windows); without one, it is the machine's.
 - Each runner announces which limits it can enforce (processor, memory,
   disk, time, network). A task with `isolation = "required"` only goes to a
   runner that enforces every limit it asks for; with no such machine it

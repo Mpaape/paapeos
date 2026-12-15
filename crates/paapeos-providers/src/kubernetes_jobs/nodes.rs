@@ -427,6 +427,7 @@ fn describe_node(
         runners: vec![Runner {
             kind: RunnerKind::Cluster,
             enforces: enforcement(),
+            platform: None,
         }],
         allocatable: Some(offered),
         storage_group: None,

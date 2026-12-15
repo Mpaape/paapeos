@@ -2,8 +2,8 @@ use super::*;
 use crate::pool::availability;
 use crate::pool::testing::{machine, online, task, timing, view, with_gpus, Cases, NOW};
 use crate::pool::{
-    Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, Priority,
-    Runner, TaskSpec,
+    Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, Platform,
+    Priority, Runner, TaskSpec,
 };
 
 const GIB: u64 = 1 << 30;
@@ -110,6 +110,7 @@ fn each_filter_rejects_with_its_reason() {
     container_only.runners = vec![Runner {
         kind: RunnerKind::Container,
         enforces: Enforcement::all(),
+        platform: None,
     }];
     cases.push((
         "runner",
@@ -228,6 +229,7 @@ fn required_isolation_only_goes_where_every_limit_is_enforced() {
             time: true,
             ..Enforcement::default()
         },
+        platform: None,
     }];
     // No capable machine: the task waits with the reason, and never runs
     // unenforced.
@@ -253,6 +255,7 @@ fn required_isolation_only_goes_where_every_limit_is_enforced() {
     full.runners = vec![Runner {
         kind: RunnerKind::Process,
         enforces: Enforcement::all(),
+        platform: None,
     }];
     let machines = [partial, full];
     let decision = schedule(&sealed, &view(&machines, &[], &timing));
@@ -295,6 +298,7 @@ fn no_network_is_enforced_whatever_the_isolation() {
     both.runners.push(Runner {
         kind: RunnerKind::Container,
         enforces: Enforcement::all(),
+        platform: None,
     });
     let mut sealed_web = offline.clone();
     sealed_web.spec = TaskSpec::Container(ContainerSpec::new("registry.example.org/web:1"));
@@ -313,10 +317,12 @@ fn the_runner_is_chosen_to_fit_the_spec_and_the_isolation() {
         Runner {
             kind: RunnerKind::Container,
             enforces: Enforcement::all(),
+            platform: None,
         },
         Runner {
             kind: RunnerKind::Process,
             enforces: Enforcement::default(),
+            platform: None,
         },
     ];
     let mut web = task(1, 1000, GIB);
@@ -332,6 +338,96 @@ fn the_runner_is_chosen_to_fit_the_spec_and_the_isolation() {
     }
 }
 
+/// A task's system and architecture are those of the runner that would run
+/// it: a Mac whose container engine runs Linux in a virtual machine takes a
+/// Linux container, never a Linux process, and a container of another
+/// architecture waits.
+#[test]
+fn a_task_runs_on_the_platform_of_its_runner() {
+    let timing = timing();
+    let mut mac = online(machine(1));
+    mac.os = Os::Macos;
+    mac.arch = Arch::Arm64;
+    mac.runners = vec![
+        Runner {
+            kind: RunnerKind::Process,
+            enforces: Enforcement::default(),
+            platform: None,
+        },
+        Runner {
+            kind: RunnerKind::Container,
+            enforces: Enforcement::all(),
+            platform: Some(Platform {
+                os: Os::Linux,
+                arch: Arch::Arm64,
+            }),
+        },
+    ];
+    let machines = [mac];
+    let pool = view(&machines, &[], &timing);
+    let container = |id, os, arch| {
+        let mut task = task(id, 1000, GIB);
+        task.spec = TaskSpec::Container(ContainerSpec::new("registry.example.org/build:1"));
+        task.requirements.os = os;
+        task.requirements.arch = arch;
+        task
+    };
+    let process = |id, os| {
+        let mut task = task(id, 1000, GIB);
+        task.requirements.os = os;
+        task
+    };
+
+    let linux_container = schedule(&container(1, Some(Os::Linux), None), &pool);
+    match &linux_container {
+        Decision::Place(placement) => assert_eq!(placement.runner, RunnerKind::Container),
+        Decision::Wait(why) => panic!("{}", why.summary()),
+    }
+    let arm_container = schedule(&container(2, Some(Os::Linux), Some(Arch::Arm64)), &pool);
+    assert_eq!(placed(&arm_container), MachineId(1));
+    assert_eq!(
+        reasons_of(&schedule(&process(3, Some(Os::Linux)), &pool), 1),
+        vec![Reason::Os {
+            wanted: Os::Linux,
+            has: Os::Macos,
+        }]
+    );
+    match schedule(&process(4, Some(Os::Macos)), &pool) {
+        Decision::Place(placement) => assert_eq!(placement.runner, RunnerKind::Process),
+        Decision::Wait(why) => panic!("{}", why.summary()),
+    }
+    assert_eq!(
+        reasons_of(&schedule(&container(5, Some(Os::Macos), None), &pool), 1),
+        vec![Reason::Os {
+            wanted: Os::Macos,
+            has: Os::Linux,
+        }]
+    );
+    assert_eq!(
+        reasons_of(
+            &schedule(&container(6, Some(Os::Windows), Some(Arch::Amd64)), &pool),
+            1
+        ),
+        vec![
+            Reason::Arch {
+                wanted: Arch::Amd64,
+                has: Arch::Arm64,
+            },
+            Reason::Os {
+                wanted: Os::Windows,
+                has: Os::Linux,
+            },
+        ]
+    );
+    assert_eq!(
+        runner_for(&container(7, None, Some(Arch::Amd64)), &machines[0]),
+        Err(Reason::Arch {
+            wanted: Arch::Amd64,
+            has: Arch::Arm64,
+        })
+    );
+}
+
 /// The cluster runner fetches no inputs: a task with inputs never goes to
 /// a node that only has it, and waits with the reason `runner` instead of
 /// being refused there again and again.
@@ -342,6 +438,7 @@ fn the_cluster_runner_takes_no_task_with_inputs() {
     node.runners = vec![Runner {
         kind: RunnerKind::Cluster,
         enforces: Enforcement::all(),
+        platform: None,
     }];
     let mut job = task(1, 1000, GIB);
     job.spec = TaskSpec::Container(ContainerSpec::new("registry.example.org/build:1"));

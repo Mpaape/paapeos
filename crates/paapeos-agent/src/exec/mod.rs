@@ -24,8 +24,8 @@ pub use process::{directory_inside, inside, ProcessExecutor};
 
 use crate::logs::{self, SharedLog};
 use paapeos_core::pool::{
-    AttemptRef, Enforcement, Gpu, LogStream, RefusalKind, Requirements, Runner, RunnerKind,
-    TaskSpec,
+    AttemptRef, Enforcement, Gpu, LogStream, Platform, RefusalKind, Requirements, Runner,
+    RunnerKind, TaskSpec,
 };
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -168,11 +168,19 @@ pub trait Executor: Send + Sync {
     /// A [`Refusal`] when it cannot run the job; nothing ran.
     fn prepare(&self, job: &Job) -> Result<Prepared, Refusal>;
 
+    /// The system and architecture its tasks run on when they are not the
+    /// machine's own (a container engine that runs Linux in a virtual
+    /// machine); `None`, the default, for the machine's.
+    fn platform(&self) -> Option<Platform> {
+        None
+    }
+
     /// The runner as the machine announces it.
     fn runner(&self) -> Runner {
         Runner {
             kind: self.kind(),
             enforces: self.enforces(),
+            platform: self.platform(),
         }
     }
 }

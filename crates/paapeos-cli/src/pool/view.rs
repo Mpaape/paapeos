@@ -575,10 +575,13 @@ pub fn machine_blocks(texts: &Texts, view: &MachineView, now: u64) -> Vec<Block>
             .into_iter()
             .filter_map(|(yes, limit)| yes.then_some(limit))
             .collect();
-            vec![
-                Cell::code(runner.kind.slug()),
-                Cell::text(limits_text(texts, &enforced)),
-            ]
+            // A runner whose tasks run on another platform than the
+            // machine's (Linux containers on a Mac) says which.
+            let kind = match runner.platform {
+                Some(platform) => format!("{} {platform}", runner.kind.slug()),
+                None => runner.kind.slug().to_string(),
+            };
+            vec![Cell::code(kind), Cell::text(limits_text(texts, &enforced))]
         })
         .collect();
     blocks.push(Block::Table {

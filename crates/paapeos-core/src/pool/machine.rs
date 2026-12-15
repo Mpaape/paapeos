@@ -463,6 +463,55 @@ pub struct Runner {
     /// placed on a runner that enforces every limit the task asks for.
     #[serde(default)]
     pub enforces: Enforcement,
+    /// The system and architecture its tasks run on when they are not the
+    /// machine's own: a container engine on macOS or Windows runs Linux
+    /// containers in a virtual machine. `None`: the machine's. A task's
+    /// `os` and `arch` are compared with the platform of the runner that
+    /// would run it ([`Machine::platform_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<Platform>,
+}
+
+/// A system and a processor architecture: what a runner's tasks run on.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::pool::{Arch, Os, Platform};
+///
+/// assert_eq!(
+///     Platform::parse("linux/aarch64"),
+///     Some(Platform { os: Os::Linux, arch: Arch::Arm64 })
+/// );
+/// assert_eq!(Platform::parse("plan9/amd64"), None);
+/// assert_eq!(Platform { os: Os::Linux, arch: Arch::Amd64 }.to_string(), "linux/amd64");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Platform {
+    /// The system.
+    pub os: Os,
+    /// The processor architecture.
+    pub arch: Arch,
+}
+
+impl Platform {
+    /// `<os>/<arch>` as container engines write it (`linux/amd64`,
+    /// `linux/x86_64`, `windows/amd64`); `None` for a system or an
+    /// architecture this build does not know.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Platform> {
+        let (os, arch) = text.trim().split_once('/')?;
+        Some(Platform {
+            os: os.trim().parse().ok()?,
+            arch: arch.trim().parse().ok()?,
+        })
+    }
+}
+
+impl std::fmt::Display for Platform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.os, self.arch)
+    }
 }
 
 /// How a machine came into the pool.
@@ -679,6 +728,7 @@ impl Registration {
                 .map(|kind| Runner {
                     kind,
                     enforces: Enforcement::default(),
+                    platform: None,
                 })
                 .collect(),
             allocatable: None,
@@ -783,6 +833,13 @@ impl Registration {
             if runner.kind == RunnerKind::Unknown {
                 return Err(ValidationError::Unknown {
                     field: format!("runners[{index}]"),
+                });
+            }
+            if runner.platform.is_some_and(|platform| {
+                platform.os == Os::Unknown || platform.arch == Arch::Unknown
+            }) {
+                return Err(ValidationError::Unknown {
+                    field: format!("runners[{index}].platform"),
                 });
             }
             if self.runners[..index]
@@ -1087,6 +1144,16 @@ impl Machine {
         self.runners.iter().find(|runner| runner.kind == kind)
     }
 
+    /// The system and architecture the tasks of `runner` run on: the
+    /// runner's own platform, or else the machine's.
+    #[must_use]
+    pub fn platform_of(&self, runner: &Runner) -> Platform {
+        runner.platform.unwrap_or(Platform {
+            os: self.os,
+            arch: self.arch,
+        })
+    }
+
     /// The name the audit log records for what this machine does:
     /// `machine:<name>`.
     #[must_use]
@@ -1211,6 +1278,7 @@ mod tests {
         let runner = |kind| Runner {
             kind,
             enforces: Enforcement::default(),
+            platform: None,
         };
         let allocatable = |cpu_millis, memory_bytes, max_tasks| Allocatable {
             cpu_millis,
@@ -1279,6 +1347,19 @@ mod tests {
                 "runners",
                 Registration {
                     runners: vec![runner(RunnerKind::Process), runner(RunnerKind::Process)],
+                    ..registration()
+                },
+            ),
+            (
+                "runners[0].platform",
+                Registration {
+                    runners: vec![Runner {
+                        platform: Some(Platform {
+                            os: Os::Linux,
+                            arch: Arch::Unknown,
+                        }),
+                        ..runner(RunnerKind::Container)
+                    }],
                     ..registration()
                 },
             ),

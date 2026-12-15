@@ -37,6 +37,7 @@ pub(crate) fn machine_view() -> MachineView {
                 time: true,
                 ..Enforcement::default()
             },
+            platform: None,
         },
         Runner {
             kind: RunnerKind::Container,
@@ -47,6 +48,7 @@ pub(crate) fn machine_view() -> MachineView {
                 network: true,
                 disk: false,
             },
+            platform: None,
         },
     ];
     registration.gpus = vec![Gpu {
@@ -451,6 +453,25 @@ fn a_machine_in_full() {
     assert!(shown.contains("self.zone  attic   the machine"), "{shown}");
     assert!(shown.contains("trust      builds  an operator"), "{shown}");
     assert!(shown.contains("sample #9"), "{shown}");
+}
+
+/// A runner whose tasks run on another platform than the machine (Linux
+/// containers on a Mac) says which.
+#[test]
+fn a_runner_on_another_platform_says_which() {
+    let mut view = machine_view();
+    view.machine.os = paapeos_core::pool::Os::Macos;
+    view.machine.arch = paapeos_core::pool::Arch::Arm64;
+    view.machine.runners[1].platform = Some(paapeos_core::pool::Platform {
+        os: paapeos_core::pool::Os::Linux,
+        arch: paapeos_core::pool::Arch::Arm64,
+    });
+    let shown = text(&render::blocks(&machine_blocks(&en(), &view, NOW)));
+    assert!(
+        shown.contains("container linux/arm64  processor, memory, time, network"),
+        "{shown}"
+    );
+    assert!(shown.contains("process                time"), "{shown}");
 }
 
 #[test]

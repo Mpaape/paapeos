@@ -67,8 +67,8 @@ pub use capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, 
 pub use lifecycle::{AgentLease, Contact, NotCurrent, Start, TransitionError};
 pub use machine::{
     physical_identity, Allocatable, Arch, ArchError, Connectivity, Enforcement, Gpu, Limit,
-    Machine, MachineId, Origin, Os, OsError, Registration, Runner, RunnerKind, Sample, StaleSample,
-    Usage,
+    Machine, MachineId, Origin, Os, OsError, Platform, Registration, Runner, RunnerKind, Sample,
+    StaleSample, Usage,
 };
 pub use policy::{PolicyError, PoolSettings, Profile};
 pub use records::{

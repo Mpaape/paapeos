@@ -96,8 +96,12 @@ scratch directory, with its inputs checked first.
   `PAAPEOS_SCRATCH`; `TMPDIR`, `TEMP` and `TMP` point into the scratch
   directory. On Unix it is the leader of its own process group, so stopping
   it stops every process it started. It enforces only the time limit.
-- **Container runner** (offered when `podman` or `docker` is on the `PATH`
-  and answers): the container gets the scratch directory as `/work`,
+- **Container runner** (offered when `podman` or `docker` is on the `PATH`,
+  answers, and runs Linux containers): it announces the system and
+  architecture its containers run on, from the engine's `info` (Linux in a
+  virtual machine on macOS or Windows), and the scheduler compares a
+  task's `os` and `arch` with those. The container gets the scratch
+  directory as `/work`,
   `--cpus` and `--memory` from the task's requirements, `--network none`
   when the task must have no network, and the GPUs it holds. Variables
   reach it through an environment file only the agent's user can read,

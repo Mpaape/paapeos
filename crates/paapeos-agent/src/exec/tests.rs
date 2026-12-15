@@ -196,6 +196,7 @@ fn engine(kind: EngineKind) -> ContainerExecutor {
         Engine {
             kind,
             program: PathBuf::from("/usr/bin").join(kind.command()),
+            platform: None,
         },
         Duration::from_secs(7),
     )
@@ -351,6 +352,56 @@ fn an_engine_is_found_on_the_search_path() {
     assert_eq!(find_program("podman", Some(&path)), Some(program));
     assert_eq!(find_program("docker", Some(&path)), None);
     assert_eq!(find_program("podman", None), None);
+}
+
+/// The container runner says what its containers run on, as the engine's
+/// `info` says it (Linux in a virtual machine on macOS or Windows); an
+/// engine that runs only containers of another system is not offered; one
+/// whose `info` has no template is, on the machine's own platform.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_engine_says_what_its_containers_run_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = |name: &str, script: &str| {
+        let dir = TempDir::new(name);
+        let program = dir.0.join("docker");
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    };
+    let detect = |dir: &TempDir| {
+        let path = std::env::join_paths([dir.0.clone()]).unwrap();
+        async move { Engine::detect_in(&[EngineKind::Docker], Some(&path)).await }
+    };
+
+    let vm = fake(
+        "engine-vm",
+        r#"case "$*" in *--format*) echo "linux/aarch64";; esac; exit 0"#,
+    );
+    let engine = detect(&vm).await.expect("a Linux engine is offered");
+    let platform = Platform {
+        os: paapeos_core::pool::Os::Linux,
+        arch: paapeos_core::pool::Arch::Arm64,
+    };
+    assert_eq!(engine.platform, Some(platform));
+    let runner = ContainerExecutor::new(engine, Duration::from_secs(1)).runner();
+    assert_eq!(runner.platform, Some(platform));
+
+    let windows = fake(
+        "engine-windows",
+        r#"case "$*" in *--format*) echo "windows/x86_64";; esac; exit 0"#,
+    );
+    assert_eq!(detect(&windows).await, None, "Windows containers");
+
+    let old = fake(
+        "engine-old",
+        r#"case "$*" in *--format*) exit 125;; esac; exit 0"#,
+    );
+    let engine = detect(&old).await.expect("an engine that answers info");
+    assert_eq!(engine.platform, None);
+
+    let broken = fake("engine-broken", "exit 1");
+    assert_eq!(detect(&broken).await, None);
 }
 
 #[test]

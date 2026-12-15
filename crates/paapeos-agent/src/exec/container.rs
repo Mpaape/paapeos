@@ -20,7 +20,9 @@
 use super::{
     base_env, env_file, with_env, CommandLine, Executor, Job, Prepared, Refusal, StopCommands,
 };
-use paapeos_core::pool::{Enforcement, NetworkAccess, RefusalKind, RunnerKind, TaskSpec};
+use paapeos_core::pool::{
+    Enforcement, NetworkAccess, Os, Platform, RefusalKind, RunnerKind, TaskSpec,
+};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +45,15 @@ impl EngineKind {
             EngineKind::Docker => "docker",
         }
     }
+
+    /// The template of `info --format` that prints what the engine's
+    /// containers run on, as `<os>/<arch>`.
+    fn platform_template(self) -> &'static str {
+        match self {
+            EngineKind::Podman => "{{.Host.OS}}/{{.Host.Arch}}",
+            EngineKind::Docker => "{{.OSType}}/{{.Architecture}}",
+        }
+    }
 }
 
 /// A container engine found on the machine.
@@ -52,45 +63,96 @@ pub struct Engine {
     pub kind: EngineKind,
     /// Its command, by full path.
     pub program: PathBuf,
+    /// The system and architecture its containers run on, as its `info`
+    /// says: Linux in a virtual machine on macOS or Windows. `None` when
+    /// it did not say; the machine's own are assumed.
+    pub platform: Option<Platform>,
+}
+
+/// What an engine's `info` said.
+enum Info {
+    /// It did not answer.
+    Silent,
+    /// It answered, without saying what its containers run on.
+    Unsaid,
+    /// Its containers run on this.
+    Platform(Platform),
 }
 
 impl Engine {
     /// The first engine of `kinds` (in that order) whose command is on the
-    /// search path and answers `info` within twenty seconds; `None` when
-    /// none does.
+    /// search path, answers `info` within twenty seconds and runs Linux
+    /// containers (the only ones this executor starts); `None` when none
+    /// does.
     pub async fn detect(kinds: &[EngineKind]) -> Option<Engine> {
-        let path = std::env::var_os("PATH");
+        Engine::detect_in(kinds, std::env::var_os("PATH").as_deref()).await
+    }
+
+    /// [`Engine::detect`] in the directories of `path` (a `PATH` value).
+    pub async fn detect_in(kinds: &[EngineKind], path: Option<&std::ffi::OsStr>) -> Option<Engine> {
         for &kind in kinds {
-            let Some(program) = find_program(kind.command(), path.as_deref()) else {
+            let Some(program) = find_program(kind.command(), path) else {
                 continue;
             };
-            let engine = Engine { kind, program };
-            if engine.answers().await {
-                return Some(engine);
+            let mut engine = Engine {
+                kind,
+                program,
+                platform: None,
+            };
+            match engine.info().await {
+                Info::Silent => tracing::info!(
+                    engine = kind.command(),
+                    "found, but it does not answer: the container runner is not offered"
+                ),
+                Info::Platform(platform) if platform.os != Os::Linux => tracing::info!(
+                    engine = kind.command(),
+                    %platform,
+                    "it runs containers of another system, and the container runner only runs \
+                     Linux containers: it is not offered"
+                ),
+                Info::Platform(platform) => {
+                    engine.platform = Some(platform);
+                    return Some(engine);
+                }
+                Info::Unsaid => return Some(engine),
             }
-            tracing::info!(
-                engine = kind.command(),
-                "found, but it does not answer: the container runner is not offered"
-            );
         }
         None
     }
 
-    /// Whether `<engine> info` succeeds.
-    async fn answers(&self) -> bool {
+    /// What `<engine> info` says: the platform of its containers when
+    /// `info --format` answers with one, else whether plain `info`
+    /// succeeds (an engine whose `info` has no such template).
+    async fn info(&self) -> Info {
+        let template = self.kind.platform_template();
+        if let Some(said) = self.run(&["info", "--format", template]).await {
+            return Platform::parse(&said).map_or(Info::Unsaid, Info::Platform);
+        }
+        if self.run(&["info"]).await.is_some() {
+            Info::Unsaid
+        } else {
+            Info::Silent
+        }
+    }
+
+    /// What `<engine> <args>` printed when it succeeded within twenty
+    /// seconds.
+    async fn run(&self, args: &[&str]) -> Option<String> {
         let mut command = tokio::process::Command::new(&self.program);
         command
-            .arg("info")
+            .args(args)
             .env_clear()
             .envs(engine_env())
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        matches!(
-            tokio::time::timeout(Duration::from_secs(20), command.status()).await,
-            Ok(Ok(status)) if status.success()
-        )
+        match tokio::time::timeout(Duration::from_secs(20), command.output()).await {
+            Ok(Ok(output)) if output.status.success() => {
+                Some(String::from_utf8_lossy(&output.stdout).into_owned())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -216,6 +278,10 @@ impl Executor for ContainerExecutor {
             network: true,
             disk: false,
         }
+    }
+
+    fn platform(&self) -> Option<Platform> {
+        self.engine.platform
     }
 
     fn prepare(&self, job: &Job) -> Result<Prepared, Refusal> {

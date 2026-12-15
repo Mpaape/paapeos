@@ -38,7 +38,7 @@ use super::attempt::{AttemptKey, Commitment, RefusalKind};
 use super::capacity::{
     disk_available, free_but_disk, gpu_matches, pick_gpus, Availability, Holding, Resource,
 };
-use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, RunnerKind};
+use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, Platform, RunnerKind};
 use super::task::{Task, TaskId, TaskState};
 use super::timing::Timing;
 use serde::{Deserialize, Serialize};
@@ -75,18 +75,22 @@ pub enum Reason {
     NotReconciled,
     /// An operator is draining it.
     Draining,
-    /// Its architecture is not the one the task needs.
+    /// The architecture its tasks would run on is not the one the task
+    /// needs.
     Arch {
         /// What the task needs.
         wanted: Arch,
-        /// What the machine is.
+        /// What its first runner that could take the task runs on: the
+        /// machine's own, or the runner's platform.
         has: Arch,
     },
-    /// Its operating system is not the one the task needs.
+    /// The operating system its tasks would run on is not the one the task
+    /// needs.
     Os {
         /// What the task needs.
         wanted: Os,
-        /// What the machine runs.
+        /// What its first runner that could take the task runs on: the
+        /// machine's own, or the runner's platform.
         has: Os,
     },
     /// None of its runners can carry out the task's spec, or none is one
@@ -272,27 +276,77 @@ pub enum Decision {
 }
 
 /// The runner that carries out `task` on `machine`: among the runners that
-/// can take it (its spec and its inputs, [`RunnerKind::takes`]) and that
-/// the task accepts, the first in a stable order that enforces every limit
-/// the task must have enforced (all it asks for with required isolation,
-/// the network when it must have none).
+/// can take it (its spec and its inputs, [`RunnerKind::takes`]), that the
+/// task accepts and whose tasks run on the system and architecture it asks
+/// for ([`Machine::platform_of`]: a container engine on macOS runs Linux),
+/// the first in a stable order that enforces every limit the task must
+/// have enforced (all it asks for with required isolation, the network
+/// when it must have none).
 ///
 /// # Errors
 ///
-/// [`Reason::Runner`] when no runner can take it, and [`Reason::Isolation`]
-/// with what the best of them misses when none enforces enough.
+/// [`Reason::Runner`] when no runner can take it; [`Reason::Arch`] or
+/// [`Reason::Os`] when none runs on what the task asks for; and
+/// [`Reason::Isolation`] with what the best of them misses when none
+/// enforces enough.
 pub fn runner_for(task: &Task, machine: &Machine) -> Result<RunnerKind, Reason> {
+    choose_runner(task, machine).map_err(|mut reasons| reasons.remove(0))
+}
+
+/// [`runner_for`], with every reason when there is more than one (the
+/// architecture and the system both wrong).
+fn choose_runner(task: &Task, machine: &Machine) -> Result<RunnerKind, Vec<Reason>> {
     let needs = &task.requirements;
-    let mut fitting: Vec<_> = machine
+    let mut taking: Vec<_> = machine
         .runners
         .iter()
         .filter(|runner| runner.kind != RunnerKind::Unknown && runner.kind.takes(task))
         .filter(|runner| needs.runners.is_empty() || needs.runners.contains(&runner.kind))
         .collect();
-    if fitting.is_empty() {
-        return Err(Reason::Runner);
+    if taking.is_empty() {
+        return Err(vec![Reason::Runner]);
     }
-    fitting.sort_by_key(|runner| runner.kind);
+    taking.sort_by_key(|runner| runner.kind);
+    let arch_fits = |platform: Platform| {
+        needs
+            .arch
+            .is_none_or(|wanted| wanted == platform.arch && wanted != Arch::Unknown)
+    };
+    let os_fits = |platform: Platform| {
+        needs
+            .os
+            .is_none_or(|wanted| wanted == platform.os && wanted != Os::Unknown)
+    };
+    let fitting: Vec<_> = taking
+        .iter()
+        .copied()
+        .filter(|runner| {
+            let platform = machine.platform_of(runner);
+            arch_fits(platform) && os_fits(platform)
+        })
+        .collect();
+    if fitting.is_empty() {
+        // Said of the first runner that could take it, in the stable order.
+        let platform = machine.platform_of(taking[0]);
+        let mut reasons = Vec::new();
+        if let Some(wanted) = needs.arch.filter(|_| !arch_fits(platform)) {
+            reasons.push(Reason::Arch {
+                wanted,
+                has: platform.arch,
+            });
+        }
+        if let Some(wanted) = needs.os.filter(|_| !os_fits(platform)) {
+            reasons.push(Reason::Os {
+                wanted,
+                has: platform.os,
+            });
+        }
+        if reasons.is_empty() {
+            // Another runner has the architecture and this one the system.
+            reasons.push(Reason::Runner);
+        }
+        return Err(reasons);
+    }
     let wanted = needs.must_enforce();
     if let Some(runner) = fitting
         .iter()
@@ -305,7 +359,7 @@ pub fn runner_for(task: &Task, machine: &Machine) -> Result<RunnerKind, Reason> 
         .map(|runner| runner.enforces.missing(&wanted))
         .min_by_key(Vec::len)
         .unwrap_or_default();
-    Err(Reason::Isolation { missing })
+    Err(vec![Reason::Isolation { missing }])
 }
 
 /// The rules that do not depend on what is free: whether the machine could
@@ -333,27 +387,10 @@ fn static_reasons(
     if machine.drain {
         reasons.push(Reason::Draining);
     }
-    if let Some(wanted) = needs.arch {
-        if wanted != machine.arch || wanted == Arch::Unknown {
-            reasons.push(Reason::Arch {
-                wanted,
-                has: machine.arch,
-            });
-        }
-    }
-    if let Some(wanted) = needs.os {
-        if wanted != machine.os || wanted == Os::Unknown {
-            reasons.push(Reason::Os {
-                wanted,
-                has: machine.os,
-            });
-        }
-    }
-
-    let runner = match runner_for(task, machine) {
+    let runner = match choose_runner(task, machine) {
         Ok(runner) => Some(runner),
-        Err(reason) => {
-            reasons.push(reason);
+        Err(why) => {
+            reasons.extend(why);
             None
         }
     };

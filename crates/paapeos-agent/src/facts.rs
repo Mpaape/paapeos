@@ -264,6 +264,7 @@ mod tests {
         let runners = vec![Runner {
             kind: RunnerKind::Process,
             enforces: paapeos_core::pool::Enforcement::default(),
+            platform: None,
         }];
         let registration = registration(&announce, runners, &std::env::temp_dir());
         registration.validate().unwrap();
