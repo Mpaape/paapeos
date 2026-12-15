@@ -5,12 +5,16 @@
 //! reads `[state]`, and the deprecated `[providers]`
 //! section is migrated into `[[services]]` here, before the kernel sees it.
 //! The file format is unchanged: the same keys work as before.
+//!
+//! Rules that span sections are checked here too: the machine pool
+//! (`[pool] enabled = true`) runs commands on machines, so it refuses to
+//! start without sign-in (`[auth] mode = "token"`).
 
 use paapeos_core::config::{Config, ConfigError};
 use paapeos_providers::http::HttpSettings;
 use paapeos_providers::legacy::LegacyProviders;
 use paapeos_store::StateSettings;
-use paapeos_web::auth::AuthSettings;
+use paapeos_web::auth::{AuthMode, AuthSettings};
 use paapeos_web::ServerSettings;
 use serde::de::DeserializeOwned;
 
@@ -48,6 +52,13 @@ impl Settings {
         if uses_legacy_providers {
             config.services.splice(0..0, migrated);
             config.validate()?;
+        }
+        if config.pool.enabled && auth.mode == AuthMode::Open {
+            return Err(ConfigError::Invalid(
+                "[pool] enabled = true needs [auth] mode = \"token\": submitting a task runs a \
+                 command on a machine, which must never be open to anyone who reaches the server"
+                    .to_string(),
+            ));
         }
         Ok(Settings {
             config,
@@ -99,6 +110,11 @@ mod tests {
         assert!(!settings.config.apps.is_empty());
         assert!(!settings.config.agents.is_empty());
         assert!(!settings.config.network.resolvers.is_empty());
+        assert!(
+            !settings.config.pool.enabled,
+            "the example runs in open mode"
+        );
+        assert!(settings.config.pool.profile("builds").is_ok());
         let deploy = include_str!("../../../deploy/kubernetes/config.toml");
         Settings::from_toml(deploy).expect("deploy/kubernetes/config.toml must stay valid");
     }
@@ -149,6 +165,33 @@ mod tests {
         assert_eq!(defaults.state.path, None);
         assert!(Settings::from_toml("[auth]\nmode = \"closed\"\n").is_err());
         assert!(Settings::from_toml("[state]\nfile = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn the_pool_is_off_unless_asked_for_and_never_in_open_mode() {
+        let defaults = Settings::from_toml("").unwrap();
+        assert!(!defaults.config.pool.enabled);
+        let open = Settings::from_toml("[pool]\nenabled = true\n").expect_err("open mode");
+        assert!(
+            open.to_string().contains("[auth] mode = \"token\""),
+            "{open}"
+        );
+        let token = "[auth]\nmode = \"token\"\n[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n";
+        let on = Settings::from_toml(&format!(
+            "{token}[pool]\nenabled = true\nenrolment_ttl_seconds = 600\n\
+             [pool.timing]\nheartbeat_seconds = 5\n\
+             [pool.profiles.build]\ncommands = [\"cargo\"]\n"
+        ))
+        .unwrap();
+        assert!(on.config.pool.enabled);
+        assert_eq!(on.config.pool.enrolment_ttl_seconds, 600);
+        assert_eq!(on.config.pool.timing.heartbeat_seconds, 5);
+        assert!(on.config.pool.profile("build").is_ok());
+        // The pool's own rules are checked too.
+        assert!(
+            Settings::from_toml(&format!("{token}[pool]\nenrolment_ttl_seconds = 1\n")).is_err()
+        );
+        assert!(Settings::from_toml("[pool]\nnodes = 3\n").is_err());
     }
 
     #[test]

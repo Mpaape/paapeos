@@ -87,6 +87,59 @@ See [allow the restart action](../how-to/allow-restart.md).
 | `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
+## `[pool]`
+
+The machine pool (ADR 9, ADR 10): machines join with a single-use enrolment
+token and run tasks; each task declares what it needs and the scheduler picks
+the machine. Off by default. Submitting a task runs a command on a machine,
+so `enabled = true` is refused unless `[auth] mode = "token"`. Keep `[state]
+path` set: without it machines, credentials and tasks are lost on restart.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether the pool's routes answer and the scheduler runs. Off, the lists answer `{"enabled": false}` and every other pool route refuses with `disabled`. |
+| `enrolment_ttl_seconds` | integer | `3600` | How long an enrolment token is valid when its creator does not say (60 to 604800). |
+| `task_log_bytes` | integer | `1048576` | Most output kept per task, oldest dropped first (at least 65536). |
+
+### `[pool.timing]`
+
+Seconds. `lease_seconds` is at least twice `heartbeat_seconds`;
+`lease_margin_seconds` at least `heartbeat_seconds`; `stale_after_seconds`
+more than `heartbeat_seconds`; `offline_after_seconds` more than
+`stale_after_seconds`; `poll_seconds` less than `lease_seconds`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `heartbeat_seconds` | `10` | How often an agent sends a heartbeat. |
+| `lease_seconds` | `45` | How long a lease lasts after each renewal; an agent kills an attempt it could not renew in time. |
+| `lease_margin_seconds` | `30` | After a lease ran out, how long before the attempt is treated as gone and another may start. |
+| `stale_after_seconds` | `35` | How old a machine's newest sample may be for it to take new work. |
+| `offline_after_seconds` | `120` | How long without contact before a machine is offline. |
+| `reserve_timeout_seconds` | `120` | How long a reserved attempt may wait for its machine to fetch it. |
+| `dispatch_timeout_seconds` | `60` | How long a fetched attempt may wait for its agent to start it. |
+| `poll_seconds` | `25` | The longest an agent's request for work is held open. |
+| `aging_seconds` | `600` | How long a waiting task waits before it climbs one priority class. |
+| `hold_after_seconds` | `900` | How long a task that fits nowhere waits before a machine is held for it. |
+
+### `[pool.profiles.<name>]`
+
+Every task names a profile and gets only what it allows. A profile without
+`commands`, `images` or `free_form` allows nothing to run.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. |
+| `images` | list of strings | `[]` | Images a container task may use: exact references, or prefixes ending in `*`. |
+| `free_form` | boolean | `false` | Any command or image. Only for profiles kept to trusted callers. |
+| `runners` | list of `"process"`, `"container"`, `"cluster"` | all | Runners its tasks may use. |
+| `max_cpu_millis`, `max_memory_bytes`, `max_disk_bytes` | integer | no limit | The most a task may ask for. |
+| `max_gpus` | integer | `0` | The most GPUs a task may ask for. |
+| `max_timeout_seconds` | integer | no limit | The longest time limit. |
+| `machine_labels` | table | `{}` | Operator labels every machine that runs its tasks must have. Labels under `self.` are refused: machines announce those. |
+| `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
+| `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
+| `network` | boolean | allowed | `false` forbids its tasks the network. |
+
 ## `[[services]]`
 
 One block per service. See [add a service](../how-to/add-a-service.md).

@@ -211,6 +211,32 @@ address = "192.0.2.53"
 name = "Backup DNS"
 address = "192.0.2.54:53"
 
+# The machine pool (ADR 9 and ADR 10): machines of any architecture or
+# operating system join with a single-use enrolment token that an operator
+# creates (POST /api/v1/pool/enrolments) and then run tasks. A task declares
+# what it needs; the scheduler picks the machine. Submitting a task runs a
+# command on a machine, so the pool refuses to start unless
+# [auth] mode = "token", and it only runs what a profile below allows.
+[pool]
+enabled = false
+enrolment_ttl_seconds = 3600     # how long a new enrolment token is valid
+task_log_bytes = 1048576         # most output kept per task, oldest dropped first
+
+# The pool's clocks, in seconds (these are the defaults).
+[pool.timing]
+heartbeat_seconds = 10
+lease_seconds = 45               # an agent kills an attempt it could not renew in time
+lease_margin_seconds = 30        # after a lease ran out, before another attempt may start
+offline_after_seconds = 120
+poll_seconds = 25                # the longest an agent's request for work is held open
+
+# What may run: every task names a profile, and gets only what it allows.
+[pool.profiles.builds]
+commands = ["cargo", "make"]
+max_cpu_millis = 8000            # 8 processors
+max_memory_bytes = 17179869184   # 16 GiB
+machine_labels = { trust = "builds" }
+
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]
