@@ -4,8 +4,8 @@
 
 use crate::exec::tree;
 use paapeos_core::pool::{
-    limits, validate_name, validate_self_labels, Allocatable, Arch, AttemptKey, Os, Registration,
-    Runner, Sample, Usage, SELF_LABEL_PREFIX,
+    limits, validate_name, validate_self_labels, Allocatable, Arch, AttemptKey, Gpu, Os,
+    Registration, Runner, Sample, Usage, SELF_LABEL_PREFIX,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,8 @@ pub struct Announce {
     pub max_tasks: Option<u32>,
     /// The group of machines whose scratch space is the same storage.
     pub storage_group: Option<String>,
+    /// The GPUs the operator declared, for those the agent cannot detect.
+    pub gpus: Vec<Gpu>,
 }
 
 /// The registration of this machine: `announce`, what the system says
@@ -55,7 +57,7 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
         cpu_cores,
         memory_bytes,
         disk_bytes,
-        gpus: crate::gpu::detect(),
+        gpus: crate::gpu::with_declared(crate::gpu::detect(), &announce.gpus),
         labels: announce.labels.clone(),
         runners,
         allocatable,
@@ -257,6 +259,7 @@ mod tests {
             labels: BTreeMap::new(),
             max_tasks: Some(2),
             storage_group: Some("nas".into()),
+            gpus: vec![crate::gpu::parse_declared("id=declared-0,vendor=amd").unwrap()],
         };
         let runners = vec![Runner {
             kind: RunnerKind::Process,

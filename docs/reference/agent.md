@@ -40,6 +40,7 @@ enough.
 | `--storage-group` | | none | The group of machines whose scratch space is the same storage, so its free space is counted once. |
 | `--ca` | | none | A certificate authority (PEM file) to trust for the server, besides the usual ones. It is kept in the state file. |
 | `--identity` | | the system's | The machine's physical identity, any text (hashed), for systems whose own id is not unique, such as cloned virtual machines. |
+| `--gpu SPEC` | | none | A GPU the agent cannot detect (on Windows and macOS, or not NVIDIA's on Linux), repeatable: `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. It is kept in the state file and replaces a detected GPU of the same id. |
 
 The machine lends the pool all its processors, memory and the disk that
 holds its directory; `--max-tasks` caps how many attempts run at once.
@@ -165,8 +166,13 @@ never an agent's.
 
 Detected without a vendor library: NVIDIA GPUs on Linux, from the driver's
 files (`/proc/driver/nvidia/gpus/*/information`), each by its UUID.
-Elsewhere the list is empty, and the machine takes no task that asks for a
-GPU.
+Nothing else is detected: on Windows and macOS, and for GPUs of other
+vendors, declare them on `join` with `--gpu`
+(`id=0,name=TEXT,vendor=TEXT,memory=24GiB`, repeatable; only `id` is
+required). The id is what a task holding the GPU finds in `PAAPEOS_GPUS`
+(and, for NVIDIA's, in `CUDA_VISIBLE_DEVICES`), so give the one its tools
+expect, such as the device's index. A machine with no GPU, detected or
+declared, takes no task that asks for one.
 
 ## Leases, signals and stopping
 

@@ -166,7 +166,8 @@ paapeos pool label 3 trust=builds
 
 - **More than one agent per host**, or a test: give each its own `--dir`.
 - **Cloned virtual machines** often share the system's id: give each
-  `--identity <any unique text>` on `join`, or they replace one another.
+  `--identity <any unique text>` on `join`, or the second is refused as
+  a machine already in the pool.
 - **A server with an internal certificate authority**: `join --ca ca.pem`.
 - **Machines that share their scratch storage** (an NFS export, say):
   give them the same `--storage-group`, so its free space counts once.
@@ -177,6 +178,9 @@ paapeos pool label 3 trust=builds
   credential, was lost, make the token for the machine
   (`paapeos pool enroll --machine <id>`), or remove the machine first: a
   plain token never takes over a machine already in the pool.
+- **GPUs the agent cannot detect** (on Windows and macOS, or not NVIDIA's
+  on Linux): declare them, `join --gpu id=0,name="Example GPU",vendor=amd,memory=16GiB`.
+  Only NVIDIA GPUs on Linux are found by themselves.
 
 ## Take a machine out
 

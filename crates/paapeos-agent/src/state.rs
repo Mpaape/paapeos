@@ -13,7 +13,7 @@
 //! is readable only by its user, the administrators and the system, which
 //! is the access list the file inherits.
 
-use paapeos_core::pool::MachineId;
+use paapeos_core::pool::{Gpu, MachineId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -142,6 +142,9 @@ pub struct State {
     /// A certificate authority (PEM) to trust besides the usual ones.
     #[serde(default)]
     pub ca_pem: Option<String>,
+    /// The GPUs declared on `join`, for those the agent cannot detect.
+    #[serde(default)]
+    pub gpus: Vec<Gpu>,
 }
 
 impl std::fmt::Debug for State {
@@ -157,6 +160,7 @@ impl std::fmt::Debug for State {
             .field("max_tasks", &self.max_tasks)
             .field("storage_group", &self.storage_group)
             .field("ca_pem", &self.ca_pem.as_ref().map(|_| "[set]"))
+            .field("gpus", &self.gpus)
             .finish()
     }
 }
@@ -351,6 +355,10 @@ mod tests {
             max_tasks: Some(2),
             storage_group: None,
             ca_pem: None,
+            gpus: vec![
+                crate::gpu::parse_declared("id=0,vendor=amd,memory=8GiB").unwrap(),
+                crate::gpu::parse_declared("id=1").unwrap(),
+            ],
         }
     }
 

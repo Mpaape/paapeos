@@ -95,6 +95,12 @@ struct JoinArgs {
     /// unique (cloned virtual machines): any text, hashed.
     #[arg(long)]
     identity: Option<String>,
+    /// A GPU the agent cannot detect (on Windows and macOS, and any that is
+    /// not NVIDIA's on Linux), repeatable:
+    /// `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. A
+    /// declared GPU replaces a detected one of the same id.
+    #[arg(long = "gpu", value_name = "SPEC")]
+    gpus: Vec<String>,
 }
 
 /// Which container engine the agent offers tasks.
@@ -206,6 +212,7 @@ async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
             storage_group: args.storage_group,
             ca_pem,
             identity: args.identity,
+            gpus: args.gpus,
         },
     )
     .await?;
@@ -449,6 +456,7 @@ async fn registration_for_facts(paths: &AgentPaths) -> Registration {
             labels: Default::default(),
             max_tasks: None,
             storage_group: None,
+            gpus: Vec::new(),
         },
     };
     let executors = setup::executors(EngineChoice::Auto.kinds(), Duration::from_secs(10)).await;
@@ -480,12 +488,15 @@ mod tests {
             "zone=attic",
             "--label",
             "tool.cargo=1.100",
+            "--gpu",
+            "id=0,name=Example GPU,vendor=amd,memory=16GiB",
         ])
         .unwrap();
         let Command::Join(args) = cli.command else {
             panic!("not join");
         };
         assert_eq!(args.labels.len(), 2);
+        assert_eq!(args.gpus, ["id=0,name=Example GPU,vendor=amd,memory=16GiB"]);
         assert_eq!(cli.dir, Some(PathBuf::from("/tmp/agent")));
     }
 }

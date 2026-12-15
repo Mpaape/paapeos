@@ -61,6 +61,10 @@ pub struct JoinOptions {
     /// Any text naming the machine's physical identity (hashed), for
     /// systems whose own id is not unique; the system's id when `None`.
     pub identity: Option<String>,
+    /// GPUs the agent cannot detect, each as
+    /// `id=ID[,name=TEXT][,vendor=TEXT][,memory=SIZE]`
+    /// ([`gpu::parse_declared`](crate::gpu::parse_declared)).
+    pub gpus: Vec<String>,
 }
 
 impl JoinOptions {
@@ -76,6 +80,7 @@ impl JoinOptions {
             storage_group: None,
             ca_pem: None,
             identity: None,
+            gpus: Vec::new(),
         }
     }
 }
@@ -91,6 +96,7 @@ impl std::fmt::Debug for JoinOptions {
             .field("storage_group", &self.storage_group)
             .field("ca_pem", &self.ca_pem.as_ref().map(|_| "[set]"))
             .field("identity", &self.identity)
+            .field("gpus", &self.gpus)
             .finish()
     }
 }
@@ -174,6 +180,7 @@ pub fn announce(state: &State) -> Announce {
         labels: state.labels.clone(),
         max_tasks: state.max_tasks,
         storage_group: state.storage_group.clone(),
+        gpus: state.gpus.clone(),
     }
 }
 
@@ -208,6 +215,12 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         validate_name("storage_group", group)
             .map_err(|error| anyhow::anyhow!("--storage-group: {error}"))?;
     }
+    let gpus = options
+        .gpus
+        .iter()
+        .map(|spec| crate::gpu::parse_declared(spec))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| anyhow::anyhow!("--gpu: {error}"))?;
     let identity = match (options.identity, existing.as_ref()) {
         (Some(text), _) => identity::derive(&text),
         (None, Some(existing)) => existing.identity.clone(),
@@ -222,6 +235,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         labels: labels.clone(),
         max_tasks: options.max_tasks,
         storage_group: options.storage_group.clone(),
+        gpus: gpus.clone(),
     };
     let executors = executors(&RunOptions::default().engines, Duration::from_secs(10)).await;
     let registration = facts::registration(&announce, executors.runners(), &paths.work_dir());
@@ -264,6 +278,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         max_tasks: options.max_tasks,
         storage_group: options.storage_group,
         ca_pem: options.ca_pem,
+        gpus,
     };
     state.save(&paths.state_file())?;
     Ok(state)
