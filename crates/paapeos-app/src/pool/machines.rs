@@ -19,6 +19,47 @@ use paapeos_core::pool::{
     StoreError, TransitionError,
 };
 
+/// How often, at most, joins refused before a token was proven are
+/// written to the audit log, counted together.
+pub(super) const REFUSED_JOINS_EVERY_SECONDS: u64 = 60;
+
+/// The actor of what a caller who proved nothing did.
+const ANONYMOUS: &str = "anonymous";
+
+/// Joins refused before a token was proven, not yet in the audit log.
+#[derive(Debug, Default)]
+pub(super) struct RefusedJoins {
+    /// How many since the last record.
+    count: u64,
+    /// Why the last one was refused, in the server's words.
+    last: String,
+    /// When the last record was written.
+    recorded_unix: Option<u64>,
+}
+
+impl RefusedJoins {
+    /// Counts one more refusal, and gives what to record when one is due:
+    /// how many, and the last reason.
+    fn count(&mut self, reason: &str, now: u64) -> Option<(u64, String)> {
+        self.count += 1;
+        reason.clone_into(&mut self.last);
+        self.due(now)
+    }
+
+    /// What to record at `now`, when refusals are counted and the last
+    /// record is old enough.
+    fn due(&mut self, now: u64) -> Option<(u64, String)> {
+        let recent = self
+            .recorded_unix
+            .is_some_and(|at| now < at.saturating_add(REFUSED_JOINS_EVERY_SECONDS));
+        if self.count == 0 || recent {
+            return None;
+        }
+        self.recorded_unix = Some(now);
+        Some((std::mem::take(&mut self.count), self.last.clone()))
+    }
+}
+
 impl Pool {
     // ------------------------------------------------------------ operators
 
@@ -431,7 +472,8 @@ impl Pool {
     /// credential is stored by hash. The credential is in the answer only.
     ///
     /// A refusal does not say whether the token was unknown, used or
-    /// expired; the audit log does.
+    /// expired; the audit log does. Refusals before a token was proven are
+    /// counted, and written to the audit log at most once a minute.
     ///
     /// # Errors
     ///
@@ -443,7 +485,8 @@ impl Pool {
             token,
             registration,
         } = request;
-        let actor = format!("machine:{}", printable(&registration.name, 64));
+        // Nothing the caller says is written in the log until its token is
+        // proven: refusals before that are counted (`refused_join`).
         let target = format!(
             "{} ({}/{}, identity {})",
             printable(&registration.name, 64),
@@ -456,12 +499,10 @@ impl Pool {
             .map_err(|error| error.to_string())
             .and_then(|()| agent_may_announce(&registration));
         if let Err(error) = rules {
-            let error = refused(PoolRefusalKind::Invalid, error);
-            return Err(self.refuse(&actor, actions::JOIN, &target, error).await);
+            self.refused_join("the registration breaks a rule").await?;
+            return Err(refused(PoolRefusalKind::Invalid, error));
         }
         let credential = new_secret(CREDENTIAL_PREFIX)?;
-        self.record(&actor, actions::JOIN, &target, AuditOutcome::Requested)
-            .await?;
         let join = Join {
             token: hash_secret(&token),
             registration,
@@ -472,19 +513,13 @@ impl Pool {
             Ok(joined) => joined,
             Err(StoreError::Enrolment(reason)) => {
                 // The machine learns nothing about the token; the log does.
-                self.record(
-                    &actor,
-                    actions::JOIN,
-                    &target,
-                    AuditOutcome::Refused(reason.to_string()),
-                )
-                .await?;
+                self.refused_join(&reason.to_string()).await?;
                 return Err(store_error(StoreError::Enrolment(reason)));
             }
             Err(error) => {
                 let error = store_error(error);
                 self.record(
-                    &actor,
+                    ANONYMOUS,
                     actions::JOIN,
                     &target,
                     AuditOutcome::Failed(error.to_string()),
@@ -520,6 +555,44 @@ impl Pool {
             credential,
             timing: self.agent_timing(),
         })
+    }
+
+    /// Counts a join refused before its token was proven (`reason`, in the
+    /// server's words, never the caller's) and writes the count to the
+    /// audit log, as [`ANONYMOUS`], at most once a minute: a client that
+    /// sends joins can neither fill the log nor write in a machine's name.
+    async fn refused_join(&self, reason: &str) -> Result<(), PoolError> {
+        let due = self
+            .refused_joins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .count(reason, self.now());
+        self.record_refused_joins(due).await
+    }
+
+    /// Writes the refused joins counted since the last record, when one is
+    /// due; the scheduler's passes call it, so a count is never held long.
+    pub(super) async fn flush_refused_joins(&self) -> Result<(), PoolError> {
+        let due = self
+            .refused_joins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .due(self.now());
+        self.record_refused_joins(due).await
+    }
+
+    async fn record_refused_joins(&self, due: Option<(u64, String)>) -> Result<(), PoolError> {
+        let Some((count, last)) = due else {
+            return Ok(());
+        };
+        let target = format!("{count} join(s) refused before a token was proven");
+        self.record(
+            ANONYMOUS,
+            actions::JOIN,
+            &target,
+            AuditOutcome::Refused(last),
+        )
+        .await
     }
 
     /// The agent of machine `caller` started: the machine is described

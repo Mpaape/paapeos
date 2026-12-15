@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The agent forgot a finished attempt's report, and gave up a start, when the server answered `conflict` (others changed the same records first; the server says to ask again): a `never` task that succeeded ended uncertain. A conflict is now asked again like an unreachable server (`PoolRefusalKind::is_transient`).
 - A failed wait on a process the agent had already started was reported `refused` (nothing ran), so the server put a `never` task back in the queue though its process may have run. The agent now kills the tree and reports it fenced: what it did is not known.
 - The agent measured a lease only on the monotonic clock, which stops while the machine sleeps: a laptop that woke after its lease ran on an attempt the server had already expired. A lease now runs out on the monotonic clock or on the wall clock, whichever says so first, looked at every second, and a heartbeat fences what ran out before it is sent.
+- `POST /api/v1/pool/join`, which needs no sign-in, wrote two audit events for every call, the first before the token was checked, with an actor named after whatever machine name the caller sent: anyone on the network could fill the log, push the operators' events out of view and write in a machine's name. Joins refused before a token is proven are now counted and written at most once a minute as `anonymous`; a join that succeeds is written once, as the machine.
 
 ## [0.9.0] - 2026-12-15
 

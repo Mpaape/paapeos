@@ -53,7 +53,10 @@ refused call from a machine about an attempt that is not current.
   credential**, which it returns once. If any step fails, nothing is written
   and the token stays usable.
 - A refused join does not say whether the token was unknown, used or
-  expired; the audit log does.
+  expired; the audit log does. Since the route is public, those refusals
+  are counted and written at most once a minute as `anonymous`, never in
+  the name the caller gave, so a flood of joins cannot fill the log or push
+  the operators' events out of view.
 
 ### The machine credential and its role
 

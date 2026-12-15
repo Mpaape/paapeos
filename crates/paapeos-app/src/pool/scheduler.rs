@@ -53,6 +53,7 @@ impl Pool {
     /// tries again.
     pub async fn tick(&self) -> Result<TickReport, PoolError> {
         let now = self.now();
+        self.flush_refused_joins().await?;
         let mut report = TickReport {
             expired: self.expire(now).await?,
             ..TickReport::default()

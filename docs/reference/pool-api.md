@@ -366,6 +366,12 @@ credential, its drain kept, its operator labels dropped.
 The answer carries the credential once; the agent keeps it in a file only
 its user can read.
 
+Anyone can call this route, so nothing the caller says is written in the
+audit log before its token is proven: joins refused before that (a
+registration that breaks a rule, a token unknown, used or expired) are
+counted and written at most once a minute, as actor `anonymous`, with how
+many and the last reason. A join that succeeds is written as the machine.
+
 <!-- body: JoinResponse -->
 ```json
 {"machine": 3, "name": "attic-workstation", "credential": "paapeos_machine_...", "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25}}

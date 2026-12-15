@@ -249,6 +249,8 @@ pub struct Pool {
     why: Mutex<BTreeMap<TaskId, Vec<Verdict>>>,
     /// The executor on the server's side, when there is one.
     cluster: Option<cluster::Cluster>,
+    /// Joins refused before a token was proven, counted for the audit log.
+    refused_joins: Mutex<machines::RefusedJoins>,
 }
 
 impl Pool {
@@ -273,6 +275,7 @@ impl Pool {
             schedule_wanted: Notify::new(),
             why: Mutex::new(BTreeMap::new()),
             cluster: None,
+            refused_joins: Mutex::new(machines::RefusedJoins::default()),
         }
     }
 

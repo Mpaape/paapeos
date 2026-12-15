@@ -638,12 +638,13 @@ async fn an_enrolment_token_is_used_once_and_expires() {
         )
         .await;
     assert_eq!(kind(wrong), PoolRefusalKind::Invalid);
-    assert!(audited(
-        &lab.audit().await,
-        actions::JOIN,
-        "refused",
-        "second"
-    ));
+    // The log says why the first refusal happened, not who the caller
+    // claimed to be: nothing it said is written before its token is proven.
+    let audit = lab.audit().await;
+    assert!(audit.iter().any(|event| event.action == actions::JOIN
+        && event.actor == "anonymous"
+        && event.outcome == AuditOutcome::Refused("the enrolment token was used already".into())));
+    assert!(!audited(&audit, actions::JOIN, "refused", "second"));
     // Nothing but a machine credential authenticates a machine.
     assert!(pool
         .authenticate("paapeos_machine_nope")
@@ -651,6 +652,56 @@ async fn an_enrolment_token_is_used_once_and_expires() {
         .unwrap()
         .is_none());
     assert!(pool.authenticate(&token).await.unwrap().is_none());
+}
+
+/// Joins anyone can send, refused before a token is proven, cannot fill
+/// the audit log nor write in a machine's name: they are counted and
+/// written at most once a minute, as `anonymous`.
+#[tokio::test]
+async fn refused_joins_are_counted_not_each_written_to_the_audit_log() {
+    let lab = lab();
+    let pool = &lab.pool;
+    let builder = Agent::enrol(pool, "builder").await;
+    let before = lab.audit().await.len();
+    for round in 0..100 {
+        let mut registration = registration("builder");
+        if round % 2 == 0 {
+            registration.cpu_cores = 0;
+        }
+        let refused = pool
+            .join(JoinRequest {
+                token: format!("{ENROLMENT_PREFIX}guessed-{round}"),
+                registration,
+            })
+            .await;
+        assert!(refused.is_err());
+    }
+    let audit = lab.audit().await;
+    let written = &audit[..audit.len() - before];
+    assert_eq!(written.len(), 1, "{written:#?}");
+    assert_eq!(written[0].actor, "anonymous");
+    assert!(written
+        .iter()
+        .all(|event| !event.actor.starts_with("machine:")));
+
+    // A pass a minute later writes the rest, counted.
+    lab.clock.advance(machines::REFUSED_JOINS_EVERY_SECONDS);
+    pool.tick().await.unwrap();
+    let audit = lab.audit().await;
+    assert!(audited(
+        &audit,
+        actions::JOIN,
+        "refused",
+        "99 join(s) refused"
+    ));
+    pool.tick().await.unwrap();
+    assert_eq!(lab.audit().await.len(), audit.len());
+    // The machine was never touched.
+    assert!(pool
+        .authenticate(&builder.credential)
+        .await
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]
