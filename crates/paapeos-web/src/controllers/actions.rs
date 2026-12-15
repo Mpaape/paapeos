@@ -9,6 +9,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::ActionError;
 use paapeos_core::model::{AuditEvent, AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::presentation::ui::{Block, Screen, Tone};
 use serde::Deserialize;
@@ -103,7 +104,18 @@ pub(crate) async fn api_restart(
     };
     match state.service.restart(&principal, kind, workload).await {
         Ok(event) => (status_of(&event.outcome), Json(event)).into_response(),
-        Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.0),
+        Err(ActionError::TooMany { retry_after }) => {
+            let mut response = error(
+                StatusCode::TOO_MANY_REQUESTS,
+                &ActionError::TooMany { retry_after }.to_string(),
+            );
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from(retry_after.as_secs().max(1)),
+            );
+            response
+        }
+        Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.to_string()),
     }
 }
 
@@ -165,11 +177,17 @@ pub(crate) async fn form_restart(
             };
             notice(status_of(&event.outcome), tone, tx.t(key), Some(detail))
         }
+        Err(ActionError::TooMany { .. }) => notice(
+            StatusCode::TOO_MANY_REQUESTS,
+            Tone::Failed,
+            tx.t("action.too_many"),
+            None,
+        ),
         Err(problem) => notice(
             StatusCode::SERVICE_UNAVAILABLE,
             Tone::Failed,
             tx.t("action.not_audited"),
-            Some(problem.0),
+            Some(problem.to_string()),
         ),
     }
 }

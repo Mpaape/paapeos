@@ -161,6 +161,7 @@ curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: appl
 | 400 | the body is not `{namespace, kind, name}` or the kind is unknown (not audited) |
 | 403 | `refused`: not an operator, a namespace not in `[actions] restart_namespaces`, an invalid name, or nothing configured that can restart (`detail` says which) |
 | 502 | `failed`: the cluster refused or did not answer (`detail` has its error) |
+| 429 | too many actions from this caller: more than 10 attempts (refusals included) in a minute. Nothing was tried; `Retry-After` says when to try again. Only the first attempt over the limit is recorded |
 | 503 | the audit log cannot be written; when the request itself could not be recorded nothing was done |
 
 A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.

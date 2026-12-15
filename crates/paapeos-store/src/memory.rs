@@ -2,13 +2,16 @@
 
 use crate::{health_code, health_from};
 use paapeos_core::async_trait;
-use paapeos_core::model::{time, AuditEvent, Health, HealthSample};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, HealthSample};
 use paapeos_core::ports::{AuditLog, HealthHistory, ProviderResult, StateStore};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 
-/// The most audit events kept in memory; the oldest are dropped beyond it.
-/// A file store keeps every event.
+/// The most audit events kept in memory. Beyond it the oldest refusal is
+/// dropped first, so refusals (which any signed-in caller can cause) never
+/// push out an action that was requested, succeeded or failed while a
+/// refusal is left to drop; only then the oldest event goes. A file store
+/// keeps every event.
 pub const MEMORY_AUDIT_LIMIT: usize = 10_000;
 
 #[derive(Default)]
@@ -67,8 +70,19 @@ impl StateStore for MemoryStore {
 impl AuditLog for MemoryStore {
     async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
         let mut inner = self.lock();
-        if inner.audit.len() == MEMORY_AUDIT_LIMIT {
-            inner.audit.pop_front();
+        if inner.audit.len() >= MEMORY_AUDIT_LIMIT {
+            let refusal = inner
+                .audit
+                .iter()
+                .position(|old| matches!(old.outcome, AuditOutcome::Refused(_)));
+            match refusal {
+                Some(index) => {
+                    inner.audit.remove(index);
+                }
+                None => {
+                    inner.audit.pop_front();
+                }
+            }
         }
         inner.audit.push_back(event);
         Ok(())
@@ -157,5 +171,36 @@ mod tests {
         assert_eq!(all.len(), MEMORY_AUDIT_LIMIT);
         assert_eq!(all[0].actor, MEMORY_AUDIT_LIMIT.to_string());
         assert_eq!(all.last().unwrap().actor, "1");
+    }
+
+    #[tokio::test]
+    async fn refusals_never_push_out_real_events_while_a_refusal_is_left() {
+        let store = MemoryStore::default();
+        for outcome in [
+            AuditOutcome::Requested,
+            AuditOutcome::Succeeded,
+            AuditOutcome::Failed("HTTP 500".into()),
+        ] {
+            AuditLog::record(&store, contract::event("phone", outcome))
+                .await
+                .unwrap();
+        }
+        // A viewer floods the log with refused attempts.
+        for _ in 0..MEMORY_AUDIT_LIMIT * 2 {
+            AuditLog::record(
+                &store,
+                contract::event("tv", AuditOutcome::Refused("not an operator".into())),
+            )
+            .await
+            .unwrap();
+        }
+        let all = store.recent(usize::MAX).await.unwrap();
+        assert_eq!(all.len(), MEMORY_AUDIT_LIMIT);
+        let kept: Vec<&str> = all
+            .iter()
+            .filter(|event| event.actor == "phone")
+            .map(|event| event.outcome.slug())
+            .collect();
+        assert_eq!(kept, vec!["failed", "succeeded", "requested"]);
     }
 }
