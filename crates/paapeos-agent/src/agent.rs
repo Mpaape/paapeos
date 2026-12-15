@@ -1,0 +1,1017 @@
+//! The agent's loop: a session with the server, heartbeats that renew the
+//! leases of what runs, a long poll for work, and one task per attempt
+//! (ADR 10).
+//!
+//! - Every start opens a **session** and gets a new incarnation. A call
+//!   refused as coming from an older incarnation ends the session: what it
+//!   held is killed and forgotten, and a new session opens.
+//! - **Heartbeats** carry a numbered sample of the machine's load and the
+//!   attempts the agent holds. Their answer renews leases (counted from when
+//!   the heartbeat was sent), and names attempts to fence (kill and forget)
+//!   or to cancel (stop and report cancelled).
+//! - **An attempt** is prepared (runner, isolation, secrets, inputs checked
+//!   against their digests), then started only once the server accepts its
+//!   start. Its output goes to the server in numbered pieces while it runs;
+//!   when it ends, its outcome is sent until the server answers. If its
+//!   lease runs out first, the agent kills its whole process tree and
+//!   reports it fenced, never as a success.
+//! - The agent stops on a signal: it stops polling, asks what runs to stop,
+//!   kills what is left after the grace period, and reports it fenced.
+
+use crate::exec::{self, Control, Ended, Executors, Job, Stop};
+use crate::facts::Sampler;
+use crate::inputs::Inputs;
+use crate::logs::{self, LogBuffer, SharedLog};
+use crate::secrets::Secrets;
+use crate::state::AgentPaths;
+use crate::status::{AttemptStatus, Phase, Status};
+use paapeos_client::{Client, ClientError};
+use paapeos_core::api::pool::{
+    AgentTiming, Dispatch, HeartbeatRequest, LogsRequest, PoolRefusalKind, ReportRequest,
+    SessionRequest, SessionResponse, StartRequest, WorkRequest,
+};
+use paapeos_core::pool::{
+    AttemptKey, AttemptRef, Isolation, MachineId, Outcome, RefusalKind, Registration,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
+
+/// Everything the agent's loop needs.
+pub struct Agent {
+    /// The client of the server it joined, with the machine's credential.
+    pub client: Client,
+    /// The server's address, for the status file.
+    pub server: String,
+    /// The machine's id in the pool.
+    pub machine: MachineId,
+    /// What the machine announces at every session.
+    pub registration: Registration,
+    /// How it runs tasks.
+    pub executors: Executors,
+    /// Its directory.
+    pub paths: AgentPaths,
+    /// Where it reads secrets.
+    pub secrets: Secrets,
+    /// Where it gets inputs.
+    pub inputs: Inputs,
+    /// How long an attempt asked to stop has before it is killed.
+    pub grace: Duration,
+    /// The most output of one attempt kept waiting for the server.
+    pub log_buffer_bytes: usize,
+    /// Values kept out of every attempt's logs (the machine's credential).
+    pub hidden: Vec<String>,
+}
+
+impl std::fmt::Debug for Agent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Agent")
+            .field("server", &self.server)
+            .field("machine", &self.registration.name)
+            .field("executors", &self.executors)
+            .field("paths", &self.paths)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the agent's loop stopped with an error.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AgentError {
+    /// The server no longer accepts the machine's credential: the machine
+    /// was removed, or joined again from elsewhere.
+    #[error(
+        "the server refuses this machine's credential ({0}): it was removed from the pool or \
+         joined again elsewhere; join again with a new enrolment token"
+    )]
+    Revoked(String),
+}
+
+/// Why a session ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The agent is stopping.
+    Shutdown,
+    /// A later start of the agent (or another agent with the same
+    /// credential) opened a session.
+    OldIncarnation,
+    /// The credential is refused.
+    Revoked,
+}
+
+/// Doubling waits between retries, with a little jitter.
+#[derive(Debug, Clone)]
+pub struct Backoff {
+    first: Duration,
+    max: Duration,
+    next: Duration,
+}
+
+impl Backoff {
+    /// Waits from `first` up to `max`.
+    #[must_use]
+    pub fn new(first: Duration, max: Duration) -> Backoff {
+        Backoff {
+            first,
+            max,
+            next: first,
+        }
+    }
+
+    /// The next wait: the last one doubled, up to the maximum, give or take
+    /// a fifth.
+    pub fn wait(&mut self) -> Duration {
+        let base = self.next;
+        self.next = (self.next * 2).min(self.max);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos());
+        let jitter = f64::from(nanos % 400) / 1000.0 - 0.2;
+        base.mul_f64(1.0 + jitter)
+    }
+
+    /// Starts again from the first wait.
+    pub fn reset(&mut self) {
+        self.next = self.first;
+    }
+}
+
+fn now_unix() -> u64 {
+    paapeos_core::model::time::now_unix()
+}
+
+/// Waits until `shutdown` is true (or nobody can set it any more).
+async fn stopping(shutdown: &mut watch::Receiver<bool>) {
+    while !*shutdown.borrow_and_update() {
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+impl Agent {
+    /// Runs until `shutdown` turns true, or the credential is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentError::Revoked`] when the server no longer accepts the
+    /// machine's credential.
+    pub async fn run(
+        self: Arc<Self>,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> Result<(), AgentError> {
+        clean(&self.paths.work_dir());
+        let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
+        loop {
+            if *shutdown.borrow() {
+                return Ok(());
+            }
+            let request = SessionRequest {
+                registration: self.registration.clone(),
+            };
+            let opened = tokio::select! {
+                opened = self.client.pool_session(&request) => opened,
+                () = stopping(&mut shutdown) => return Ok(()),
+            };
+            let wait = match opened {
+                Ok(opened) => {
+                    tracing::info!(
+                        machine = %opened.machine,
+                        incarnation = opened.incarnation,
+                        "session opened"
+                    );
+                    let began = Instant::now();
+                    match Session::run(self.clone(), opened, shutdown.clone()).await {
+                        End::Shutdown => return Ok(()),
+                        End::Revoked => {
+                            return Err(AgentError::Revoked("during the session".into()))
+                        }
+                        End::OldIncarnation => {
+                            tracing::warn!(
+                                "a later session of this machine replaced this one (is another \
+                                 agent running with the same credential?); opening a new one"
+                            );
+                            if began.elapsed() > Duration::from_secs(600) {
+                                backoff.reset();
+                            }
+                            backoff.wait()
+                        }
+                    }
+                }
+                Err(ClientError::Unauthorized(message)) => {
+                    return Err(AgentError::Revoked(message))
+                }
+                Err(error) => {
+                    let wait = if error.refusal() == Some(PoolRefusalKind::Disabled) {
+                        Duration::from_secs(30)
+                    } else {
+                        backoff.wait()
+                    };
+                    tracing::warn!(%error, ?wait, "cannot open a session");
+                    self.write_status(None, false, None, Some(error.to_string()), &[]);
+                    wait
+                }
+            };
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = stopping(&mut shutdown) => return Ok(()),
+            }
+        }
+    }
+
+    fn write_status(
+        &self,
+        incarnation: Option<u64>,
+        connected: bool,
+        last_heartbeat_unix: Option<u64>,
+        last_error: Option<String>,
+        attempts: &[AttemptStatus],
+    ) {
+        let status = Status {
+            pid: std::process::id(),
+            server: self.server.clone(),
+            machine: self.machine,
+            incarnation,
+            connected,
+            updated_unix: now_unix(),
+            last_heartbeat_unix,
+            last_error,
+            runners: self.executors.runners().iter().map(|r| r.kind).collect(),
+            attempts: attempts.to_vec(),
+        };
+        let _ = status.save(&self.paths.status_file());
+    }
+}
+
+/// Removes what earlier starts of the agent left in the work directory.
+fn clean(work: &Path) {
+    if let Ok(entries) = std::fs::read_dir(work) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    let _ = std::fs::create_dir_all(work);
+}
+
+/// An attempt the agent holds.
+struct Held {
+    reference: AttemptRef,
+    name: String,
+    phase: Phase,
+    control: watch::Sender<Control>,
+    pid: Option<u32>,
+}
+
+/// One session: from opening it to its end.
+struct Session {
+    agent: Arc<Agent>,
+    machine: MachineId,
+    incarnation: u64,
+    timing: Mutex<AgentTiming>,
+    held: Mutex<BTreeMap<AttemptKey, Held>>,
+    end: watch::Sender<Option<End>>,
+    slots: Arc<Semaphore>,
+    sampler: Arc<Mutex<Sampler>>,
+    contact: Mutex<Contact>,
+}
+
+/// What the session knows of its contact with the server.
+#[derive(Default)]
+struct Contact {
+    connected: bool,
+    last_heartbeat_unix: Option<u64>,
+    last_error: Option<String>,
+}
+
+/// What preparing and running an attempt came to: an outcome to report
+/// (with the output to send first), or nothing (forget it).
+type Step = Option<(Outcome, Option<SharedLog>)>;
+
+impl Session {
+    async fn run(
+        agent: Arc<Agent>,
+        opened: SessionResponse,
+        shutdown: watch::Receiver<bool>,
+    ) -> End {
+        let max_tasks = agent.registration.allocatable().max_tasks.max(1);
+        let session = Arc::new(Session {
+            sampler: Arc::new(Mutex::new(Sampler::new(agent.paths.work_dir()))),
+            agent,
+            machine: opened.machine,
+            incarnation: opened.incarnation,
+            timing: Mutex::new(opened.timing),
+            held: Mutex::new(BTreeMap::new()),
+            end: watch::channel(None).0,
+            slots: Arc::new(Semaphore::new(max_tasks as usize)),
+            contact: Mutex::new(Contact {
+                connected: true,
+                ..Contact::default()
+            }),
+        });
+        session.write_status();
+        let heartbeats = tokio::spawn(session.clone().heartbeats());
+        let poller = tokio::spawn(session.clone().poll());
+        let mut ended = session.end.subscribe();
+        let mut shutdown = shutdown;
+        tokio::select! {
+            () = async { while ended.borrow_and_update().is_none() { if ended.changed().await.is_err() { break; } } } => {}
+            () = stopping(&mut shutdown) => session.end_with(End::Shutdown),
+        }
+        let end = session.ended().unwrap_or(End::Shutdown);
+        poller.abort();
+        let stop = if end == End::Shutdown {
+            Stop::Shutdown
+        } else {
+            heartbeats.abort();
+            Stop::Forget
+        };
+        session.stop_all(stop);
+        // What runs gets its grace period, and its report some time more.
+        let limit = Instant::now() + session.agent.grace + Duration::from_secs(20);
+        while !session.lock_held().is_empty() && Instant::now() < limit {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        heartbeats.abort();
+        session.write_status();
+        end
+    }
+
+    fn lock_held(&self) -> std::sync::MutexGuard<'_, BTreeMap<AttemptKey, Held>> {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn timing(&self) -> AgentTiming {
+        *self
+            .timing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn ended(&self) -> Option<End> {
+        *self.end.borrow()
+    }
+
+    fn end_with(&self, why: End) {
+        self.end.send_if_modified(|end| {
+            if end.is_none() {
+                *end = Some(why);
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    /// Reacts to an error every machine call may get: an older incarnation
+    /// or a refused credential end the session.
+    fn on_error(&self, error: &ClientError) {
+        if matches!(error, ClientError::Unauthorized(_)) {
+            self.end_with(End::Revoked);
+        } else if error.refusal() == Some(PoolRefusalKind::OldIncarnation) {
+            self.end_with(End::OldIncarnation);
+        }
+    }
+
+    fn stop(&self, key: AttemptKey, reference: Option<&AttemptRef>, stop: Stop) {
+        if let Some(held) = self.lock_held().get(&key) {
+            if reference.is_none_or(|reference| *reference == held.reference) {
+                held.control.send_modify(|control| {
+                    // A cancel does not soften a kill already asked for.
+                    if control.stop.is_none() || stop == Stop::Forget {
+                        control.stop = Some(stop);
+                    }
+                });
+            }
+        }
+    }
+
+    fn stop_all(&self, stop: Stop) {
+        let keys: Vec<AttemptKey> = self.lock_held().keys().copied().collect();
+        for key in keys {
+            self.stop(key, None, stop);
+        }
+    }
+
+    fn set_phase(&self, key: AttemptKey, phase: Phase) {
+        if let Some(held) = self.lock_held().get_mut(&key) {
+            held.phase = phase;
+        }
+    }
+
+    fn write_status(&self) {
+        let attempts: Vec<AttemptStatus> = self
+            .lock_held()
+            .values()
+            .map(|held| AttemptStatus {
+                attempt: held.reference,
+                name: held.name.clone(),
+                phase: held.phase,
+            })
+            .collect();
+        let (connected, last, error) = {
+            let contact = self
+                .contact
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (
+                contact.connected,
+                contact.last_heartbeat_unix,
+                contact.last_error.clone(),
+            )
+        };
+        let mut status = Status {
+            pid: std::process::id(),
+            server: self.agent.server.clone(),
+            machine: self.machine,
+            incarnation: Some(self.incarnation),
+            connected,
+            updated_unix: now_unix(),
+            last_heartbeat_unix: last,
+            last_error: error,
+            runners: self
+                .agent
+                .executors
+                .runners()
+                .iter()
+                .map(|r| r.kind)
+                .collect(),
+            attempts,
+        };
+        if self.ended().is_some() {
+            status.incarnation = None;
+        }
+        let _ = status.save(&self.agent.paths.status_file());
+    }
+
+    fn contact(&self, result: Result<(), String>) {
+        let mut contact = self
+            .contact
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match result {
+            Ok(()) => {
+                if !contact.connected {
+                    tracing::info!("the server answers again");
+                }
+                contact.connected = true;
+                contact.last_heartbeat_unix = Some(now_unix());
+                contact.last_error = None;
+            }
+            Err(error) => {
+                if contact.connected {
+                    tracing::warn!(%error, "the server does not answer heartbeats");
+                }
+                contact.connected = false;
+                contact.last_error = Some(error);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- heartbeats
+
+    async fn heartbeats(self: Arc<Self>) {
+        // Processor use is measured between two readings.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        loop {
+            self.heartbeat().await;
+            if matches!(self.ended(), Some(End::OldIncarnation | End::Revoked)) {
+                return;
+            }
+            let every = Duration::from_secs(self.timing().heartbeat_seconds.max(1));
+            tokio::time::sleep(every).await;
+        }
+    }
+
+    async fn heartbeat(&self) {
+        let (held, running): (Vec<AttemptRef>, Vec<(AttemptKey, u32)>) = {
+            let table = self.lock_held();
+            (
+                table.values().map(|held| held.reference).collect(),
+                table
+                    .iter()
+                    .filter_map(|(key, held)| held.pid.map(|pid| (*key, pid)))
+                    .collect(),
+            )
+        };
+        let sampler = self.sampler.clone();
+        let sample = tokio::task::spawn_blocking(move || {
+            sampler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sample(&running)
+        })
+        .await
+        .unwrap_or_default();
+        let sent = Instant::now();
+        let request = HeartbeatRequest {
+            incarnation: self.incarnation,
+            sample,
+            held,
+        };
+        match self.agent.client.pool_heartbeat(&request).await {
+            Ok(answer) => {
+                *self
+                    .timing
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = answer.timing;
+                let until = sent + Duration::from_secs(answer.timing.lease_seconds);
+                {
+                    let table = self.lock_held();
+                    for reference in &answer.renewed {
+                        if let Some(held) = table.get(&reference.key()) {
+                            if held.reference == *reference {
+                                held.control
+                                    .send_if_modified(|control| match control.lease {
+                                        Some(lease) if lease < until => {
+                                            control.lease = Some(until);
+                                            true
+                                        }
+                                        _ => false,
+                                    });
+                            }
+                        }
+                    }
+                }
+                for reference in &answer.fence {
+                    tracing::warn!(attempt = %reference, "the server fences this attempt: killed and forgotten");
+                    self.stop(reference.key(), Some(reference), Stop::Forget);
+                }
+                for reference in &answer.cancel {
+                    tracing::info!(attempt = %reference, "cancelled");
+                    self.stop(reference.key(), Some(reference), Stop::Cancel);
+                }
+                self.contact(Ok(()));
+            }
+            Err(error) => {
+                self.on_error(&error);
+                self.contact(Err(error.to_string()));
+            }
+        }
+        self.write_status();
+    }
+
+    // ---------------------------------------------------------------- work
+
+    async fn poll(self: Arc<Self>) {
+        let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
+        loop {
+            let Ok(permit) = self.slots.clone().acquire_owned().await else {
+                return;
+            };
+            if self.ended().is_some() {
+                return;
+            }
+            let request = WorkRequest {
+                incarnation: self.incarnation,
+                wait_seconds: self.timing().poll_seconds,
+            };
+            match self.agent.client.pool_work(&request).await {
+                Ok(answer) => {
+                    backoff.reset();
+                    if let Some(dispatch) = answer.work {
+                        self.take(dispatch, permit);
+                    }
+                }
+                Err(error) => {
+                    self.on_error(&error);
+                    if self.ended().is_some() {
+                        return;
+                    }
+                    let wait = if error.refusal() == Some(PoolRefusalKind::Disabled) {
+                        Duration::from_secs(30)
+                    } else {
+                        backoff.wait()
+                    };
+                    tracing::debug!(%error, ?wait, "asking for work failed");
+                    tokio::time::sleep(wait).await;
+                }
+            }
+        }
+    }
+
+    /// Takes an attempt the server handed out, unless it is not for this
+    /// session or already held (a repeated dispatch starts nothing new).
+    fn take(self: &Arc<Self>, dispatch: Dispatch, permit: OwnedSemaphorePermit) {
+        let reference = dispatch.attempt;
+        if reference.machine != self.machine || reference.incarnation != self.incarnation {
+            tracing::warn!(attempt = %reference, "ignored an attempt for another machine or session");
+            return;
+        }
+        let (sender, control) = watch::channel(Control::default());
+        {
+            let mut table = self.lock_held();
+            if table.contains_key(&reference.key()) {
+                return;
+            }
+            table.insert(
+                reference.key(),
+                Held {
+                    reference,
+                    name: dispatch.name.clone(),
+                    phase: Phase::Preparing,
+                    control: sender,
+                    pid: None,
+                },
+            );
+        }
+        tracing::info!(attempt = %reference, task = %dispatch.name, "attempt received");
+        let session = self.clone();
+        tokio::spawn(async move {
+            session.attempt(dispatch, control).await;
+            drop(permit);
+        });
+    }
+
+    // ------------------------------------------------------------- attempts
+
+    async fn attempt(self: Arc<Self>, dispatch: Dispatch, control: watch::Receiver<Control>) {
+        let reference = dispatch.attempt;
+        let scratch = self.agent.paths.work_dir().join(format!(
+            "{}-{}-{}",
+            reference.task, reference.generation, reference.incarnation
+        ));
+        let step = self.prepare_and_run(&dispatch, &scratch, control).await;
+        self.set_phase(reference.key(), Phase::Reporting);
+        if let Some((outcome, log)) = step {
+            if let Some(log) = log {
+                self.ship_all(reference, &log).await;
+            }
+            self.report(reference, outcome).await;
+        }
+        let _ = tokio::fs::remove_dir_all(&scratch).await;
+        self.lock_held().remove(&reference.key());
+        self.write_status();
+    }
+
+    /// What an attempt stopped before it started comes to: a cancelled one
+    /// is reported cancelled, one the agent gives up while stopping is
+    /// refused (nothing ran), one the server no longer knows is forgotten.
+    fn before_start(stop: Stop) -> Step {
+        match stop {
+            Stop::Cancel => Some((Outcome::Cancelled, None)),
+            Stop::Shutdown => Some((
+                Outcome::Refused {
+                    kind: RefusalKind::RunnerUnavailable,
+                    reason: "the agent stopped before running it".into(),
+                },
+                None,
+            )),
+            Stop::Fence | Stop::Forget => None,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn prepare_and_run(
+        self: &Arc<Self>,
+        dispatch: &Dispatch,
+        scratch: &Path,
+        mut control: watch::Receiver<Control>,
+    ) -> Step {
+        let refuse = |kind: RefusalKind, reason: String| {
+            tracing::warn!(attempt = %dispatch.attempt, %reason, "attempt refused");
+            Some((Outcome::Refused { kind, reason }, None))
+        };
+        let reference = dispatch.attempt;
+        let key = reference.key();
+        if let Some(stop) = control.borrow().stop {
+            return Self::before_start(stop);
+        }
+        let Some(executor) = self.agent.executors.get(dispatch.runner).cloned() else {
+            return refuse(
+                RefusalKind::RunnerUnavailable,
+                format!("this machine has no {} runner", dispatch.runner),
+            );
+        };
+        if !dispatch.runner.runs(&dispatch.spec) {
+            return refuse(
+                RefusalKind::Unsupported,
+                format!("the {} runner cannot run this spec", dispatch.runner),
+            );
+        }
+        let missing = executor
+            .enforces()
+            .missing(&dispatch.requirements.wanted_limits());
+        if dispatch.requirements.isolation == Isolation::Required && !missing.is_empty() {
+            let names: Vec<&str> = missing.iter().map(|limit| limit.slug()).collect();
+            return refuse(
+                RefusalKind::LimitUnavailable,
+                format!(
+                    "the {} runner cannot enforce {}, which this task requires",
+                    dispatch.runner,
+                    names.join(", ")
+                ),
+            );
+        }
+        if let Err(error) = std::fs::create_dir_all(scratch) {
+            return refuse(
+                RefusalKind::RunnerUnavailable,
+                format!("cannot create the scratch directory: {error}"),
+            );
+        }
+        let resolved = match self.agent.secrets.resolve(dispatch.spec.env()) {
+            Ok(resolved) => resolved,
+            Err(refusal) => return refuse(refusal.kind, refusal.reason),
+        };
+        let placed = tokio::select! {
+            placed = self.agent.inputs.place(&dispatch.inputs, scratch) => placed,
+            () = async { while control.borrow_and_update().stop.is_none() { if control.changed().await.is_err() { break; } } } => {
+                return control.borrow().stop.and_then(Self::before_start);
+            }
+        };
+        if let Err(refusal) = placed {
+            return refuse(refusal.kind, refusal.reason);
+        }
+        let job = Job {
+            attempt: reference,
+            spec: dispatch.spec.clone(),
+            env: resolved.env,
+            scratch: scratch.to_path_buf(),
+            requirements: dispatch.requirements.clone(),
+            gpus: dispatch.gpus.clone(),
+            machine_gpus: self.agent.registration.gpus.clone(),
+        };
+        let prepared = match executor.prepare(&job) {
+            Ok(prepared) => prepared,
+            Err(refusal) => return refuse(refusal.kind, refusal.reason),
+        };
+        if let Some(stop) = control.borrow().stop {
+            return Self::before_start(stop);
+        }
+
+        // Only an attempt the server accepted as started runs.
+        let sent = Instant::now();
+        let lease_seconds = match self.start(reference).await {
+            Started::Run(seconds) => seconds,
+            Started::Refused(reason) => return refuse(RefusalKind::RunnerUnavailable, reason),
+            Started::Forget => return None,
+        };
+        {
+            let table = self.lock_held();
+            let held = table.get(&key)?;
+            held.control.send_modify(|control| {
+                control.lease = Some(sent + Duration::from_secs(lease_seconds));
+            });
+        }
+        self.set_phase(key, Phase::Running);
+        tracing::info!(attempt = %reference, "started");
+
+        let mut hidden = resolved.hidden;
+        hidden.extend(self.agent.hidden.iter().cloned());
+        let log: SharedLog = Arc::new(Mutex::new(LogBuffer::new(
+            hidden,
+            self.agent.log_buffer_bytes,
+        )));
+        let (done, finished) = watch::channel(false);
+        let shipper = tokio::spawn(self.clone().ship_while_running(
+            reference,
+            log.clone(),
+            finished,
+        ));
+        let timeout = Duration::from_secs(dispatch.requirements.timeout_seconds.max(1));
+        let session = self.clone();
+        let ended = exec::supervise(
+            &prepared,
+            control,
+            log.clone(),
+            timeout,
+            self.agent.grace,
+            move |pid| {
+                if let Some(held) = session.lock_held().get_mut(&key) {
+                    held.pid = pid;
+                }
+            },
+        )
+        .await;
+        if let Some(held) = self.lock_held().get_mut(&key) {
+            held.pid = None;
+        }
+        let _ = done.send(true);
+        let _ = shipper.await;
+        tracing::info!(attempt = %reference, ?ended, "ended");
+        let outcome = match ended {
+            Ended::Exited {
+                success: true,
+                code,
+                ..
+            } => Outcome::Succeeded { exit_code: code },
+            Ended::Exited { code, signal, .. } => Outcome::Failed {
+                exit_code: code,
+                reason: match (code, signal) {
+                    (Some(code), _) => format!("exited with code {code}"),
+                    (None, Some(signal)) => format!("killed by signal {signal}"),
+                    (None, None) => "exited with an error".into(),
+                },
+            },
+            Ended::TimedOut(limit) => {
+                let reason = format!("ran out of time after {} s: killed", limit.as_secs());
+                logs::note(&log, &reason);
+                Outcome::Failed {
+                    exit_code: None,
+                    reason,
+                }
+            }
+            Ended::Stopped(Stop::Cancel) => {
+                logs::note(&log, "cancelled: stopped");
+                Outcome::Cancelled
+            }
+            Ended::Stopped(Stop::Fence) => {
+                let reason = "its lease ran out before the agent could renew it: killed";
+                logs::note(&log, reason);
+                Outcome::Fenced {
+                    reason: reason.into(),
+                }
+            }
+            Ended::Stopped(Stop::Shutdown) => {
+                let reason = "the agent was stopped while it ran: killed";
+                logs::note(&log, reason);
+                Outcome::Fenced {
+                    reason: reason.into(),
+                }
+            }
+            Ended::Stopped(Stop::Forget) => return None,
+            Ended::StoppedBeforeStart(stop) => return Self::before_start(stop),
+            Ended::NotStarted(reason) => Outcome::Refused {
+                kind: RefusalKind::RunnerUnavailable,
+                reason,
+            },
+        };
+        Some((outcome, Some(log)))
+    }
+
+    /// Asks the server to start `reference`, again while it cannot be
+    /// reached (for at most a minute: an attempt not started by then is
+    /// given up by the server).
+    async fn start(&self, reference: AttemptRef) -> Started {
+        let mut backoff = Backoff::new(Duration::from_millis(500), Duration::from_secs(5));
+        let give_up = Instant::now() + Duration::from_secs(60);
+        loop {
+            match self
+                .agent
+                .client
+                .pool_start(&StartRequest { attempt: reference })
+                .await
+            {
+                Ok(answer) if answer.run => return Started::Run(answer.lease_seconds),
+                Ok(_) => {
+                    tracing::info!(attempt = %reference, "cancelled before it started");
+                    return Started::Forget;
+                }
+                Err(error) => {
+                    self.on_error(&error);
+                    match error.refusal() {
+                        // The server may have accepted a start whose
+                        // answer was lost: say plainly that nothing ran.
+                        Some(PoolRefusalKind::State) => {
+                            return Started::Refused(format!(
+                                "the server did not confirm the start ({error}); nothing ran"
+                            ))
+                        }
+                        Some(_) => {
+                            tracing::warn!(attempt = %reference, %error, "start refused");
+                            return Started::Forget;
+                        }
+                        None if self.ended().is_some() || Instant::now() > give_up => {
+                            return Started::Forget
+                        }
+                        None => tokio::time::sleep(backoff.wait()).await,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends the attempt's output every second while it runs.
+    async fn ship_while_running(
+        self: Arc<Self>,
+        reference: AttemptRef,
+        log: SharedLog,
+        mut finished: watch::Receiver<bool>,
+    ) {
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = finished.changed() => return,
+            }
+            if self.ship(reference, &log).await == Shipped::NotCurrent {
+                return;
+            }
+        }
+    }
+
+    /// Sends what is left of the output, a few tries at most.
+    async fn ship_all(&self, reference: AttemptRef, log: &SharedLog) {
+        let mut failures = 0;
+        for _ in 0..64 {
+            match self.ship(reference, log).await {
+                Shipped::Empty | Shipped::NotCurrent => return,
+                Shipped::Sent => {}
+                Shipped::Failed => {
+                    failures += 1;
+                    if failures >= 3 || self.ended().is_some() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    async fn ship(&self, reference: AttemptRef, log: &SharedLog) -> Shipped {
+        let pieces = log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let Some(last) = pieces.last().map(|piece| piece.seq) else {
+            return Shipped::Empty;
+        };
+        let request = LogsRequest {
+            attempt: reference,
+            pieces,
+        };
+        let ack = |log: &SharedLog| {
+            log.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .ack(last);
+        };
+        match self.agent.client.pool_logs(&request).await {
+            Ok(_) => {
+                ack(log);
+                Shipped::Sent
+            }
+            Err(error) => {
+                self.on_error(&error);
+                match error.refusal() {
+                    Some(PoolRefusalKind::NotCurrent | PoolRefusalKind::NotFound) => {
+                        tracing::warn!(attempt = %reference, "the server no longer takes this attempt: killed and forgotten");
+                        self.stop(reference.key(), Some(&reference), Stop::Forget);
+                        Shipped::NotCurrent
+                    }
+                    Some(PoolRefusalKind::Invalid) => {
+                        // Never sent again as it is: dropped.
+                        ack(log);
+                        Shipped::Failed
+                    }
+                    _ => Shipped::Failed,
+                }
+            }
+        }
+    }
+
+    /// Sends how the attempt ended until the server answers, or refuses it
+    /// for good.
+    async fn report(&self, reference: AttemptRef, outcome: Outcome) {
+        let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
+        let request = ReportRequest {
+            attempt: reference,
+            outcome,
+        };
+        loop {
+            match self.agent.client.pool_report(&request).await {
+                Ok(answer) => {
+                    tracing::info!(attempt = %reference, task = ?answer.task, "reported");
+                    return;
+                }
+                Err(error) => {
+                    self.on_error(&error);
+                    if error.refusal().is_some() {
+                        tracing::warn!(attempt = %reference, %error, "report refused: forgotten");
+                        return;
+                    }
+                    tracing::debug!(attempt = %reference, %error, "report not delivered yet");
+                }
+            }
+            match self.ended() {
+                // A later session cannot report for this one.
+                Some(End::OldIncarnation | End::Revoked) => return,
+                _ => tokio::time::sleep(backoff.wait()).await,
+            }
+        }
+    }
+}
+
+/// What the server said to a start.
+enum Started {
+    /// Run it; the lease lasts this many seconds from the request.
+    Run(u64),
+    /// Report it refused, for this reason: nothing ran.
+    Refused(String),
+    /// Forget it: cancelled, or no longer current.
+    Forget,
+}
+
+/// What sending output came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shipped {
+    Empty,
+    Sent,
+    Failed,
+    NotCurrent,
+}
+
+#[cfg(test)]
+mod tests;

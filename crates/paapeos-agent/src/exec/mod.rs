@@ -1,0 +1,511 @@
+//! The executors: how the agent runs an attempt, behind one trait.
+//!
+//! An [`Executor`] turns a [`Job`] into a command line ([`Prepared`]),
+//! never a shell command; [`supervise`] runs it and is the same for every
+//! executor: the program's whole process tree is killed when the attempt
+//! is cancelled, runs out of time, or loses its lease, and its output
+//! goes to the attempt's [`LogBuffer`](crate::logs::LogBuffer).
+//!
+//! - [`ProcessExecutor`]: a process of the machine's system. It enforces
+//!   only the time limit.
+//! - [`ContainerExecutor`]: a container, through the command line of a
+//!   container engine (Docker or Podman) found on the machine. It enforces
+//!   processor, memory, time and network limits. Without an engine that
+//!   answers, the machine does not announce this runner.
+
+mod container;
+mod process;
+pub mod tree;
+
+pub use container::{engine_reads, find_program, ContainerExecutor, Engine, EngineKind};
+pub use process::{inside, ProcessExecutor};
+
+use crate::logs::{self, SharedLog};
+use paapeos_core::pool::{
+    AttemptRef, Enforcement, Gpu, LogStream, RefusalKind, Requirements, Runner, RunnerKind,
+    TaskSpec,
+};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+/// One attempt, ready to run: what to run, where, with what, for how long.
+#[derive(Clone)]
+pub struct Job {
+    /// The attempt.
+    pub attempt: AttemptRef,
+    /// What to run.
+    pub spec: TaskSpec,
+    /// The task's environment, values and resolved secrets.
+    pub env: Vec<(String, String)>,
+    /// The attempt's scratch directory, removed afterwards.
+    pub scratch: PathBuf,
+    /// What it may use.
+    pub requirements: Requirements,
+    /// The GPU devices it holds, by id.
+    pub gpus: Vec<String>,
+    /// The GPUs of the machine.
+    pub machine_gpus: Vec<Gpu>,
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Job")
+            .field("attempt", &self.attempt)
+            .field("spec", &self.spec)
+            .field(
+                "env",
+                &self.env.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
+            .field("scratch", &self.scratch)
+            .field("gpus", &self.gpus)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Job {
+    /// The variables the agent adds for every task.
+    #[must_use]
+    pub fn agent_env(&self) -> Vec<(String, String)> {
+        let mut env = vec![
+            ("PAAPEOS_TASK".to_string(), self.attempt.task.to_string()),
+            (
+                "PAAPEOS_ATTEMPT".to_string(),
+                self.attempt.generation.to_string(),
+            ),
+        ];
+        env.extend(crate::gpu::environment(&self.machine_gpus, &self.gpus));
+        env
+    }
+}
+
+/// Why an executor will not run a job. Nothing ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// Why, as the pool names it.
+    pub kind: RefusalKind,
+    /// Why, in words.
+    pub reason: String,
+}
+
+impl Refusal {
+    /// A refusal of `kind`.
+    #[must_use]
+    pub fn new(kind: RefusalKind, reason: impl Into<String>) -> Refusal {
+        Refusal {
+            kind,
+            reason: reason.into(),
+        }
+    }
+}
+
+/// A command line to run: a program and its arguments, never a shell.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CommandLine {
+    /// The program, by name (looked up in the `PATH` of `env`) or by path.
+    pub program: PathBuf,
+    /// Its arguments.
+    pub args: Vec<String>,
+    /// Its whole environment: nothing of the agent's own is inherited.
+    pub env: Vec<(String, String)>,
+    /// Where it starts.
+    pub cwd: PathBuf,
+}
+
+impl std::fmt::Debug for CommandLine {
+    /// Prints the names of the variables, never their values.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandLine")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field(
+                "env",
+                &self.env.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
+            .field("cwd", &self.cwd)
+            .finish()
+    }
+}
+
+/// Commands that stop what a [`CommandLine`] started outside its own
+/// process tree (a container, which its engine runs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopCommands {
+    /// Asks it to stop, then kills it after the grace period.
+    pub graceful: CommandLine,
+    /// Kills it at once.
+    pub kill: CommandLine,
+    /// Removes what is left of it.
+    pub cleanup: CommandLine,
+}
+
+/// What an executor prepared for a job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    /// What to start.
+    pub command: CommandLine,
+    /// How to stop what it starts beyond its process tree.
+    pub stop: Option<StopCommands>,
+}
+
+/// How the agent runs one kind of task.
+pub trait Executor: Send + Sync {
+    /// The runner it is.
+    fn kind(&self) -> RunnerKind;
+
+    /// The limits it enforces.
+    fn enforces(&self) -> Enforcement;
+
+    /// The command line for `job`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when it cannot run the job; nothing ran.
+    fn prepare(&self, job: &Job) -> Result<Prepared, Refusal>;
+
+    /// The runner as the machine announces it.
+    fn runner(&self) -> Runner {
+        Runner {
+            kind: self.kind(),
+            enforces: self.enforces(),
+        }
+    }
+}
+
+/// Why the agent stops an attempt before it ends by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// The task was cancelled: ask it to stop, kill it after the grace
+    /// period, and report it cancelled.
+    Cancel,
+    /// Its lease ran out: kill it at once and report it fenced.
+    Fence,
+    /// The server does not know it, or it is no longer current: kill it at
+    /// once and report nothing.
+    Forget,
+    /// The agent is stopping: ask it to stop, kill it after the grace
+    /// period, and report it fenced.
+    Shutdown,
+}
+
+impl Stop {
+    /// Whether the program gets the grace period to stop by itself.
+    #[must_use]
+    pub fn graceful(self) -> bool {
+        matches!(self, Stop::Cancel | Stop::Shutdown)
+    }
+}
+
+/// What the rest of the agent tells a running attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Control {
+    /// Stop it, and why.
+    pub stop: Option<Stop>,
+    /// When its lease runs out: kill it then, unless renewed. `None` until
+    /// the server accepted its start.
+    pub lease: Option<Instant>,
+}
+
+/// How a supervised command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// It exited by itself.
+    Exited {
+        /// Whether it exited with success.
+        success: bool,
+        /// Its exit code, when it has one.
+        code: Option<i32>,
+        /// The signal that ended it, on Unix.
+        signal: Option<i32>,
+    },
+    /// It ran past its time limit and was killed.
+    TimedOut(Duration),
+    /// The agent stopped it.
+    Stopped(Stop),
+    /// The agent was told to stop it before it was started: nothing ran.
+    StoppedBeforeStart(Stop),
+    /// It could not be started at all: nothing ran.
+    NotStarted(String),
+}
+
+/// Runs `prepared` until it ends, its time limit passes, its lease runs
+/// out, or `control` says to stop it, and kills its whole process tree in
+/// every case but a clean exit (and even then, what it left behind in its
+/// process group). Its output goes to `log`. `on_start` gets the program's
+/// process id once it runs.
+pub async fn supervise(
+    prepared: &Prepared,
+    mut control: watch::Receiver<Control>,
+    log: SharedLog,
+    timeout: Duration,
+    grace: Duration,
+    on_start: impl FnOnce(Option<u32>),
+) -> Ended {
+    if let Some(stop) = control.borrow().stop {
+        return Ended::StoppedBeforeStart(stop);
+    }
+    let line = &prepared.command;
+    let mut command = tokio::process::Command::new(&line.program);
+    command
+        .args(&line.args)
+        .env_clear()
+        .envs(line.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&line.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    tree::isolate(&mut command);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return Ended::NotStarted(format!("cannot start {}: {error}", line.program.display()))
+        }
+    };
+    let pid = child.id();
+    on_start(pid);
+    let readers = [
+        child
+            .stdout
+            .take()
+            .map(|out| tokio::spawn(pump(out, LogStream::Stdout, log.clone()))),
+        child
+            .stderr
+            .take()
+            .map(|err| tokio::spawn(pump(err, LogStream::Stderr, log.clone()))),
+    ];
+
+    let deadline = Instant::now() + timeout;
+    let far = Instant::now() + Duration::from_secs(100 * 365 * 86_400);
+    let ended = loop {
+        let lease = control.borrow().lease.unwrap_or(far);
+        tokio::select! {
+            status = child.wait() => {
+                break match status {
+                    Ok(status) => exited(status),
+                    Err(error) => Ended::NotStarted(format!("lost the process: {error}")),
+                };
+            }
+            () = tokio::time::sleep_until(deadline) => break Ended::TimedOut(timeout),
+            () = tokio::time::sleep_until(lease) => break Ended::Stopped(Stop::Fence),
+            changed = control.changed() => {
+                if changed.is_err() {
+                    // Nobody can stop it any more: the agent is going away.
+                    break Ended::Stopped(Stop::Forget);
+                }
+                if let Some(stop) = control.borrow().stop {
+                    break Ended::Stopped(stop);
+                }
+            }
+        }
+    };
+
+    let graceful = matches!(ended, Ended::Stopped(stop) if stop.graceful());
+    let killed = !matches!(ended, Ended::Exited { .. });
+    if killed {
+        if let Some(stop) = &prepared.stop {
+            let which = if graceful { &stop.graceful } else { &stop.kill };
+            run_quietly(which, grace + Duration::from_secs(10)).await;
+        }
+        if let Some(pid) = pid {
+            // Windows has no polite request to stop: it is killed at once.
+            if graceful && cfg!(unix) {
+                tree::terminate(pid);
+                if tokio::time::timeout(grace, child.wait()).await.is_err() {
+                    logs::note(&log, "it did not stop within the grace period: killed");
+                }
+            }
+            tree::kill(pid);
+        }
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+    } else if let Some(pid) = pid {
+        // What it left behind in its group does not outlive the attempt.
+        tree::kill(pid);
+    }
+    if let Some(stop) = &prepared.stop {
+        run_quietly(&stop.cleanup, Duration::from_secs(30)).await;
+    }
+    // A process that escaped the group may hold the pipes open: wait a
+    // little for the rest of the output, no more.
+    for reader in readers.into_iter().flatten() {
+        let abort = reader.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(2), reader)
+            .await
+            .is_err()
+        {
+            abort.abort();
+        }
+    }
+    logs::flush_all(&log);
+    ended
+}
+
+fn exited(status: std::process::ExitStatus) -> Ended {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    #[cfg(not(unix))]
+    let signal = None;
+    Ended::Exited {
+        success: status.success(),
+        code: status.code(),
+        signal,
+    }
+}
+
+/// Reads one output stream into the attempt's log, keeping a character
+/// cut between two reads whole.
+async fn pump(mut reader: impl AsyncRead + Unpin, stream: LogStream, log: SharedLog) {
+    let mut buffer = vec![0u8; 16 * 1024];
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                carry.extend_from_slice(&buffer[..read]);
+                let keep = logs::incomplete_tail(&carry);
+                let complete = carry.len() - keep;
+                if complete > 0 {
+                    logs::push(&log, stream, &String::from_utf8_lossy(&carry[..complete]));
+                    carry.drain(..complete);
+                }
+            }
+        }
+    }
+    if !carry.is_empty() {
+        logs::push(&log, stream, &String::from_utf8_lossy(&carry));
+    }
+    logs::flush(&log, stream);
+}
+
+/// Runs a helper command (stopping a container) and waits at most
+/// `limit`; its output is not kept.
+async fn run_quietly(line: &CommandLine, limit: Duration) {
+    let mut command = tokio::process::Command::new(&line.program);
+    command
+        .args(&line.args)
+        .env_clear()
+        .envs(line.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&line.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Ok(mut child) = command.spawn() {
+        let _ = tokio::time::timeout(limit, child.wait()).await;
+    }
+}
+
+/// The environment every task starts from: the few variables of the
+/// agent's own that programs need to work (the search path, the home
+/// directory, the language; on Windows the system's directories), and
+/// nothing else. The agent's other variables never reach a task.
+#[must_use]
+pub fn base_env(scratch: &std::path::Path) -> Vec<(String, String)> {
+    const KEEP: &[&str] = &[
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        // Windows.
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "ComSpec",
+        "PATHEXT",
+        "USERPROFILE",
+        "USERNAME",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+    ];
+    let mut env: Vec<(String, String)> = KEEP
+        .iter()
+        .filter_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| ((*name).to_string(), value))
+        })
+        .collect();
+    let scratch = scratch.display().to_string();
+    for name in ["TMPDIR", "TEMP", "TMP"] {
+        env.push((name.to_string(), scratch.clone()));
+    }
+    env.push(("PAAPEOS_SCRATCH".to_string(), scratch));
+    env
+}
+
+/// `env` with each of `more` set, replacing a variable of the same name
+/// (names ignore case on Windows).
+#[must_use]
+pub fn with_env(
+    mut env: Vec<(String, String)>,
+    more: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    for (name, value) in more {
+        env.retain(|(existing, _)| !same_name(existing, &name));
+        env.push((name, value));
+    }
+    env
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// Every executor of this machine, by the runner it is.
+#[derive(Clone, Default)]
+pub struct Executors {
+    executors: Vec<std::sync::Arc<dyn Executor>>,
+}
+
+impl std::fmt::Debug for Executors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.executors.iter().map(|e| e.runner()))
+            .finish()
+    }
+}
+
+impl Executors {
+    /// The executors given, the first of each kind kept.
+    #[must_use]
+    pub fn new(executors: Vec<std::sync::Arc<dyn Executor>>) -> Executors {
+        let mut kept: Vec<std::sync::Arc<dyn Executor>> = Vec::new();
+        for executor in executors {
+            if !kept.iter().any(|e| e.kind() == executor.kind()) {
+                kept.push(executor);
+            }
+        }
+        Executors { executors: kept }
+    }
+
+    /// The executor of `kind`, when the machine has one.
+    #[must_use]
+    pub fn get(&self, kind: RunnerKind) -> Option<&std::sync::Arc<dyn Executor>> {
+        self.executors.iter().find(|e| e.kind() == kind)
+    }
+
+    /// The runners the machine announces.
+    #[must_use]
+    pub fn runners(&self) -> Vec<Runner> {
+        self.executors.iter().map(|e| e.runner()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

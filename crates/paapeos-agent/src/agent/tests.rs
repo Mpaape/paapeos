@@ -1,0 +1,740 @@
+//! The agent's loop against a fake server that speaks the pool's contract
+//! (`paapeos_core::api::pool`), with real processes. The server's clocks
+//! are short (a heartbeat every second, a lease of two) so that a lost
+//! lease shows within seconds.
+
+use super::*;
+use crate::exec::ProcessExecutor;
+use crate::state::TempDir;
+use axum::extract::State as Axum;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use paapeos_client::ClientConfig;
+use paapeos_core::api::pool::{
+    HeartbeatResponse, LogPiece, LogsResponse, PoolRefusal, ReportResponse, StartResponse,
+    WorkResponse,
+};
+use paapeos_core::pool::{
+    Arch, Digest, EnvVar, Input, LogStream, Os, ProcessSpec, Requirements, RunnerKind, TaskId,
+    TaskSpec, TaskState,
+};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const CREDENTIAL: &str = "pe_machine_credential-for-tests-0001";
+
+/// What the fake server saw.
+#[derive(Debug, Clone, PartialEq)]
+enum Event {
+    Session(u64),
+    Heartbeat {
+        incarnation: u64,
+        held: Vec<AttemptRef>,
+    },
+    Start(AttemptRef),
+    Logs(AttemptRef, Vec<LogPiece>),
+    Report(AttemptRef, Outcome),
+}
+
+/// How the fake server answers machine calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// As the contract says.
+    Normal,
+    /// Every call fails with 503: a partition.
+    Unreachable,
+}
+
+#[derive(Default)]
+struct Script {
+    mode: Mutex<Option<Mode>>,
+    /// Attempts to hand out, in order.
+    work: Mutex<VecDeque<Dispatch>>,
+    /// The answer to a start: run or not.
+    start_runs: Mutex<Option<bool>>,
+    /// Attempts the next heartbeat fences or cancels.
+    fence: Mutex<Vec<AttemptRef>>,
+    cancel: Mutex<Vec<AttemptRef>>,
+    /// Refuse the next heartbeat as coming from an older incarnation.
+    old_incarnation: Mutex<bool>,
+    /// Refuse reports (and logs) as not current.
+    not_current: Mutex<bool>,
+    /// Refuse sessions: the credential was revoked.
+    revoked: Mutex<bool>,
+    incarnation: AtomicU64,
+    events: Mutex<Vec<Event>>,
+}
+
+type Fake = Arc<Script>;
+
+impl Script {
+    fn mode(&self) -> Mode {
+        self.mode.lock().unwrap().unwrap_or(Mode::Normal)
+    }
+
+    fn record(&self, event: Event) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    fn events(&self) -> Vec<Event> {
+        self.events.lock().unwrap().clone()
+    }
+
+    fn reports(&self) -> Vec<(AttemptRef, Outcome)> {
+        self.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Report(attempt, outcome) => Some((attempt, outcome)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn starts(&self) -> usize {
+        self.events()
+            .iter()
+            .filter(|event| matches!(event, Event::Start(_)))
+            .count()
+    }
+
+    fn output(&self, stream: LogStream) -> String {
+        self.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Logs(_, pieces) => Some(pieces),
+                _ => None,
+            })
+            .flatten()
+            .filter(|piece| piece.stream == stream)
+            .map(|piece| piece.text)
+            .collect()
+    }
+}
+
+fn timing() -> AgentTiming {
+    AgentTiming {
+        heartbeat_seconds: 1,
+        lease_seconds: 2,
+        poll_seconds: 1,
+    }
+}
+
+fn refuse(kind: PoolRefusalKind) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(PoolRefusal {
+            kind,
+            message: format!("refused: {kind:?}"),
+        }),
+    )
+        .into_response()
+}
+
+fn unreachable() -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, "partition").into_response()
+}
+
+fn authorized(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        == Some(format!("Bearer {CREDENTIAL}").as_str())
+}
+
+async fn session(
+    Axum(fake): Axum<Fake>,
+    headers: axum::http::HeaderMap,
+    Json(_): Json<SessionRequest>,
+) -> Response {
+    if fake.mode() == Mode::Unreachable {
+        return unreachable();
+    }
+    if !authorized(&headers) || *fake.revoked.lock().unwrap() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "unknown credential"})),
+        )
+            .into_response();
+    }
+    let incarnation = fake.incarnation.fetch_add(1, Ordering::SeqCst) + 1;
+    fake.record(Event::Session(incarnation));
+    Json(SessionResponse {
+        machine: MachineId(1),
+        incarnation,
+        timing: timing(),
+    })
+    .into_response()
+}
+
+async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -> Response {
+    if fake.mode() == Mode::Unreachable {
+        return unreachable();
+    }
+    fake.record(Event::Heartbeat {
+        incarnation: body.incarnation,
+        held: body.held.clone(),
+    });
+    if body.incarnation != fake.incarnation.load(Ordering::SeqCst)
+        || std::mem::take(&mut *fake.old_incarnation.lock().unwrap())
+    {
+        return refuse(PoolRefusalKind::OldIncarnation);
+    }
+    let fence = std::mem::take(&mut *fake.fence.lock().unwrap());
+    let cancel = std::mem::take(&mut *fake.cancel.lock().unwrap());
+    Json(HeartbeatResponse {
+        renewed: body
+            .held
+            .iter()
+            .filter(|held| !fence.contains(held))
+            .copied()
+            .collect(),
+        fence,
+        cancel,
+        sample_ignored: false,
+        timing: timing(),
+    })
+    .into_response()
+}
+
+async fn work(Axum(fake): Axum<Fake>, Json(body): Json<WorkRequest>) -> Response {
+    if fake.mode() == Mode::Unreachable {
+        return unreachable();
+    }
+    let next = fake.work.lock().unwrap().pop_front();
+    let work = match next {
+        Some(mut dispatch) => {
+            dispatch.attempt.incarnation = body.incarnation;
+            Some(dispatch)
+        }
+        None => {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            None
+        }
+    };
+    Json(WorkResponse { work }).into_response()
+}
+
+async fn start(Axum(fake): Axum<Fake>, Json(body): Json<StartRequest>) -> Response {
+    if fake.mode() == Mode::Unreachable {
+        return unreachable();
+    }
+    fake.record(Event::Start(body.attempt));
+    Json(StartResponse {
+        run: fake.start_runs.lock().unwrap().unwrap_or(true),
+        lease_seconds: timing().lease_seconds,
+    })
+    .into_response()
+}
+
+async fn logs(Axum(fake): Axum<Fake>, Json(body): Json<LogsRequest>) -> Response {
+    if fake.mode() == Mode::Unreachable {
+        return unreachable();
+    }
+    body.validate().unwrap();
+    if *fake.not_current.lock().unwrap() {
+        return refuse(PoolRefusalKind::NotCurrent);
+    }
+    let accepted = u32::try_from(body.pieces.len()).unwrap();
+    fake.record(Event::Logs(body.attempt, body.pieces));
+    Json(LogsResponse { accepted }).into_response()
+}
+
+async fn report(Axum(fake): Axum<Fake>, Json(body): Json<ReportRequest>) -> Response {
+    if fake.mode() == Mode::Unreachable {
+        return unreachable();
+    }
+    fake.record(Event::Report(body.attempt, body.outcome.clone()));
+    if *fake.not_current.lock().unwrap() {
+        return refuse(PoolRefusalKind::NotCurrent);
+    }
+    Json(ReportResponse {
+        task: TaskState::Succeeded,
+    })
+    .into_response()
+}
+
+async fn serve(fake: Fake) -> String {
+    let app = Router::new()
+        .route("/api/v1/pool/session", post(session))
+        .route("/api/v1/pool/heartbeat", post(heartbeat))
+        .route("/api/v1/pool/work", post(work))
+        .route("/api/v1/pool/attempts/start", post(start))
+        .route("/api/v1/pool/attempts/logs", post(logs))
+        .route("/api/v1/pool/attempts/report", post(report))
+        .with_state(fake);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+/// An agent of the fake server, with its own directory, and the switch
+/// that stops it.
+struct Running {
+    fake: Fake,
+    dir: TempDir,
+    stop: watch::Sender<bool>,
+    agent: tokio::task::JoinHandle<Result<(), AgentError>>,
+}
+
+impl Running {
+    async fn start(fake: Fake) -> Running {
+        let url = serve(fake.clone()).await;
+        let dir = TempDir::new("agent");
+        let paths = AgentPaths::new(dir.0.join("agent"));
+        paths.create().unwrap();
+        let client = Client::new(
+            ClientConfig::new(&url)
+                .unwrap()
+                .system_proxy(false)
+                .with_token(CREDENTIAL)
+                .with_timeout(Duration::from_secs(5)),
+        )
+        .unwrap();
+        let registration = Registration::new(
+            "test-machine",
+            &crate::identity::derive("test-machine"),
+            Arch::current(),
+            Os::current(),
+            2,
+            1 << 30,
+            vec![RunnerKind::Process],
+        );
+        let agent = Arc::new(Agent {
+            client,
+            server: url,
+            machine: MachineId(1),
+            registration,
+            executors: Executors::new(vec![Arc::new(ProcessExecutor)]),
+            secrets: Secrets::new(paths.secrets_dir()),
+            inputs: Inputs::new(paths.bundles_dir(), None),
+            paths,
+            grace: Duration::from_millis(500),
+            log_buffer_bytes: 1 << 20,
+            hidden: vec![CREDENTIAL.into()],
+        });
+        let (stop, shutdown) = watch::channel(false);
+        let agent = tokio::spawn(agent.run(shutdown));
+        Running {
+            fake,
+            dir,
+            stop,
+            agent,
+        }
+    }
+
+    /// Waits up to `seconds` for `condition` on the fake server.
+    async fn until(&self, seconds: u64, what: &str, condition: impl Fn(&Script) -> bool) {
+        let limit = Instant::now() + Duration::from_secs(seconds);
+        while !condition(&self.fake) {
+            assert!(
+                Instant::now() < limit,
+                "timed out waiting for {what}; events: {:#?}",
+                self.fake.events()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn marker(&self, name: &str) -> PathBuf {
+        self.dir.0.join(name)
+    }
+
+    fn work_dir_is_empty(&self) -> bool {
+        std::fs::read_dir(self.dir.0.join("agent").join("work"))
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true)
+    }
+
+    async fn stop(self) -> Result<(), AgentError> {
+        let _ = self.stop.send(true);
+        tokio::time::timeout(Duration::from_secs(30), self.agent)
+            .await
+            .expect("the agent did not stop")
+            .unwrap()
+    }
+}
+
+fn dispatch(spec: TaskSpec) -> Dispatch {
+    Dispatch {
+        attempt: AttemptRef {
+            task: TaskId(7),
+            generation: 1,
+            machine: MachineId(1),
+            incarnation: 0,
+        },
+        name: "test-task".into(),
+        spec,
+        inputs: Vec::new(),
+        requirements: Requirements {
+            timeout_seconds: 60,
+            ..Requirements::default()
+        },
+        runner: RunnerKind::Process,
+        gpus: Vec::new(),
+    }
+}
+
+/// Waits for `path` to hold a whole line, and returns it.
+async fn read_line(path: &Path) -> String {
+    for _ in 0..200 {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if text.ends_with('\n') {
+                return text.trim().to_string();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{} was never written", path.display());
+}
+
+#[cfg(unix)]
+fn shell(script: &str, env: Vec<EnvVar>) -> TaskSpec {
+    let mut spec = ProcessSpec::new("sh");
+    spec.args = vec!["-c".into(), script.into()];
+    spec.env = env;
+    TaskSpec::Process(spec)
+}
+
+#[cfg(unix)]
+fn alive(pid: &str) -> bool {
+    let pid: u32 = pid.parse().unwrap();
+    let mut system = sysinfo::System::new();
+    crate::exec::tree::refresh(&mut system);
+    system
+        .process(sysinfo::Pid::from_u32(pid))
+        .is_some_and(|process| {
+            !matches!(
+                process.status(),
+                sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
+            )
+        })
+}
+
+#[cfg(unix)]
+async fn eventually_dead(pid: &str) {
+    for _ in 0..100 {
+        if !alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("process {pid} is still alive");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_runs_and_its_output_and_result_reach_the_server() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pwd");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "echo hello; echo \"token=$TOKEN\"; echo warn >&2; pwd > \"$MARK\"",
+        vec![
+            EnvVar::sensitive("TOKEN", "hunter22-value"),
+            EnvVar::plain("MARK", &marker.display().to_string()),
+        ],
+    )));
+    running
+        .until(15, "a report", |fake| !fake.reports().is_empty())
+        .await;
+    let (attempt, outcome) = fake.reports()[0].clone();
+    assert_eq!(outcome, Outcome::Succeeded { exit_code: Some(0) });
+    assert_eq!(attempt.task, TaskId(7));
+    assert_eq!(attempt.incarnation, 1);
+    assert_eq!(fake.starts(), 1);
+    assert_eq!(fake.output(LogStream::Stdout), "hello\ntoken=[redacted]\n");
+    assert_eq!(fake.output(LogStream::Stderr), "warn\n");
+    // It ran in its own scratch directory, removed afterwards.
+    let pwd = std::fs::read_to_string(&marker).unwrap();
+    assert!(pwd.trim().ends_with("7-1-1"), "{pwd}");
+    for _ in 0..50 {
+        if running.work_dir_is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(running.work_dir_is_empty());
+    let status = Status::load(&running.dir.0.join("agent").join("status.json")).unwrap();
+    assert_eq!(status.machine, MachineId(1));
+    running.stop().await.unwrap();
+}
+
+/// A1, the agent's side: a partition outlasts the lease, the agent kills
+/// the attempt's whole process tree and reports it fenced (never a
+/// success); the server, which moved on, refuses that late report, and the
+/// agent forgets it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pids");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "sleep 120 & echo $$ $! > \"$MARK\"; wait",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    )));
+    let pids = read_line(&marker).await;
+    let (shell_pid, child_pid) = pids.split_once(' ').unwrap();
+    assert!(alive(shell_pid) && alive(child_pid));
+
+    *fake.mode.lock().unwrap() = Some(Mode::Unreachable);
+    let cut = Instant::now();
+    eventually_dead(shell_pid).await;
+    eventually_dead(child_pid).await;
+    let took = cut.elapsed();
+    assert!(took <= Duration::from_secs(4), "killed after {took:?}");
+
+    // The server took another attempt meanwhile: the late report is refused.
+    *fake.not_current.lock().unwrap() = true;
+    *fake.mode.lock().unwrap() = Some(Mode::Normal);
+    running
+        .until(15, "the late report", |fake| !fake.reports().is_empty())
+        .await;
+    let (_, outcome) = fake.reports()[0].clone();
+    assert!(
+        matches!(outcome, Outcome::Fenced { .. }),
+        "reported {outcome:?}"
+    );
+    // Refused, and forgotten: it is not sent again, nor held.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(fake.reports().len(), 1);
+    let last_held = fake
+        .events()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::Heartbeat { held, .. } => Some(held),
+            _ => None,
+        })
+        .unwrap();
+    assert!(last_held.is_empty());
+    running.stop().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_attempt_the_server_fences_is_killed_and_never_reported() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pid");
+    let task = dispatch(shell(
+        "echo $$ > \"$MARK\"; exec sleep 120",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    ));
+    fake.work.lock().unwrap().push_back(task);
+    let pid = read_line(&marker).await;
+    let started = fake
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Start(attempt) => Some(attempt),
+            _ => None,
+        })
+        .unwrap();
+    fake.fence.lock().unwrap().push(started);
+    eventually_dead(&pid).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(fake.reports().is_empty());
+    running.stop().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cancelled_attempt_stops_and_is_reported_cancelled() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pid");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "echo $$ > \"$MARK\"; exec sleep 120",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    )));
+    let pid = read_line(&marker).await;
+    let started = fake
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Start(attempt) => Some(attempt),
+            _ => None,
+        })
+        .unwrap();
+    fake.cancel.lock().unwrap().push(started);
+    running
+        .until(10, "the cancel report", |fake| !fake.reports().is_empty())
+        .await;
+    assert_eq!(fake.reports()[0], (started, Outcome::Cancelled));
+    eventually_dead(&pid).await;
+    running.stop().await.unwrap();
+}
+
+/// Cancelled during dispatch, as the server sees it: the start is answered
+/// "do not run", and nothing runs or is reported.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_attempt_cancelled_before_its_start_never_runs() {
+    let fake = Fake::default();
+    *fake.start_runs.lock().unwrap() = Some(false);
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("ran");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "touch \"$MARK\"",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    )));
+    running
+        .until(10, "the start", |fake| fake.starts() == 1)
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!marker.exists(), "it ran");
+    assert!(fake.reports().is_empty());
+    running.stop().await.unwrap();
+}
+
+/// A4, the agent's side: a bundle whose content is not what its digest
+/// names is refused before the agent even asks to start the attempt.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_tampered_bundle_is_refused_before_the_attempt_starts() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let bundles = running.dir.0.join("agent").join("bundles");
+    std::fs::create_dir_all(&bundles).unwrap();
+    let digest: Digest = format!("sha256:{}", "ab".repeat(32)).parse().unwrap();
+    std::fs::write(
+        bundles.join(format!("sha256-{}.tar", digest.sha256_hex())),
+        b"not what the digest names",
+    )
+    .unwrap();
+    let marker = running.marker("ran");
+    let mut task = dispatch(shell(
+        "touch \"$MARK\"",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    ));
+    task.inputs = vec![Input::Bundle { digest, path: None }];
+    fake.work.lock().unwrap().push_back(task);
+    running
+        .until(10, "the refusal", |fake| !fake.reports().is_empty())
+        .await;
+    let (_, outcome) = fake.reports()[0].clone();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Refused {
+                kind: RefusalKind::InputMismatch,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(fake.starts(), 0, "asked to start a tampered attempt");
+    assert!(!marker.exists());
+    running.stop().await.unwrap();
+}
+
+/// A task that requires a limit this machine cannot enforce is refused,
+/// never run unenforced.
+#[cfg(unix)]
+#[tokio::test]
+async fn required_isolation_without_enforcement_is_refused() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("ran");
+    let mut task = dispatch(shell(
+        "touch \"$MARK\"",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    ));
+    task.requirements.isolation = Isolation::Required;
+    fake.work.lock().unwrap().push_back(task);
+    running
+        .until(10, "the refusal", |fake| !fake.reports().is_empty())
+        .await;
+    let (_, outcome) = fake.reports()[0].clone();
+    assert!(
+        matches!(
+            &outcome,
+            Outcome::Refused {
+                kind: RefusalKind::LimitUnavailable,
+                reason
+            } if reason.contains("cpu, memory")
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(fake.starts(), 0);
+    assert!(!marker.exists());
+    running.stop().await.unwrap();
+}
+
+/// A heartbeat refused as coming from an older incarnation: what ran is
+/// killed and forgotten, and a new session opens.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_incarnation_kills_what_it_held_and_opens_a_new_session() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pid");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "echo $$ > \"$MARK\"; exec sleep 120",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    )));
+    let pid = read_line(&marker).await;
+    *fake.old_incarnation.lock().unwrap() = true;
+    eventually_dead(&pid).await;
+    running
+        .until(15, "a second session", |fake| {
+            fake.events().contains(&Event::Session(2))
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(fake.reports().is_empty(), "reported from an old session");
+    running.stop().await.unwrap();
+}
+
+/// Stopping the agent stops what runs (after its grace period) and reports
+/// it fenced: something ran, and it did not finish.
+#[cfg(unix)]
+#[tokio::test]
+async fn stopping_the_agent_stops_what_runs_and_reports_it() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pid");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "trap '' TERM; echo $$ > \"$MARK\"; sleep 120",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    )));
+    let pid = read_line(&marker).await;
+    let fake_again = fake.clone();
+    running.stop().await.unwrap();
+    eventually_dead(&pid).await;
+    let reports = fake_again.reports();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(matches!(&reports[0].1, Outcome::Fenced { reason } if reason.contains("stopped")));
+}
+
+#[tokio::test]
+async fn a_refused_credential_stops_the_agent() {
+    let fake = Fake::default();
+    *fake.revoked.lock().unwrap() = true;
+    let running = Running::start(fake).await;
+    let result = tokio::time::timeout(Duration::from_secs(10), running.agent)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(AgentError::Revoked(_))));
+}
+
+#[test]
+fn backoff_doubles_up_to_its_maximum() {
+    let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(4));
+    let waits: Vec<Duration> = (0..4).map(|_| backoff.wait()).collect();
+    for (wait, base) in waits.iter().zip([1.0, 2.0, 4.0, 4.0]) {
+        let seconds = wait.as_secs_f64();
+        assert!(
+            seconds >= base * 0.79 && seconds <= base * 1.21,
+            "{waits:?}"
+        );
+    }
+    backoff.reset();
+    assert!(backoff.wait() <= Duration::from_millis(1210));
+}

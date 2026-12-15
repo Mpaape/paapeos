@@ -1,0 +1,504 @@
+use super::*;
+use crate::logs::LogBuffer;
+use crate::state::TempDir;
+use paapeos_core::pool::{ContainerSpec, EnvVar, MachineId, NetworkAccess, ProcessSpec, TaskId};
+use std::sync::{Arc, Mutex};
+
+fn attempt() -> AttemptRef {
+    AttemptRef {
+        task: TaskId(12),
+        generation: 2,
+        machine: MachineId(3),
+        incarnation: 5,
+    }
+}
+
+fn job(scratch: &Path, spec: TaskSpec) -> Job {
+    let env = spec
+        .env()
+        .iter()
+        .filter_map(|var| Some((var.name.clone(), var.value.clone()?)))
+        .collect();
+    Job {
+        attempt: attempt(),
+        spec,
+        env,
+        scratch: scratch.to_path_buf(),
+        requirements: Requirements::default(),
+        gpus: Vec::new(),
+        machine_gpus: Vec::new(),
+    }
+}
+
+fn log(cap: usize, secrets: &[&str]) -> SharedLog {
+    Arc::new(Mutex::new(LogBuffer::new(
+        secrets.iter().map(|s| (*s).to_string()).collect(),
+        cap,
+    )))
+}
+
+/// Everything the buffer holds, as (standard output, standard error). It
+/// takes the pieces out of the buffer, as sending them would.
+fn drain(log: &SharedLog) -> (String, String) {
+    let mut buffer = log.lock().unwrap();
+    let (mut out, mut err) = (String::new(), String::new());
+    while !buffer.is_empty() {
+        let pieces = buffer.take();
+        for piece in &pieces {
+            match piece.stream {
+                LogStream::Stderr => err.push_str(&piece.text),
+                _ => out.push_str(&piece.text),
+            }
+        }
+        buffer.ack(pieces.last().unwrap().seq);
+    }
+    (out, err)
+}
+
+fn control() -> (watch::Sender<Control>, watch::Receiver<Control>) {
+    watch::channel(Control::default())
+}
+
+use std::path::Path;
+
+#[test]
+fn a_path_must_stay_inside_the_scratch_directory() {
+    let base = Path::new("scratch");
+    assert_eq!(inside(base, "src/app").unwrap(), base.join("src/app"));
+    assert!(inside(base, "./src").is_ok());
+    for bad in ["", "/etc", "\\x", "a/../../b", "..", "C:\\x"] {
+        assert!(inside(base, bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_process_starts_from_a_minimal_environment() {
+    let dir = TempDir::new("env");
+    let mut spec = ProcessSpec::new("tool");
+    spec.args = vec!["--flag".into()];
+    spec.env = vec![
+        EnvVar::plain("MODE", "fast"),
+        EnvVar::plain("PAAPEOS_TASK", "spoofed"),
+    ];
+    spec.workdir = Some("sub/dir".into());
+    let prepared = ProcessExecutor
+        .prepare(&job(&dir.0, TaskSpec::Process(spec)))
+        .unwrap();
+    let line = &prepared.command;
+    assert_eq!(line.program, Path::new("tool"));
+    assert_eq!(line.cwd, dir.0.join("sub/dir"));
+    assert!(line.cwd.is_dir());
+    let get = |name: &str| {
+        line.env
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(get("MODE"), Some("fast"));
+    assert_eq!(get("PAAPEOS_TASK"), Some("12"), "the agent's own wins");
+    assert_eq!(get("PAAPEOS_ATTEMPT"), Some("2"));
+    assert_eq!(get("TMPDIR"), Some(dir.0.display().to_string().as_str()));
+    assert!(
+        get("CARGO_MANIFEST_DIR").is_none(),
+        "nothing else of the agent's"
+    );
+    assert!(prepared.stop.is_none());
+
+    // A relative path runs from the working directory, not the agent's.
+    let mut spec = ProcessSpec::new("./build");
+    spec.workdir = Some("src".into());
+    let prepared = ProcessExecutor
+        .prepare(&job(&dir.0, TaskSpec::Process(spec)))
+        .unwrap();
+    assert_eq!(prepared.command.program, dir.0.join("src").join("./build"));
+
+    let container = TaskSpec::Container(ContainerSpec::new("example.org/x:1"));
+    let refused = ProcessExecutor
+        .prepare(&job(&dir.0, container))
+        .unwrap_err();
+    assert_eq!(refused.kind, RefusalKind::Unsupported);
+    assert!(ProcessExecutor.enforces().time && !ProcessExecutor.enforces().memory);
+}
+
+fn engine(kind: EngineKind) -> ContainerExecutor {
+    ContainerExecutor::new(
+        Engine {
+            kind,
+            program: PathBuf::from("/usr/bin").join(kind.command()),
+        },
+        Duration::from_secs(7),
+    )
+}
+
+#[test]
+fn a_container_is_limited_and_never_shows_a_value_on_its_command_line() {
+    let dir = TempDir::new("container");
+    let mut spec = ContainerSpec::new("registry.example.org/build:1");
+    spec.command = Some("/bin/make".into());
+    spec.args = vec!["all".into()];
+    spec.env = vec![
+        EnvVar::sensitive("TOKEN", "hunter22-value"),
+        EnvVar::plain("DOCKER_HOST", "tcp://192.0.2.10:2375"),
+    ];
+    let mut job = job(&dir.0, TaskSpec::Container(spec));
+    job.requirements.cpu_millis = 1500;
+    job.requirements.memory_bytes = 1 << 30;
+    job.requirements.network = NetworkAccess::None;
+    job.gpus = vec!["GPU-1".into()];
+    let prepared = engine(EngineKind::Docker).prepare(&job).unwrap();
+    let args = prepared.command.args.join(" ");
+    assert!(
+        args.starts_with("run --rm --name paapeos-12-2-5 "),
+        "{args}"
+    );
+    assert!(args.contains("--cpus 1.500 --memory 1073741824b"), "{args}");
+    assert!(args.contains(&format!("--volume {}:/work", dir.0.display())));
+    assert!(args.contains("--network none"));
+    assert!(args.contains("--gpus device=GPU-1"));
+    assert!(args.contains("--env TOKEN "), "{args}");
+    assert!(
+        args.contains("--env DOCKER_HOST=tcp://192.0.2.10:2375"),
+        "{args}"
+    );
+    assert!(args.ends_with("--entrypoint /bin/make registry.example.org/build:1 all"));
+    assert!(!args.contains("hunter22-value"));
+    let env = &prepared.command.env;
+    assert!(env.contains(&("TOKEN".into(), "hunter22-value".into())));
+    assert!(env.contains(&("PAAPEOS_SCRATCH".into(), "/work".into())));
+    assert!(!env.contains(&("DOCKER_HOST".into(), "tcp://192.0.2.10:2375".into())));
+    let stop = prepared.stop.unwrap();
+    assert_eq!(
+        stop.graceful.args,
+        ["stop", "--time", "7", "paapeos-12-2-5"]
+    );
+    assert_eq!(stop.kill.args, ["kill", "paapeos-12-2-5"]);
+    assert_eq!(stop.cleanup.args, ["rm", "--force", "paapeos-12-2-5"]);
+    assert!(stop
+        .kill
+        .env
+        .iter()
+        .all(|(_, value)| value != "hunter22-value"));
+
+    let podman = engine(EngineKind::Podman).prepare(&job).unwrap();
+    assert!(podman
+        .command
+        .args
+        .join(" ")
+        .contains("--device nvidia.com/gpu=GPU-1"));
+
+    // A sensitive value the engine would read itself is refused.
+    let mut spec = ContainerSpec::new("example.org/x:1");
+    spec.env = vec![EnvVar::sensitive("DOCKER_CONFIG", "/secret/place")];
+    let refused = engine(EngineKind::Docker)
+        .prepare(&self::job(&dir.0, TaskSpec::Container(spec)))
+        .unwrap_err();
+    assert_eq!(refused.kind, RefusalKind::Unsupported);
+    let dashed = ContainerSpec::new("--privileged");
+    assert!(engine(EngineKind::Docker)
+        .prepare(&self::job(&dir.0, TaskSpec::Container(dashed)))
+        .is_err());
+    let runner = engine(EngineKind::Podman).runner();
+    assert_eq!(runner.kind, RunnerKind::Container);
+    assert!(runner.enforces.cpu && runner.enforces.network && !runner.enforces.disk);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_is_found_on_the_search_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("path");
+    let program = dir.0.join("podman");
+    std::fs::write(&program, b"").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let path = std::env::join_paths([dir.0.clone()]).unwrap();
+    assert_eq!(find_program("podman", Some(&path)), None, "not executable");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(find_program("podman", Some(&path)), Some(program));
+    assert_eq!(find_program("docker", Some(&path)), None);
+    assert_eq!(find_program("podman", None), None);
+}
+
+#[test]
+fn executors_are_found_by_runner() {
+    let executors = Executors::new(vec![
+        Arc::new(ProcessExecutor),
+        Arc::new(ProcessExecutor),
+        Arc::new(engine(EngineKind::Docker)),
+    ]);
+    assert_eq!(executors.runners().len(), 2);
+    assert!(executors.get(RunnerKind::Container).is_some());
+    assert!(executors.get(RunnerKind::Cluster).is_none());
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+
+    fn shell(scratch: &Path, script: &str) -> Prepared {
+        let mut spec = ProcessSpec::new("sh");
+        spec.args = vec!["-c".into(), script.into()];
+        spec.env = vec![EnvVar::sensitive("SECRET_VALUE", "hunter22-value")];
+        ProcessExecutor
+            .prepare(&job(scratch, TaskSpec::Process(spec)))
+            .unwrap()
+    }
+
+    /// Whether `pid` is gone (or a zombie nobody reaped yet).
+    fn gone(pid: u32) -> bool {
+        let mut system = sysinfo::System::new();
+        tree::refresh(&mut system);
+        system
+            .process(sysinfo::Pid::from_u32(pid))
+            .is_none_or(|process| {
+                matches!(
+                    process.status(),
+                    sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
+                )
+            })
+    }
+
+    async fn eventually_gone(pid: u32) -> bool {
+        for _ in 0..50 {
+            if gone(pid) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_short_process_runs_and_its_output_is_kept() {
+        let dir = TempDir::new("short");
+        let prepared = shell(
+            &dir.0,
+            "echo hello; echo \"token=$SECRET_VALUE\"; echo oops >&2; \
+             test -z \"$CARGO_MANIFEST_DIR\" || echo leaked; exit 3",
+        );
+        let log = log(1 << 20, &["hunter22-value"]);
+        let (_tx, rx) = control();
+        let mut started = None;
+        let ended = supervise(
+            &prepared,
+            rx,
+            log.clone(),
+            Duration::from_secs(30),
+            Duration::from_secs(1),
+            |pid| started = pid,
+        )
+        .await;
+        assert_eq!(
+            ended,
+            Ended::Exited {
+                success: false,
+                code: Some(3),
+                signal: None
+            }
+        );
+        assert!(started.is_some());
+        let (out, err) = drain(&log);
+        assert_eq!(out, "hello\ntoken=[redacted]\n");
+        assert_eq!(err, "oops\n");
+    }
+
+    #[tokio::test]
+    async fn a_process_that_runs_too_long_is_killed_with_its_children() {
+        let dir = TempDir::new("timeout");
+        let prepared = shell(&dir.0, "sleep 60 & echo $! > child; wait");
+        let log = log(1 << 20, &[]);
+        let (_tx, rx) = control();
+        let begun = Instant::now();
+        let ended = supervise(
+            &prepared,
+            rx,
+            log,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            |_| {},
+        )
+        .await;
+        assert_eq!(ended, Ended::TimedOut(Duration::from_secs(1)));
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        let child: u32 = std::fs::read_to_string(dir.0.join("child"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(
+            eventually_gone(child).await,
+            "the background child survived"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_process_gets_its_grace_period_then_is_killed() {
+        let dir = TempDir::new("cancel");
+        // Ignores the polite request: must be killed after the grace period.
+        let prepared = shell(
+            &dir.0,
+            "trap '' TERM; sleep 60 & echo $! > child; echo started; wait",
+        );
+        let log = log(1 << 20, &[]);
+        let (tx, rx) = control();
+        let task = tokio::spawn(async move {
+            supervise(
+                &prepared,
+                rx,
+                log.clone(),
+                Duration::from_secs(60),
+                Duration::from_millis(500),
+                |_| {},
+            )
+            .await
+        });
+        let marker = dir.0.join("child");
+        for _ in 0..50 {
+            if std::fs::read_to_string(&marker).is_ok_and(|text| text.ends_with('\n')) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        tx.send_modify(|control| control.stop = Some(Stop::Cancel));
+        let ended = tokio::time::timeout(Duration::from_secs(15), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended, Ended::Stopped(Stop::Cancel));
+        let child: u32 = std::fs::read_to_string(marker)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(eventually_gone(child).await);
+    }
+
+    #[tokio::test]
+    async fn a_process_whose_lease_runs_out_is_fenced_unless_renewed() {
+        let dir = TempDir::new("lease");
+        let prepared = shell(&dir.0, "sleep 60");
+        let (tx, rx) = control();
+        tx.send_modify(|control| control.lease = Some(Instant::now() + Duration::from_millis(600)));
+        let renew = tx.clone();
+        tokio::spawn(async move {
+            // One renewal, then silence: the lease runs out.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            renew.send_modify(|control| {
+                control.lease = Some(Instant::now() + Duration::from_millis(900));
+            });
+        });
+        let begun = Instant::now();
+        let ended = supervise(
+            &prepared,
+            rx,
+            log(1 << 20, &[]),
+            Duration::from_secs(60),
+            Duration::from_secs(5),
+            |_| {},
+        )
+        .await;
+        assert_eq!(ended, Ended::Stopped(Stop::Fence));
+        let took = begun.elapsed();
+        assert!(
+            took >= Duration::from_millis(1100),
+            "renewal ignored: {took:?}"
+        );
+        assert!(
+            took < Duration::from_secs(5),
+            "fencing waited for grace: {took:?}"
+        );
+        drop(tx);
+    }
+
+    #[tokio::test]
+    async fn large_output_is_truncated_not_hoarded() {
+        let dir = TempDir::new("large");
+        let prepared = shell(&dir.0, "yes 0123456789abcdef | head -c 8000000");
+        let cap = 256 * 1024;
+        let log = log(cap, &[]);
+        let (_tx, rx) = control();
+        let ended = supervise(
+            &prepared,
+            rx,
+            log.clone(),
+            Duration::from_secs(60),
+            Duration::from_secs(1),
+            |_| {},
+        )
+        .await;
+        assert!(matches!(ended, Ended::Exited { success: true, .. }));
+        let mut buffer = log.lock().unwrap();
+        assert!(
+            buffer.pending_bytes() <= cap + 2 * paapeos_core::pool::limits::LOG_CHUNK_MAX_BYTES
+        );
+        assert!(buffer.dropped_bytes() > 7_000_000);
+        let pieces = buffer.take();
+        assert!(pieces
+            .iter()
+            .all(|p| p.text.len() <= paapeos_core::pool::limits::LOG_CHUNK_MAX_BYTES));
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_never_starts() {
+        let dir = TempDir::new("missing");
+        let prepared = ProcessExecutor
+            .prepare(&job(
+                &dir.0,
+                TaskSpec::Process(ProcessSpec::new("./no-such-program")),
+            ))
+            .unwrap();
+        let (_tx, rx) = control();
+        let ended = supervise(
+            &prepared,
+            rx,
+            log(1 << 20, &[]),
+            Duration::from_secs(5),
+            Duration::from_secs(1),
+            |_| panic!("it did not start"),
+        )
+        .await;
+        assert!(matches!(ended, Ended::NotStarted(_)), "{ended:?}");
+    }
+
+    #[tokio::test]
+    async fn an_attempt_stopped_before_it_starts_never_runs() {
+        let dir = TempDir::new("before");
+        let prepared = shell(&dir.0, "touch ran");
+        let (tx, rx) = control();
+        tx.send_modify(|control| control.stop = Some(Stop::Forget));
+        let ended = supervise(
+            &prepared,
+            rx,
+            log(1 << 20, &[]),
+            Duration::from_secs(5),
+            Duration::from_secs(1),
+            |_| {},
+        )
+        .await;
+        assert_eq!(ended, Ended::StoppedBeforeStart(Stop::Forget));
+        assert!(!dir.0.join("ran").exists());
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_short_process_runs_on_windows() {
+    let dir = TempDir::new("windows");
+    let mut spec = ProcessSpec::new("cmd");
+    spec.args = vec!["/C".into(), "echo hello".into()];
+    let prepared = ProcessExecutor
+        .prepare(&job(&dir.0, TaskSpec::Process(spec)))
+        .unwrap();
+    let log = log(1 << 20, &[]);
+    let (_tx, rx) = control();
+    let ended = supervise(
+        &prepared,
+        rx,
+        log.clone(),
+        Duration::from_secs(30),
+        Duration::from_secs(1),
+        |_| {},
+    )
+    .await;
+    assert!(matches!(ended, Ended::Exited { success: true, .. }));
+    assert!(drain(&log).0.contains("hello"));
+}

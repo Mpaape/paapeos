@@ -1,0 +1,120 @@
+//! Killing a task's whole process tree, not only the process the agent
+//! started.
+//!
+//! - **Unix:** every task starts in a process group of its own, and the
+//!   agent signals the group (`SIGTERM` to ask, `SIGKILL` to end). A
+//!   process that leaves the group on purpose (`setsid`) escapes it.
+//! - **Windows:** the agent walks the processes whose parent is the task's,
+//!   recursively, and terminates them all. A process whose parent already
+//!   exited is not found. (A job object would hold them all, but needs
+//!   calls this crate does not make.)
+
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+/// Prepares `command` so that its process tree can be killed as one.
+pub fn isolate(command: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        // CREATE_NEW_PROCESS_GROUP: a Ctrl-C at the agent's console does
+        // not reach the task; CREATE_NO_WINDOW: no console pops up.
+        command.creation_flags(0x0000_0200 | 0x0800_0000);
+    }
+    #[cfg(not(any(unix, windows)))]
+    let _ = command;
+}
+
+/// Asks the tree of `pid` to stop: `SIGTERM` to its process group on Unix.
+/// Windows has no such request; there it does nothing, and the caller kills
+/// after its grace period.
+pub fn terminate(pid: u32) {
+    #[cfg(unix)]
+    signal_group(pid, nix::sys::signal::Signal::SIGTERM);
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Kills the tree of `pid` at once. Harmless when it is gone already.
+pub fn kill(pid: u32) {
+    #[cfg(unix)]
+    signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+    #[cfg(not(unix))]
+    {
+        // Twice: a process may start a child while the first pass runs.
+        for _ in 0..2 {
+            let mut system = System::new();
+            refresh(&mut system);
+            let mut tree = descendants(&system, pid);
+            tree.push(pid);
+            for member in tree {
+                if let Some(process) = system.process(Pid::from_u32(member)) {
+                    process.kill();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn signal_group(pid: u32, signal: nix::sys::signal::Signal) {
+    if let Ok(group) = i32::try_from(pid) {
+        if group > 1 {
+            // ESRCH (nothing left in the group) is the expected end.
+            let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), signal);
+        }
+    }
+}
+
+/// Reads the table of processes: who is whose parent, memory and
+/// processor use.
+pub fn refresh(system: &mut System) {
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_memory().with_cpu(),
+    );
+}
+
+/// Every process below `root` in `system`'s table (not `root` itself).
+#[must_use]
+pub fn descendants(system: &System, root: u32) -> Vec<u32> {
+    let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (pid, process) in system.processes() {
+        if let Some(parent) = process.parent() {
+            children
+                .entry(parent.as_u32())
+                .or_default()
+                .push(pid.as_u32());
+        }
+    }
+    let mut found = Vec::new();
+    let mut next = vec![root];
+    while let Some(pid) = next.pop() {
+        for &child in children.get(&pid).map_or(&[][..], Vec::as_slice) {
+            if child != root && !found.contains(&child) {
+                found.push(child);
+                next.push(child);
+            }
+        }
+    }
+    found
+}
+
+/// What the tree of `root` uses now: processor time in thousandths of a
+/// processor, and memory.
+#[must_use]
+pub fn usage(system: &System, root: u32) -> (u64, u64) {
+    let mut tree = descendants(system, root);
+    tree.push(root);
+    tree.into_iter()
+        .filter_map(|pid| system.process(Pid::from_u32(pid)))
+        .fold((0, 0), |(cpu, memory), process| {
+            // `cpu_usage` is a percentage of one processor.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let millis = (f64::from(process.cpu_usage().max(0.0)) * 10.0) as u64;
+            (cpu + millis, memory + process.memory())
+        })
+}
