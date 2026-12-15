@@ -456,6 +456,50 @@ mod tests {
     }
 
     #[test]
+    fn the_pool_tab_draws_its_meters_and_a_task_in_full() {
+        use crate::pool::view::tests::{pool_data, task_data};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::new(
+            Texts::new(Lang::En),
+            "https://lab.example".into(),
+            Tab::Pool,
+        );
+        app.start();
+        app.update(Msg::Pool(Ok(pool_data())));
+        let screen = render(&mut app, 140, 30);
+        assert!(screen.contains("▸ Pool"), "{screen}");
+        assert!(screen.contains("1 of 2 machines take work"), "{screen}");
+        assert!(screen.contains("███░░░░░░░  25%"), "{screen}");
+        assert!(screen.contains("▲ Waiting for an operator"), "{screen}");
+
+        app.focus = crate::tui::app::Focus::Panel;
+        let row = app
+            .visible()
+            .iter()
+            .position(|line| line.plain().contains("compile"))
+            .unwrap();
+        app.cursor = row;
+        let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert_eq!(
+            app.update(key(KeyCode::Enter)),
+            vec![crate::tui::app::Effect::Load(View::Task(
+                paapeos_core::pool::TaskId(7)
+            ))]
+        );
+        app.update(Msg::Task(
+            paapeos_core::pool::TaskId(7),
+            Ok(Box::new(task_data())),
+        ));
+        let screen = render(&mut app, 140, 40);
+        assert!(
+            screen.contains(" #7 compile "),
+            "the panel's title: {screen}"
+        );
+        assert!(screen.contains("── attempt 1 ──"), "{screen}");
+        assert!(!screen.contains("hunter22"), "{screen}");
+    }
+
+    #[test]
     fn a_click_on_the_sidebar_opens_a_module() {
         use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         let mut app = app();
