@@ -1,0 +1,718 @@
+//! The pool's part of the JSON API: what operators, viewers and machines
+//! send and get back, under `/api/v1/pool/...` and `/api/v1/tasks/...`.
+//!
+//! The routes themselves are declared in the web layer's route catalog,
+//! the single source of paths and access rules; these are the bodies. Who
+//! may call what:
+//!
+//! - **viewers** read machines, tasks, attempts and logs (always redacted);
+//! - **operators** also create enrolment tokens, submit, cancel and retry
+//!   tasks, and drain, label and remove machines; every one of these is
+//!   audited;
+//! - a **machine** (its own credential, role
+//!   [`Role::Machine`](crate::model::Role::Machine)) only starts a session,
+//!   sends heartbeats, asks for work and reports on its own attempts;
+//! - **joining** needs no sign-in, only a single-use enrolment token.
+//!
+//! Every value that is a secret (an enrolment token, a machine credential,
+//! a sensitive environment value) is kept out of `Debug` output, and the
+//! read routes only show tasks [redacted](crate::pool::Task::redacted).
+
+use crate::pool::{
+    limits, validate_name, Attempt, AttemptKey, AttemptRef, Availability, Connectivity, Input,
+    LogChunk, LogCursor, LogStream, Machine, MachineId, Outcome, Registration, Requirements,
+    RunnerKind, Sample, Task, TaskId, TaskSpec, TaskState, Timing, ValidationError, Verdict,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const HIDDEN: &str = "[hidden]";
+
+/// The clocks an agent follows, from the server's [`Timing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentTiming {
+    /// Send a heartbeat this often.
+    pub heartbeat_seconds: u64,
+    /// A lease lasts this long after the heartbeat that renewed it was
+    /// sent; kill the attempt when it runs out.
+    pub lease_seconds: u64,
+    /// Hold a request for work open at most this long.
+    pub poll_seconds: u64,
+}
+
+impl From<&Timing> for AgentTiming {
+    fn from(timing: &Timing) -> AgentTiming {
+        AgentTiming {
+            heartbeat_seconds: timing.heartbeat_seconds,
+            lease_seconds: timing.lease_seconds,
+            poll_seconds: timing.poll_seconds,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- operators
+
+/// `POST /api/v1/pool/enrolments` (operator): a new single-use enrolment
+/// token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CreateEnrolment {
+    /// How long it is valid, between
+    /// [`limits::ENROLMENT_TTL_MIN_SECONDS`] and
+    /// [`limits::ENROLMENT_TTL_MAX_SECONDS`]; `[pool]
+    /// enrolment_ttl_seconds` when not given.
+    #[serde(default)]
+    pub ttl_seconds: Option<u64>,
+    /// What it is for, for the audit log.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl CreateEnrolment {
+    /// Checks the validity and the note.
+    ///
+    /// # Errors
+    ///
+    /// The [`ValidationError`] of the field at fault.
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if let Some(ttl) = self.ttl_seconds {
+            if !(limits::ENROLMENT_TTL_MIN_SECONDS..=limits::ENROLMENT_TTL_MAX_SECONDS)
+                .contains(&ttl)
+            {
+                return Err(ValidationError::OutOfRange {
+                    field: "ttl_seconds".into(),
+                    min: limits::ENROLMENT_TTL_MIN_SECONDS,
+                    max: limits::ENROLMENT_TTL_MAX_SECONDS,
+                });
+            }
+        }
+        if let Some(note) = &self.note {
+            if note.len() > limits::DESCRIPTION_MAX || note.chars().any(char::is_control) {
+                return Err(ValidationError::Characters {
+                    field: "note".into(),
+                    allowed: "up to 128 bytes of text without control characters",
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The answer to [`CreateEnrolment`]: the token, shown this once. Only its
+/// hash is kept.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnrolmentCreated {
+    /// The token, to hand to the agent of the machine that joins.
+    pub token: String,
+    /// When it expires, as an RFC 3339 timestamp in UTC.
+    pub expires_at: String,
+}
+
+impl std::fmt::Debug for EnrolmentCreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnrolmentCreated")
+            .field("token", &HIDDEN)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// A machine as the API shows it: the record and what the server makes of
+/// it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineView {
+    /// The machine.
+    #[serde(flatten)]
+    pub machine: Machine,
+    /// Whether the server hears from it.
+    pub connectivity: Connectivity,
+    /// What is free on it for a new attempt.
+    pub available: Availability,
+    /// How many attempts hold its capacity.
+    pub attempts: u32,
+}
+
+/// `GET /api/v1/pool/machines`: every machine of the pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineList {
+    /// Whether the pool is on (`[pool] enabled`).
+    pub enabled: bool,
+    /// The machines, by id.
+    pub machines: Vec<MachineView>,
+}
+
+/// `POST /api/v1/pool/machines/{id}/drain` (operator): drain a machine, or
+/// let it take work again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrainRequest {
+    /// `true` to drain, `false` to resume.
+    pub drain: bool,
+}
+
+/// `PUT /api/v1/pool/machines/{id}/labels` (operator): the operator's
+/// labels of a machine, replacing the ones it had. Labels under `self.`
+/// come from the machine and are refused here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabelsRequest {
+    /// The labels.
+    pub labels: BTreeMap<String, String>,
+}
+
+/// The answer to `DELETE /api/v1/pool/machines/{id}` (operator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineRemoved {
+    /// The machine removed.
+    pub machine: MachineId,
+    /// The attempts it had that were settled with it: abandoned if they had
+    /// not started, uncertain if they ran.
+    pub attempts: Vec<AttemptKey>,
+}
+
+/// The answer to `POST /api/v1/tasks` (operator), whose body is a
+/// [`TaskRequest`](crate::pool::TaskRequest).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSubmitted {
+    /// The task, redacted.
+    pub task: Task,
+    /// Whether a task with the same idempotency key existed, and is the one
+    /// returned; nothing new was created.
+    pub replayed: bool,
+}
+
+/// A task in a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSummary {
+    /// Its id.
+    pub id: TaskId,
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub kind: String,
+    /// Its profile.
+    pub profile: String,
+    /// Where it stands.
+    pub state: TaskState,
+    /// How many attempts it has had.
+    pub generation: u32,
+    /// The machine of its current attempt.
+    pub machine: Option<MachineId>,
+    /// Who submitted it.
+    pub submitted_by: String,
+    /// When, as an RFC 3339 timestamp in UTC.
+    pub submitted_at: String,
+    /// Why it ended as it did, or waits for an operator.
+    pub reason: Option<String>,
+    /// Why it waits in the queue.
+    pub waiting: Option<String>,
+}
+
+impl TaskSummary {
+    /// The summary of `task`, whose current attempt (if any) runs on
+    /// `machine`.
+    #[must_use]
+    pub fn of(task: &Task, machine: Option<MachineId>) -> TaskSummary {
+        TaskSummary {
+            id: task.id,
+            name: task.name.clone(),
+            kind: task.kind.clone(),
+            profile: task.profile.clone(),
+            state: task.state,
+            generation: task.generation,
+            machine,
+            submitted_by: task.submitted_by.clone(),
+            submitted_at: crate::model::time::rfc3339(task.submitted_unix),
+            reason: task.reason.clone(),
+            waiting: task.waiting.clone(),
+        }
+    }
+}
+
+/// `GET /api/v1/tasks?active=true&before=<id>&limit=<n>`: tasks, newest
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskList {
+    /// Whether the pool is on.
+    pub enabled: bool,
+    /// The tasks.
+    pub tasks: Vec<TaskSummary>,
+    /// The `before` that gives the next page, when there is one.
+    pub next: Option<TaskId>,
+}
+
+/// `GET /api/v1/tasks/{id}`: one task, its attempts, and why it went where
+/// it went (or waits).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDetail {
+    /// The task, redacted.
+    pub task: Task,
+    /// Its attempts, oldest first. Outputs and artifacts belong to them.
+    pub attempts: Vec<Attempt>,
+    /// For a waiting task, what the scheduler last thought of every
+    /// machine, with each one's score or reasons; for a placed one, the
+    /// verdicts of the pass that placed it when the server still has them.
+    #[serde(default)]
+    pub why: Vec<Verdict>,
+}
+
+/// The answer to `POST /api/v1/tasks/{id}/cancel` and
+/// `POST /api/v1/tasks/{id}/retry` (operator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskChanged {
+    /// The task as it is now, redacted.
+    pub task: Task,
+}
+
+/// One chunk of a task's output, with its attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLogChunk {
+    /// The attempt it came from.
+    pub attempt: AttemptKey,
+    /// The chunk.
+    #[serde(flatten)]
+    pub chunk: LogChunk,
+}
+
+/// `GET /api/v1/tasks/{id}/logs?after_generation=<g>&after_seq=<n>`: a
+/// task's output, oldest first, redacted on a best-effort basis.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLogs {
+    /// The chunks.
+    pub chunks: Vec<TaskLogChunk>,
+    /// Where the next read starts, when there may be more.
+    pub next: Option<LogCursor>,
+}
+
+// ---------------------------------------------------------------- machines
+
+/// `POST /api/v1/pool/join` (no sign-in): a machine joins with a
+/// single-use enrolment token.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinRequest {
+    /// The enrolment token.
+    pub token: String,
+    /// What the machine is and offers.
+    pub registration: Registration,
+}
+
+impl std::fmt::Debug for JoinRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinRequest")
+            .field("token", &HIDDEN)
+            .field("registration", &self.registration)
+            .finish()
+    }
+}
+
+/// The answer to [`JoinRequest`]: the machine's own credential, shown this
+/// once. The agent keeps it in a file only its user can read.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinResponse {
+    /// The machine's id.
+    pub machine: MachineId,
+    /// Its name in the pool.
+    pub name: String,
+    /// Its credential, a bearer token with the machine's role.
+    pub credential: String,
+    /// The server's clocks.
+    pub timing: AgentTiming,
+}
+
+impl std::fmt::Debug for JoinResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinResponse")
+            .field("machine", &self.machine)
+            .field("name", &self.name)
+            .field("credential", &HIDDEN)
+            .field("timing", &self.timing)
+            .finish()
+    }
+}
+
+/// `POST /api/v1/pool/session` (machine): the agent started. It announces
+/// the machine again and gets a new incarnation; whatever the previous
+/// start of the agent had is no longer heard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRequest {
+    /// What the machine is and offers now.
+    pub registration: Registration,
+}
+
+/// The answer to [`SessionRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionResponse {
+    /// The machine's id.
+    pub machine: MachineId,
+    /// The incarnation every later call of this start must name.
+    pub incarnation: u64,
+    /// The server's clocks.
+    pub timing: AgentTiming,
+}
+
+/// `POST /api/v1/pool/heartbeat` (machine): load, and the attempts the
+/// agent holds (running, or finished and not yet reported).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeartbeatRequest {
+    /// The incarnation of this start of the agent.
+    pub incarnation: u64,
+    /// A new sample of the machine's load; the server sets when it
+    /// received it.
+    pub sample: Sample,
+    /// The attempts it holds.
+    #[serde(default)]
+    pub held: Vec<AttemptRef>,
+}
+
+/// The answer to [`HeartbeatRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeartbeatResponse {
+    /// The held attempts whose lease runs [`AgentTiming::lease_seconds`]
+    /// more, counted from when the heartbeat was sent.
+    pub renewed: Vec<AttemptRef>,
+    /// Kill these and forget them: the server does not know them, or they
+    /// are no longer current. Report nothing for them.
+    pub fence: Vec<AttemptRef>,
+    /// Stop these: they were cancelled. Report them `cancelled`.
+    pub cancel: Vec<AttemptRef>,
+    /// Whether the sample was older than one the server has, and ignored.
+    pub sample_ignored: bool,
+    /// The server's clocks.
+    pub timing: AgentTiming,
+}
+
+/// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the
+/// server holds the request open until it has one or the wait ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkRequest {
+    /// The incarnation of this start of the agent.
+    pub incarnation: u64,
+    /// The longest to wait, at most [`AgentTiming::poll_seconds`].
+    pub wait_seconds: u64,
+}
+
+/// An attempt handed to a machine. The agent checks every input's digest,
+/// then asks to start it ([`StartRequest`]), and only runs it once the
+/// server accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dispatch {
+    /// The attempt: name it in every call about it.
+    pub attempt: AttemptRef,
+    /// The task's name, for the agent's log.
+    pub name: String,
+    /// What to run. Sensitive values are here, for this machine only;
+    /// secrets only by name, for the machine to resolve.
+    pub spec: TaskSpec,
+    /// What to fetch and check first.
+    pub inputs: Vec<Input>,
+    /// What it may use; the runner enforces what it can.
+    pub requirements: Requirements,
+    /// The runner that runs it.
+    pub runner: RunnerKind,
+    /// The GPU devices it may use, by id.
+    pub gpus: Vec<String>,
+}
+
+/// The answer to [`WorkRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkResponse {
+    /// The attempt to run, or nothing when the wait ended first.
+    pub work: Option<Dispatch>,
+}
+
+/// `POST /api/v1/pool/attempts/start` (machine): may the agent run it now?
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartRequest {
+    /// The attempt.
+    pub attempt: AttemptRef,
+}
+
+/// The answer to [`StartRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartResponse {
+    /// Run it (`true`), or forget it: it was cancelled meanwhile.
+    pub run: bool,
+    /// Its lease runs this long from when the request was sent.
+    pub lease_seconds: u64,
+}
+
+/// A piece of output an agent sends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogPiece {
+    /// Its number in the attempt's output, increasing; a resend keeps it.
+    pub seq: u64,
+    /// The stream.
+    pub stream: LogStream,
+    /// The text, at most [`limits::LOG_CHUNK_MAX_BYTES`].
+    pub text: String,
+}
+
+/// `POST /api/v1/pool/attempts/logs` (machine): output of an attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogsRequest {
+    /// The attempt.
+    pub attempt: AttemptRef,
+    /// The pieces, in order.
+    pub pieces: Vec<LogPiece>,
+}
+
+impl LogsRequest {
+    /// Checks the size of every piece.
+    ///
+    /// # Errors
+    ///
+    /// The [`ValidationError`] of the first piece that is too long.
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.pieces.len() > limits::ARGS_MAX {
+            return Err(ValidationError::TooMany {
+                field: "pieces".into(),
+                max: limits::ARGS_MAX,
+            });
+        }
+        match self
+            .pieces
+            .iter()
+            .position(|piece| piece.text.len() > limits::LOG_CHUNK_MAX_BYTES)
+        {
+            Some(index) => Err(ValidationError::TooLong {
+                field: format!("pieces[{index}].text"),
+                max: limits::LOG_CHUNK_MAX_BYTES,
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The answer to [`LogsRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogsResponse {
+    /// How many pieces were new; the others were resends.
+    pub accepted: u32,
+}
+
+/// `POST /api/v1/pool/attempts/report` (machine): how an attempt ended.
+/// The agent sends it again until it is answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportRequest {
+    /// The attempt.
+    pub attempt: AttemptRef,
+    /// How it ended.
+    pub outcome: Outcome,
+}
+
+/// The answer to [`ReportRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportResponse {
+    /// What became of the task.
+    pub task: TaskState,
+}
+
+// ---------------------------------------------------------------- refusals
+
+/// Why the server refused a call of the pool, as a word a client can act
+/// on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PoolRefusalKind {
+    /// The pool is off (`[pool] enabled = false`).
+    Disabled,
+    /// The body breaks a rule.
+    Invalid,
+    /// The task's profile does not allow it.
+    Policy,
+    /// The enrolment token is not usable. Which of unknown, used or expired
+    /// is not said.
+    Enrolment,
+    /// The call names an attempt that is not the task's current one: an
+    /// older attempt, another machine, or a final one. The agent must kill
+    /// and forget it.
+    NotCurrent,
+    /// The call comes from an older start of the agent. The agent must
+    /// start a new session.
+    OldIncarnation,
+    /// The task or attempt is not in a state that allows it.
+    State,
+    /// Someone changed the same records first; asking again may succeed.
+    Conflict,
+    /// What the call names does not exist.
+    NotFound,
+    /// A kind this build does not know, sent by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The body of a refused call of the pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolRefusal {
+    /// Why, as a word.
+    pub kind: PoolRefusalKind,
+    /// Why, as a sentence for people. Never a secret.
+    pub message: String,
+}
+
+/// Checks a machine name sent on its own (a rename), as a registration
+/// checks it.
+///
+/// # Errors
+///
+/// The [`ValidationError`] of the name.
+pub fn validate_machine_name(name: &str) -> Result<(), ValidationError> {
+    validate_name("name", name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pool::{Arch, EnvVar, Os, ProcessSpec, TaskRequest};
+
+    fn registration() -> Registration {
+        Registration::new(
+            "node-1",
+            "identity-node-1-0000",
+            Arch::Arm64,
+            Os::Linux,
+            4,
+            4 << 30,
+            vec![RunnerKind::Process],
+        )
+    }
+
+    #[test]
+    fn secrets_stay_out_of_debug_output() {
+        let created = EnrolmentCreated {
+            token: "pe_enrol_secret".into(),
+            expires_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let join = JoinRequest {
+            token: "pe_enrol_secret".into(),
+            registration: registration(),
+        };
+        let joined = JoinResponse {
+            machine: MachineId(1),
+            name: "node-1".into(),
+            credential: "pe_machine_secret".into(),
+            timing: AgentTiming::from(&Timing::default()),
+        };
+        for shown in [
+            format!("{created:?}"),
+            format!("{join:?}"),
+            format!("{joined:?}"),
+        ] {
+            assert!(!shown.contains("secret"), "{shown}");
+            assert!(shown.contains(HIDDEN));
+        }
+        // The wire carries them: the client needs them once.
+        assert!(serde_json::to_string(&joined)
+            .unwrap()
+            .contains("pe_machine_secret"));
+    }
+
+    #[test]
+    fn a_dispatch_carries_sensitive_values_but_never_prints_them() {
+        let mut spec = ProcessSpec::new("deploy");
+        spec.env = vec![
+            EnvVar::sensitive("TOKEN", "hunter22-value"),
+            EnvVar::secret("KEY", "deploy-key"),
+        ];
+        let dispatch = Dispatch {
+            attempt: AttemptRef {
+                task: TaskId(1),
+                generation: 1,
+                machine: MachineId(1),
+                incarnation: 1,
+            },
+            name: "deploy".into(),
+            spec: TaskSpec::Process(spec),
+            inputs: Vec::new(),
+            requirements: Requirements::default(),
+            runner: RunnerKind::Process,
+            gpus: Vec::new(),
+        };
+        assert!(!format!("{dispatch:?}").contains("hunter22-value"));
+        let json = serde_json::to_string(&dispatch).unwrap();
+        assert!(json.contains("hunter22-value"));
+        assert_eq!(serde_json::from_str::<Dispatch>(&json).unwrap(), dispatch);
+    }
+
+    #[test]
+    fn bodies_refuse_unknown_fields_and_check_their_limits() {
+        assert!(serde_json::from_str::<DrainRequest>(r#"{"drain": true, "x": 1}"#).is_err());
+        assert!(CreateEnrolment::default().validate().is_ok());
+        let short = CreateEnrolment {
+            ttl_seconds: Some(1),
+            note: None,
+        };
+        assert!(short.validate().is_err());
+        let noisy = CreateEnrolment {
+            ttl_seconds: None,
+            note: Some("a\nb".into()),
+        };
+        assert!(noisy.validate().is_err());
+        let logs = LogsRequest {
+            attempt: AttemptRef {
+                task: TaskId(1),
+                generation: 1,
+                machine: MachineId(1),
+                incarnation: 1,
+            },
+            pieces: vec![LogPiece {
+                seq: 1,
+                stream: LogStream::Stdout,
+                text: "x".repeat(limits::LOG_CHUNK_MAX_BYTES + 1),
+            }],
+        };
+        assert_eq!(logs.validate().unwrap_err().field(), "pieces[0].text");
+        assert!(validate_machine_name("node 1").is_err());
+    }
+
+    #[test]
+    fn a_submitted_task_and_a_refusal_survive_a_round_trip() {
+        let request = TaskRequest::new(
+            "b",
+            "build",
+            "builds",
+            TaskSpec::Process(ProcessSpec::new("cargo")),
+        );
+        let task = Task::new(TaskId(3), request.clone(), request.requirements, "op", 1);
+        let submitted = TaskSubmitted {
+            task: task.redacted(),
+            replayed: false,
+        };
+        let json = serde_json::to_string(&submitted).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TaskSubmitted>(&json).unwrap(),
+            submitted
+        );
+        assert_eq!(
+            TaskSummary::of(&task, None).submitted_at,
+            "1970-01-01T00:00:01Z"
+        );
+        let refusal: PoolRefusal =
+            serde_json::from_str(r#"{"kind": "rate_limited", "message": "slow down"}"#).unwrap();
+        assert_eq!(refusal.kind, PoolRefusalKind::Unknown);
+    }
+
+    #[test]
+    fn a_machine_view_flattens_the_machine() {
+        let machine = Machine::new(MachineId(2), registration(), crate::pool::Origin::Agent, 5);
+        let view = MachineView {
+            machine,
+            connectivity: Connectivity::Stale,
+            available: Availability::default(),
+            attempts: 0,
+        };
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["name"], "node-1");
+        assert_eq!(json["connectivity"], "stale");
+        assert_eq!(serde_json::from_value::<MachineView>(json).unwrap(), view);
+    }
+}
