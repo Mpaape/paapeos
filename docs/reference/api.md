@@ -27,9 +27,12 @@ not `public` behind a token. One route changes something: the restart action.
 | `public` | anyone | anyone |
 | `read` | anyone | a token or a session |
 | `act` | a token or a session | a token or a session |
+| `machine` | nobody (the pool is off) | a machine of the pool, with its own credential |
 
 Whether the caller may carry out an action (the `operator` role) is decided
-by the action itself, which records the refusal.
+by the action itself, which records the refusal. A machine's credential
+reaches only the `machine` routes, about that machine (see
+[Machine pool](#machine-pool)).
 
 ### Pages (HTML for people)
 
@@ -83,6 +86,30 @@ by the action itself, which records the refusal.
 | `GET` | `/api/v1/adapters` | api | read | Kinds of service this build can talk to, with the options each accepts |
 | `GET` | `/api/v1/ui/{module}` | api | read | One module's screen as generic blocks, translated (Accept-Language): for any front end |
 
+### Machine pool (operators, viewers and machines)
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `POST` | `/api/v1/pool/enrolments` | api | act | A single-use enrolment token for a machine to join the pool ({ttl_seconds?, note?}); operator only, audited |
+| `GET` | `/api/v1/pool/machines` | api | read | Machines of the pool: what each is, connectivity, live load and free capacity |
+| `GET` | `/api/v1/pool/machines/{id}` | api | read | One machine of the pool |
+| `DELETE` | `/api/v1/pool/machines/{id}` | api | act | Remove a machine and revoke its credential; what it ran becomes uncertain; operator only, audited |
+| `POST` | `/api/v1/pool/machines/{id}/drain` | api | act | Drain a machine ({drain: true}) or let it take work again ({drain: false}); operator only, audited |
+| `PUT` | `/api/v1/pool/machines/{id}/labels` | api | act | Replace a machine's operator labels ({labels}); self.* labels come from the machine; operator only, audited |
+| `POST` | `/api/v1/tasks` | api | act | Submit a task under a [pool.profiles] profile: it declares what it needs, the scheduler picks the machine; operator only, audited |
+| `GET` | `/api/v1/tasks` | api | read | Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted |
+| `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts, and what the scheduler thought of every machine |
+| `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted |
+| `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task; one that runs stops when its machine confirms; operator only, audited |
+| `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited |
+| `POST` | `/api/v1/pool/join` | api | public | A machine joins with an enrolment token and gets its own credential, shown once |
+| `POST` | `/api/v1/pool/session` | api | machine | The machine's agent started: a new incarnation; what the previous start held is settled |
+| `POST` | `/api/v1/pool/heartbeat` | api | machine | The machine's load and the attempts it holds; renews leases, names what to kill or cancel |
+| `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds) |
+| `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
+| `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
+| `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |
@@ -135,6 +162,39 @@ People sign in on `/login`, which exchanges a token for a session cookie (`HttpO
 
 
 How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
+
+## Machine pool
+
+The pool runs tasks on machines that joined it (ADR 9, ADR 10). It is off
+unless `[pool] enabled = true`, and it needs `[auth] mode = "token"`:
+submitting a task runs a command on a machine. When it is off,
+`GET /api/v1/pool/machines` and `GET /api/v1/tasks` answer
+`{"enabled": false, ...}` and every other pool route refuses with the kind
+`disabled`. The bodies are the types of `paapeos_core::api::pool`.
+
+A machine joins with a single-use enrolment token that an operator created,
+and gets its own credential, shown once. It sends that credential as
+`Authorization: Bearer` on the `machine` routes; it reads no module and acts
+on nothing else, and a call about an attempt that is not its current one is
+refused and audited. Tasks read through the API never show a sensitive
+value; output is redacted of them when it arrives.
+
+A refused pool call answers `{"error", "kind", "message"}`; clients act on
+`kind`:
+
+| Kind | Status | Meaning |
+|---|---|---|
+| `disabled` | 404 | the pool is off |
+| `invalid` | 400 | the body or a parameter breaks a rule |
+| `policy` | 403 | not an operator, or the task's profile does not allow it |
+| `enrolment` | 403 | the enrolment token is unknown, used or expired (which is not said) |
+| `not_current` | 409 | the attempt is not the task's current one on this machine: kill and forget it |
+| `old_incarnation` | 409 | the call comes from an older start of the agent: open a new session |
+| `state` | 409 | the task or attempt is not in a state that allows it |
+| `conflict` | 409 | the records changed meanwhile, or an idempotency key was used for another request |
+| `not_found` | 404 | no such machine or task |
+
+503 means the pool's store or the audit log could not be used.
 
 ## Actions
 

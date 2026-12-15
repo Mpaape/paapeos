@@ -174,6 +174,7 @@ pub(crate) async fn offline(State(state): State<Shared>, headers: HeaderMap) -> 
         via: Via::Nothing,
         csrf: None,
         mode: AuthMode::Token,
+        machine: None,
     };
     let cx = state.ctx(&headers, &nobody, None);
     page(views::offline(&cx))
@@ -209,6 +210,7 @@ pub(crate) async fn not_found(
                 via: Via::Nothing,
                 csrf: None,
                 mode: AuthMode::Token,
+                machine: None,
             };
             &nobody
         }

@@ -306,6 +306,7 @@ mod tests {
             via: Via::Nothing,
             csrf: csrf.map(str::to_string),
             mode: AuthMode::Open,
+            machine: None,
         };
         let cx = Ctx {
             lang: Lang::En,

@@ -2,9 +2,9 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{actions, api, mcp, pages, session, system};
+use crate::controllers::{actions, api, mcp, pages, pool, session, system};
 use crate::Shared;
-use axum::routing::{get, post, MethodRouter};
+use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
 use serde_json::{json, Value};
 
@@ -43,15 +43,20 @@ pub enum Access {
     Read,
     /// A token or a session in every mode. The action itself checks the role.
     Act,
+    /// A machine of the pool, with its own credential (ADR 10). The route
+    /// only ever concerns that machine.
+    Machine,
 }
 
 impl Access {
-    /// The name `/api/v1/routes` uses for it: `public`, `read` or `act`.
+    /// The name `/api/v1/routes` uses for it: `public`, `read`, `act` or
+    /// `machine`.
     pub fn slug(self) -> &'static str {
         match self {
             Access::Public => "public",
             Access::Read => "read",
             Access::Act => "act",
+            Access::Machine => "machine",
         }
     }
 }
@@ -427,6 +432,153 @@ pub fn catalog() -> Vec<Route> {
             "One module's screen as generic blocks, translated (Accept-Language): for any front end",
             || get(api::api_ui),
         ),
+        route(
+            "POST",
+            "/api/v1/pool/enrolments",
+            Api,
+            "A single-use enrolment token for a machine to join the pool ({ttl_seconds?, note?}); operator only, audited",
+            || post(pool::create_enrolment),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/pool/machines",
+            Api,
+            "Machines of the pool: what each is, connectivity, live load and free capacity",
+            || get(pool::machines),
+        ),
+        route(
+            "GET",
+            "/api/v1/pool/machines/{id}",
+            Api,
+            "One machine of the pool",
+            || get(pool::machine_view),
+        ),
+        route(
+            "DELETE",
+            "/api/v1/pool/machines/{id}",
+            Api,
+            "Remove a machine and revoke its credential; what it ran becomes uncertain; operator only, audited",
+            || delete(pool::remove_machine),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/pool/machines/{id}/drain",
+            Api,
+            "Drain a machine ({drain: true}) or let it take work again ({drain: false}); operator only, audited",
+            || post(pool::drain),
+        )
+        .with(Access::Act),
+        route(
+            "PUT",
+            "/api/v1/pool/machines/{id}/labels",
+            Api,
+            "Replace a machine's operator labels ({labels}); self.* labels come from the machine; operator only, audited",
+            || put(pool::labels),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/tasks",
+            Api,
+            "Submit a task under a [pool.profiles] profile: it declares what it needs, the scheduler picks the machine; operator only, audited",
+            || post(pool::submit),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/tasks",
+            Api,
+            "Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted",
+            || get(pool::tasks),
+        ),
+        route(
+            "GET",
+            "/api/v1/tasks/{id}",
+            Api,
+            "One task, its attempts, and what the scheduler thought of every machine",
+            || get(pool::task),
+        ),
+        route(
+            "GET",
+            "/api/v1/tasks/{id}/logs",
+            Api,
+            "A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted",
+            || get(pool::task_logs),
+        ),
+        route(
+            "POST",
+            "/api/v1/tasks/{id}/cancel",
+            Api,
+            "Cancel a task; one that runs stops when its machine confirms; operator only, audited",
+            || post(pool::cancel),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/tasks/{id}/retry",
+            Api,
+            "Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited",
+            || post(pool::retry),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/pool/join",
+            Api,
+            "A machine joins with an enrolment token and gets its own credential, shown once",
+            || post(pool::join),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/pool/session",
+            Api,
+            "The machine's agent started: a new incarnation; what the previous start held is settled",
+            || post(pool::session),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/heartbeat",
+            Api,
+            "The machine's load and the attempts it holds; renews leases, names what to kill or cancel",
+            || post(pool::heartbeat),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/work",
+            Api,
+            "Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds)",
+            || post(pool::work),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/attempts/start",
+            Api,
+            "May the machine run the attempt it fetched now; its lease starts",
+            || post(pool::start),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/attempts/logs",
+            Api,
+            "Output of the machine's current attempt, in numbered pieces",
+            || post(pool::logs),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/attempts/report",
+            Api,
+            "How the machine's current attempt ended",
+            || post(pool::report),
+        )
+        .with(Access::Machine),
         route(
             "POST",
             "/mcp",
