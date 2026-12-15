@@ -1,0 +1,30 @@
+name: Feature request
+description: Something paapeOS should do, or a service it should read.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How it could work. For a new service, its API and which capability it would fill (machines, alerts, checks, media...).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you considered, or how you work around it now.
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: paapeOS principles
+      options:
+        - label: It shows only what a service reports, and says so when it cannot.
+        - label: It needs no secret beyond a token in a file, and changes nothing unless the owner allows it.

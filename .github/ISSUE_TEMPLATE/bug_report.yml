@@ -1,0 +1,60 @@
+name: Bug report
+description: Something paapeOS does wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. **Do not report a vulnerability here**: use the
+        repository's Security tab (Report a vulnerability), as SECURITY.md explains.
+        Never paste a token, a password or a private address.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest steps, and the relevant part of the configuration (without secrets).
+      render: toml
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`paaped --version`, or `GET /api/v1/version`."
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Web interface
+        - Installed app (phone)
+        - JSON API
+        - MCP
+        - paapeos command line or terminal interface
+        - paaped (server, configuration)
+        - An adapter
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: How it runs (Kubernetes, Docker Compose, systemd), the system, and the adapter's service and version when it matters.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant lines of paaped's log, without secrets.
+      render: text

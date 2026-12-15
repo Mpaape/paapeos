@@ -1,17 +1,95 @@
 # Contributing
 
+Thank you for helping. This page says how to build paapeOS, what a change
+needs before it is merged, and how commits and releases are written. By
+taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Report
+vulnerabilities privately, as [SECURITY.md](SECURITY.md) explains, never in an
+issue.
+
+## Build and run
+
+You need Rust `1.90` or newer (the `rust-version` in `Cargo.toml`, what the
+locked dependencies need; CI checks it) from [rustup.rs](https://rustup.rs).
+
 ```sh
-cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+cargo build --workspace
+cp config.example.toml config.toml                   # keep only what you have
+cargo run -p paaped -- --config config.toml --check
+cargo run -p paaped -- --config config.toml          # http://localhost:8080
+cargo run -p paapeos-cli -- --url http://localhost:8080 status
 ```
 
-The oldest supported Rust is the `rust-version` in `Cargo.toml` (1.90, what the locked dependencies need); CI checks it.
+No test needs a network or a real service: parsing lives in pure functions
+tested against JSON fixtures, and the web layer is tested in memory.
 
-- Read [docs/architecture.md](docs/architecture.md) first: it says where a change belongs.
-- Parsing of provider responses lives in pure functions with tests. No test needs a network.
-- `paapeos-core` is the public API every client builds on, and lints deny any undocumented public item in it. Give each item a one-line summary, then the details, `# Errors` for every function that returns `Result`, `# Panics` when it can panic, and an `# Examples` doc-test for the main types and every port. The other crates will follow (their `lib.rs` allows missing docs for now, marked `TODO(docs)`).
-- Any text a person reads goes in `locales/en.toml`, `es.toml` and `pt.toml`. Tests fail when a key is missing in one of them.
-- Examples and tests use made-up names (`example.internal`, `example.test`), never a real network.
-- paapeOS shows what providers report. Do not add default or placeholder values to make a screen look complete.
+## Before you open a pull request
+
+Every item below runs in CI; run them locally first:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked                      # unit, integration and doc-tests
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+```
+
+And check that:
+
+- **Docs come with the code.** Every public item has a one-line summary, then
+  the details, `# Errors` on every function that returns `Result`, `# Panics`
+  when it can panic, and an `# Examples` doc-test for the main types and
+  functions. Lints deny a missing doc in every crate. Use `no_run` for examples
+  that need the network, and `?` rather than `unwrap()`.
+- **The reference stays true.** A new route needs its row in
+  `docs/reference/api.md`, a new MCP tool its row in `docs/reference/mcp.md`,
+  a new command its section in `docs/reference/cli.md` and its row in
+  `docs/reference/cli-tui-parity.md`: tests fail otherwise. A new
+  configuration key goes in `docs/reference/configuration.md` and
+  `config.example.toml`; a new adapter in `docs/reference/adapters.md`.
+- **Texts are translated.** Any text a person reads goes in
+  `locales/en.toml`, `es.toml` and `pt.toml`; a test fails when a key is
+  missing in one of them.
+- **The changelog says what changed**, for people, under `[Unreleased]` in
+  [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog: Added, Changed,
+  Deprecated, Removed, Fixed, Security).
+- **Nothing is made up.** paapeOS shows what services report. Do not add
+  default or placeholder values to make a screen look complete.
+- **Nothing personal.** Examples and tests use made-up names
+  (`homelab.example`, `example.internal`) and documentation addresses
+  (`10.0.0.x`, `192.0.2.x`), never a real network, person or secret.
+
+Read [the architecture](docs/explanation/architecture.md) first: it says
+where a change belongs. A structural decision gets an
+[architecture decision record](docs/adr/README.md).
+
+## Commit messages
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org):
+
+```text
+<type>(<optional scope>): <what changes, in the imperative>
+
+<optional body: why, and anything a reviewer needs>
+```
+
+| Type | For |
+|---|---|
+| `feat` | a new capability for users |
+| `fix` | a bug fix |
+| `docs` | documentation only |
+| `refactor` | a change that neither fixes a bug nor adds a feature |
+| `perf` | a change that makes something faster or lighter |
+| `test` | tests only |
+| `ci` | the workflows |
+| `style` | formatting |
+| `chore` | anything else (lock file, tooling) |
+
+The scope is the crate without its prefix when it helps (`core`, `app`,
+`providers`, `web`, `store`, `client`, `cli`). A change that breaks the
+configuration file, the JSON API or a public Rust API says so with `!`
+(`feat(core)!: ...`) and a `BREAKING CHANGE:` paragraph. Keep commits small
+and each one green.
+
+## Releases
+
+Maintainers release by tag; see [how to publish a release](docs/how-to/publish-a-release.md).
