@@ -978,6 +978,42 @@ pub trait EventLog: Send + Sync {
     async fn last(&self) -> ProviderResult<u64>;
 }
 
+/// Where use cases publish events: the in-process bus (ADR 14).
+///
+/// Publishing waits while the bus is full (back-pressure) and returns once
+/// the event is in the durable log, so an event that was published is never
+/// lost by a subscriber that is slow or restarts.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::events::{Event, EventKind};
+/// use paapeos_core::ports::{EventSink, ProviderResult};
+/// use std::sync::Mutex;
+///
+/// #[derive(Default)]
+/// struct Recorder(Mutex<Vec<EventKind>>);
+///
+/// #[async_trait]
+/// impl EventSink for Recorder {
+///     async fn publish(&self, kind: EventKind) -> ProviderResult<Event> {
+///         let mut all = self.0.lock().unwrap();
+///         all.push(kind.clone());
+///         Ok(Event { seq: all.len() as u64, at: "1970-01-01T00:00:00Z".into(), kind })
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait EventSink: Send + Sync {
+    /// Appends `kind` to the log and wakes the subscribers.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be written; the event was not published.
+    async fn publish(&self, kind: EventKind) -> ProviderResult<Event>;
+}
+
 /// The installed apps (ADR 12). A **write** port.
 ///
 /// Every write compares the stored revision first, so two operators who

@@ -1,0 +1,404 @@
+//! The event bus and the notification centre (ADR 14).
+//!
+//! [`Bus`] is the in-process bus: it implements the core's
+//! [`EventSink`] port. Publishing appends the event to the durable
+//! [`EventLog`] first, then moves a watch to the new sequence number. A
+//! subscriber ([`Subscription`]) keeps its own cursor and reads the log in
+//! pages whenever the watch moves, so:
+//!
+//! - **Bounded.** The bus holds no queue per subscriber: the log is the
+//!   queue. A subscriber holds one page at most.
+//! - **Back-pressure.** At most [`Bus::new`]'s `capacity` publishes are in
+//!   flight; a publisher past that waits for a free place instead of
+//!   piling work up in memory.
+//! - **Nothing lost.** A slow subscriber, or one that starts again from
+//!   its cursor, reads everything the log still keeps; what the retention
+//!   dropped first is counted in [`EventPage::missed`]. The audit log is
+//!   separate: every use case writes its audit record before it publishes,
+//!   and a publish that fails never undoes or hides an audited action.
+//!
+//! [`Notifier`] is the notification centre's subscriber: it delivers each
+//! event to the people subscribed to its topic, and moves its cursor in the
+//! same store transaction.
+
+use paapeos_core::apps::{AppId, NotifyMode};
+use paapeos_core::async_trait;
+use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic, SUBSCRIPTIONS_MAX};
+use paapeos_core::ports::{
+    AppStore, Clock, EventLog, EventSink, NotificationStore, ProviderError, ProviderResult,
+};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::sync::{watch, Semaphore};
+
+/// The most events one page of the log holds.
+pub const PAGE_MAX: usize = 200;
+/// How many notifications each person keeps; older ones are dropped.
+pub const NOTIFICATIONS_KEPT: usize = 500;
+
+/// The in-process event bus over the durable log.
+pub struct Bus {
+    log: Arc<dyn EventLog>,
+    clock: Arc<dyn Clock>,
+    retention: u64,
+    places: Semaphore,
+    latest: watch::Sender<u64>,
+    failed: AtomicU64,
+}
+
+impl Bus {
+    /// A bus over `log`, keeping `retention` events, with at most
+    /// `capacity` publishes in flight. The watch starts at the log's last
+    /// event.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_app::events::Bus;
+    /// use paapeos_core::events::EventKind;
+    /// use paapeos_core::ports::{EventSink, SystemClock};
+    /// use paapeos_store::MemoryStore;
+    /// use std::sync::Arc;
+    ///
+    /// let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    /// runtime.block_on(async {
+    ///     let bus = Bus::new(Arc::new(MemoryStore::default()), Arc::new(SystemClock), 100, 8).await?;
+    ///     let mut subscription = bus.subscribe(0);
+    ///     bus.publish(EventKind::TaskFinished { task: 1, state: "succeeded".into() }).await?;
+    ///     let page = subscription.next(10).await.expect("the bus is open")?;
+    ///     assert_eq!(page.events[0].seq, 1);
+    ///     Ok::<(), paapeos_core::ports::ProviderError>(())
+    /// })?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub async fn new(
+        log: Arc<dyn EventLog>,
+        clock: Arc<dyn Clock>,
+        retention: u64,
+        capacity: usize,
+    ) -> ProviderResult<Bus> {
+        let last = log.last().await?;
+        Ok(Bus {
+            log,
+            clock,
+            retention,
+            places: Semaphore::new(capacity.max(1)),
+            latest: watch::channel(last).0,
+            failed: AtomicU64::new(0),
+        })
+    }
+
+    /// A subscription that reads every event after `after`.
+    #[must_use]
+    pub fn subscribe(&self, after: u64) -> Subscription {
+        Subscription {
+            log: self.log.clone(),
+            cursor: after,
+            latest: self.latest.subscribe(),
+        }
+    }
+
+    /// At most `limit` (and at most [`PAGE_MAX`]) events after `after`.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be read.
+    pub async fn read(&self, after: u64, limit: usize) -> ProviderResult<EventPage> {
+        self.log.read(after, limit.clamp(1, PAGE_MAX)).await
+    }
+
+    /// The sequence number of the last event published.
+    #[must_use]
+    pub fn last(&self) -> u64 {
+        *self.latest.borrow()
+    }
+
+    /// A watch on the last event published, to wait for the next one.
+    #[must_use]
+    pub fn watch(&self) -> watch::Receiver<u64> {
+        self.latest.subscribe()
+    }
+
+    /// How many publishes failed because the log could not be written.
+    #[must_use]
+    pub fn failures(&self) -> u64 {
+        self.failed.load(Ordering::Relaxed)
+    }
+}
+
+#[async_trait]
+impl EventSink for Bus {
+    async fn publish(&self, kind: EventKind) -> ProviderResult<Event> {
+        let _place = self
+            .places
+            .acquire()
+            .await
+            .map_err(|_| ProviderError::Unreachable("the event bus is closed".into()))?;
+        let event = match self
+            .log
+            .append(kind, self.clock.now_unix(), self.retention)
+            .await
+        {
+            Ok(event) => event,
+            Err(error) => {
+                self.failed.fetch_add(1, Ordering::Relaxed);
+                return Err(error);
+            }
+        };
+        self.latest.send_if_modified(|latest| {
+            let newer = event.seq > *latest;
+            if newer {
+                *latest = event.seq;
+            }
+            newer
+        });
+        Ok(event)
+    }
+}
+
+/// One subscriber's view of the bus: its cursor in the log.
+pub struct Subscription {
+    log: Arc<dyn EventLog>,
+    cursor: u64,
+    latest: watch::Receiver<u64>,
+}
+
+impl Subscription {
+    /// The sequence number of the last event read.
+    #[must_use]
+    pub fn cursor(&self) -> u64 {
+        self.cursor
+    }
+
+    /// Waits until there are events after the cursor, then returns the next
+    /// page of at most `limit` and moves the cursor past it. `None` once the
+    /// bus is gone.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be read; the cursor does not move.
+    pub async fn next(&mut self, limit: usize) -> Option<ProviderResult<EventPage>> {
+        loop {
+            if *self.latest.borrow_and_update() > self.cursor {
+                let page = match self.log.read(self.cursor, limit.clamp(1, PAGE_MAX)).await {
+                    Ok(page) => page,
+                    Err(error) => return Some(Err(error)),
+                };
+                let moved = page.next != self.cursor;
+                self.cursor = page.next;
+                if !page.events.is_empty() || page.missed > 0 {
+                    return Some(Ok(page));
+                }
+                if moved {
+                    continue;
+                }
+            }
+            if self.latest.changed().await.is_err() {
+                return None;
+            }
+        }
+    }
+}
+
+/// Why a person's subscriptions were refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubscriptionError {
+    /// More than [`SUBSCRIPTIONS_MAX`] topics, or one twice.
+    Invalid(String),
+    /// The store could not be used.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for SubscriptionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SubscriptionError::Invalid(message) | SubscriptionError::Unavailable(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for SubscriptionError {}
+
+/// The notification centre: what each person subscribed to, their
+/// notifications, and the subscriber that delivers them.
+pub struct Notifier {
+    bus: Arc<Bus>,
+    store: Arc<dyn NotificationStore>,
+    apps: Option<Arc<dyn AppStore>>,
+}
+
+impl Notifier {
+    /// A centre over `store`, fed by `bus`. An app's events are delivered
+    /// only while `apps` holds it enabled, granted `notify`, with the event
+    /// declared `notify = "opt_in"`.
+    #[must_use]
+    pub fn new(
+        bus: Arc<Bus>,
+        store: Arc<dyn NotificationStore>,
+        apps: Option<Arc<dyn AppStore>>,
+    ) -> Notifier {
+        Notifier { bus, store, apps }
+    }
+
+    /// The bus it reads.
+    #[must_use]
+    pub fn bus(&self) -> &Arc<Bus> {
+        &self.bus
+    }
+
+    /// Whether an app's event may become a notification now.
+    async fn may_notify(&self, app: &AppId, event: &str) -> ProviderResult<bool> {
+        let Some(apps) = &self.apps else {
+            return Ok(false);
+        };
+        Ok(apps.app(app).await?.is_some_and(|record| {
+            record.app.enabled()
+                && record.app.grants.notify
+                && record
+                    .app
+                    .manifest
+                    .event(event)
+                    .is_some_and(|declared| declared.notify == NotifyMode::OptIn)
+        }))
+    }
+
+    /// Who receives `event`: everyone subscribed to its topic, when its
+    /// topic may notify at all.
+    async fn recipients(&self, event: &Event) -> ProviderResult<Vec<String>> {
+        if let EventKind::AppEvent { app, event: id, .. } = &event.kind {
+            if !self.may_notify(app, id.as_str()).await? {
+                return Ok(Vec::new());
+            }
+        }
+        let topic = event.kind.topic();
+        Ok(self
+            .store
+            .subscribers()
+            .await?
+            .into_iter()
+            .filter(|(_, topics)| topics.contains(&topic))
+            .map(|(user, _)| user)
+            .collect())
+    }
+
+    /// Delivers every event after the store's cursor, page by page, and
+    /// returns how many events were handled.
+    ///
+    /// # Errors
+    ///
+    /// When the log or the store cannot be used; what was delivered stays
+    /// delivered, and the next call goes on from there.
+    pub async fn catch_up(&self) -> ProviderResult<usize> {
+        let mut handled = 0;
+        loop {
+            let after = self.store.delivered().await?;
+            let page = self.bus.read(after, PAGE_MAX).await?;
+            if page.events.is_empty() {
+                return Ok(handled);
+            }
+            for event in &page.events {
+                let users = self.recipients(event).await?;
+                self.store
+                    .deliver(event, &users, NOTIFICATIONS_KEPT)
+                    .await?;
+                handled += 1;
+            }
+        }
+    }
+
+    /// Delivers events as they come, until the bus is gone. Errors are
+    /// retried after `retry`; nothing is skipped.
+    pub async fn run(self: Arc<Notifier>, retry: std::time::Duration) {
+        let mut latest = self.bus.watch();
+        loop {
+            latest.borrow_and_update();
+            if self.catch_up().await.is_err() {
+                tokio::time::sleep(retry).await;
+                continue;
+            }
+            if latest.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// The topics `user` subscribed to.
+    ///
+    /// # Errors
+    ///
+    /// [`SubscriptionError::Unavailable`] when the store cannot be read.
+    pub async fn subscriptions(&self, user: &str) -> Result<Vec<Topic>, SubscriptionError> {
+        self.store
+            .subscriptions(user)
+            .await
+            .map_err(|error| SubscriptionError::Unavailable(error.to_string()))
+    }
+
+    /// Replaces the topics `user` subscribed to. Subscribing is a person's
+    /// own choice and needs no role; an app's topic only delivers what the
+    /// app was granted.
+    ///
+    /// # Errors
+    ///
+    /// [`SubscriptionError::Invalid`] for more than [`SUBSCRIPTIONS_MAX`]
+    /// topics or a repeated one; [`SubscriptionError::Unavailable`] when
+    /// the store cannot be written.
+    pub async fn subscribe(&self, user: &str, topics: Vec<Topic>) -> Result<(), SubscriptionError> {
+        if topics.len() > SUBSCRIPTIONS_MAX {
+            return Err(SubscriptionError::Invalid(format!(
+                "at most {SUBSCRIPTIONS_MAX} topics"
+            )));
+        }
+        if let Some(repeated) = topics
+            .iter()
+            .enumerate()
+            .find(|(index, topic)| topics[..*index].contains(topic))
+        {
+            return Err(SubscriptionError::Invalid(format!(
+                "\"{}\" is listed twice",
+                repeated.1
+            )));
+        }
+        self.store
+            .set_subscriptions(user, topics)
+            .await
+            .map_err(|error| SubscriptionError::Unavailable(error.to_string()))
+    }
+
+    /// The newest `limit` notifications of `user` and how many are unread.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn list(
+        &self,
+        user: &str,
+        unread_only: bool,
+        limit: usize,
+    ) -> ProviderResult<(Vec<Notification>, u64)> {
+        let list = self
+            .store
+            .notifications(user, unread_only, limit.clamp(1, NOTIFICATIONS_KEPT))
+            .await?;
+        Ok((list, self.store.unread(user).await?))
+    }
+
+    /// Marks one notification of `user` read, or all of them; how many
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    pub async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64> {
+        self.store.mark_read(user, id).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -397,6 +397,7 @@ pub(crate) mod contract {
                 updated_at: 100 + revision,
                 revision,
                 health: None,
+                events_cursor: None,
             },
             secret: "secret".to_string(),
         }

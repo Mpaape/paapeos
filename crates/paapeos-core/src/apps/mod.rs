@@ -297,6 +297,10 @@ pub struct InstalledApp {
     /// app without the `health` level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<Health>,
+    /// Where the core stopped reading the app's events: the `next` cursor
+    /// the app last returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events_cursor: Option<String>,
 }
 
 impl InstalledApp {
@@ -375,6 +379,7 @@ mod tests {
                 updated_at: 1,
                 revision: 1,
                 health: None,
+                events_cursor: None,
             },
             secret: "s3cret-value".to_string(),
         };
