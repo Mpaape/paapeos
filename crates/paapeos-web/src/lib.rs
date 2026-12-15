@@ -525,7 +525,14 @@ mod tests {
                 continue;
             }
             let (status, _) = get_page(route.path, "accept-language", "en").await;
-            assert_eq!(status, StatusCode::OK, "{}", route.path);
+            // A route for the signed-in sends a browser to sign in, and a
+            // client is told to.
+            let expected = match (route.access, route.kind) {
+                (Access::Act, Kind::Page) => StatusCode::SEE_OTHER,
+                (Access::Act, _) => StatusCode::UNAUTHORIZED,
+                _ => StatusCode::OK,
+            };
+            assert_eq!(status, expected, "{}", route.path);
         }
     }
 

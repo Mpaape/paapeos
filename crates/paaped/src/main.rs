@@ -129,6 +129,7 @@ async fn main() -> anyhow::Result<()> {
     let (providers, services) =
         registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
+    server.public_base().map_err(anyhow::Error::msg)?;
     if cli.check {
         println!("{}: configuration is valid", cli.config.display());
         return Ok(());
@@ -140,9 +141,14 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
     if !stores.persistent {
         tracing::warn!(
-            "[state] has no path: the audit log and the health history are kept in memory and lost on restart"
+            "[state] has no path: the audit log, the health history and the browser sessions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
+    let auth = auth.with_sessions(
+        stores.sessions.clone(),
+        stores.audit.clone(),
+        stores.persistent,
+    );
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
