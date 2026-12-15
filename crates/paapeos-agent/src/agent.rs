@@ -638,10 +638,7 @@ impl Session {
         let step = self.prepare_and_run(&dispatch, &scratch, control).await;
         self.set_phase(reference.key(), Phase::Reporting);
         if let Some((outcome, log)) = step {
-            if let Some(log) = log {
-                self.ship_all(reference, &log).await;
-            }
-            self.report(reference, outcome).await;
+            self.report(reference, outcome, log.as_ref()).await;
         }
         let _ = tokio::fs::remove_dir_all(&scratch).await;
         self.lock_held().remove(&reference.key());
@@ -962,15 +959,20 @@ impl Session {
         }
     }
 
-    /// Sends how the attempt ended until the server answers, or refuses it
-    /// for good.
-    async fn report(&self, reference: AttemptRef, outcome: Outcome) {
+    /// Sends the rest of the attempt's output, then how it ended, again
+    /// until the server answers or refuses it for good: output that could
+    /// not be sent (the server unreachable, which is often why an attempt
+    /// was fenced) goes before every new try of the report.
+    async fn report(&self, reference: AttemptRef, outcome: Outcome, log: Option<&SharedLog>) {
         let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
         let request = ReportRequest {
             attempt: reference,
             outcome,
         };
         loop {
+            if let Some(log) = log {
+                self.ship_all(reference, log).await;
+            }
             match self.agent.client.pool_report(&request).await {
                 Ok(answer) => {
                     tracing::info!(attempt = %reference, task = ?answer.task, "reported");

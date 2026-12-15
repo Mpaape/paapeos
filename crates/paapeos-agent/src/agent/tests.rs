@@ -515,6 +515,45 @@ async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
     running.stop().await.unwrap();
 }
 
+/// What a fenced attempt printed, and why it was killed, reach the server
+/// once it answers again, before the report.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_output_of_a_fenced_attempt_is_sent_when_the_server_is_back() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("pid");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "echo $$ > \"$MARK\"; exec sleep 120",
+        vec![EnvVar::plain("MARK", &marker.display().to_string())],
+    )));
+    let pid = read_line(&marker).await;
+    *fake.mode.lock().unwrap() = Some(Mode::Unreachable);
+    eventually_dead(&pid).await;
+    // Longer than the few tries the agent gives its output on its own.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    *fake.mode.lock().unwrap() = Some(Mode::Normal);
+    running
+        .until(20, "the report", |fake| !fake.reports().is_empty())
+        .await;
+    assert!(
+        fake.output(LogStream::Agent).contains("lease ran out"),
+        "{:#?}",
+        fake.events()
+    );
+    let events = fake.events();
+    let note = events
+        .iter()
+        .position(|event| matches!(event, Event::Logs(_, pieces) if pieces.iter().any(|p| p.stream == LogStream::Agent)))
+        .unwrap();
+    let report = events
+        .iter()
+        .position(|event| matches!(event, Event::Report(..)))
+        .unwrap();
+    assert!(note < report, "the output came after the report");
+    running.stop().await.unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn an_attempt_the_server_fences_is_killed_and_never_reported() {
