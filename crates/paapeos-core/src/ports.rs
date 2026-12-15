@@ -1385,3 +1385,229 @@ pub struct Providers {
     /// Every request manager, in configuration order.
     pub requests: Vec<Arc<dyn RequestProvider>>,
 }
+
+/// A channel of the communications layer: one way to hand a message over
+/// (e-mail, push, a webhook, the in-product list). An **outbound** port,
+/// implemented once per adapter; the use case never knows which.
+///
+/// Delivering is split in two so that a restart never sends twice what
+/// may have gone: [`prepare`](Channel::prepare) does everything short of
+/// the hand-over (connect, authenticate, check the target, name the
+/// recipient), then the use case records that the delivery is being sent,
+/// and only then [`commit`](PreparedDelivery::commit) hands it over. An
+/// adapter keeps the hand-over as small as its protocol allows: the end of
+/// the mail's data, the one HTTP request.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::comms::{AddressKind, Envelope, Outcome};
+/// use paapeos_core::ports::{Channel, PreparedDelivery};
+///
+/// /// Takes everything; a channel for a test, not for the product.
+/// struct Sink;
+/// struct Ready;
+///
+/// #[async_trait]
+/// impl PreparedDelivery for Ready {
+///     async fn commit(self: Box<Self>) -> Outcome {
+///         Outcome::delivered("taken")
+///     }
+/// }
+///
+/// #[async_trait]
+/// impl Channel for Sink {
+///     fn adapter(&self) -> &'static str { "sink" }
+///     fn address_kind(&self) -> AddressKind { AddressKind::Fixed }
+///     fn target(&self) -> String { "nowhere".into() }
+///     async fn prepare(&self, _: &Envelope) -> Result<Box<dyn PreparedDelivery>, Outcome> {
+///         Ok(Box::new(Ready))
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait Channel: Send + Sync {
+    /// The adapter's name, such as `smtp`.
+    fn adapter(&self) -> &'static str;
+
+    /// What kind of address it needs.
+    fn address_kind(&self) -> crate::comms::AddressKind;
+
+    /// The address used when the recipient has none of the right kind (a
+    /// push channel's own topic).
+    fn default_address(&self) -> Option<String> {
+        None
+    }
+
+    /// Where it sends, for people: host and port, a URL without its query.
+    /// Never a secret.
+    fn target(&self) -> String;
+
+    /// Whether handing a delivery over twice cannot show it twice: the
+    /// in-product list, written in the store's own transaction. A delivery
+    /// on such a channel found `sending` after a restart is simply sent
+    /// again instead of becoming uncertain.
+    fn exactly_once(&self) -> bool {
+        false
+    }
+
+    /// Gets ready to hand `envelope` over. Nothing reaches the recipient.
+    ///
+    /// # Errors
+    ///
+    /// The outcome to record when it cannot get ready: deferred when it may
+    /// work later (the server is down), failed when it never will (the
+    /// address is refused by policy).
+    async fn prepare(
+        &self,
+        envelope: &crate::comms::Envelope,
+    ) -> Result<Box<dyn PreparedDelivery>, crate::comms::Outcome>;
+}
+
+/// A delivery a [`Channel`] got ready, waiting for the hand-over.
+#[async_trait]
+pub trait PreparedDelivery: Send {
+    /// Hands it over and says how it went. Dropping it instead hands
+    /// nothing over.
+    async fn commit(self: Box<Self>) -> crate::comms::Outcome;
+}
+
+/// The durable outbox of the communications layer. A **write** port.
+///
+/// Every call is one transaction: a message is written with all its
+/// deliveries or not at all, a delivery changes only from the version the
+/// caller read (compare and swap), and the in-product list gets a
+/// notification in the same transaction that marks its delivery
+/// delivered.
+#[async_trait]
+pub trait OutboxStore: Send + Sync {
+    /// Writes a message and its deliveries, unless one with the same
+    /// recipient and deduplication key was written at or after
+    /// `dedup_since`: then nothing is written and the earlier one is named.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be used.
+    async fn enqueue(
+        &self,
+        new: crate::comms::NewMessage,
+    ) -> ProviderResult<crate::comms::Enqueued>;
+
+    /// One message.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn message(
+        &self,
+        id: crate::comms::MessageId,
+    ) -> ProviderResult<Option<crate::comms::StoredMessage>>;
+
+    /// One delivery.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn delivery(
+        &self,
+        id: crate::comms::DeliveryId,
+    ) -> ProviderResult<Option<crate::comms::Delivery>>;
+
+    /// Deliveries, newest first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn deliveries(
+        &self,
+        query: crate::comms::OutboxQuery,
+    ) -> ProviderResult<Vec<crate::comms::Delivery>>;
+
+    /// Waiting deliveries (pending or batched) due at or before `now`,
+    /// soonest first, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn due(&self, now: u64, limit: usize) -> ProviderResult<Vec<crate::comms::Delivery>>;
+
+    /// Every delivery in the `sending` state.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn in_flight(&self) -> ProviderResult<Vec<crate::comms::Delivery>>;
+
+    /// Replaces a delivery read at version `expected`; `false`, and nothing
+    /// written, when it changed meanwhile. The store sets the new version.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be used.
+    async fn update(&self, delivery: crate::comms::Delivery, expected: u64)
+        -> ProviderResult<bool>;
+
+    /// Marks a delivery delivered and lists `notification`, in one
+    /// transaction, if the delivery is still at version `expected`.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be used.
+    async fn deliver_to_list(
+        &self,
+        delivery: crate::comms::Delivery,
+        expected: u64,
+        notification: crate::comms::Notification,
+    ) -> ProviderResult<bool>;
+
+    /// Writes a digest and marks the deliveries it collects merged into
+    /// it, in one transaction; `None` when one of them changed meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be used.
+    async fn merge_digest(
+        &self,
+        merge: crate::comms::DigestMerge,
+    ) -> ProviderResult<Option<crate::comms::Enqueued>>;
+
+    /// When the deliveries to `address` on `channel` that were delivered
+    /// after `since` went, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn sent_since(
+        &self,
+        channel: &str,
+        address: &str,
+        since: u64,
+    ) -> ProviderResult<Vec<u64>>;
+
+    /// What each channel did, by name.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn channel_stats(&self, channel: &str) -> ProviderResult<crate::comms::ChannelStats>;
+
+    /// A user's notifications, newest first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn notifications(
+        &self,
+        user: &str,
+        limit: usize,
+    ) -> ProviderResult<Vec<crate::comms::Notification>>;
+
+    /// Marks one of a user's notifications read; `false` when they have no
+    /// such notification.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be used.
+    async fn mark_read(&self, user: &str, id: crate::comms::DeliveryId) -> ProviderResult<bool>;
+}
