@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-15
+
 ### Added
 
 - Releases carry the `paapeos` command ready to run: `paapeos-<version>-<target>.tar.gz` for `x86_64`/`aarch64-unknown-linux-musl` (static) and `x86_64`/`aarch64-apple-darwin`, and `paapeos-<version>-x86_64-pc-windows-msvc.zip`.
@@ -225,7 +227,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Mpaape/paapeos/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Mpaape/paapeos/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Mpaape/paapeos/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Mpaape/paapeos/compare/v0.5.0...v0.6.0
