@@ -145,9 +145,9 @@ audit log; the web layer never calls a write port itself. See
 
 Pages are rendered on the server: the same HTML works on a phone, a desktop
 and a TV browser. The only scripts are the service worker that makes the
-interface installable and the line that registers it
-([ADR 5](../adr/0005-installable-app-and-service-worker.md)); every page
-works without them. Pages refresh on a timer that each reader can turn off;
+interface installable and the small script that registers it and shows the
+copy buttons ([ADR 5](../adr/0005-installable-app-and-service-worker.md),
+[ADR 11](../adr/0011-copy-buttons.md)); every page works without them. Pages refresh on a timer that each reader can turn off;
 a page whose data takes longer than `[server] deadline_seconds` says it is
 still loading and asks again, while the load finishes in the background.
 

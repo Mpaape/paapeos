@@ -22,8 +22,9 @@ the answers into HTML, JSON or MCP results. It holds no business logic.
 - **Server-rendered pages.** Pages are plain HTML and CSS, rendered with
   maud. No page knows a module's content: the kernel builds each screen as
   generic blocks and one renderer draws them; `/api/v1/ui/{module}` hands the
-  same blocks to any other front end. The only script is the service worker
-  of the installable app ([ADR 5](../../docs/adr/0005-installable-app-and-service-worker.md)).
+  same blocks to any other front end. The only scripts are the service worker
+  of the installable app ([ADR 5](../../docs/adr/0005-installable-app-and-service-worker.md))
+  and the few lines that show copy buttons ([ADR 11](../../docs/adr/0011-copy-buttons.md)).
 - **Access.** `auth` reads `[auth]`: open or token mode, hashed API tokens
   with a role (viewer or operator), and sign-in sessions for browsers.
 - **Security headers** on every answer: a content security policy without
