@@ -158,6 +158,35 @@ mod tests {
         assert!(SERVICE_WORKER.contains("{version}"));
     }
 
+    /// The worker keeps the files it names at install and nothing else: no
+    /// page, no JSON and no answer that could carry a session's secret
+    /// (ADR 5, ADR 9).
+    #[test]
+    fn the_service_worker_keeps_no_page_and_no_data() {
+        let start = SERVICE_WORKER
+            .find("const FILES = [")
+            .expect("a list of files");
+        let end = start + SERVICE_WORKER[start..].find("];").expect("its end");
+        let files: Vec<&str> = SERVICE_WORKER[start..end]
+            .lines()
+            .skip(1)
+            .map(|line| line.trim().trim_end_matches(',').trim_matches('"'))
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert!(!files.is_empty());
+        for file in &files {
+            assert!(
+                *file == "/offline" || file.starts_with("/assets/"),
+                "the worker keeps {file}"
+            );
+        }
+        // Only `addAll(FILES)` at install writes to the cache.
+        assert_eq!(SERVICE_WORKER.matches(".addAll(").count(), 1);
+        for writer in [".put(", ".add(", "/api/", "/login", "/device", "/sessions"] {
+            assert!(!SERVICE_WORKER.contains(writer), "{writer}");
+        }
+    }
+
     #[test]
     fn every_asset_is_served_with_a_type() {
         for asset in ASSETS {

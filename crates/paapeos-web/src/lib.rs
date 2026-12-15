@@ -214,6 +214,7 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
     let mode = state.auth.mode();
     let arrived = time::now_unix();
+    let kept_by_the_app = kept_by_the_app(request.uri().path());
     let bearer = bearer_token(request.headers());
     let mut session = None;
     let caller = if let Some(token) = bearer {
@@ -258,7 +259,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
     request.extensions_mut().insert(caller);
     let mut response = next.run(request).await;
     if let Some(session) = session {
-        if may_carry_a_session(&response) {
+        if !kept_by_the_app && may_carry_a_session(&response) {
             if let Some(cookie) = state.auth.renew(&session, arrived).await {
                 if let Ok(value) = HeaderValue::from_str(&cookie.header()) {
                     let headers = response.headers_mut();
@@ -269,6 +270,14 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         }
     }
     response
+}
+
+/// Whether the installed app's service worker keeps a copy of what `path`
+/// answers (the offline page, the worker and the interface's files): such
+/// an answer never carries a session's new secret, whatever it says about
+/// caching.
+fn kept_by_the_app(path: &str) -> bool {
+    matches!(path, "/offline" | "/sw.js" | "/manifest.webmanifest") || path.starts_with("/assets/")
 }
 
 /// Whether a session's new secret may ride on `response`: no cache may
@@ -462,6 +471,8 @@ pub(crate) fn accept_language(header: &str) -> Option<Lang> {
 
 #[cfg(test)]
 mod access_tests;
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod tests {
