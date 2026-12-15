@@ -25,12 +25,19 @@
 //! held for it, and smaller tasks stop taking that machine. There is no
 //! preemption: a hold only waits for what runs there to finish.
 //!
+//! A pass works out what is free on each machine once, and again only for
+//! the machines a placement touches (the machine and its storage group),
+//! so it costs about the number of waiting tasks times the number of
+//! machines, whatever the number of attempts that hold capacity.
+//!
 //! Nothing here does I/O or reads a clock; the pass is as good as the view
 //! it is given, and the store's compare-and-swap on the task and machine
 //! versions makes sure a placement made on an old view is not committed.
 
 use super::attempt::{AttemptKey, Commitment, RefusalKind};
-use super::capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, Resource};
+use super::capacity::{
+    disk_available, free_but_disk, gpu_matches, pick_gpus, Availability, Holding, Resource,
+};
 use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, RunnerKind};
 use super::task::{Task, TaskId, TaskState};
 use super::timing::Timing;
@@ -484,29 +491,151 @@ fn score(task: &Task, machine: &Machine, free: &Availability, holding_count: usi
 /// The runner and GPU devices a task would use on a machine it fits.
 type Chosen = (RunnerKind, Vec<String>);
 
+/// What is free on every machine of a view, kept up to date while one pass
+/// places tasks. Each machine's availability is worked out once, and again
+/// only for the machines a placement touches (the machine, and the other
+/// members of its storage group), so a pass costs about the number of
+/// tasks times the number of machines, however many attempts hold
+/// capacity.
+struct Ledger<'a> {
+    /// The machines, sorted by id.
+    machines: Vec<&'a Machine>,
+    /// What every machine's attempts hold.
+    held: BTreeMap<MachineId, Vec<Holding>>,
+    /// The members of every storage group.
+    groups: BTreeMap<&'a str, Vec<&'a Machine>>,
+    /// What is free on every machine.
+    free: BTreeMap<MachineId, Availability>,
+}
+
+impl<'a> Ledger<'a> {
+    fn new(machines: &'a [Machine], holdings: &[Holding]) -> Ledger<'a> {
+        let mut sorted: Vec<&Machine> = machines.iter().collect();
+        sorted.sort_by_key(|machine| machine.id);
+        let mut held: BTreeMap<MachineId, Vec<Holding>> = BTreeMap::new();
+        for holding in holdings {
+            held.entry(holding.machine)
+                .or_default()
+                .push(holding.clone());
+        }
+        let mut groups: BTreeMap<&str, Vec<&Machine>> = BTreeMap::new();
+        for machine in &sorted {
+            if let Some(group) = &machine.storage_group {
+                groups.entry(group.as_str()).or_default().push(machine);
+            }
+        }
+        let mut ledger = Ledger {
+            machines: sorted,
+            held,
+            groups,
+            free: BTreeMap::new(),
+        };
+        for machine in ledger.machines.clone() {
+            let free = free_but_disk(machine, &ledger.holdings(machine.id));
+            ledger.free.insert(machine.id, free);
+        }
+        // Scratch disk once per storage group, and once per machine alone.
+        let groups: Vec<Vec<&Machine>> = ledger.groups.values().cloned().collect();
+        for members in groups {
+            ledger.share_disk(&members);
+        }
+        for machine in ledger.machines.clone() {
+            if machine.storage_group.is_none() {
+                ledger.share_disk(&[machine]);
+            }
+        }
+        ledger
+    }
+
+    fn holdings(&self, id: MachineId) -> Vec<&Holding> {
+        self.held
+            .get(&id)
+            .map(|held| held.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// The machines whose scratch disk is `machine`'s: its storage group,
+    /// or itself.
+    fn sharing(&self, machine: &'a Machine) -> Vec<&'a Machine> {
+        match &machine.storage_group {
+            Some(group) => self.groups.get(group.as_str()).cloned().unwrap_or_default(),
+            None => vec![machine],
+        }
+    }
+
+    /// Works out the scratch disk the machines of one storage group share,
+    /// and gives it to each of them.
+    fn share_disk(&mut self, members: &[&'a Machine]) {
+        let held: Vec<Vec<&Holding>> = members
+            .iter()
+            .map(|member| self.holdings(member.id))
+            .collect();
+        let pairs: Vec<(&Machine, &[&Holding])> = members
+            .iter()
+            .zip(&held)
+            .map(|(member, held)| (*member, held.as_slice()))
+            .collect();
+        let disk = disk_available(&pairs);
+        for member in members {
+            if let Some(free) = self.free.get_mut(&member.id) {
+                free.disk_bytes = disk;
+            }
+        }
+    }
+
+    /// Adds what a placement holds, and works out again what it touches:
+    /// the machine, and the scratch disk of its storage group.
+    fn hold(&mut self, holding: Holding) {
+        let id = holding.machine;
+        self.held.entry(id).or_default().push(holding);
+        let Some(machine) = self.machines.iter().copied().find(|m| m.id == id) else {
+            return;
+        };
+        let mut free = free_but_disk(machine, &self.holdings(id));
+        free.disk_bytes = self.free(id).disk_bytes;
+        self.free.insert(id, free);
+        let members = self.sharing(machine);
+        self.share_disk(&members);
+    }
+
+    fn free(&self, id: MachineId) -> &Availability {
+        static NOTHING: Availability = Availability {
+            cpu_millis: 0,
+            memory_bytes: 0,
+            disk_bytes: 0,
+            tasks: 0,
+            free_gpus: Vec::new(),
+        };
+        self.free.get(&id).unwrap_or(&NOTHING)
+    }
+
+    fn count(&self, id: MachineId) -> usize {
+        self.held.get(&id).map_or(0, Vec::len)
+    }
+}
+
 /// What the scheduler thinks of each machine, sorted by id, with the
 /// runner and devices it would use where the task fits. `holds` maps a
 /// held machine to the task it is held for.
 fn verdicts(
     task: &Task,
     view: &PoolView<'_>,
-    holdings: &[Holding],
+    ledger: &Ledger<'_>,
     holds: &BTreeMap<MachineId, TaskId>,
-) -> Vec<(Verdict, Option<Chosen>, Availability)> {
-    let mut machines: Vec<&Machine> = view.machines.iter().collect();
-    machines.sort_by_key(|machine| machine.id);
-    machines
-        .into_iter()
+) -> Vec<(Verdict, Option<Chosen>)> {
+    ledger
+        .machines
+        .iter()
         .map(|machine| {
             let (mut reasons, runner) = static_reasons(task, machine, view);
-            let free = availability(machine, view.machines, holdings);
+            let free = ledger.free(machine.id);
             // What is free on a machine the server does not hear from is
             // not worth reporting.
             let reachable = !reasons
                 .iter()
                 .any(|reason| matches!(reason, Reason::Offline | Reason::Stale));
             if reachable {
-                reasons.extend(capacity_reasons(task, machine, &free));
+                reasons.extend(capacity_reasons(task, machine, free));
             }
             if let Some(holder) = holds.get(&machine.id) {
                 if *holder != task.id {
@@ -521,19 +650,15 @@ fn verdicts(
                 (true, Some(runner), Some(gpus)) => Some((runner, gpus)),
                 _ => None,
             };
-            let holding_count = holdings
-                .iter()
-                .filter(|holding| holding.machine == machine.id)
-                .count();
             let verdict = Verdict {
                 machine: machine.id,
                 name: machine.name.clone(),
                 score: chosen
                     .as_ref()
-                    .map(|_| score(task, machine, &free, holding_count)),
+                    .map(|_| score(task, machine, free, ledger.count(machine.id))),
                 reasons,
             };
-            (verdict, chosen, free)
+            (verdict, chosen)
         })
         .collect()
 }
@@ -541,22 +666,21 @@ fn verdicts(
 fn decide(
     task: &Task,
     view: &PoolView<'_>,
-    holdings: &[Holding],
+    ledger: &Ledger<'_>,
     holds: &BTreeMap<MachineId, TaskId>,
-) -> (Decision, Vec<Availability>) {
-    let judged = verdicts(task, view, holdings, holds);
+) -> Decision {
+    let judged = verdicts(task, view, ledger, holds);
     let best = judged
         .iter()
-        .filter_map(|(verdict, chosen, _)| Some((verdict.machine, verdict.score?, chosen.clone()?)))
+        .filter_map(|(verdict, chosen)| Some((verdict.machine, verdict.score?, chosen.clone()?)))
         .min_by(|(a_id, a, _), (b_id, b, _)| {
             b.total
                 .cmp(&a.total)
                 .then_with(|| b.locality.cmp(&a.locality))
                 .then_with(|| a_id.cmp(b_id))
         });
-    let free: Vec<Availability> = judged.iter().map(|(_, _, free)| free.clone()).collect();
-    let verdicts: Vec<Verdict> = judged.into_iter().map(|(verdict, _, _)| verdict).collect();
-    let decision = match best {
+    let verdicts: Vec<Verdict> = judged.into_iter().map(|(verdict, _)| verdict).collect();
+    match best {
         Some((machine, score, (runner, gpus))) => Decision::Place(Placement {
             machine,
             runner,
@@ -565,8 +689,7 @@ fn decide(
             verdicts,
         }),
         None => Decision::Wait(Unschedulable { verdicts }),
-    };
-    (decision, free)
+    }
 }
 
 /// Places one task on the pool `view` shows, or says why each machine
@@ -574,7 +697,8 @@ fn decide(
 /// not matter, and the same view always gives the same answer.
 #[must_use]
 pub fn schedule(task: &Task, view: &PoolView<'_>) -> Decision {
-    decide(task, view, view.holdings, &BTreeMap::new()).0
+    let ledger = Ledger::new(view.machines, view.holdings);
+    decide(task, view, &ledger, &BTreeMap::new())
 }
 
 /// A task's priority level at `now`: its class's
@@ -625,14 +749,13 @@ pub struct Plan {
 /// documentation for the order, the backfill and the holds.
 #[must_use]
 pub fn plan(tasks: &[Task], view: &PoolView<'_>) -> Plan {
-    let mut holdings: Vec<Holding> = view.holdings.to_vec();
+    let mut ledger = Ledger::new(view.machines, view.holdings);
     let mut holds: BTreeMap<MachineId, TaskId> = BTreeMap::new();
     let mut result = Plan::default();
     for task in queue_order(tasks, view.now, view.timing) {
-        let (decision, free) = decide(task, view, &holdings, &holds);
-        match decision {
+        match decide(task, view, &ledger, &holds) {
             Decision::Place(placement) => {
-                holdings.push(Holding {
+                ledger.hold(Holding {
                     machine: placement.machine,
                     attempt: AttemptKey {
                         task: task.id,
@@ -651,7 +774,7 @@ pub fn plan(tasks: &[Task], view: &PoolView<'_>) -> Plan {
                 let starving =
                     view.now.saturating_sub(task.queued_unix) >= view.timing.hold_after_seconds;
                 if starving {
-                    if let Some(machine) = hold_candidate(task, &unschedulable, &free) {
+                    if let Some(machine) = hold_candidate(task, &unschedulable, &ledger) {
                         holds.insert(machine, task.id);
                         result.holds.push((machine, task.id));
                     }
@@ -669,20 +792,20 @@ pub fn plan(tasks: &[Task], view: &PoolView<'_>) -> Plan {
 fn hold_candidate(
     task: &Task,
     unschedulable: &Unschedulable,
-    free: &[Availability],
+    ledger: &Ledger<'_>,
 ) -> Option<MachineId> {
     let needs = &task.requirements;
     unschedulable
         .verdicts
         .iter()
-        .zip(free)
-        .filter(|(verdict, _)| {
+        .filter(|verdict| {
             verdict
                 .reasons
                 .iter()
                 .all(|reason| matches!(reason, Reason::Insufficient { .. }))
         })
-        .map(|(verdict, free)| {
+        .map(|verdict| {
+            let free = ledger.free(verdict.machine);
             let ready = percent(free.cpu_millis, needs.cpu_millis.max(1))
                 .min(percent(free.memory_bytes, needs.memory_bytes.max(1)));
             (verdict.machine, ready)

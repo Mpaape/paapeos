@@ -1,4 +1,5 @@
 use super::*;
+use crate::pool::availability;
 use crate::pool::testing::{machine, online, task, timing, view, with_gpus, Cases, NOW};
 use crate::pool::{
     Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, Priority,
@@ -947,4 +948,87 @@ fn property_a_plan_never_overcommits() {
             super::plan(&tasks, &view(&machines, &holdings, &timing))
         );
     }
+}
+
+/// Generated cases: what the pass keeps of every machine, updated after
+/// each placement, is what [`availability`] works out from scratch.
+#[test]
+fn property_the_ledger_follows_every_placement() {
+    let mut cases = Cases::new(23);
+    for round in 0..200 {
+        let (machines, holdings) = random_pool(&mut cases);
+        let mut ledger = Ledger::new(&machines, &holdings);
+        let mut all = holdings.clone();
+        for step in 0..4 {
+            for machine in &machines {
+                assert_eq!(
+                    ledger.free(machine.id),
+                    &availability(machine, &machines, &all),
+                    "round {round}, step {step}, machine {}",
+                    machine.id
+                );
+            }
+            let machine = &machines[cases.below(machines.len() as u64) as usize];
+            let holding = Holding {
+                machine: machine.id,
+                attempt: AttemptKey {
+                    task: TaskId(5000 + step),
+                    generation: 1,
+                },
+                commitment: Commitment {
+                    cpu_millis: 250 * cases.below(4),
+                    memory_bytes: GIB * cases.below(2),
+                    disk_bytes: GIB * cases.below(20),
+                    gpus: Vec::new(),
+                },
+            };
+            all.push(holding.clone());
+            ledger.hold(holding);
+        }
+    }
+}
+
+/// The pool must scale: a pass over 100 machines, a third of them in
+/// storage groups, 2000 waiting tasks and 2000 attempts holding capacity
+/// costs about tasks times machines, not times the attempts as well. The
+/// limit is loose for an unoptimised build (it takes well under a second);
+/// the pass it replaces took half a minute.
+#[test]
+fn a_pass_over_a_large_pool_is_quick() {
+    let timing = timing();
+    let machines: Vec<Machine> = (1..=100)
+        .map(|id| {
+            let mut machine = machine(id);
+            machine.allocatable.max_tasks = 64;
+            if id % 3 == 0 {
+                machine.storage_group = Some(format!("group-{}", id % 4));
+            }
+            online(machine)
+        })
+        .collect();
+    let holdings: Vec<Holding> = (0..2000u64)
+        .map(|index| Holding {
+            machine: MachineId(1 + index % 100),
+            attempt: AttemptKey {
+                task: TaskId(100_000 + index),
+                generation: 1,
+            },
+            commitment: Commitment {
+                cpu_millis: 100,
+                memory_bytes: 64 << 20,
+                disk_bytes: 1 << 20,
+                gpus: Vec::new(),
+            },
+        })
+        .collect();
+    // Every task waits: each is judged against every machine.
+    let tasks: Vec<Task> = (1..=2000).map(|id| task(id, 64_000, GIB)).collect();
+    let started = std::time::Instant::now();
+    let plan = plan(&tasks, &view(&machines, &holdings, &timing));
+    let took = started.elapsed();
+    assert_eq!(plan.waiting.len(), 2000);
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "a pass took {took:?}"
+    );
 }

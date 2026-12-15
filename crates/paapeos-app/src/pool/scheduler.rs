@@ -121,14 +121,23 @@ impl Pool {
             limit: usize::MAX,
         };
         let tasks = self.store.tasks(query).await.map_err(provider)?;
-        let view = PoolView {
-            machines: &machines,
-            holdings: &holdings,
-            now,
-            timing,
-            reconciled_since: self.reconciled_since,
-        };
-        let decided = plan(&tasks, &view);
+        // The pass is pure work over the whole pool: off the threads that
+        // answer heartbeats.
+        let reconciled_since = self.reconciled_since;
+        let clocks = *timing;
+        let (machines, tasks, decided) = tokio::task::spawn_blocking(move || {
+            let view = PoolView {
+                machines: &machines,
+                holdings: &holdings,
+                now,
+                timing: &clocks,
+                reconciled_since,
+            };
+            let decided = plan(&tasks, &view);
+            (machines, tasks, decided)
+        })
+        .await
+        .map_err(|error| PoolError::Unavailable(format!("the scheduler's pass failed: {error}")))?;
 
         let tasks: BTreeMap<TaskId, &Task> = tasks.iter().map(|task| (task.id, task)).collect();
         let mut current: BTreeMap<MachineId, Machine> = machines

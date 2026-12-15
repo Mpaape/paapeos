@@ -134,15 +134,52 @@ fn observed_use(machine: &Machine, holding: &Holding) -> (u64, u64, u64) {
 /// storage group) and every [`Holding`].
 #[must_use]
 pub fn availability(machine: &Machine, machines: &[Machine], holdings: &[Holding]) -> Availability {
-    let own: Vec<&Holding> = holdings
+    let held = |id: MachineId| -> Vec<&Holding> {
+        holdings
+            .iter()
+            .filter(|holding| holding.machine == id)
+            .collect()
+    };
+    let own = held(machine.id);
+    let mut members: Vec<(&Machine, Vec<&Holding>)> = match &machine.storage_group {
+        Some(group) => machines
+            .iter()
+            .filter(|other| other.id != machine.id)
+            .filter(|other| other.storage_group.as_ref() == Some(group))
+            .map(|other| (other, held(other.id)))
+            .collect(),
+        None => Vec::new(),
+    };
+    members.push((machine, own.clone()));
+    let members: Vec<(&Machine, &[&Holding])> = members
         .iter()
-        .filter(|holding| holding.machine == machine.id)
+        .map(|(member, held)| (*member, held.as_slice()))
         .collect();
+    free_on(machine, &own, &members)
+}
+
+/// What is free on `machine`, from what its own attempts hold (`own`) and,
+/// for scratch disk, from every member of its storage group with what each
+/// holds (`machine` among them; only `machine` when it has no group).
+fn free_on(
+    machine: &Machine,
+    own: &[&Holding],
+    members: &[(&Machine, &[&Holding])],
+) -> Availability {
+    Availability {
+        disk_bytes: disk_available(members),
+        ..free_but_disk(machine, own)
+    }
+}
+
+/// What is free on `machine` from what its own attempts hold, but scratch
+/// disk, which is the storage group's ([`disk_available`]): left at 0.
+pub(crate) fn free_but_disk(machine: &Machine, own: &[&Holding]) -> Availability {
     let sample = machine.sample.as_ref();
 
     let (mut cpu_committed, mut memory_committed) = (0u64, 0u64);
     let (mut cpu_pending, mut memory_pending) = (0u64, 0u64);
-    for holding in &own {
+    for holding in own {
         let (cpu_used, memory_used, _) = observed_use(machine, holding);
         cpu_committed = cpu_committed.saturating_add(holding.commitment.cpu_millis);
         memory_committed = memory_committed.saturating_add(holding.commitment.memory_bytes);
@@ -177,7 +214,7 @@ pub fn availability(machine: &Machine, machines: &[Machine], holdings: &[Holding
             sample.map(|sample| sample.memory_free_bytes),
             memory_pending,
         ),
-        disk_bytes: disk_available(machine, machines, holdings),
+        disk_bytes: 0,
         tasks: machine
             .allocatable
             .max_tasks
@@ -186,30 +223,20 @@ pub fn availability(machine: &Machine, machines: &[Machine], holdings: &[Holding
     }
 }
 
-/// Scratch disk free for `machine`. Machines of one storage group share one
-/// allocatable (the smallest they announce), one observed free space (from
-/// the freshest sample among them) and every commitment of every member.
-fn disk_available(machine: &Machine, machines: &[Machine], holdings: &[Holding]) -> u64 {
-    let members: Vec<&Machine> = match &machine.storage_group {
-        Some(group) => {
-            let mut members: Vec<&Machine> = machines
-                .iter()
-                .filter(|other| other.id != machine.id)
-                .filter(|other| other.storage_group.as_ref() == Some(group))
-                .collect();
-            members.push(machine);
-            members
-        }
-        None => vec![machine],
-    };
+/// Scratch disk free for the machines of one storage group, `members`, each
+/// with what it holds (a machine without a group is a group of one). They
+/// share one allocatable (the smallest they announce), one observed free
+/// space (from the freshest sample among them) and every commitment of
+/// every member, so it is the same for each of them.
+pub(crate) fn disk_available(members: &[(&Machine, &[&Holding])]) -> u64 {
     let allocatable = members
         .iter()
-        .map(|member| member.allocatable.disk_bytes)
+        .map(|(member, _)| member.allocatable.disk_bytes)
         .min()
         .unwrap_or(0);
     let observed_free = members
         .iter()
-        .filter_map(|member| member.sample.as_ref().map(|sample| (member.id, sample)))
+        .filter_map(|(member, _)| member.sample.as_ref().map(|sample| (member.id, sample)))
         .max_by(|(a_id, a), (b_id, b)| {
             a.received_unix
                 .cmp(&b.received_unix)
@@ -217,11 +244,8 @@ fn disk_available(machine: &Machine, machines: &[Machine], holdings: &[Holding])
         })
         .map(|(_, sample)| sample.disk_free_bytes);
     let (mut committed, mut pending) = (0u64, 0u64);
-    for member in &members {
-        for holding in holdings
-            .iter()
-            .filter(|holding| holding.machine == member.id)
-        {
+    for (member, held) in members {
+        for holding in *held {
             let (_, _, used) = observed_use(member, holding);
             committed = committed.saturating_add(holding.commitment.disk_bytes);
             pending = pending.saturating_add(holding.commitment.disk_bytes.saturating_sub(used));
