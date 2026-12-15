@@ -263,6 +263,23 @@ mod tests {
     }
 
     #[test]
+    fn the_commented_cluster_runner_of_the_example_is_valid() {
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [pool.kubernetes]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
+            .collect();
+        assert!(block.starts_with("[pool.kubernetes]"), "{block}");
+        let token = "[auth]\nmode = \"token\"\n[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n";
+        let settings = Settings::from_toml(&format!("{token}[pool]\nenabled = true\n{block}"))
+            .expect("the commented [pool.kubernetes] of config.example.toml must stay valid");
+        assert!(settings.pool_kubernetes.enabled);
+        assert_eq!(settings.pool_kubernetes.tolerations.len(), 1);
+    }
+
+    #[test]
     fn the_node_label_is_one_only_the_cluster_runner_writes() {
         assert!(paapeos_providers::kubernetes_jobs::NODE_LABEL
             .starts_with(paapeos_app::pool::CLUSTER_LABEL_PREFIX));

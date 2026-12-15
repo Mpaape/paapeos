@@ -237,6 +237,21 @@ max_cpu_millis = 8000            # 8 processors
 max_memory_bytes = 17179869184   # 16 GiB
 machine_labels = { trust = "builds" }
 
+# The server can run container tasks itself as Kubernetes Jobs: the cluster's
+# nodes join the pool as machines with the "cluster" runner, the scheduler
+# still picks the node, and Kubernetes only runs what it is given. Needs
+# [pool] enabled = true and the permissions in deploy/kubernetes/pool-jobs.yaml.
+# [pool.kubernetes]
+# enabled = true
+# namespace = "paapeos-tasks"        # where the Jobs, pods and Secrets live
+# node_selector = "paapeos.example.org/pool=true"   # every node when not given
+# secret = "paapeos-task-secrets"   # holds the values of the secrets tasks name
+# pending_seconds = 600              # a Job that waits longer to run is stopped
+# [[pool.kubernetes.tolerations]]
+# key = "example.org/gpu"
+# operator = "Exists"
+# effect = "NoSchedule"
+
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]

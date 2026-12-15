@@ -174,6 +174,64 @@ required constraint (never a preference), never retries on its own
 (`backoffLimit: 0` for a Kubernetes Job), and reports every attempt it knows,
 so the server reconciles them.
 
+The first such adapter runs attempts as Kubernetes Jobs (`[pool.kubernetes]`,
+off by default; `paapeos-providers::kubernetes_jobs`, over the same HTTP
+client as the read-only adapter, without a Kubernetes library). The rules it
+keeps, so that an attempt on a node is held to the same contract as one an
+agent runs:
+
+- **One machine per host.** A node's physical identity is the hash the
+  agent derives from the system's machine id, read from the node's status,
+  so a host that runs the agent and is a node is one machine with both
+  runners (matched by identity, then by name); its load then comes from its
+  agent's heartbeats. Only the server's runner gives a machine the `cluster`
+  runner or labels under `self.cluster.` (the node's name, which attempts
+  are pinned to): an agent that announces either is refused, so it cannot
+  steer the server's attempts to another node.
+- **The server controls the attempts.** An attempt the server runs is given
+  incarnation 0, which no agent has, so an agent on the same host never
+  fetches, renews or settles it. It is marked running in one transaction
+  with its task *before* the runner is asked, so whatever the cluster may
+  have started is never taken for an attempt that never ran. The Job is
+  created suspended and released only once its Secret is in place; one that
+  cannot be prepared is deleted, and the attempt ends as refused (nothing
+  ran) and the task keeps its place in the queue.
+- **The lease, enforced by the cluster.** The Job's `activeDeadlineSeconds`
+  is the attempt's lease, pushed one lease ahead only while the server lists
+  it and never past the task's own limit, measured on the API server's
+  clock. A server that stops following it (down, or cut off from the
+  cluster) has its Jobs stopped by the cluster before its own leases run
+  out, as an agent kills an attempt it cannot renew. The server renews its
+  leases only while the node is reported ready, so a node that stops
+  answering is a machine that stops sending heartbeats.
+- **Reconcile before placing.** Every pass lists every Job and pod of the
+  runner, pending ones included, and before anything is handed out stops
+  what is not current, cancelled, uncertain or pending longer than
+  `pending_seconds`; records what ended with its output, redacted; and ends
+  as fenced what it no longer lists. An outcome is taken only when it is
+  certain: a pod the node refused at admission is refused, a Job the cluster
+  stopped at its deadline is failed only when the task's own time ran out,
+  and every other doubt is fenced, so the retry policy decides. A
+  reservation is released only once its Job is gone. The composition root
+  makes one pass after the recovery and before the scheduler's first.
+- **Capacity.** A node offers its allocatable resources minus what its
+  other pods request or, when the metrics API says the node uses more, what
+  it uses; requests equal limits, so the node admits an attempt for what was
+  reserved and holds it to that. A cordoned node, or one with a taint the
+  configured tolerations do not tolerate, offers nothing; one that is not
+  ready is left out.
+- **What it enforces.** Processors, memory, scratch disk and time; not the
+  network, so a task that requires its limits enforced and asks for no
+  network is never placed on a node. GPUs are the node's extended resources,
+  counted, and the cluster picks the device. Tasks with inputs are refused
+  (the agent verifies inputs; the cluster cannot), and so are secrets
+  without the operator's Secret: such a refusal sends the task back to the
+  queue, so a profile's `runners` should keep them off the cluster.
+- **Least privilege, opt in.** The permissions are in
+  `deploy/kubernetes/pool-jobs.yaml`, not in the default deployment: Jobs,
+  pods and Secrets in one namespace for the pool, one named Secret to read,
+  and the nodes and pods of the cluster to list.
+
 ### Restart and storage
 
 - After a restart the server reconciles before it schedules: it reloads the

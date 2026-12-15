@@ -140,6 +140,30 @@ Every task names a profile and gets only what it allows. A profile without
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
 | `network` | boolean | allowed | `false` forbids its tasks the network. |
 
+### `[pool.kubernetes]`
+
+The server runs container tasks itself as Kubernetes Jobs (ADR 9, "The
+orchestrator is a means"): the cluster's nodes join the pool as machines of
+origin `cluster` with the `cluster` runner, the scheduler still picks the
+node, and each attempt is one Job pinned to it. Off by default; `enabled =
+true` is refused unless `[pool] enabled = true`. The service account needs
+the permissions in `deploy/kubernetes/pool-jobs.yaml`; see
+[run tasks on Kubernetes](../how-to/run-tasks-on-kubernetes.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether the cluster's nodes join the pool and run attempts. |
+| `namespace` | string | `"paapeos-tasks"` | Where the attempts' Jobs, pods and Secrets live. |
+| `node_selector` | string | every node | A label selector of the nodes offered to the pool, as `kubectl get nodes -l` takes it. |
+| `tolerations` | list of tables | `[]` | Tolerations of the attempts' pods: `key`, `operator` (`"Equal"` or `"Exists"`), `value`, `effect` (`"NoSchedule"`, `"PreferNoSchedule"`, `"NoExecute"`), `toleration_seconds` (with `NoExecute`). A node with a `NoSchedule` or `NoExecute` taint not tolerated here offers nothing, and neither does a cordoned one. |
+| `secret` | string | none | The Secret, in `namespace`, that holds the values of the secrets tasks name, one key per secret. Without it, a task that names a secret is refused by this runner. |
+| `pending_seconds` | integer | `600` | How long a Job may wait to run (an image to pull, a node that does not admit it) before it is stopped and its attempt ends as fenced (10 to 86400). |
+| `gpu_resources` | list of strings | `["nvidia.com/gpu", "amd.com/gpu"]` | The extended resources that are GPUs. |
+| `metrics` | boolean | `true` | Read the load of the nodes, and of the attempts' own pods, from the metrics API (`metrics.k8s.io`) when the cluster serves it; without it, what pods request counts alone. |
+| `url` | string | in-cluster | The API server's URL. |
+| `token_file` | path | the pod's service account token | The token to send. |
+| `ca_file` | path | the pod's CA in the cluster, the system's with `url` | The API server's certificate authority. |
+
 ## `[[services]]`
 
 One block per service. See [add a service](../how-to/add-a-service.md).

@@ -17,6 +17,7 @@ crate documentation.
 - [Add a service](how-to/add-a-service.md)
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Allow the restart action](how-to/allow-restart.md)
+- [Run the pool's tasks on Kubernetes](how-to/run-tasks-on-kubernetes.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
