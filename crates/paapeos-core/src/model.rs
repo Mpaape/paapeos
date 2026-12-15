@@ -99,6 +99,9 @@ pub enum Module {
     Agents,
     /// Machines, cluster nodes and workloads.
     Infra,
+    /// The machine pool: the machines that joined it to run tasks, and the
+    /// tasks the scheduler places on them.
+    Pool,
     /// Filesystems and replicated volumes.
     Storage,
     /// Every name, as each DNS server resolves it.
@@ -115,13 +118,14 @@ pub enum Module {
 
 impl Module {
     /// Every module, in navigation order.
-    pub const ALL: [Module; 12] = [
+    pub const ALL: [Module; 13] = [
         Module::Overview,
         Module::Apps,
         Module::Media,
         Module::Code,
         Module::Agents,
         Module::Infra,
+        Module::Pool,
         Module::Storage,
         Module::Network,
         Module::Monitoring,
@@ -141,6 +145,7 @@ impl Module {
             Module::Agents => "agents",
             Module::Network => "network",
             Module::Infra => "infra",
+            Module::Pool => "pool",
             Module::Storage => "storage",
             Module::Monitoring => "monitoring",
             Module::Ml => "ml",
@@ -1042,6 +1047,9 @@ impl std::fmt::Display for WorkloadKind {
 /// What someone is allowed to do.
 ///
 /// Ordered: a role includes everything the ones before it may do.
+/// [`Role::Machine`] is the role of a machine of the pool, not of a person:
+/// it ranks below [`Role::Viewer`], may not read the modules nor act, and
+/// front ends only let it use the routes of its own machine (ADR 10).
 ///
 /// # Examples
 ///
@@ -1052,6 +1060,9 @@ impl std::fmt::Display for WorkloadKind {
 /// assert!(!Role::Viewer.may_act());
 /// assert!(Role::Operator > Role::Viewer);
 /// assert!(Role::Viewer > Role::Unknown && !Role::Unknown.may_act());
+/// assert!(Role::Viewer.may_read() && !Role::Machine.may_read());
+/// assert!(!Role::Machine.may_act() && Role::Machine < Role::Viewer);
+/// assert!(Role::Operator.for_people() && !Role::Machine.for_people());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1061,6 +1072,11 @@ pub enum Role {
     Viewer,
     /// Reads, and carries out actions.
     Operator,
+    /// A machine of the pool, authenticated by its own credential. It may
+    /// only use the pool's routes about itself (heartbeat, work, logs,
+    /// reports); it reads no module and acts on nothing else. It is never
+    /// the role of an API token or a session.
+    Machine,
     /// A role this build does not know, sent by a newer server. It ranks
     /// below every other role and may do nothing; a token configured with a
     /// role paapeOS does not know is refused when the configuration loads.
@@ -1069,12 +1085,14 @@ pub enum Role {
 }
 
 impl Role {
-    /// Where the role stands: [`Role::Unknown`] below [`Role::Viewer`].
+    /// Where the role stands: [`Role::Unknown`] below [`Role::Machine`],
+    /// below [`Role::Viewer`].
     fn rank(self) -> u8 {
         match self {
             Role::Unknown => 0,
-            Role::Viewer => 1,
-            Role::Operator => 2,
+            Role::Machine => 1,
+            Role::Viewer => 2,
+            Role::Operator => 3,
         }
     }
 }
@@ -1098,12 +1116,27 @@ impl Role {
         self >= Role::Operator
     }
 
-    /// The role as one word: `viewer` or `operator`.
+    /// Whether this role may read the modules: a viewer or an operator,
+    /// never a machine.
+    #[must_use]
+    pub fn may_read(self) -> bool {
+        self >= Role::Viewer
+    }
+
+    /// Whether an API token or a session may have this role: a viewer or an
+    /// operator. A configured token with any other role is refused.
+    #[must_use]
+    pub fn for_people(self) -> bool {
+        matches!(self, Role::Viewer | Role::Operator)
+    }
+
+    /// The role as one word: `viewer`, `operator` or `machine`.
     #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
             Role::Viewer => "viewer",
             Role::Operator => "operator",
+            Role::Machine => "machine",
             Role::Unknown => "unknown",
         }
     }
@@ -1198,6 +1231,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_machine_neither_reads_nor_acts() {
+        let all = [Role::Unknown, Role::Machine, Role::Viewer, Role::Operator];
+        for pair in all.windows(2) {
+            assert!(pair[0] < pair[1], "{:?} < {:?}", pair[0], pair[1]);
+        }
+        assert!(!Role::Machine.may_read() && !Role::Machine.may_act());
+        assert!(Role::Viewer.may_read() && !Role::Viewer.may_act());
+        assert!(Role::Operator.may_read() && Role::Operator.may_act());
+        assert!(!Role::Unknown.may_read() && !Role::Unknown.may_act());
+        assert_eq!(Role::Machine.slug(), "machine");
+        assert!(!Role::Machine.for_people() && !Role::Unknown.for_people());
+        assert!(Role::Viewer.for_people() && Role::Operator.for_people());
+    }
+
+    #[test]
     fn values_from_a_newer_server_are_read_as_unknown() {
         let read = |word: &str| serde_json::Value::String(word.to_string());
         let role: Role = serde_json::from_value(read("admin")).unwrap();
@@ -1232,6 +1280,8 @@ mod tests {
         // Known values keep their meaning.
         let role: Role = serde_json::from_value(read("operator")).unwrap();
         assert_eq!(role, Role::Operator);
+        let role: Role = serde_json::from_value(read("machine")).unwrap();
+        assert_eq!(role, Role::Machine);
     }
 
     #[test]

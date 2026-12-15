@@ -196,6 +196,12 @@ pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
     layout_with(cx, heading, cx.refresh(), body)
 }
 
+/// The page of a module that must not reload by itself: a form, whose
+/// typing a refresh would lose, or the answer to a form.
+pub(crate) fn still(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+    layout_with(cx, heading, 0, body)
+}
+
 fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
     let more_active = cx.active.is_some_and(|active| !PRIMARY.contains(&active));
     let content = html! {

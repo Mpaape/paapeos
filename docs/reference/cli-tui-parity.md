@@ -11,8 +11,10 @@ So a new route cannot ship without a command, and a new command cannot ship with
 
 Each row is classified for the terminal interface:
 
-- **TUI**: reachable in the interface (a module, the header or the restart dialog).
+- **TUI**: reachable in the interface (a module, the Pool tab, the header or the restart dialog).
 - **Gap**: only on the command line, with the reason. A gap is a decision, not an oversight; closing one means adding the screen and changing the row.
+
+The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
 
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
 
@@ -30,6 +32,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |
 | `GET` | `/services` | `paapeos services` | TUI | module **services** |
+| `GET` | `/pool` | `paapeos pool` | TUI | tab **pool** |
+| `GET` | `/pool/enrol` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/pool/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/lang/{code}` | `--lang` | Gap | chosen once with --lang when the interface starts |
 | `GET` | `/theme/{mode}` | `--no-color` | Gap | the terminal's own colours |
 | `GET` | `/refresh/{state}` | `paapeos tui` | Gap | paapeos tui --interval sets how often it refreshes |
@@ -37,6 +43,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
+| `POST` | `/actions/command` | `paapeos restart`, `paapeos pool enroll`, `drain`, `resume`, `paapeos tasks run`, `cancel`, `retry` | Gap | the web interface's forms and buttons; the terminal interface restarts with its dialog and only reads the pool |
 | `GET` | `/api/v1/context` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/context.md` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/api/v1/routes` | `paapeos routes` | Gap | a reference, not a state |
@@ -60,6 +67,25 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/inventory` | `paapeos inventory` | Gap | no screen yet; paapeos inventory |
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
+| `POST` | `/api/v1/pool/enrolments` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/api/v1/pool/machines` | `paapeos pool machines` | TUI | tab **pool**: the machines, with CPU and memory meters |
+| `GET` | `/api/v1/pool/machines/{id}` | `paapeos pool show` | TUI | tab **pool**: Enter on a machine |
+| `DELETE` | `/api/v1/pool/machines/{id}` | `paapeos pool remove` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `POST` | `/api/v1/pool/machines/{id}/drain` | `paapeos pool drain`, `paapeos pool resume` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `PUT` | `/api/v1/pool/machines/{id}/labels` | `paapeos pool label` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `POST` | `/api/v1/tasks` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/api/v1/tasks` | `paapeos tasks list` | TUI | tab **pool**: the newest tasks |
+| `GET` | `/api/v1/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
+| `GET` | `/api/v1/tasks/{id}/logs` | `paapeos tasks logs` | TUI | tab **pool**: Enter on a task shows the end of its output |
+| `POST` | `/api/v1/tasks/{id}/cancel` | `paapeos tasks cancel` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `POST` | `/api/v1/tasks/{id}/retry` | `paapeos tasks retry` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `POST` | `/api/v1/pool/join` | — (`paapeos-agent join`) | Gap | on the new machine, with a token from `paapeos pool enroll` |
+| `POST` | `/api/v1/pool/session` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `POST` | `/api/v1/pool/heartbeat` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `POST` | `/api/v1/pool/work` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `POST` | `/api/v1/pool/attempts/start` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `POST` | `/api/v1/pool/attempts/logs` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `POST` | `/api/v1/pool/attempts/report` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
@@ -70,3 +96,5 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 ## Terminal interface keys and their commands
 
 `y` in the terminal interface copies the command that shows what is highlighted: `paapeos <module>` for a module, `paapeos restart <namespace>/<kind>/<name>` on a row that can restart. The confirmation dialog of the interface and the `[y/N]` question of `paapeos restart` are the same step; `--yes` skips the question on the command line only.
+
+In the Pool tab, `Enter` on a machine or a task opens it, and `Esc` or `Backspace` comes back; `y` copies `paapeos pool`, `paapeos pool show <id>` or `paapeos tasks show <id>`. The tab draws the pool from its JSON (`/api/v1/pool/machines`, `/api/v1/tasks`), so it shows every task's state, why it waits, its current attempt, when each machine was last heard from and what the scheduler thought of every machine.

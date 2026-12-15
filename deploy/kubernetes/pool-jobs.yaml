@@ -1,0 +1,109 @@
+# Opt-in: what paaped needs to run the machine pool's attempts as Kubernetes
+# Jobs ([pool.kubernetes] enabled = true). It is NOT in kustomization.yaml.
+# Read it, then apply it yourself:
+#   kubectl apply -f deploy/kubernetes/pool-jobs.yaml
+# and take it away with:
+#   kubectl delete -f deploy/kubernetes/pool-jobs.yaml
+#
+# This is much more than the read-only access of paapeos.yaml. With it,
+# paaped can:
+#   - create, change and delete Jobs and pods in the namespace paapeos-tasks,
+#     so whoever holds an operator token can run any image a profile allows
+#     on any node offered to the pool;
+#   - create Secrets in paapeos-tasks (one per attempt with sensitive values,
+#     deleted with its Job) and read ONE Secret there, the operator's
+#     paapeos-task-secrets ([pool.kubernetes] secret);
+#   - list every pod of the cluster (their requests are what a node has left;
+#     pod specs include plain environment values, never Secret values).
+# Keep the namespace for the pool alone: every Secret created in it can be
+# mounted by a Job paaped creates.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: paapeos-tasks
+  labels:
+    # The attempts' pods need nothing above the baseline: no host
+    # namespaces, no host paths, not privileged.
+    pod-security.kubernetes.io/enforce: baseline
+---
+# In paapeos-tasks only, and why:
+#   jobs          one Job per attempt: create (suspended), get (after a
+#                 conflict), list (reconcile), patch (release it, push its
+#                 deadline one lease ahead), delete (stop it)
+#   pods          list (reconcile, find what a deleted Job left), delete
+#   pods/log      get: the attempt's output
+#   secrets       create: the attempt's sensitive values
+#   secrets       get, paapeos-task-secrets only: check that the keys a task
+#                 names exist, and redact their values from the output. If
+#                 you change [pool.kubernetes] secret, change it here too.
+#   metrics       list pods: the load of the attempts' pods, when the cluster
+#                 serves metrics.k8s.io
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: paapeos-pool-jobs
+  namespace: paapeos-tasks
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [paapeos-task-secrets]
+    verbs: [get]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paapeos-pool-jobs
+  namespace: paapeos-tasks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: paapeos-pool-jobs
+subjects:
+  - kind: ServiceAccount
+    name: paapeos
+    namespace: paapeos
+---
+# Cluster-wide, read only, and why:
+#   nodes         list: the nodes that join the pool, what they offer
+#   pods          list: what the other pods request on each node
+#   metrics       list nodes: the nodes' load, when the cluster serves
+#                 metrics.k8s.io (optional: without it requests count alone)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: paapeos-pool-nodes
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods]
+    verbs: [list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: paapeos-pool-nodes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paapeos-pool-nodes
+subjects:
+  - kind: ServiceAccount
+    name: paapeos
+    namespace: paapeos

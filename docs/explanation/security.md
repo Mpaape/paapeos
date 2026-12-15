@@ -73,5 +73,5 @@ Do not expose paapeOS to the internet.
 | Tokens only from files, never ignored in silence | `paapeos_providers::registry` (`TokenUse`) |
 
 The decisions behind these rules are [ADR 4](../adr/0004-actions-with-tokens-and-audit.md)
-(tokens, roles, audit) and [ADR 5](../adr/0005-installable-app-and-service-worker.md)
-(the only scripts).
+(tokens, roles, audit) [ADR 5](../adr/0005-installable-app-and-service-worker.md) (the only scripts)
+and [ADR 11](../adr/0011-copy-buttons.md) (copy buttons, from the same script).

@@ -24,6 +24,8 @@ use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
+pub mod pool;
+
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
 pub struct Texts<'a> {
@@ -1750,6 +1752,7 @@ mod tests {
                     },
                 ),
                 services(tx, &[], &HashMap::new()),
+                pool::overview(tx, &pool::PoolOverview::off(0)),
             ]
         })
     }

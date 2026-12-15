@@ -1,0 +1,977 @@
+//! Tests of the pool's screens: built from a real pool over an in-memory
+//! store, and from hand-made data for the states a real pool rarely shows.
+
+use super::*;
+use paapeos_core::api::pool::{
+    CreateEnrolment, HeartbeatRequest, JoinRequest, LogPiece, LogsRequest, ReportRequest,
+    SessionRequest, StartRequest, WorkRequest,
+};
+use paapeos_core::model::{Principal, Role};
+use paapeos_core::pool::{
+    AttemptKey, EnvVar, LogChunk, Outcome, PoolSettings, ProcessSpec, Profile, Registration,
+    RunnerKind, Sample, TaskRequest,
+};
+use paapeos_core::ports::ManualClock;
+use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_store::MemoryStore;
+use std::sync::Arc;
+
+/// When the tests start.
+const T0: u64 = 1_000_000;
+/// A sensitive value a task carries; no screen may show it.
+const SECRET: &str = "s3cr3t-value-of-the-screen-test";
+
+fn operator() -> Principal {
+    Principal {
+        name: "operator".into(),
+        role: Role::Operator,
+    }
+}
+
+fn viewer() -> Principal {
+    Principal {
+        name: "viewer".into(),
+        role: Role::Viewer,
+    }
+}
+
+fn with<R>(lang: Lang, caller: Option<&Principal>, run: impl FnOnce(&Texts) -> R) -> R {
+    let i18n = I18n::load().unwrap();
+    run(&Texts {
+        i18n: &i18n,
+        lang,
+        site: "Home lab",
+        adapters: &[],
+        caller,
+    })
+}
+
+/// The pool on, with a `build` profile that may run `make`.
+fn pool() -> Pool {
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let mut settings = PoolSettings {
+        enabled: true,
+        ..PoolSettings::default()
+    };
+    settings.profiles.insert(
+        "build".into(),
+        Profile {
+            commands: vec!["make".into()],
+            ..Profile::default()
+        },
+    );
+    Pool::new(store.clone(), store, clock, settings)
+}
+
+fn request(name: &str) -> TaskRequest {
+    let mut spec = ProcessSpec::new("make");
+    spec.args = vec!["all".into()];
+    spec.env = vec![
+        EnvVar::plain("MODE", "release"),
+        EnvVar::sensitive("API_TOKEN", SECRET),
+    ];
+    TaskRequest::new(name, "build", "build", TaskSpec::Process(spec))
+}
+
+/// A Linux amd64 machine with 4 processors and 8 GiB joins `pool`, starts
+/// its agent and reports its load. Its id and incarnation.
+async fn join(pool: &Pool, name: &str) -> (MachineId, u64) {
+    let token = pool
+        .create_enrolment(&operator(), CreateEnrolment::default())
+        .await
+        .unwrap()
+        .token;
+    let mut registration = Registration::new(
+        name,
+        &format!("identity-of-{name}-000000"),
+        Arch::Amd64,
+        Os::Linux,
+        4,
+        8 << 30,
+        vec![RunnerKind::Process],
+    );
+    registration.disk_bytes = 100 << 30;
+    let joined = pool
+        .join(JoinRequest {
+            token,
+            registration: registration.clone(),
+            credential: None,
+        })
+        .await
+        .unwrap();
+    let session = pool
+        .open_session(joined.machine, SessionRequest { registration })
+        .await
+        .unwrap();
+    pool.heartbeat(
+        joined.machine,
+        HeartbeatRequest {
+            incarnation: session.incarnation,
+            sample: Sample {
+                seq: 1,
+                received_unix: 0,
+                cpu_free_millis: 3000,
+                memory_free_bytes: 6 << 30,
+                disk_free_bytes: 100 << 30,
+                usage: Vec::new(),
+            },
+            held: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    (joined.machine, session.incarnation)
+}
+
+/// A pool with one machine, a task that ran and wrote output (with the
+/// sensitive value in it), and a task no machine fits.
+async fn busy_pool() -> (Pool, TaskId, TaskId) {
+    let pool = pool();
+    let (machine, incarnation) = join(&pool, "builder").await;
+    let ran = pool
+        .submit(&operator(), request("compile"))
+        .await
+        .unwrap()
+        .task
+        .id;
+    let mut arm = request("arm-only");
+    arm.requirements.arch = Some(Arch::Arm64);
+    let waits = pool.submit(&operator(), arm).await.unwrap().task.id;
+    pool.tick().await.unwrap();
+    let work = pool
+        .work(
+            machine,
+            WorkRequest {
+                incarnation,
+                wait_seconds: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .work
+        .expect("the compile task is handed out");
+    assert!(
+        pool.start(
+            machine,
+            StartRequest {
+                attempt: work.attempt
+            }
+        )
+        .await
+        .unwrap()
+        .run
+    );
+    pool.append_logs(
+        machine,
+        LogsRequest {
+            attempt: work.attempt,
+            pieces: vec![
+                LogPiece {
+                    seq: 1,
+                    stream: LogStream::Stdout,
+                    text: format!("building\nusing {SECRET}\n"),
+                },
+                LogPiece {
+                    seq: 2,
+                    stream: LogStream::Stderr,
+                    text: "a warning\n".into(),
+                },
+            ],
+        },
+    )
+    .await
+    .unwrap();
+    pool.report(
+        machine,
+        ReportRequest {
+            attempt: work.attempt,
+            outcome: Outcome::Succeeded { exit_code: Some(0) },
+        },
+    )
+    .await
+    .unwrap();
+    (pool, ran, waits)
+}
+
+fn json(screen: &Screen) -> String {
+    let text = serde_json::to_string(screen).unwrap();
+    let back: Screen = serde_json::from_str(&text).unwrap();
+    assert_eq!(&back, screen, "the screen reads back as it was sent");
+    text
+}
+
+fn table<'a>(screen: &'a Screen, title: &str) -> (&'a [Column], &'a [Vec<Cell>]) {
+    screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Table {
+                title: found,
+                columns,
+                rows,
+                ..
+            } if found == title => Some((columns.as_slice(), rows.as_slice())),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a table titled {title}"))
+}
+
+fn commands(screen: &Screen) -> Vec<&Command> {
+    screen
+        .blocks
+        .iter()
+        .flat_map(|block| match block {
+            Block::Table { rows, .. } => rows.iter().flatten().collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .filter_map(|cell| match cell {
+            Cell::Command { command, .. } => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+fn targets(screen: &Screen) -> Vec<&Target> {
+    screen
+        .blocks
+        .iter()
+        .flat_map(|block| match block {
+            Block::Cards { cards, .. } => cards
+                .iter()
+                .filter_map(|card| card.target.as_ref())
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+// --------------------------------------------------------------- overview
+
+#[test]
+fn a_pool_that_is_off_says_how_to_turn_it_on_and_nothing_else() {
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        overview(tx, &PoolOverview::off(T0))
+    });
+    assert_eq!(screen.module, Module::Pool);
+    assert_eq!(screen.title, "Machine pool");
+    assert_eq!(screen.blocks.len(), 1);
+    let Block::Notice {
+        tone: Tone::NotConfigured,
+        code: Some(code),
+        ..
+    } = &screen.blocks[0]
+    else {
+        panic!("a not-configured notice");
+    };
+    assert!(code.contains("[pool]\nenabled = true"));
+    assert!(code.contains("mode = \"token\""));
+    assert!(json(&screen).contains("\"type\":\"notice\""));
+}
+
+#[tokio::test]
+async fn the_pools_page_shows_its_machines_and_tasks_as_they_are() {
+    let (pool, ran, waits) = busy_pool().await;
+    let data = PoolOverview::load(Some(&pool), T0 + 5).await;
+    let screen = with(Lang::En, Some(&operator()), |tx| overview(tx, &data));
+    let text = json(&screen);
+    assert!(!text.contains(SECRET));
+
+    // The summary: one machine online, its free capacity, the tasks.
+    let Block::Cards { cards, .. } = &screen.blocks[0] else {
+        panic!("summary cards first");
+    };
+    assert_eq!(cards[0].subtitle.as_deref(), Some("1 of 1 online"));
+    assert_eq!(cards[1].subtitle.as_deref(), Some("1 machine takes work"));
+    assert!(cards[1].lines[0].ends_with("of 4 processors free"));
+    assert!(cards[2].lines.contains(&"Queued: 1".to_string()));
+    assert!(cards[2]
+        .lines
+        .contains(&"Failed among the 2 newest: 0".to_string()));
+
+    // An operator gets the forms, and a command per machine.
+    assert_eq!(
+        targets(&screen),
+        [&Target::EnrolmentForm, &Target::TaskForm]
+    );
+    let (columns, rows) = table(&screen, "Machines");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].len(), columns.len());
+    assert_eq!(rows[0][0], Cell::text("builder"));
+    assert_eq!(rows[0][1], Cell::text("amd64 · linux"));
+    assert!(matches!(rows[0][2], Cell::Meter { percent, .. } if (percent - 25.0).abs() < 1e-9));
+    assert_eq!(
+        rows[0][7],
+        Cell::Status {
+            health: Health::Up,
+            label: "Online".into()
+        }
+    );
+    assert_eq!(rows[0][8], Cell::text("5s ago"));
+    assert!(matches!(
+        commands(&screen)[..],
+        [Command::DrainMachine { drain: true, .. }]
+    ));
+
+    // Every task opens its own page; the newest first.
+    let (_, rows) = table(&screen, "Recent tasks");
+    assert_eq!(
+        rows[0][0],
+        Cell::Open {
+            text: format!("#{waits} arm-only"),
+            target: Target::Task { task: waits }
+        }
+    );
+    assert!(matches!(&rows[0][6], Cell::Text { text } if text.contains("no machine fits")));
+    assert_eq!(
+        rows[1][1],
+        Cell::Status {
+            health: Health::Up,
+            label: "Succeeded".into()
+        }
+    );
+    assert_eq!(rows[1][2], Cell::text("builder"));
+    assert_eq!(rows[1][3], Cell::text("1/3"));
+    assert!(
+        matches!(&rows[1][0], Cell::Open { target: Target::Task { task }, .. } if *task == ran)
+    );
+
+    // A viewer reads the same, without a way to change anything.
+    let screen = with(Lang::Pt, Some(&viewer()), |tx| overview(tx, &data));
+    assert!(targets(&screen).is_empty());
+    assert!(commands(&screen).is_empty());
+    let (_, rows) = table(&screen, "Máquinas");
+    assert_eq!(rows[0].len(), 9);
+}
+
+#[tokio::test]
+async fn an_empty_pool_says_so_and_how_to_fill_it() {
+    let pool = pool();
+    let data = PoolOverview::load(Some(&pool), T0).await;
+    let screen = with(Lang::En, Some(&operator()), |tx| overview(tx, &data));
+    let notices: Vec<(&str, &str, Option<&String>)> = screen
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Notice {
+                title,
+                tone: Tone::Empty,
+                text,
+                detail,
+                ..
+            } => Some((title.as_str(), text.as_str(), detail.as_ref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert_eq!(notices[0].1, "No machine has joined the pool yet.");
+    assert!(notices[0]
+        .2
+        .is_some_and(|hint| hint.contains("paapeos-agent")));
+    assert_eq!(notices[1].1, "No task has been submitted yet.");
+    let Block::Cards { cards, .. } = &screen.blocks[0] else {
+        panic!("summary cards first");
+    };
+    assert_eq!(cards[0].subtitle.as_deref(), Some("0 of 0 online"));
+    assert!(
+        cards[1].meters.is_empty(),
+        "no bar for capacity nobody offers"
+    );
+}
+
+#[test]
+fn a_part_that_cannot_be_read_is_shown_failed_with_its_error() {
+    let data = PoolOverview {
+        machines: Section::Failed(Failure::new(FailureKind::Unreachable, "store closed")),
+        active: Section::Failed(Failure::new(FailureKind::Unreachable, "store closed")),
+        recent: Section::Ready(Vec::new()),
+        now: T0,
+    };
+    let screen = with(Lang::Es, Some(&viewer()), |tx| overview(tx, &data));
+    assert!(screen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Notice { tone: Tone::Failed, code: Some(code), .. } if code == "store closed"
+    )));
+    json(&screen);
+}
+
+// ------------------------------------------------------------------- task
+
+#[tokio::test]
+async fn a_tasks_page_shows_its_attempts_and_its_output_without_secrets() {
+    let (pool, ran, _) = busy_pool().await;
+    let page = TaskPage::load(&pool, ran, T0 + 60).await.unwrap();
+    let screen = with(Lang::En, Some(&operator()), |tx| task(tx, &page));
+    let text = json(&screen);
+    assert!(!text.contains(SECRET), "{text}");
+    assert_eq!(screen.title, format!("Task #{ran} compile"));
+
+    let Block::Cards { cards, .. } = &screen.blocks[0] else {
+        panic!("the task's card first");
+    };
+    let card = &cards[0];
+    assert_eq!(card.status.as_ref().unwrap().label, "Succeeded");
+    assert!(card.lines.contains(&"Runs: make all".to_string()));
+    assert!(card
+        .lines
+        .iter()
+        .any(|line| line.contains("MODE, API_TOKEN") && line.contains("not shown")));
+
+    // A final task offers no command.
+    assert!(commands(&screen).is_empty());
+    let (_, rows) = table(&screen, "Attempts");
+    assert_eq!(rows[0][1], Cell::text("builder"));
+    assert_eq!(rows[0][6], Cell::code("0"));
+    assert!(
+        matches!(&rows[0][3], Cell::Text { text } if text.contains("free") && text.contains("locality"))
+    );
+
+    let logs: Vec<&Block> = screen
+        .blocks
+        .iter()
+        .filter(|block| matches!(block, Block::Log { .. }))
+        .collect();
+    let [Block::Log { title, note, lines }] = logs[..] else {
+        panic!("one log, for the one attempt");
+    };
+    assert_eq!(title, "Output of attempt 1");
+    assert!(note.as_deref().unwrap().contains("best-effort"));
+    assert_eq!(
+        lines[0],
+        LogLine {
+            stream: Stream::Output,
+            text: "building".into()
+        }
+    );
+    assert!(lines[1].text.starts_with("using ") && !lines[1].text.contains(SECRET));
+    assert_eq!(
+        lines[2],
+        LogLine {
+            stream: Stream::Error,
+            text: "a warning".into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_task_says_why_for_every_machine_and_can_be_cancelled() {
+    let (pool, _, waits) = busy_pool().await;
+    let page = TaskPage::load(&pool, waits, T0).await.unwrap();
+    let screen = with(Lang::En, Some(&operator()), |tx| task(tx, &page));
+    json(&screen);
+    let (_, rows) = table(&screen, "How the scheduler saw each machine");
+    assert_eq!(rows[0][0], Cell::text("builder"));
+    assert_eq!(
+        rows[0][2],
+        Cell::Tags {
+            tags: vec!["is amd64, needs arm64".into()]
+        }
+    );
+    assert!(matches!(
+        commands(&screen)[..],
+        [Command::CancelTask { task }] if *task == waits
+    ));
+    assert!(screen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Notice { text, .. } if text == "No attempt yet: the task waits in the queue."
+    )));
+    assert!(screen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Notice { text, .. } if text == "The task has written nothing yet."
+    )));
+
+    // A viewer reads it without the command.
+    let screen = with(Lang::En, Some(&viewer()), |tx| task(tx, &page));
+    assert!(commands(&screen).is_empty());
+}
+
+#[tokio::test]
+async fn a_task_that_does_not_exist_is_said_not_to() {
+    let pool = pool();
+    let error = TaskPage::load(&pool, TaskId(404), T0).await.unwrap_err();
+    let screen = with(Lang::En, None, |tx| task_failed(tx, TaskId(404), &error));
+    assert!(matches!(
+        &screen.blocks[..],
+        [Block::Notice { tone: Tone::Empty, title, .. }] if title == "Task #404"
+    ));
+    let error = PoolError::Unavailable("disk full".into());
+    let screen = with(Lang::En, None, |tx| task_failed(tx, TaskId(1), &error));
+    assert!(matches!(
+        &screen.blocks[..],
+        [Block::Notice { tone: Tone::Failed, code: Some(code), .. }] if code == "disk full"
+    ));
+}
+
+fn chunk(generation: u32, seq: u64, stream: LogStream, text: &str) -> TaskLogChunk {
+    TaskLogChunk {
+        attempt: AttemptKey {
+            task: TaskId(1),
+            generation,
+        },
+        chunk: LogChunk {
+            seq,
+            stream,
+            received_unix: T0,
+            text: text.into(),
+        },
+    }
+}
+
+#[test]
+fn output_is_split_in_lines_across_chunks_of_one_stream() {
+    let chunks = [
+        chunk(1, 1, LogStream::Stdout, "one\ntw"),
+        chunk(1, 2, LogStream::Stdout, "o\r\n"),
+        chunk(1, 3, LogStream::Stderr, "oops\n"),
+        chunk(1, 4, LogStream::Agent, "killed"),
+    ];
+    let lines = log_lines(&chunks.iter().collect::<Vec<_>>());
+    let line = |stream, text: &str| LogLine {
+        stream,
+        text: text.into(),
+    };
+    assert_eq!(
+        lines,
+        [
+            line(Stream::Output, "one"),
+            line(Stream::Output, "two"),
+            line(Stream::Error, "oops"),
+            line(Stream::System, "killed"),
+        ]
+    );
+}
+
+fn page_with(logs: Vec<TaskLogChunk>, truncated: bool) -> TaskPage {
+    let mut request = request("long");
+    request.spec = TaskSpec::Process(ProcessSpec::new("make"));
+    let task = Task::new(TaskId(1), request.clone(), request.requirements, "op", T0);
+    TaskPage {
+        detail: TaskDetail {
+            task,
+            attempts: Vec::new(),
+            why: Vec::new(),
+        },
+        logs: Section::Ready(logs),
+        truncated,
+        machines: BTreeMap::new(),
+        now: T0,
+    }
+}
+
+#[test]
+fn only_the_last_lines_of_an_attempt_are_shown_newest_attempt_first() {
+    let long: String = (0..LOG_LINES + 10).map(|n| format!("line {n}\n")).collect();
+    let page = page_with(
+        vec![
+            chunk(1, 1, LogStream::Stdout, "first try\n"),
+            chunk(2, 1, LogStream::Stdout, &long),
+        ],
+        false,
+    );
+    let blocks = with(Lang::En, None, |tx| output_blocks(tx, &page));
+    let [Block::Log { title, note, lines }, Block::Log { title: older, .. }] = &blocks[..] else {
+        panic!("two logs: {blocks:?}");
+    };
+    assert_eq!(title, "Output of attempt 2");
+    assert_eq!(older, "Output of attempt 1");
+    assert_eq!(lines.len(), LOG_LINES);
+    assert_eq!(lines[0].text, "line 10");
+    assert!(note
+        .as_deref()
+        .unwrap()
+        .contains(&format!("last {LOG_LINES} lines")));
+
+    let page = page_with(vec![chunk(1, 1, LogStream::Stdout, "x\n")], true);
+    let blocks = with(Lang::En, None, |tx| output_blocks(tx, &page));
+    assert!(matches!(
+        &blocks[..],
+        [Block::Log { note: Some(note), .. }] if note.contains("more output")
+    ));
+}
+
+// ------------------------------------------------------------------ forms
+
+fn form(screen: &Screen) -> (&[Field], Option<&String>, &Command) {
+    match &screen.blocks[..] {
+        [Block::Form {
+            fields,
+            error,
+            command,
+            ..
+        }] => (fields.as_slice(), error.as_ref(), command),
+        other => panic!("one form, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_new_task_form_holds_the_defaults_of_a_request() {
+    let profiles = ["build".to_string()];
+    let mut values = forms::task::defaults();
+    values.insert(forms::task::KEY.into(), "a1b2c3".into());
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        task_form(tx, &profiles, &FormState::new(values))
+    });
+    json(&screen);
+    let (fields, error, command) = form(&screen);
+    assert_eq!(command, &Command::SubmitTask);
+    assert!(error.is_none());
+    let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(names, forms::task::FIELDS);
+    let field = |name: &str| fields.iter().find(|field| field.name == name).unwrap();
+    // The only profile is chosen; a new form's values read as a request.
+    assert_eq!(field(forms::task::PROFILE).value, "build");
+    assert_eq!(field(forms::task::CPU).value, "1");
+    assert_eq!(field(forms::task::KEY).kind, FieldKind::Hidden);
+    assert_eq!(field(forms::task::KEY).value, "a1b2c3");
+    assert_eq!(field(forms::task::NAME).group.as_deref(), Some("What runs"));
+    assert_eq!(field(forms::task::KEY).group, None);
+    assert!(matches!(
+        &field(forms::task::ARCH).kind,
+        FieldKind::Choice { options } if options[0].value.is_empty() && options.len() == Arch::ALL.len() + 1
+    ));
+    let sent: Values = fields
+        .iter()
+        .map(|field| (field.name.clone(), field.value.clone()))
+        .chain([
+            (forms::task::NAME.to_string(), "nightly".to_string()),
+            (forms::task::KIND.to_string(), "build".to_string()),
+            (forms::task::COMMAND.to_string(), "make".to_string()),
+        ])
+        .collect();
+    assert!(forms::task::read(&sent).is_ok());
+}
+
+#[test]
+fn a_task_form_sent_back_holds_what_was_sent_and_says_what_is_wrong() {
+    let profiles = ["build".to_string(), "docs".to_string()];
+    let mut values = forms::task::defaults();
+    values.insert(forms::task::NAME.into(), "nightly".into());
+    values.insert(forms::task::MEMORY.into(), "lots".into());
+    values.insert(forms::task::ENV.into(), "no equals sign".into());
+    let errors = forms::task::read(&values).unwrap_err();
+    let state = FormState {
+        values,
+        errors,
+        refusal: Some("profile docs does not allow make".into()),
+    };
+    let screen = with(Lang::Pt, Some(&operator()), |tx| {
+        task_form(tx, &profiles, &state)
+    });
+    json(&screen);
+    let (fields, error, _) = form(&screen);
+    let field = |name: &str| fields.iter().find(|field| field.name == name).unwrap();
+    assert_eq!(field(forms::task::NAME).value, "nightly");
+    assert_eq!(field(forms::task::MEMORY).value, "lots");
+    assert_eq!(
+        field(forms::task::MEMORY).error.as_deref(),
+        Some("Escreva um número inteiro.")
+    );
+    assert_eq!(
+        field(forms::task::KIND).error.as_deref(),
+        Some("Preencha este campo.")
+    );
+    assert!(field(forms::task::ENV)
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("KEY=VALUE")));
+    assert!(field(forms::task::CPU).error.is_none());
+    // Two profiles: none is chosen for the operator.
+    assert_eq!(field(forms::task::PROFILE).value, "");
+    let error = error.unwrap();
+    assert!(error.contains("profile docs does not allow make"));
+    assert!(error.contains("Alguns campos precisam de correção."));
+}
+
+#[test]
+fn forms_are_only_for_operators() {
+    let profiles = ["build".to_string()];
+    for caller in [None, Some(viewer())] {
+        let screens = with(Lang::En, caller.as_ref(), |tx| {
+            [
+                task_form(tx, &profiles, &FormState::default()),
+                enrolment_form(tx, 3600, &FormState::default()),
+            ]
+        });
+        for screen in screens {
+            assert!(matches!(
+                &screen.blocks[..],
+                [Block::Notice { tone: Tone::Failed, text, .. }] if text == "Only an operator can do this."
+            ));
+        }
+    }
+}
+
+#[test]
+fn without_a_profile_no_task_can_be_submitted() {
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        task_form(tx, &[], &FormState::default())
+    });
+    assert!(matches!(
+        &screen.blocks[..],
+        [Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. }] if code == PROFILE_HINT
+    ));
+}
+
+#[test]
+fn the_enrolment_form_offers_the_configured_validity() {
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        enrolment_form(tx, 7200, &FormState::default())
+    });
+    json(&screen);
+    let (fields, error, command) = form(&screen);
+    assert_eq!(command, &Command::CreateEnrolment);
+    assert!(error.is_none());
+    assert_eq!(fields[0].name, forms::enrolment::TTL);
+    assert_eq!(fields[0].value, "7200");
+    let FieldKind::Choice { options } = &fields[0].kind else {
+        panic!("a choice of validities");
+    };
+    let labels: Vec<&str> = options.iter().map(|option| option.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["15 minutes", "1 hour", "2 hours", "1 day", "7 days"]
+    );
+    assert_eq!(fields[1].name, forms::enrolment::NOTE);
+
+    let values = Values::from([(forms::enrolment::TTL.to_string(), "5".to_string())]);
+    let state = FormState {
+        errors: forms::enrolment::read(&values).unwrap_err(),
+        values,
+        refusal: None,
+    };
+    let screen = with(Lang::Es, Some(&operator()), |tx| {
+        enrolment_form(tx, 3600, &state)
+    });
+    let (fields, _, _) = form(&screen);
+    assert_eq!(
+        fields[0].error.as_deref(),
+        Some("Escribe un número de 60 a 604800.")
+    );
+}
+
+#[test]
+fn a_new_token_is_shown_once_with_the_command_that_joins_a_machine() {
+    let created = EnrolmentCreated {
+        token: "pe_0123456789".into(),
+        expires_at: "2026-12-15T10:00:00Z".into(),
+    };
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        enrolment(tx, &created, Some("https://paapeos.example.org"))
+    });
+    let [Block::Notice {
+        tone: Tone::Good,
+        code: Some(code),
+        detail: Some(detail),
+        ..
+    }] = &screen.blocks[..]
+    else {
+        panic!("one notice");
+    };
+    assert_eq!(
+        code,
+        "paapeos-agent join --url https://paapeos.example.org --token pe_0123456789"
+    );
+    assert!(detail.contains("2026-12-15 10:00 UTC"));
+    assert!(detail.contains("paapeos-agent run"));
+
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        enrolment(tx, &created, None)
+    });
+    let [Block::Notice {
+        code: Some(code),
+        detail: Some(detail),
+        ..
+    }] = &screen.blocks[..]
+    else {
+        panic!("one notice");
+    };
+    assert!(code.contains(&format!("--url {SERVER_PLACEHOLDER} ")));
+    assert!(detail.contains(SERVER_PLACEHOLDER));
+}
+
+// ------------------------------------------------------------------ words
+
+/// Every key the pool's screens use, the ones they build from a prefix
+/// included.
+fn keys_in_use() -> Vec<String> {
+    let mut keys: Vec<String> = include_str!("../pool.rs")
+        .split('"')
+        .filter(|literal| {
+            ["pool.", "form.", "nav.", "state.", "infra.", "action."]
+                .iter()
+                .any(|namespace| literal.starts_with(namespace))
+                && literal
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.')
+                && !literal.ends_with('.')
+        })
+        .map(str::to_string)
+        .collect();
+    for name in forms::task::FIELDS.iter().chain(&forms::enrolment::FIELDS) {
+        keys.push(format!("pool.field.{name}"));
+    }
+    for (prefix, values) in [
+        ("pool.runner", &forms::task::RUNNERS[..]),
+        ("pool.isolation", &forms::task::ISOLATIONS[..]),
+        ("pool.network", &forms::task::NETWORKS[..]),
+        ("pool.retry", &forms::task::RETRIES[..]),
+        ("pool.priority", &forms::task::PRIORITIES[..]),
+        (
+            "pool.limit",
+            &["cpu", "memory", "disk", "time", "network"][..],
+        ),
+        (
+            "pool.resource",
+            &["cpu", "memory", "disk", "tasks", "gpus"][..],
+        ),
+        ("pool.days", &["one", "other"][..]),
+        ("pool.hours", &["one", "other"][..]),
+        ("pool.minutes", &["one", "other"][..]),
+        ("pool.gpus", &["one", "other"][..]),
+        ("pool.taking_work", &["one", "other"][..]),
+    ] {
+        keys.extend(values.iter().map(|value| format!("{prefix}.{value}")));
+    }
+    keys.retain(|key| {
+        // Prefixes of the keys above, not keys of their own.
+        ![
+            "pool.runner",
+            "pool.isolation",
+            "pool.network",
+            "pool.retry",
+            "pool.priority",
+            "pool.limit",
+            "pool.resource",
+            "pool.days",
+            "pool.hours",
+            "pool.minutes",
+            "pool.gpus",
+            "pool.taking_work",
+        ]
+        .contains(&key.as_str())
+    });
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+#[test]
+fn every_text_of_the_pools_screens_exists_in_every_language() {
+    let i18n = I18n::load().unwrap();
+    let keys = keys_in_use();
+    assert!(keys.len() > 150, "the scan found only {} keys", keys.len());
+    for lang in Lang::ALL {
+        for key in &keys {
+            assert!(i18n.has(lang, key), "{key} missing in {}", lang.code());
+        }
+    }
+    // Every form hint a field asks for exists too.
+    for lang in Lang::ALL {
+        let screen = with(lang, Some(&operator()), |tx| {
+            task_form(tx, &["build".to_string()], &FormState::default())
+        });
+        let (fields, _, _) = form(&screen);
+        for field in fields {
+            assert!(!field.label.starts_with("pool."), "{}", field.label);
+            if let Some(hint) = &field.hint {
+                assert!(!hint.starts_with("pool."), "{hint}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_three_languages_have_the_same_pool_texts() {
+    let i18n = I18n::load().unwrap();
+    let ours = |lang: Lang| -> Vec<String> {
+        let mut keys: Vec<String> = i18n
+            .keys(lang)
+            .into_iter()
+            .filter(|key| {
+                key.starts_with("pool.")
+                    || key.starts_with("form.")
+                    || key.starts_with("copy.")
+                    || *key == "nav.pool"
+            })
+            .map(str::to_string)
+            .collect();
+        keys.sort();
+        keys
+    };
+    let english = ours(Lang::En);
+    assert!(english.len() > 200);
+    for lang in Lang::ALL {
+        assert_eq!(ours(lang), english, "{}", lang.code());
+    }
+}
+
+#[test]
+fn every_reason_and_score_is_written_out() {
+    let reasons = [
+        Reason::Offline,
+        Reason::Stale,
+        Reason::NotReconciled,
+        Reason::Draining,
+        Reason::Runner,
+        Reason::Arch {
+            wanted: Arch::Arm64,
+            has: Arch::Amd64,
+        },
+        Reason::Os {
+            wanted: Os::Windows,
+            has: Os::Linux,
+        },
+        Reason::Isolation {
+            missing: vec![
+                paapeos_core::pool::Limit::Memory,
+                paapeos_core::pool::Limit::Network,
+            ],
+        },
+        Reason::Label {
+            key: "zone".into(),
+            wanted: "attic".into(),
+            has: Some("garage".into()),
+        },
+        Reason::Label {
+            key: "zone".into(),
+            wanted: "attic".into(),
+            has: None,
+        },
+        Reason::TooSmall {
+            resource: Resource::Memory,
+            requested: 16 << 30,
+            allocatable: 8 << 30,
+        },
+        Reason::Insufficient {
+            resource: Resource::Cpu,
+            requested: 2500,
+            available: 500,
+        },
+        Reason::Held { task: TaskId(9) },
+    ];
+    for lang in Lang::ALL {
+        with(lang, None, |tx| {
+            for reason in &reasons {
+                let text = tx.reason(reason);
+                assert!(!text.contains('{') && !text.starts_with("pool."), "{text}");
+            }
+        });
+    }
+    with(Lang::En, None, |tx| {
+        assert_eq!(tx.reason(&reasons[7]), "cannot enforce: memory, network");
+        assert_eq!(
+            tx.reason(&reasons[11]),
+            "not enough processors free: 2.5 CPU asked, 0.5 CPU free"
+        );
+        assert_eq!(
+            tx.score(&Score {
+                total: 70,
+                slack: 60,
+                spread: 100,
+                gpu_penalty: 10,
+                locality: 1
+            }),
+            "70 (free 60%, spread 100%, GPU −10, locality 1)"
+        );
+    });
+}

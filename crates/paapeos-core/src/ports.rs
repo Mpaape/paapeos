@@ -8,7 +8,9 @@
 //! screen is built from. The **write** ports ([`WorkloadControl`],
 //! [`StateStore`], [`AuditLog`], [`HealthHistory`]) carry out actions and
 //! keep paapeOS's own state; the use cases only reach them for a caller who
-//! may, and record every action (ADR 4).
+//! may, and record every action (ADR 4). The pool's ports
+//! ([`MachineRegistry`], [`TaskStore`], [`TaskRunner`]) and the [`Clock`]
+//! serve the machine pool (ADR 9).
 //!
 //! Every method is `async` through [`async_trait`](crate::async_trait), and
 //! every implementation must be `Send + Sync`: the use cases call ports
@@ -47,6 +49,7 @@ use crate::model::{
     Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
     WorkloadRef,
 };
+use crate::pool;
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -620,6 +623,324 @@ pub trait HealthHistory: Send + Sync {
     ///
     /// When the history cannot be written.
     async fn prune(&self, before: u64) -> ProviderResult<usize>;
+}
+
+/// The machines of the pool, their enrolment tokens and credentials. A
+/// **write** port.
+///
+/// Implemented by paapeOS's own store, together with [`TaskStore`]: a
+/// reservation writes a machine's version in the same transaction as the
+/// task and its attempt ([`TaskStore::commit`]).
+#[async_trait]
+pub trait MachineRegistry: Send + Sync {
+    /// Every machine, by id.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn machines(&self) -> ProviderResult<Vec<pool::Machine>>;
+
+    /// The machine with this id.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn machine(&self, id: pool::MachineId) -> ProviderResult<Option<pool::Machine>>;
+
+    /// The machine whose credential hashes to `credential`.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn authenticate(
+        &self,
+        credential: &pool::SecretHash,
+    ) -> ProviderResult<Option<pool::MachineId>>;
+
+    /// Stores a new enrolment token.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Conflict`](pool::StoreError::Conflict) when a token
+    /// with that hash exists, and [`StoreError::Store`](pool::StoreError::Store).
+    async fn create_enrolment(&self, enrolment: pool::Enrolment) -> pool::StoreResult<()>;
+
+    /// A machine joins, in one transaction: the token is checked and spent,
+    /// the machine is created (or, for a physical identity already in the
+    /// pool, replaced with [`Machine::reenrolled`](pool::Machine::reenrolled):
+    /// the same id and a new incarnation, never a twin), and its credential
+    /// replaces any it had. If any step fails, nothing is written and the
+    /// token stays usable.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Enrolment`](pool::StoreError::Enrolment) for a token
+    /// that is unknown, used or expired,
+    /// [`StoreError::NameTaken`](pool::StoreError::NameTaken) when another
+    /// machine has the name, and [`StoreError::Store`](pool::StoreError::Store).
+    async fn join(&self, join: pool::Join) -> pool::StoreResult<pool::Joined>;
+
+    /// Writes `machine`, which must still be at `expected`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Conflict`](pool::StoreError::Conflict) when it is not,
+    /// [`StoreError::NotFound`](pool::StoreError::NotFound) when it is gone,
+    /// [`StoreError::NameTaken`](pool::StoreError::NameTaken) when it was
+    /// renamed to another machine's name.
+    async fn update_machine(&self, machine: pool::Machine, expected: u64) -> pool::StoreResult<()>;
+
+    /// Removes the machine and its credential. Its attempts stay, for the
+    /// caller to settle; it may join again with a new token.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Store`](pool::StoreError::Store).
+    async fn remove_machine(&self, id: pool::MachineId)
+        -> pool::StoreResult<Option<pool::Machine>>;
+
+    /// Removes the enrolment tokens that expired or were used before
+    /// `before`, and returns how many.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn prune_enrolments(&self, before: u64) -> ProviderResult<usize>;
+}
+
+/// The tasks of the pool, their attempts and their output. A **write**
+/// port.
+#[async_trait]
+pub trait TaskStore: Send + Sync {
+    /// Stores a new task with the next id, queued, unless a task with the
+    /// same idempotency key exists: then that task is returned and nothing
+    /// is created.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Store`](pool::StoreError::Store).
+    async fn submit(&self, submission: pool::Submission) -> pool::StoreResult<pool::Submitted>;
+
+    /// The task with this id.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn task(&self, id: pool::TaskId) -> ProviderResult<Option<pool::Task>>;
+
+    /// The tasks `query` asks for, newest first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn tasks(&self, query: pool::TaskQuery) -> ProviderResult<Vec<pool::Task>>;
+
+    /// Every attempt of a task, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn attempts(&self, task: pool::TaskId) -> ProviderResult<Vec<pool::Attempt>>;
+
+    /// Every attempt that is not final, on every machine: what holds
+    /// capacity, what leases run, what a restart reconciles.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn active_attempts(&self) -> ProviderResult<Vec<pool::Attempt>>;
+
+    /// Writes every change in one transaction, comparing each record's
+    /// version with the one expected; if any does not match, nothing is
+    /// written. The functions of [`lifecycle`](crate::pool::lifecycle)
+    /// make the changes.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Conflict`](pool::StoreError::Conflict) when a version
+    /// does not match (or a new record exists), and
+    /// [`StoreError::Store`](pool::StoreError::Store).
+    async fn commit(&self, changes: pool::Changes) -> pool::StoreResult<()>;
+
+    /// Adds a chunk of an attempt's output. A chunk whose number is already
+    /// stored is a resend: it is ignored and `false` is returned. Beyond
+    /// `limit_bytes` for the whole task, its oldest chunks are dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NotFound`](pool::StoreError::NotFound) for an attempt
+    /// the store does not have, and [`StoreError::Store`](pool::StoreError::Store).
+    async fn append_log(
+        &self,
+        attempt: pool::AttemptKey,
+        chunk: pool::LogChunk,
+        limit_bytes: u64,
+    ) -> pool::StoreResult<bool>;
+
+    /// A task's output after `after` (from the start when `None`), oldest
+    /// first, at most `limit` chunks, each with its attempt.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn logs(
+        &self,
+        task: pool::TaskId,
+        after: Option<pool::LogCursor>,
+        limit: usize,
+    ) -> ProviderResult<Vec<(pool::AttemptKey, pool::LogChunk)>>;
+}
+
+/// The store of the pool: the machines and the tasks in one place, so a
+/// reservation is one transaction.
+pub trait PoolStore: MachineRegistry + TaskStore {}
+
+impl<T: MachineRegistry + TaskStore> PoolStore for T {}
+
+/// What a [`TaskRunner`] knows of one attempt it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunnerState {
+    /// Accepted, not running yet (waiting for an image, say).
+    Pending,
+    /// Running.
+    Running,
+    /// Ended, as reported.
+    Finished(pool::Outcome),
+}
+
+/// A node a [`TaskRunner`] can run attempts on, described like a machine
+/// that joined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerNode {
+    /// What the node is and offers.
+    pub registration: pool::Registration,
+    /// How busy it is now.
+    pub sample: pool::Sample,
+}
+
+/// An executor on the server's side: the server itself starts attempts on
+/// the nodes of a container cluster, which are machines of the pool with
+/// [`Origin::Cluster`](pool::Origin::Cluster). A **write** port.
+///
+/// An adapter must:
+///
+/// - pin each attempt to the node the scheduler chose with a **hard**
+///   constraint, never a preference: an attempt never runs on a node it was
+///   not placed on;
+/// - never retry on its own: retries belong to the scheduler, which knows
+///   the task's policy and counts attempts;
+/// - report every attempt it was given that it still knows, pending ones
+///   included ([`TaskRunner::attempts`]), so the server reconciles them
+///   with its store, and stop what the server does not know.
+#[async_trait]
+pub trait TaskRunner: Send + Sync {
+    /// Its kind; [`RunnerKind::Cluster`](pool::RunnerKind::Cluster) for a
+    /// container cluster.
+    fn kind(&self) -> pool::RunnerKind;
+
+    /// The nodes it can run attempts on, now.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the cluster cannot be asked.
+    async fn nodes(&self) -> ProviderResult<Vec<RunnerNode>>;
+
+    /// Starts `attempt` of `task` on the node `machine`, with `gpus`.
+    /// Returns once it is accepted, not when it ends.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when it could not be accepted; nothing runs then.
+    async fn start(
+        &self,
+        task: &pool::Task,
+        attempt: &pool::AttemptRef,
+        machine: &pool::Machine,
+        gpus: &[String],
+    ) -> ProviderResult<()>;
+
+    /// Every attempt it was given and still knows, and how it is doing.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the cluster cannot be asked.
+    async fn attempts(&self) -> ProviderResult<Vec<(pool::AttemptRef, RunnerState)>>;
+
+    /// Stops `attempt` and forgets it. Stopping one it does not know is not
+    /// an error.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the cluster cannot be asked.
+    async fn stop(&self, attempt: &pool::AttemptRef) -> ProviderResult<()>;
+
+    /// The output of `attempt` after chunk `after`.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the cluster cannot be asked.
+    async fn logs(
+        &self,
+        attempt: &pool::AttemptRef,
+        after: u64,
+    ) -> ProviderResult<Vec<pool::LogChunk>>;
+}
+
+/// The time, for the pool's use cases, so tests can set it. The pool's
+/// pure functions take `now` from it.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::ports::{Clock, ManualClock};
+///
+/// let clock = ManualClock::new(100);
+/// clock.advance(5);
+/// assert_eq!(clock.now_unix(), 105);
+/// ```
+pub trait Clock: Send + Sync {
+    /// Seconds since 1970-01-01T00:00:00Z.
+    fn now_unix(&self) -> u64;
+}
+
+/// The system's clock.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_unix(&self) -> u64 {
+        crate::model::time::now_unix()
+    }
+}
+
+/// A clock that only moves when told to, for tests.
+#[derive(Debug, Default)]
+pub struct ManualClock(std::sync::atomic::AtomicU64);
+
+impl ManualClock {
+    /// A clock at `unix`.
+    #[must_use]
+    pub fn new(unix: u64) -> ManualClock {
+        ManualClock(std::sync::atomic::AtomicU64::new(unix))
+    }
+
+    /// Sets it to `unix`.
+    pub fn set(&self, unix: u64) {
+        self.0.store(unix, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Moves it `seconds` forward.
+    pub fn advance(&self, seconds: u64) {
+        self.0
+            .fetch_add(seconds, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Clock for ManualClock {
+    fn now_unix(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// The providers that are plugged in. `None` or empty means "not configured".

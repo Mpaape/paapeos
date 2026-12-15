@@ -4,10 +4,13 @@ mod settings;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use paapeos_app::pool::{Pool, RunnerOptions};
 use paapeos_app::Service;
 use paapeos_core::config::{AppEntry, Config};
 use paapeos_core::model::{time, Role};
+use paapeos_core::ports::SystemClock;
 use paapeos_core::presentation::i18n::I18n;
+use paapeos_providers::kubernetes_jobs::KubernetesJobs;
 use paapeos_providers::{legacy, registry};
 use paapeos_web::auth::{self, Auth, AuthMode};
 use paapeos_web::AppState;
@@ -121,6 +124,7 @@ async fn main() -> anyhow::Result<()> {
         http,
         auth: auth_settings,
         state: state_settings,
+        pool_kubernetes,
         uses_legacy_providers,
     } = Settings::from_toml(&raw)?;
     if uses_legacy_providers {
@@ -129,6 +133,13 @@ async fn main() -> anyhow::Result<()> {
     let (providers, services) =
         registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
+    let cluster_runner = if pool_kubernetes.enabled {
+        let runner = KubernetesJobs::new(&pool_kubernetes, &http, config.pool.timing.lease_seconds)
+            .map_err(|error| anyhow::anyhow!("[pool.kubernetes]: {error}"))?;
+        Some(Arc::new(runner))
+    } else {
+        None
+    };
     if cli.check {
         println!("{}: configuration is valid", cli.config.display());
         return Ok(());
@@ -153,15 +164,57 @@ async fn main() -> anyhow::Result<()> {
     if !config.actions.restart_namespaces.is_empty() {
         tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");
     }
-    let service = Arc::new(
-        Service::new(providers, declared_apps(&config), limit)
-            .with_agents(config.agents.clone())
-            .with_network(config.network.clone())
-            .with_services(services)
-            .with_actions(config.actions.clone())
-            .with_audit(stores.audit.clone())
-            .with_history(stores.history.clone(), state_settings.retention()),
-    );
+    let mut service = Service::new(providers, declared_apps(&config), limit)
+        .with_agents(config.agents.clone())
+        .with_network(config.network.clone())
+        .with_services(services)
+        .with_actions(config.actions.clone())
+        .with_audit(stores.audit.clone())
+        .with_history(stores.history.clone(), state_settings.retention());
+    if config.pool.enabled {
+        if !stores.persistent {
+            tracing::warn!(
+                "[pool] is on but [state] has no path: machines, credentials and tasks are lost on restart, and every machine must join again"
+            );
+        }
+        let mut pool = Pool::new(
+            stores.pool.clone(),
+            stores.audit.clone(),
+            Arc::new(SystemClock),
+            config.pool.clone(),
+        );
+        if let Some(runner) = cluster_runner {
+            let options = RunnerOptions {
+                pending_seconds: runner.settings().pending_seconds,
+            };
+            tracing::info!(
+                namespace = %runner.settings().namespace,
+                "the pool runs attempts as Kubernetes Jobs, and the cluster's nodes are machines of it"
+            );
+            pool = pool.with_runner(runner, options);
+        }
+        let pool = Arc::new(pool);
+        let moved = pool
+            .recover()
+            .await
+            .map_err(|error| anyhow::anyhow!("[pool]: {error}"))?;
+        tracing::info!(
+            profiles = config.pool.profiles.len(),
+            recovered = moved,
+            "the machine pool is on"
+        );
+        if pool.has_runner() {
+            // What the cluster runs is reconciled before the scheduler's
+            // first pass places anything.
+            if let Err(error) = pool.sync_runner().await {
+                tracing::warn!(%error, "the cluster runner's first pass failed");
+            }
+            tokio::spawn(run_on_the_cluster(pool.clone()));
+        }
+        tokio::spawn(schedule(pool.clone()));
+        service = service.with_pool(pool);
+    }
+    let service = Arc::new(service);
     if state_settings.retention().is_some() {
         tokio::spawn(sample_health(
             service.clone(),
@@ -195,6 +248,35 @@ async fn sample_health(service: Arc<Service>, every: Duration) {
         ticker.tick().await;
         if let Err(error) = service.sample_health(time::now_unix()).await {
             tracing::warn!(%error, "could not store the health history");
+        }
+    }
+}
+
+/// The scheduler's loop: a pass at every heartbeat period, or sooner when
+/// something happened that may place a task (a submit, a report, a machine
+/// that came back).
+async fn schedule(pool: Arc<Pool>) {
+    let period = Duration::from_secs(pool.settings().timing.heartbeat_seconds.max(1));
+    loop {
+        if let Err(error) = pool.tick().await {
+            tracing::warn!(%error, "the scheduler's pass failed");
+        }
+        pool.idle(period).await;
+    }
+}
+
+/// The cluster runner's loop: a pass at every heartbeat period, or sooner
+/// when the scheduler placed work.
+async fn run_on_the_cluster(pool: Arc<Pool>) {
+    let period = Duration::from_secs(pool.settings().timing.heartbeat_seconds.max(1));
+    loop {
+        pool.runner_idle(period).await;
+        match pool.sync_runner().await {
+            Ok(report) if report != paapeos_app::pool::RunnerReport::default() => {
+                tracing::debug!(?report, "the cluster runner's pass");
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "the cluster runner's pass failed"),
         }
     }
 }

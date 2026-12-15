@@ -1,5 +1,7 @@
 //! What can go wrong when talking to a paapeOS server.
 
+use paapeos_core::api::pool::{PoolRefusal, PoolRefusalKind};
+
 /// An error from [`Client`](crate::Client).
 ///
 /// Messages never include the token, and name the path rather than the full
@@ -42,6 +44,16 @@ pub enum ClientError {
         /// What did not match.
         message: String,
     },
+    /// The pool refused the call, and said why as a word a client can act
+    /// on (an attempt that is no longer current, an older start of the
+    /// agent, a policy...). See [`ClientError::refusal`].
+    #[error("refused ({}): {}", refusal_slug(refusal.kind), refusal.message)]
+    Refused {
+        /// The HTTP status code.
+        status: u16,
+        /// The server's refusal.
+        refusal: PoolRefusal,
+    },
     /// The MCP endpoint answered with a JSON-RPC error.
     #[error("MCP error {code}: {message}")]
     Mcp {
@@ -55,7 +67,7 @@ pub enum ClientError {
 impl ClientError {
     /// A short, stable name for the kind of error, for `--json` output and
     /// exit codes: `config`, `unreachable`, `timeout`, `unauthorized`,
-    /// `forbidden`, `not_found`, `status`, `decode` or `mcp`.
+    /// `forbidden`, `not_found`, `status`, `decode`, `refused` or `mcp`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -67,13 +79,28 @@ impl ClientError {
             ClientError::NotFound(_) => "not_found",
             ClientError::Status { .. } => "status",
             ClientError::Decode { .. } => "decode",
+            ClientError::Refused { .. } => "refused",
             ClientError::Mcp { .. } => "mcp",
         }
     }
 
+    /// Why the pool refused the call, when it did.
+    #[must_use]
+    pub fn refusal(&self) -> Option<PoolRefusalKind> {
+        match self {
+            ClientError::Refused { refusal, .. } => Some(refusal.kind),
+            _ => None,
+        }
+    }
+
     /// The error for a status that is not a success, with the server's
-    /// message when its body carried one.
+    /// message when its body carried one. A body that is a pool refusal
+    /// (`{"kind": ..., "message": ...}`) gives [`ClientError::Refused`]
+    /// whatever the status, because its kind says more than the status.
     pub(crate) fn from_status(status: u16, path: &str, body: &str) -> ClientError {
+        if let Ok(refusal) = serde_json::from_str::<PoolRefusal>(body) {
+            return ClientError::Refused { status, refusal };
+        }
         let message = serde_json::from_str::<serde_json::Value>(body)
             .ok()
             .and_then(|value| {
@@ -92,6 +119,14 @@ impl ClientError {
     }
 }
 
+/// A refusal's kind as the API names it (`not_current`...).
+fn refusal_slug(kind: PoolRefusalKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +139,20 @@ mod tests {
         assert_eq!(error, ClientError::NotFound("/api/v1/history/x".into()));
         let error = ClientError::from_status(500, "/x", "oops");
         assert_eq!(error.kind(), "status");
+    }
+
+    #[test]
+    fn a_pool_refusal_keeps_its_kind_whatever_the_status() {
+        let body = r#"{"kind": "not_current", "message": "attempt 3/1 is not current"}"#;
+        let error = ClientError::from_status(409, "/api/v1/pool/attempts/report", body);
+        assert_eq!(error.kind(), "refused");
+        assert_eq!(error.refusal(), Some(PoolRefusalKind::NotCurrent));
+        assert_eq!(
+            error.to_string(),
+            "refused (not_current): attempt 3/1 is not current"
+        );
+        let newer = ClientError::from_status(429, "/x", r#"{"kind": "slow_down", "message": "m"}"#);
+        assert_eq!(newer.refusal(), Some(PoolRefusalKind::Unknown));
+        assert_eq!(ClientError::Unauthorized("x".into()).refusal(), None);
     }
 }

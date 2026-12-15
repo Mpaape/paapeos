@@ -2,10 +2,11 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{actions, api, mcp, pages, session, system};
+use crate::controllers::{actions, api, mcp, pages, pool, session, system};
 use crate::Shared;
-use axum::routing::{get, post, MethodRouter};
+use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
+use paapeos_core::presentation::ui::Target;
 use serde_json::{json, Value};
 
 /// What a route is for.
@@ -43,15 +44,20 @@ pub enum Access {
     Read,
     /// A token or a session in every mode. The action itself checks the role.
     Act,
+    /// A machine of the pool, with its own credential (ADR 10). The route
+    /// only ever concerns that machine.
+    Machine,
 }
 
 impl Access {
-    /// The name `/api/v1/routes` uses for it: `public`, `read` or `act`.
+    /// The name `/api/v1/routes` uses for it: `public`, `read`, `act` or
+    /// `machine`.
     pub fn slug(self) -> &'static str {
         match self {
             Access::Public => "public",
             Access::Read => "read",
             Access::Act => "act",
+            Access::Machine => "machine",
         }
     }
 }
@@ -115,6 +121,31 @@ pub fn page_path(module: Module) -> &'static str {
         Module::Ml => "/ml",
         Module::Vault => "/vault",
         Module::Services => "/services",
+        Module::Pool => "/pool",
+    }
+}
+
+/// The address of a place inside paapeOS that a screen leads to; `None`
+/// for a place this build does not know, which is drawn as plain text.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::pool::TaskId;
+/// use paapeos_core::presentation::ui::Target;
+/// use paapeos_web::routes::target_path;
+///
+/// assert_eq!(target_path(&Target::Task { task: TaskId(7) }).as_deref(), Some("/pool/tasks/7"));
+/// assert_eq!(target_path(&Target::Unknown), None);
+/// ```
+#[must_use]
+pub fn target_path(target: &Target) -> Option<String> {
+    match target {
+        Target::Module { module } => Some(page_path(*module).to_string()),
+        Target::Task { task } => Some(format!("/pool/tasks/{task}")),
+        Target::TaskForm => Some("/pool/tasks/new".to_string()),
+        Target::EnrolmentForm => Some("/pool/enrol".to_string()),
+        _ => None,
     }
 }
 
@@ -214,6 +245,34 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/pool",
+            Page,
+            "The machine pool: its machines, the capacity they offer now and the newest tasks",
+            || get(pages::pool),
+        ),
+        route(
+            "GET",
+            "/pool/enrol",
+            Page,
+            "Form that creates a single-use enrolment token for a machine (operators)",
+            || get(pages::pool_enrol),
+        ),
+        route(
+            "GET",
+            "/pool/tasks/new",
+            Page,
+            "Form that submits a task to the pool (operators)",
+            || get(pages::pool_task_form),
+        ),
+        route(
+            "GET",
+            "/pool/tasks/{id}",
+            Page,
+            "One task of the pool: its attempts, how the scheduler saw each machine, its output",
+            || get(pages::pool_task),
+        ),
+        route(
+            "GET",
             "/lang/{code}",
             Page,
             "Choose the interface language (en, es, pt) and go back",
@@ -266,6 +325,14 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Restart button of the Infra page (namespace, kind, name, csrf); audited",
             || post(actions::form_restart),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/actions/command",
+            Page,
+            "Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits",
+            || post(actions::form_command),
         )
         .with(Access::Act),
         route(
@@ -427,6 +494,153 @@ pub fn catalog() -> Vec<Route> {
             "One module's screen as generic blocks, translated (Accept-Language): for any front end",
             || get(api::api_ui),
         ),
+        route(
+            "POST",
+            "/api/v1/pool/enrolments",
+            Api,
+            "A single-use enrolment token for a machine to join the pool ({ttl_seconds?, note?}); operator only, audited",
+            || post(pool::create_enrolment),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/pool/machines",
+            Api,
+            "Machines of the pool: what each is, connectivity, live load and free capacity",
+            || get(pool::machines),
+        ),
+        route(
+            "GET",
+            "/api/v1/pool/machines/{id}",
+            Api,
+            "One machine of the pool",
+            || get(pool::machine_view),
+        ),
+        route(
+            "DELETE",
+            "/api/v1/pool/machines/{id}",
+            Api,
+            "Remove a machine and revoke its credential; what it ran becomes uncertain; operator only, audited",
+            || delete(pool::remove_machine),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/pool/machines/{id}/drain",
+            Api,
+            "Drain a machine ({drain: true}) or let it take work again ({drain: false}); operator only, audited",
+            || post(pool::drain),
+        )
+        .with(Access::Act),
+        route(
+            "PUT",
+            "/api/v1/pool/machines/{id}/labels",
+            Api,
+            "Replace a machine's operator labels ({labels}); self.* labels come from the machine; operator only, audited",
+            || put(pool::labels),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/tasks",
+            Api,
+            "Submit a task under a [pool.profiles] profile: it declares what it needs, the scheduler picks the machine; operator only, audited",
+            || post(pool::submit),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/tasks",
+            Api,
+            "Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted",
+            || get(pool::tasks),
+        ),
+        route(
+            "GET",
+            "/api/v1/tasks/{id}",
+            Api,
+            "One task, its attempts, and what the scheduler thought of every machine",
+            || get(pool::task),
+        ),
+        route(
+            "GET",
+            "/api/v1/tasks/{id}/logs",
+            Api,
+            "A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted",
+            || get(pool::task_logs),
+        ),
+        route(
+            "POST",
+            "/api/v1/tasks/{id}/cancel",
+            Api,
+            "Cancel a task; one that runs stops when its machine confirms; operator only, audited",
+            || post(pool::cancel),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/tasks/{id}/retry",
+            Api,
+            "Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited",
+            || post(pool::retry),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/pool/join",
+            Api,
+            "A machine joins with an enrolment token and gets its own credential, shown once",
+            || post(pool::join),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/pool/session",
+            Api,
+            "The machine's agent started: a new incarnation; what the previous start held is settled",
+            || post(pool::session),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/heartbeat",
+            Api,
+            "The machine's load and the attempts it holds; renews leases, names what to kill or cancel",
+            || post(pool::heartbeat),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/work",
+            Api,
+            "Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds)",
+            || post(pool::work),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/attempts/start",
+            Api,
+            "May the machine run the attempt it fetched now; its lease starts",
+            || post(pool::start),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/attempts/logs",
+            Api,
+            "Output of the machine's current attempt, in numbered pieces",
+            || post(pool::logs),
+        )
+        .with(Access::Machine),
+        route(
+            "POST",
+            "/api/v1/pool/attempts/report",
+            Api,
+            "How the machine's current attempt ended",
+            || post(pool::report),
+        )
+        .with(Access::Machine),
         route(
             "POST",
             "/mcp",

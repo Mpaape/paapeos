@@ -7,6 +7,7 @@ pub mod forgejo;
 pub mod gatus;
 pub mod http;
 pub mod kubernetes;
+pub mod kubernetes_jobs;
 pub mod legacy;
 pub mod models;
 pub mod plex;

@@ -3,10 +3,18 @@
 //! adapter or module needs no change here.
 
 use crate::icons::icon;
-use crate::views::{hue_class, layout, meter, monogram, page_head, sparkline, usage_bar, Ctx};
+use crate::routes::target_path;
+use crate::views::{
+    hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
+};
 use maud::{html, Markup};
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
+use paapeos_core::presentation::ui::{
+    Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Tone,
+};
+
+/// Where every command and form of a screen is posted, but a restart.
+pub(crate) const COMMAND_PATH: &str = "/actions/command";
 
 fn status_pill(health: Health, label: &str) -> Markup {
     html! {
@@ -14,11 +22,69 @@ fn status_pill(health: Health, label: &str) -> Markup {
     }
 }
 
+/// What the confirmation of a command says, and how its buttons look.
+struct Confirm<'a> {
+    question: String,
+    hint: &'a str,
+    yes: &'a str,
+    icon: &'static str,
+    danger: bool,
+}
+
+/// The confirmation of a command posted to [`COMMAND_PATH`]; `None` for a
+/// command that is not a button (a form's) or that this build does not
+/// know. `subject` names the row the button is on.
+fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Option<Confirm<'a>> {
+    let task_question = |key: &str, task: String| cx.t(key).replace("{task}", &task);
+    let confirm = match command {
+        Command::CancelTask { task } => Confirm {
+            question: task_question("action.confirm_cancel_task", task.to_string()),
+            hint: cx.t("action.confirm_cancel_task_hint"),
+            yes: cx.t("action.confirm_cancel_task_yes"),
+            icon: "stop",
+            danger: true,
+        },
+        Command::RetryTask { task } => Confirm {
+            question: task_question("action.confirm_retry_task", task.to_string()),
+            hint: cx.t("action.confirm_retry_task_hint"),
+            yes: cx.t("action.confirm_retry_task_yes"),
+            icon: "play",
+            danger: true,
+        },
+        Command::DrainMachine { machine, drain } => {
+            let target = subject.map_or_else(|| format!("#{machine}"), str::to_string);
+            let key = if *drain {
+                "action.confirm_drain"
+            } else {
+                "action.confirm_resume"
+            };
+            Confirm {
+                question: cx.t(key).replace("{target}", &target),
+                hint: cx.t(if *drain {
+                    "action.confirm_drain_hint"
+                } else {
+                    "action.confirm_resume_hint"
+                }),
+                yes: cx.t(if *drain {
+                    "action.confirm_drain_yes"
+                } else {
+                    "action.confirm_resume_yes"
+                }),
+                icon: if *drain { "pause" } else { "play" },
+                danger: *drain,
+            }
+        }
+        _ => return None,
+    };
+    Some(confirm)
+}
+
 /// A command as a button that opens a confirmation, and a form inside it
 /// that posts to its route with the session's CSRF token. No script: the
 /// confirmation is a `<details>` element. Without a session (a token-only
-/// client) there is nothing to draw.
-fn command(cx: &Ctx, label: &str, command: &Command) -> Markup {
+/// client) there is nothing to draw; a command this build does not know is
+/// its label, without a button.
+fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Markup {
     let Some(csrf) = cx.csrf() else {
         return html! { "–" };
     };
@@ -49,11 +115,50 @@ fn command(cx: &Ctx, label: &str, command: &Command) -> Markup {
                 }
             }
         }
-        _ => html! { "–" },
+        _ => {
+            let (Some(confirm), Ok(json)) = (
+                confirmation(cx, subject, command),
+                serde_json::to_string(command),
+            ) else {
+                return html! { (label) };
+            };
+            let accessible = subject.map(|subject| format!("{label} {subject}"));
+            html! {
+                details class="confirm" {
+                    summary class=(if confirm.danger { "button danger small" } else { "button small" })
+                        aria-label=[accessible] {
+                        (icon(confirm.icon)) span { (label) }
+                    }
+                    div class="confirm-pop" role="group" aria-label=(confirm.question) {
+                        p class="confirm-title" { (confirm.question) }
+                        p class="hint" { (confirm.hint) }
+                        form method="post" action=(COMMAND_PATH) {
+                            input type="hidden" name="csrf" value=(csrf);
+                            input type="hidden" name="command" value=(json);
+                            button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
+                                (confirm.yes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-fn cell(cx: &Ctx, cell: &Cell) -> Markup {
+/// The text of a cell that names its row, for the commands on the row.
+fn cell_text(cell: &Cell) -> Option<&str> {
+    match cell {
+        Cell::Text { text }
+        | Cell::Code { text }
+        | Cell::Link { text, .. }
+        | Cell::Open { text, .. } => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// A cell; `subject` is the text of the cell that names its row.
+fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Markup {
     match cell {
         Cell::Text { text } => html! { (text) },
         Cell::Code { text } => html! { code { (text) } },
@@ -71,7 +176,11 @@ fn cell(cx: &Ctx, cell: &Cell) -> Markup {
         Cell::Command {
             label,
             command: wanted,
-        } => command(cx, label, wanted),
+        } => command(cx, label, subject, wanted),
+        Cell::Open { text, target } => match target_path(target) {
+            Some(path) => html! { a href=(path) { (text) } },
+            None => html! { (text) },
+        },
         Cell::Trend { points, label } => sparkline(points, label),
         // An empty cell, or a kind of cell this front end does not know yet.
         _ => html! { span class="nil" { "–" } },
@@ -87,12 +196,16 @@ fn cell_class(cell: &Cell, numeric: bool) -> Option<&'static str> {
     }
 }
 
-/// Where a card leads: its own address, or the page of the module it names.
+/// Where a card leads: its own address, or the place inside paapeOS it
+/// names, or the page of its module.
 fn href(card: &Card) -> Option<String> {
-    card.url.clone().or_else(|| {
-        card.module
-            .map(|module| crate::routes::page_path(module).to_string())
-    })
+    card.url
+        .clone()
+        .or_else(|| card.target.as_ref().and_then(target_path))
+        .or_else(|| {
+            card.module
+                .map(|module| crate::routes::page_path(module).to_string())
+        })
 }
 
 fn poster(card: &Card) -> Markup {
@@ -168,7 +281,22 @@ fn heading(title: &str) -> Markup {
     }
 }
 
+/// Something to copy: the text, and a button that copies it. The button is
+/// hidden until the page's script finds a clipboard it may write to
+/// (ADR 11); without it the text is still there to select.
+fn copyable(cx: &Ctx, text: &str) -> Markup {
+    html! {
+        div class="code-box" {
+            pre { code { (text) } }
+            button type="button" class="chip copy" data-copy data-done=(cx.t("copy.done")) hidden {
+                (icon("copy")) span aria-live="polite" { (cx.t("copy.label")) }
+            }
+        }
+    }
+}
+
 fn notice(
+    cx: &Ctx,
     title: &str,
     tone: Tone,
     text: &str,
@@ -190,7 +318,7 @@ fn notice(
                 div class="state-body" {
                     p class=[strong.then_some("state-title")] { (text) }
                     @if let Some(detail) = detail { p { (detail) } }
-                    @if let Some(code) = code { pre { code { (code) } } }
+                    @if let Some(code) = code { (copyable(cx, code)) }
                 }
             }
         }
@@ -236,11 +364,12 @@ fn block(cx: &Ctx, block: &Block) -> Markup {
                                 tr {
                                     @for (index, item) in row.iter().enumerate() {
                                         @let label = columns.get(index).map(|column| column.label.as_str());
+                                        @let subject = row.first().and_then(cell_text);
                                         @if index == 0 {
-                                            th scope="row" { (cell(cx, item)) }
+                                            th scope="row" { (cell(cx, item, None)) }
                                         } @else {
                                             td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))]
-                                                data-label=[label] { (cell(cx, item)) }
+                                                data-label=[label] { (cell(cx, item, subject)) }
                                         }
                                     }
                                 }
@@ -275,20 +404,197 @@ fn block(cx: &Ctx, block: &Block) -> Markup {
             text,
             detail,
             code,
-        } => notice(title, *tone, text, detail.as_ref(), code.as_ref()),
+        } => notice(cx, title, *tone, text, detail.as_ref(), code.as_ref()),
+        Block::Form {
+            title,
+            note,
+            command,
+            fields,
+            submit,
+            error,
+        } => form(
+            cx,
+            title,
+            note.as_deref(),
+            command,
+            fields,
+            submit,
+            error.as_deref(),
+        ),
+        Block::Log { title, note, lines } => log(title, note.as_deref(), lines),
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
     }
 }
 
-/// Draws any screen. A screen that opens with a hero needs no page heading.
-pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
+/// One field of a form: its label, its control, its hint and its error,
+/// tied together for screen readers.
+fn field(item: &Field) -> Markup {
+    let id = format!("field-{}", item.name);
+    let hint_id = format!("{id}-hint");
+    let error_id = format!("{id}-error");
+    let described: Vec<&str> = [
+        item.hint.as_ref().map(|_| hint_id.as_str()),
+        item.error.as_ref().map(|_| error_id.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let described = (!described.is_empty()).then(|| described.join(" "));
+    let invalid = item.error.is_some().then_some("true");
+    let control = match &item.kind {
+        FieldKind::Number { min, max } => html! {
+            input id=(id) name=(item.name) type="number" inputmode="numeric" step="1"
+                min=[min] max=[max] value=(item.value) required[item.required]
+                aria-invalid=[invalid] aria-describedby=[described.as_deref()];
+        },
+        FieldKind::Lines => html! {
+            textarea id=(id) name=(item.name) rows="3" spellcheck="false" required[item.required]
+                aria-invalid=[invalid] aria-describedby=[described.as_deref()] { (item.value) }
+        },
+        FieldKind::Choice { options } => html! {
+            select id=(id) name=(item.name) required[item.required]
+                aria-invalid=[invalid] aria-describedby=[described.as_deref()] {
+                @if !options.iter().any(|option| option.value == item.value) {
+                    option value="" selected { "–" }
+                }
+                @for option in options {
+                    option value=(option.value) selected[option.value == item.value] { (option.label) }
+                }
+            }
+        },
+        // Text, and a kind this front end does not know yet.
+        _ => html! {
+            input id=(id) name=(item.name) type="text" value=(item.value) autocomplete="off"
+                spellcheck="false" required[item.required]
+                aria-invalid=[invalid] aria-describedby=[described.as_deref()];
+        },
+    };
+    html! {
+        div class=(if item.error.is_some() { "field invalid" } else { "field" }) {
+            label for=(id) { (item.label) }
+            (control)
+            @if let Some(hint) = &item.hint { p id=(hint_id) class="hint" { (hint) } }
+            @if let Some(error) = &item.error {
+                p id=(error_id) class="field-error" { (icon("alert")) span { (error) } }
+            }
+        }
+    }
+}
+
+/// Consecutive fields of the same group, in order.
+fn groups(fields: &[Field]) -> Vec<(Option<&str>, Vec<&Field>)> {
+    let mut groups: Vec<(Option<&str>, Vec<&Field>)> = Vec::new();
+    for item in fields {
+        let group = item.group.as_deref();
+        match groups.last_mut() {
+            Some((last, items)) if *last == group => items.push(item),
+            _ => groups.push((group, vec![item])),
+        }
+    }
+    groups
+}
+
+/// A form: its fields, and a button that posts them with the command and
+/// the session's CSRF token to [`COMMAND_PATH`]. Plain HTML: the server
+/// checks every field again and draws the form back with what is wrong.
+fn form(
+    cx: &Ctx,
+    title: &str,
+    note: Option<&str>,
+    command: &Command,
+    fields: &[Field],
+    submit: &str,
+    error: Option<&str>,
+) -> Markup {
+    let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
+        return html! {
+            section class="shelf" {
+                (heading(title))
+                p class="note" { a href="/login" { (cx.t("auth.sign_in")) } }
+            }
+        };
+    };
+    html! {
+        section class="shelf" {
+            (heading(title))
+            @if let Some(note) = note { p class="note" { (note) } }
+            form class="form" method="post" action=(COMMAND_PATH) {
+                @if let Some(error) = error {
+                    p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
+                }
+                input type="hidden" name="csrf" value=(csrf);
+                input type="hidden" name="command" value=(json);
+                @for (group, items) in groups(fields) {
+                    @let hidden = items.iter().all(|item| item.kind == FieldKind::Hidden);
+                    @if hidden {
+                        @for item in items { input type="hidden" name=(item.name) value=(item.value); }
+                    } @else if let Some(legend) = group {
+                        fieldset {
+                            legend { (legend) }
+                            @for item in items { (field_or_hidden(item)) }
+                        }
+                    } @else {
+                        @for item in items { (field_or_hidden(item)) }
+                    }
+                }
+                div class="form-actions" {
+                    button type="submit" class="button primary" { (submit) }
+                }
+            }
+        }
+    }
+}
+
+fn field_or_hidden(item: &Field) -> Markup {
+    if item.kind == FieldKind::Hidden {
+        html! { input type="hidden" name=(item.name) value=(item.value); }
+    } else {
+        field(item)
+    }
+}
+
+/// Lines a program wrote, each marked with its stream.
+fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Markup {
+    html! {
+        section class="shelf" {
+            (heading(title))
+            @if let Some(note) = note { p class="note" { (note) } }
+            @if lines.is_empty() {
+                p class="nil" { "–" }
+            } @else {
+                pre class="log" tabindex="0" aria-label=(title) {
+                    @for line in lines {
+                        span class=(match line.stream {
+                            Stream::Error => "line err",
+                            Stream::System => "line sys",
+                            _ => "line",
+                        }) { (line.text) }
+                        "\n"
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn body(cx: &Ctx, screen: &Screen) -> Markup {
     let has_hero = matches!(screen.blocks.first(), Some(Block::Hero { .. }));
-    let body = html! {
+    html! {
         @if !has_hero { (page_head(&screen.title, Some(screen.module))) }
         @for item in &screen.blocks { (block(cx, item)) }
-    };
-    layout(cx, &screen.title, body)
+    }
+}
+
+/// Draws any screen. A screen that opens with a hero needs no page heading.
+pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
+    layout(cx, &screen.title, body(cx, screen))
+}
+
+/// Draws a screen that must not reload by itself: a form, or what a form
+/// sent back.
+pub(crate) fn still_screen(cx: &Ctx, screen: &Screen) -> Markup {
+    still(cx, &screen.title, body(cx, screen))
 }
 
 #[cfg(test)]
@@ -306,6 +612,7 @@ mod tests {
             via: Via::Nothing,
             csrf: csrf.map(str::to_string),
             mode: AuthMode::Open,
+            machine: None,
         };
         let cx = Ctx {
             lang: Lang::En,
@@ -349,7 +656,8 @@ mod tests {
 
     #[test]
     fn text_from_services_is_escaped() {
-        let html = with_cx(None, |cx| cell(cx, &Cell::text("<script>x</script>"))).into_string();
+        let html =
+            with_cx(None, |cx| cell(cx, &Cell::text("<script>x</script>"), None)).into_string();
         assert!(!html.contains("<script>"));
     }
 
@@ -392,11 +700,11 @@ mod tests {
                 name: "blog".to_string(),
             },
         };
-        let html = with_cx(Some("token"), |cx| cell(cx, &command)).into_string();
+        let html = with_cx(Some("token"), |cx| cell(cx, &command, None)).into_string();
         assert!(html.contains("<details class=\"confirm\">"));
         assert!(html.contains("Restart web/blog?"));
         assert!(html.contains("name=\"csrf\" value=\"token\""));
-        let html = with_cx(None, |cx| cell(cx, &command)).into_string();
+        let html = with_cx(None, |cx| cell(cx, &command, None)).into_string();
         assert!(!html.contains("<form"));
     }
 
@@ -435,5 +743,237 @@ mod tests {
             html.contains("high"),
             "the band is written, not only coloured"
         );
+    }
+
+    fn sample_form(error: Option<&str>) -> Block {
+        use paapeos_core::presentation::ui::{Choice, Field};
+        let mut name = Field::new("name", "Name", FieldKind::Text);
+        name.required = true;
+        name.value = "<b>build</b>".to_string();
+        name.hint = Some("What people call it".to_string());
+        name.error = error.map(str::to_string);
+        name.group = Some("What runs".to_string());
+        let mut args = Field::new("args", "Arguments", FieldKind::Lines);
+        args.value = "all\ninstall".to_string();
+        args.group = Some("What runs".to_string());
+        let memory = Field::new(
+            "memory",
+            "Memory",
+            FieldKind::Number {
+                min: Some(1),
+                max: Some(64),
+            },
+        );
+        let mut retry = Field::new(
+            "retry",
+            "Retry",
+            FieldKind::Choice {
+                options: vec![
+                    Choice::new("never", "Never"),
+                    Choice::new("idempotent", "Safe to repeat"),
+                ],
+            },
+        );
+        retry.value = "idempotent".to_string();
+        let mut key = Field::new("key", "", FieldKind::Hidden);
+        key.value = "k-1".to_string();
+        Block::Form {
+            title: "New task".to_string(),
+            note: Some("Runs on a machine of the pool".to_string()),
+            command: Command::SubmitTask,
+            fields: vec![name, args, memory, retry, key],
+            submit: "Submit".to_string(),
+            error: error.map(|_| "Refused".to_string()),
+        }
+    }
+
+    #[test]
+    fn a_form_posts_its_command_and_fields_with_the_sessions_token() {
+        let html = with_cx(Some("token"), |cx| block(cx, &sample_form(None))).into_string();
+        assert!(html.contains("<form class=\"form\" method=\"post\" action=\"/actions/command\">"));
+        assert!(html.contains("name=\"csrf\" value=\"token\""));
+        assert!(html
+            .contains("name=\"command\" value=\"{&quot;action&quot;:&quot;submit_task&quot;}\""));
+        assert!(html.contains("<fieldset><legend>What runs</legend>"));
+        assert!(html.contains("<label for=\"field-name\">Name</label>"));
+        assert!(
+            html.contains("value=\"&lt;b&gt;build&lt;/b&gt;\""),
+            "values are escaped"
+        );
+        assert!(html.contains("aria-describedby=\"field-name-hint\""));
+        assert!(html.contains("required"));
+        assert!(html.contains(">all\ninstall</textarea>"));
+        assert!(html.contains("type=\"number\""));
+        assert!(html.contains("min=\"1\" max=\"64\""));
+        assert!(html.contains("<option value=\"idempotent\" selected>Safe to repeat</option>"));
+        assert!(html.contains("<input type=\"hidden\" name=\"key\" value=\"k-1\">"));
+        assert!(html.contains("<button type=\"submit\" class=\"button primary\">Submit</button>"));
+        assert!(!html.contains("aria-invalid"));
+        assert!(!html.contains("style="));
+    }
+
+    #[test]
+    fn a_refused_form_says_why_next_to_each_field() {
+        let html = with_cx(Some("token"), |cx| {
+            block(cx, &sample_form(Some("Too long")))
+        })
+        .into_string();
+        assert!(html.contains("class=\"field invalid\""));
+        assert!(html.contains("aria-invalid=\"true\""));
+        assert!(html.contains("aria-describedby=\"field-name-hint field-name-error\""));
+        assert!(html.contains("id=\"field-name-error\" class=\"field-error\""));
+        assert!(html.contains("Too long"));
+        assert!(html.contains("class=\"notice-inline failed\" role=\"alert\""));
+    }
+
+    #[test]
+    fn a_form_without_a_session_is_a_link_to_sign_in() {
+        let html = with_cx(None, |cx| block(cx, &sample_form(None))).into_string();
+        assert!(!html.contains("<form"));
+        assert!(html.contains("href=\"/login\""));
+    }
+
+    #[test]
+    fn a_log_marks_each_stream_and_escapes_what_programs_wrote() {
+        let line = |stream: Stream, text: &str| LogLine {
+            stream,
+            text: text.to_string(),
+        };
+        let html = with_cx(None, |cx| {
+            block(
+                cx,
+                &Block::Log {
+                    title: "Output".to_string(),
+                    note: None,
+                    lines: vec![
+                        line(Stream::Output, "<script>alert(1)</script>"),
+                        line(Stream::Error, "warning"),
+                        line(Stream::System, "killed"),
+                        line(Stream::Unknown, "newer"),
+                    ],
+                },
+            )
+        })
+        .into_string();
+        assert!(html.contains("<pre class=\"log\" tabindex=\"0\" aria-label=\"Output\">"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("<span class=\"line err\">warning</span>"));
+        assert!(html.contains("<span class=\"line sys\">killed</span>"));
+        assert!(html.contains("<span class=\"line\">newer</span>"));
+        let empty = with_cx(None, |cx| {
+            block(
+                cx,
+                &Block::Log {
+                    title: "Output".to_string(),
+                    note: None,
+                    lines: Vec::new(),
+                },
+            )
+        })
+        .into_string();
+        assert!(empty.contains("class=\"nil\""));
+    }
+
+    #[test]
+    fn targets_lead_to_their_pages_and_an_unknown_one_is_plain_text() {
+        use paapeos_core::pool::TaskId;
+        use paapeos_core::presentation::ui::Target;
+        let open = |target: Target| {
+            with_cx(None, |cx| {
+                cell(
+                    cx,
+                    &Cell::Open {
+                        text: "#7 build".to_string(),
+                        target,
+                    },
+                    None,
+                )
+            })
+            .into_string()
+        };
+        assert_eq!(
+            open(Target::Task { task: TaskId(7) }),
+            "<a href=\"/pool/tasks/7\">#7 build</a>"
+        );
+        assert_eq!(open(Target::Unknown), "#7 build");
+        let card = |target: Option<Target>| Card {
+            title: "Enrol".to_string(),
+            module: Some(paapeos_core::model::Module::Pool),
+            target,
+            ..Card::default()
+        };
+        assert_eq!(
+            href(&card(Some(Target::EnrolmentForm))).as_deref(),
+            Some("/pool/enrol")
+        );
+        assert_eq!(
+            href(&card(Some(Target::TaskForm))).as_deref(),
+            Some("/pool/tasks/new")
+        );
+        assert_eq!(href(&card(Some(Target::Unknown))).as_deref(), Some("/pool"));
+        assert_eq!(href(&card(None)).as_deref(), Some("/pool"));
+        let mut with_url = card(Some(Target::TaskForm));
+        with_url.url = Some("https://example.org/".to_string());
+        assert_eq!(href(&with_url).as_deref(), Some("https://example.org/"));
+    }
+
+    #[test]
+    fn pool_buttons_name_what_they_act_on_before_they_post() {
+        use paapeos_core::pool::{MachineId, TaskId};
+        let button = |command: Command| {
+            with_cx(Some("token"), |cx| {
+                cell(
+                    cx,
+                    &Cell::Command {
+                        label: "Go".to_string(),
+                        command,
+                    },
+                    Some("builder"),
+                )
+            })
+            .into_string()
+        };
+        let cancel = button(Command::CancelTask { task: TaskId(7) });
+        assert!(cancel.contains("Cancel task #7?"));
+        assert!(cancel.contains("action=\"/actions/command\""));
+        assert!(cancel.contains("{&quot;action&quot;:&quot;cancel_task&quot;,&quot;task&quot;:7}"));
+        assert!(cancel.contains("aria-label=\"Go builder\""));
+        assert!(button(Command::RetryTask { task: TaskId(7) }).contains("Run task #7 again?"));
+        let drain = button(Command::DrainMachine {
+            machine: MachineId(2),
+            drain: true,
+        });
+        assert!(drain.contains("Drain builder?"));
+        assert!(drain.contains("button danger small"));
+        let resume = button(Command::DrainMachine {
+            machine: MachineId(2),
+            drain: false,
+        });
+        assert!(resume.contains("class=\"button small\""));
+        // An action this build does not know is its label, without a button.
+        assert_eq!(button(Command::Unknown), "Go");
+        // Without a session there is nothing to press.
+        let none = with_cx(None, |cx| {
+            cell(
+                cx,
+                &Cell::Command {
+                    label: "Go".to_string(),
+                    command: Command::CancelTask { task: TaskId(7) },
+                },
+                None,
+            )
+        })
+        .into_string();
+        assert!(!none.contains("<form"));
+    }
+
+    #[test]
+    fn code_to_copy_has_a_button_that_waits_for_the_script() {
+        let html = with_cx(None, |cx| copyable(cx, "paapeos-agent join")).into_string();
+        assert!(html.contains("<div class=\"code-box\"><pre><code>paapeos-agent join</code></pre>"));
+        assert!(html.contains(
+            "<button type=\"button\" class=\"chip copy\" data-copy data-done=\"Copied\" hidden>"
+        ));
+        assert!(html.contains("<span aria-live=\"polite\">Copy</span>"));
     }
 }

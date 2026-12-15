@@ -129,9 +129,9 @@ jobs:
           if-no-files-found: error
 
   cli:
-    name: paapeos command (${{ matrix.os }})
-    # The paapeos command runs on Linux, macOS and Windows: build and test
-    # it, and the client it uses, on each.
+    name: paapeos command and agent (${{ matrix.os }})
+    # The paapeos command and the machine agent run on Linux, macOS and
+    # Windows: build and test them, and the client they use, on each.
     strategy:
       fail-fast: false
       matrix:
@@ -147,13 +147,15 @@ jobs:
         with:
           cache-key: cli
       - name: Test
-        run: cargo test --locked -p paapeos-client -p paapeos-cli
+        run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent
       - name: Build
-        run: cargo build --release --locked -p paapeos-cli
+        run: cargo build --release --locked -p paapeos-cli -p paapeos-agent
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paapeos-${{ matrix.os }}
           path: |
             target/release/paapeos
             target/release/paapeos.exe
+            target/release/paapeos-agent
+            target/release/paapeos-agent.exe
           if-no-files-found: error

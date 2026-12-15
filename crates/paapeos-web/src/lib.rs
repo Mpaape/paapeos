@@ -18,10 +18,11 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::{Json, Router};
 use maud::Markup;
+use paapeos_app::pool::Pool;
 use paapeos_app::screens::Texts;
 use paapeos_app::Service;
 use paapeos_core::config::Config;
-use paapeos_core::model::{Module, Principal};
+use paapeos_core::model::{Module, Principal, Role};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::AdapterInfo;
 use routes::{Access, Kind};
@@ -78,6 +79,17 @@ impl AppState {
         }
     }
 
+    /// The machine pool, when it is on. Never in open mode: submitting a
+    /// task runs a command on a machine, which needs a signed-in operator,
+    /// so the composition root refuses that configuration and this answers
+    /// `None` should one get here anyway.
+    pub(crate) fn pool(&self) -> Option<&Pool> {
+        if self.auth.mode() == AuthMode::Open {
+            return None;
+        }
+        self.service.pool().map(|pool| &**pool)
+    }
+
     /// What the kernel needs to write a screen in one language, for one caller.
     pub(crate) fn texts<'a>(&'a self, lang: Lang, caller: Option<&'a Principal>) -> Texts<'a> {
         Texts {
@@ -109,6 +121,7 @@ impl AppState {
             &snapshot,
         );
         document.push_str(&context::inventory(&self.config.inventory));
+        document.push_str(&context::pool(self.pool()).await);
         document
     }
 }
@@ -201,21 +214,50 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Finds out who is calling: a bearer token, else a session cookie, else
-/// nobody. A bearer token that is not valid is refused here, whatever the
-/// route, so a client with a wrong token learns it at once. An
-/// `Authorization` header with another scheme is ignored.
+/// nobody. A bearer token is one of `[[auth.tokens]]`, or, when the pool is
+/// on, a machine's credential (the role `machine`). A bearer token that is
+/// not valid is refused here, whatever the route, so a client with a wrong
+/// token learns it at once. An `Authorization` header with another scheme
+/// is ignored.
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
     let mode = state.auth.mode();
     let bearer = bearer_token(request.headers());
     let caller = if let Some(token) = bearer {
-        let Some(principal) = state.auth.verify(&token) else {
-            return unauthorized("invalid_token", "the bearer token is not valid");
-        };
-        Caller {
-            principal: Some(principal),
-            via: Via::Token,
-            csrf: None,
-            mode,
+        if let Some(principal) = state.auth.verify(&token) {
+            Caller {
+                principal: Some(principal),
+                via: Via::Token,
+                csrf: None,
+                mode,
+                machine: None,
+            }
+        } else {
+            let machine = match state.pool() {
+                Some(pool) => match pool.authenticate(&token).await {
+                    Ok(machine) => machine,
+                    Err(error) => {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            Json(serde_json::json!({ "error": error.to_string() })),
+                        )
+                            .into_response()
+                    }
+                },
+                None => None,
+            };
+            let Some(machine) = machine else {
+                return unauthorized("invalid_token", "the bearer token is not valid");
+            };
+            Caller {
+                principal: Some(Principal {
+                    name: machine.actor,
+                    role: Role::Machine,
+                }),
+                via: Via::Token,
+                csrf: None,
+                mode,
+                machine: Some(machine.id),
+            }
         }
     } else {
         match cookie_value(request.headers(), SESSION_COOKIE).and_then(|c| state.auth.session(c)) {
@@ -224,12 +266,14 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 via: Via::Session,
                 csrf: Some(session.csrf),
                 mode,
+                machine: None,
             },
             None => Caller {
                 principal: None,
                 via: Via::Nothing,
                 csrf: None,
                 mode,
+                machine: None,
             },
         }
     };
@@ -237,13 +281,16 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
     next.run(request).await
 }
 
-/// Applies one route's access rule to the caller `identify` found.
+/// Applies one route's access rule to the caller `identify` found. A
+/// caller who is known but may not use the route (a machine on any other
+/// route, a person on a machine's route) is refused with 403.
 async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Response {
     let caller = request.extensions().get::<Caller>().cloned();
     let allowed = match (access, &caller) {
         (Access::Public, _) => true,
         (Access::Read, Some(caller)) => caller.may_read(),
-        (Access::Act, Some(caller)) => caller.principal.is_some(),
+        (Access::Act, Some(caller)) => caller.is_person(),
+        (Access::Machine, Some(caller)) => caller.machine.is_some(),
         _ => false,
     };
     if allowed {
@@ -260,6 +307,18 @@ async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Resp
             "/".to_string()
         };
         return Redirect::to(&format!("/login?next={}", percent_encode(&back))).into_response();
+    }
+    if caller.is_some_and(|caller| caller.principal.is_some()) {
+        let message = if access == Access::Machine {
+            "only a machine of the pool, with its own credential, may call this route"
+        } else {
+            "a machine's credential only reaches the pool's routes about that machine"
+        };
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": message })),
+        )
+            .into_response();
     }
     unauthorized(
         "invalid_request",
@@ -411,6 +470,12 @@ pub(crate) fn accept_language(header: &str) -> Option<Lang> {
 
 #[cfg(test)]
 mod access_tests;
+
+#[cfg(test)]
+mod pool_tests;
+
+#[cfg(test)]
+mod pool_page_tests;
 
 #[cfg(test)]
 mod tests {

@@ -38,7 +38,8 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-web` | HTTP API, MCP, web UI; route catalog is the single source |
 | `crates/paapeos-client` | Rust client for the API |
 | `crates/paapeos-cli` | `paapeos` command line and terminal UI |
-| `crates/paaped` | the server binary |
+| `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
+| `crates/paaped` | the server binary; its `tests/` hold the end-to-end tests (a real server and real agents) |
 | `docs/` | Diátaxis: tutorials, how-to, reference, explanation, ADRs |
 | `docs/roadmap.md` | what comes next and in which order |
 
@@ -80,7 +81,13 @@ operating systems). Update `CHANGELOG.md` and the docs in the same change.
 
 ## Next (0.10), in this order
 
-1. Machine pool and enrolment, task scheduler and runner adapters.
+1. Machine pool and enrolment, task scheduler and runner adapters: in
+   place (the agent, the Kubernetes Job runner, the API, the CLI, the web
+   pages). See
+   [docs/explanation/pool-and-scheduler.md](docs/explanation/pool-and-scheduler.md);
+   the contract is ADR 9 and ADR 10, and its acceptance tests are in
+   `crates/paaped/tests/pool_*.rs`. Weakening one of them to make a change
+   pass is not allowed.
 2. Identity: single sign-on. paapeOS is an OpenID Connect relying party for
    people (any standards-compliant provider; none is assumed) and keeps
    tokens for machines and agents. Roles come from provider groups. The

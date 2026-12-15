@@ -10,10 +10,16 @@
 //! - **The policy** (`[auth] mode`): in `open` mode anyone may read, as
 //!   before; in `token` mode reading needs a token or a session too. Actions
 //!   always need a signed-in caller, and an operator (see ADR 4).
+//! - **Machines of the pool** (ADR 10) send their own credential as a bearer
+//!   token. It is not configured here: it comes from joining the pool, and
+//!   gives the role `machine`, which reaches only the pool's routes about
+//!   that machine. It never opens a browser session, and no
+//!   `[[auth.tokens]]` entry may have that role.
 //!
 //! Tokens, session cookies and CSRF tokens are compared in constant time.
 
 use paapeos_core::model::{Principal, Role};
+use paapeos_core::pool::MachineId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -141,14 +147,29 @@ pub struct Caller {
     pub csrf: Option<String>,
     /// The server's mode.
     pub mode: AuthMode,
+    /// The machine of the pool the caller is, when it sent a machine
+    /// credential; its principal then has the role `machine`.
+    pub machine: Option<MachineId>,
 }
 
 impl Caller {
-    /// Whether this caller may read: anyone in open mode, the signed-in in
-    /// token mode.
+    /// Whether this caller may read the modules: a viewer or an operator,
+    /// or anyone anonymous in open mode. A machine of the pool never.
     #[must_use]
     pub fn may_read(&self) -> bool {
-        self.mode == AuthMode::Open || self.principal.is_some()
+        match &self.principal {
+            Some(principal) => principal.role.may_read(),
+            None => self.mode == AuthMode::Open,
+        }
+    }
+
+    /// Whether a person signed in: a token or a session of a viewer or an
+    /// operator, not a machine.
+    #[must_use]
+    pub fn is_person(&self) -> bool {
+        self.principal
+            .as_ref()
+            .is_some_and(|principal| principal.role.for_people())
     }
 
     /// Whether `sent` is this session's CSRF token.
@@ -208,10 +229,11 @@ impl Auth {
                     entry.name
                 ));
             }
-            if entry.role == Role::Unknown {
+            if !entry.role.for_people() {
                 // `Role` reads a word it does not know as `Unknown`, so a
                 // newer server's answer still parses; in the configuration
-                // that is a mistake, not a role with no rights.
+                // that is a mistake, not a role with no rights. `machine` is
+                // only ever given by joining the pool.
                 return Err(format!(
                     "auth.tokens: \"{}\" has a role that is not viewer or operator",
                     entry.name
@@ -393,7 +415,8 @@ fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
 
-fn random_hex() -> Result<String, getrandom::Error> {
+/// 256 random bits as hexadecimal.
+pub(crate) fn random_hex() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)?;
     Ok(hex(&bytes))
@@ -525,6 +548,10 @@ mod tests {
         assert!(toml::from_str::<AuthSettings>("mode = \"closed\"\n").is_err());
         assert!(refused(&entry("x", "admin", "a-token-0123456789abcdef")));
         assert!(refused(&entry("x", "unknown", "a-token-0123456789abcdef")));
+        assert!(
+            refused(&entry("x", "machine", "a-token-0123456789abcdef")),
+            "machine credentials come from joining the pool only"
+        );
         assert!(Auth::from_settings(&AuthSettings::default()).is_ok());
     }
 
@@ -545,6 +572,7 @@ mod tests {
             via: Via::Session,
             csrf: Some(session.csrf.clone()),
             mode: AuthMode::Token,
+            machine: None,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

@@ -1,6 +1,6 @@
 # 5. An installable app, and the one script it needs
 
-Date: 2026-12-14. Status: accepted. Amends [ADR 2](0002-server-rendered-interface.md).
+Date: 2026-12-14. Status: accepted, amended by [ADR 11](0011-copy-buttons.md). Amends [ADR 2](0002-server-rendered-interface.md).
 
 ## Context
 
