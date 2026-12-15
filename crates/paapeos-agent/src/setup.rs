@@ -153,7 +153,7 @@ pub fn warn_if_plain(server: &str) {
 /// The runners this machine offers: processes always, and containers with
 /// the first of `engines` that answers.
 pub async fn executors(engines: &[EngineKind], grace: Duration) -> Executors {
-    let mut executors: Vec<Arc<dyn Executor>> = vec![Arc::new(ProcessExecutor)];
+    let mut executors: Vec<Arc<dyn Executor>> = vec![Arc::new(ProcessExecutor::default())];
     if let Some(engine) = Engine::detect(engines).await {
         tracing::info!(
             engine = engine.kind.command(),

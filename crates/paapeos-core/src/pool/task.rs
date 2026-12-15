@@ -312,6 +312,35 @@ fn unknown(field: &str) -> ValidationError {
     }
 }
 
+/// Whether a process reads the variable `name` to choose the program it
+/// starts or the code it loads: the search path (`PATH`, and `PATHEXT` and
+/// `ComSpec` on Windows), and what the dynamic loader or the C library
+/// read (`LD_*`, `DYLD_*`, `GCONV_PATH`). Compared without regard to case.
+///
+/// A task that sets one could run another program than the one its
+/// profile allows, so only a `free_form` profile lets a process task set
+/// them ([`Profile::admit`](super::Profile::admit)). Inside a container
+/// they are harmless.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::pool::steers_program;
+///
+/// assert!(steers_program("PATH") && steers_program("ld_preload"));
+/// assert!(steers_program("DYLD_INSERT_LIBRARIES") && steers_program("ComSpec"));
+/// assert!(!steers_program("RUST_LOG") && !steers_program("LDFLAGS"));
+/// ```
+#[must_use]
+pub fn steers_program(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "PATH" | "PATHEXT" | "COMSPEC" | "GCONV_PATH"
+    ) || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+}
+
 /// One environment variable of a task: a value, or the name of a secret the
 /// machine resolves itself.
 ///
@@ -495,7 +524,8 @@ fn validate_relative_path(field: &str, path: &str) -> Result<(), ValidationError
 /// A process the machine's agent starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessSpec {
-    /// The program, by name (looked up in the machine's path) or by path.
+    /// The program, by name (looked up in the search path of the machine's
+    /// agent, never the task's own `PATH`) or by path.
     pub command: String,
     /// Its arguments, handed over as they are, without a shell.
     #[serde(default)]

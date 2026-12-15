@@ -87,7 +87,10 @@ An attempt runs only after the server accepted its start, in its own
 scratch directory, with its inputs checked first.
 
 - **Process runner** (always offered): the command runs directly, never
-  through a shell, from a minimal environment (`PATH`, `HOME`, the user and
+  through a shell; a name without a path is looked up in the agent's own
+  `PATH`, never the task's (a task's `PATH` only reaches what its program
+  starts), and refused when it is not there. It runs from a minimal
+  environment (`PATH`, `HOME`, the user and
   locale variables, and on Windows the variables the system needs), plus the
   task's own variables and `PAAPEOS_TASK`, `PAAPEOS_ATTEMPT`,
   `PAAPEOS_SCRATCH`; `TMPDIR`, `TEMP` and `TMP` point into the scratch

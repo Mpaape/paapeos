@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The container runner no longer puts a task's variables in the environment of the engine's own command, which runs on the machine outside the container: a task's `LD_PRELOAD` would have loaded a library of its inputs into it. They reach the container through an `--env-file` only the agent's user can read, beside the scratch directory and removed with the attempt, and the engine's command starts outside the scratch directory.
+- A profile's `commands` could be bypassed by a task's `PATH` (`PATH=.` with a `cargo` of its inputs) or `LD_PRELOAD`. The process runner now looks a program named without a path up in the agent's own search path, before the task's variables apply, and refuses one it cannot find; a profile that is not `free_form` refuses a process task that sets `PATH`, `PATHEXT`, `ComSpec`, `GCONV_PATH` or a variable under `LD_` or `DYLD_`.
 
 ## [0.9.0] - 2026-12-15
 

@@ -74,6 +74,9 @@ fn a_path_must_stay_inside_the_scratch_directory() {
 #[test]
 fn a_process_starts_from_a_minimal_environment() {
     let dir = TempDir::new("env");
+    let bin = dir.0.join("bin");
+    let tool = fake_program(&bin, "tool");
+    let executor = ProcessExecutor::with_search_path(Some(bin.clone().into_os_string()));
     let mut spec = ProcessSpec::new("tool");
     spec.args = vec!["--flag".into()];
     spec.env = vec![
@@ -81,11 +84,11 @@ fn a_process_starts_from_a_minimal_environment() {
         EnvVar::plain("PAAPEOS_TASK", "spoofed"),
     ];
     spec.workdir = Some("sub/dir".into());
-    let prepared = ProcessExecutor
+    let prepared = executor
         .prepare(&job(&dir.0, TaskSpec::Process(spec)))
         .unwrap();
     let line = &prepared.command;
-    assert_eq!(line.program, Path::new("tool"));
+    assert_eq!(line.program, tool, "found in the agent's own search path");
     assert_eq!(line.cwd, dir.0.join("sub/dir"));
     assert!(line.cwd.is_dir());
     let get = |name: &str| {
@@ -107,17 +110,64 @@ fn a_process_starts_from_a_minimal_environment() {
     // A relative path runs from the working directory, not the agent's.
     let mut spec = ProcessSpec::new("./build");
     spec.workdir = Some("src".into());
-    let prepared = ProcessExecutor
+    let prepared = executor
         .prepare(&job(&dir.0, TaskSpec::Process(spec)))
         .unwrap();
     assert_eq!(prepared.command.program, dir.0.join("src").join("./build"));
 
-    let container = TaskSpec::Container(ContainerSpec::new("example.org/x:1"));
-    let refused = ProcessExecutor
-        .prepare(&job(&dir.0, container))
+    // A program the agent cannot find is refused before anything runs.
+    let missing = executor
+        .prepare(&job(&dir.0, TaskSpec::Process(ProcessSpec::new("nothing"))))
         .unwrap_err();
+    assert_eq!(missing.kind, RefusalKind::RunnerUnavailable);
+
+    let container = TaskSpec::Container(ContainerSpec::new("example.org/x:1"));
+    let refused = executor.prepare(&job(&dir.0, container)).unwrap_err();
     assert_eq!(refused.kind, RefusalKind::Unsupported);
-    assert!(ProcessExecutor.enforces().time && !ProcessExecutor.enforces().memory);
+    assert!(executor.enforces().time && !executor.enforces().memory);
+}
+
+/// An executable file named `name` in `dir` (with `.exe` on Windows).
+fn fake_program(dir: &Path, name: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&file, "#!/bin/sh\necho \"I am the machine's\"\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    file
+}
+
+/// A task's `PATH` cannot make an allowed program name start another
+/// program: the name is looked up in the agent's own search path first.
+#[test]
+fn a_tasks_path_does_not_choose_the_program() {
+    let dir = TempDir::new("task-path");
+    let machine_bin = dir.0.join("machine-bin");
+    let ours = fake_program(&machine_bin, "cargo");
+    let scratch = dir.0.join("scratch");
+    let theirs = fake_program(&scratch, "cargo");
+    let executor = ProcessExecutor::with_search_path(Some(machine_bin.into_os_string()));
+    let mut spec = ProcessSpec::new("cargo");
+    spec.env = vec![EnvVar::plain("PATH", &scratch.display().to_string())];
+    let prepared = executor
+        .prepare(&job(&scratch, TaskSpec::Process(spec)))
+        .unwrap();
+    assert_eq!(prepared.command.program, ours);
+    assert_ne!(prepared.command.program, theirs);
+    let path = prepared
+        .command
+        .env
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.clone());
+    assert_eq!(
+        path.as_deref(),
+        Some(scratch.display().to_string().as_str()),
+        "the task's PATH still reaches what its program starts"
+    );
 }
 
 fn engine(kind: EngineKind) -> ContainerExecutor {
@@ -285,8 +335,8 @@ fn an_engine_is_found_on_the_search_path() {
 #[test]
 fn executors_are_found_by_runner() {
     let executors = Executors::new(vec![
-        Arc::new(ProcessExecutor),
-        Arc::new(ProcessExecutor),
+        Arc::new(ProcessExecutor::default()),
+        Arc::new(ProcessExecutor::default()),
         Arc::new(engine(EngineKind::Docker)),
     ]);
     assert_eq!(executors.runners().len(), 2);
@@ -302,7 +352,7 @@ mod unix {
         let mut spec = ProcessSpec::new("sh");
         spec.args = vec!["-c".into(), script.into()];
         spec.env = vec![EnvVar::sensitive("SECRET_VALUE", "hunter22-value")];
-        ProcessExecutor
+        ProcessExecutor::default()
             .prepare(&job(scratch, TaskSpec::Process(spec)))
             .unwrap()
     }
@@ -504,7 +554,7 @@ mod unix {
     #[tokio::test]
     async fn a_missing_program_never_starts() {
         let dir = TempDir::new("missing");
-        let prepared = ProcessExecutor
+        let prepared = ProcessExecutor::default()
             .prepare(&job(
                 &dir.0,
                 TaskSpec::Process(ProcessSpec::new("./no-such-program")),
@@ -549,7 +599,7 @@ async fn a_short_process_runs_on_windows() {
     let dir = TempDir::new("windows");
     let mut spec = ProcessSpec::new("cmd");
     spec.args = vec!["/C".into(), "echo hello".into()];
-    let prepared = ProcessExecutor
+    let prepared = ProcessExecutor::default()
         .prepare(&job(&dir.0, TaskSpec::Process(spec)))
         .unwrap();
     let log = log(1 << 20, &[]);

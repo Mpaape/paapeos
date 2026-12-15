@@ -79,9 +79,9 @@ pub use schedule::{
     Score, Unschedulable, Verdict, GPU_PENALTY,
 };
 pub use task::{
-    ContainerSpec, Digest, EnvVar, GpuRequest, Input, InputMismatch, Isolation, NetworkAccess,
-    Priority, ProcessSpec, Requirements, RetryPolicy, Task, TaskId, TaskRequest, TaskSpec,
-    TaskState, REDACTED,
+    steers_program, ContainerSpec, Digest, EnvVar, GpuRequest, Input, InputMismatch, Isolation,
+    NetworkAccess, Priority, ProcessSpec, Requirements, RetryPolicy, Task, TaskId, TaskRequest,
+    TaskSpec, TaskState, REDACTED,
 };
 pub use timing::{Timing, TimingError};
 pub use validate::{

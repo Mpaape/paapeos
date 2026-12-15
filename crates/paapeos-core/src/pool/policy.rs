@@ -8,7 +8,7 @@
 //! any command at all needs a profile that says `free_form = true`.
 
 use super::machine::RunnerKind;
-use super::task::{Isolation, NetworkAccess, Requirements, TaskRequest, TaskSpec};
+use super::task::{steers_program, Isolation, NetworkAccess, Requirements, TaskRequest, TaskSpec};
 use super::timing::Timing;
 use super::validate::{limits, validate_name, validate_operator_labels, ValidationError};
 use serde::{Deserialize, Serialize};
@@ -211,6 +211,16 @@ pub enum PolicyError {
     /// The task wants the network and the profile forbids it.
     #[error("the profile does not allow network access")]
     Network,
+    /// A process task sets a variable that chooses which program starts or
+    /// what it loads, and the profile is not `free_form`.
+    #[error(
+        "the profile does not allow the variable {name}: it can make the process start or load \
+         another program than the one allowed; only a free_form profile allows it"
+    )]
+    Variable {
+        /// The variable.
+        name: String,
+    },
 }
 
 fn image_allowed(pattern: &str, image: &str) -> bool {
@@ -301,6 +311,13 @@ impl Profile {
                     if !self.commands.contains(&process.command) {
                         return Err(PolicyError::Command {
                             command: process.command.clone(),
+                        });
+                    }
+                    // `PATH=.` or `LD_PRELOAD` would run another program
+                    // under the allowed name.
+                    if let Some(var) = process.env.iter().find(|var| steers_program(&var.name)) {
+                        return Err(PolicyError::Variable {
+                            name: var.name.clone(),
                         });
                     }
                 }
@@ -472,6 +489,53 @@ mod tests {
         };
         assert!(open.admit(&process("/bin/sh")).is_ok());
         assert!(Profile::default().admit(&process("cargo")).is_err());
+    }
+
+    /// An allowed command name cannot be made to start another program
+    /// through the variables that choose it or what it loads.
+    #[test]
+    fn an_allowed_command_cannot_be_steered_to_another_program() {
+        let profile = builds();
+        for name in [
+            "PATH",
+            "Path",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "DYLD_INSERT_LIBRARIES",
+            "PATHEXT",
+            "ComSpec",
+            "GCONV_PATH",
+        ] {
+            let mut steered = process("cargo");
+            let TaskSpec::Process(spec) = &mut steered.spec else {
+                unreachable!()
+            };
+            spec.env = vec![EnvVar::plain(name, ".")];
+            assert_eq!(
+                profile.admit(&steered),
+                Err(PolicyError::Variable { name: name.into() }),
+                "{name}"
+            );
+            // A free-form profile runs anything anyway.
+            let open = Profile {
+                free_form: true,
+                ..Profile::default()
+            };
+            assert!(open.admit(&steered).is_ok(), "{name}");
+        }
+        let mut plain = process("cargo");
+        let TaskSpec::Process(spec) = &mut plain.spec else {
+            unreachable!()
+        };
+        spec.env = vec![EnvVar::plain("RUST_LOG", "info")];
+        assert!(profile.admit(&plain).is_ok());
+        // Inside a container these variables reach the container only.
+        let mut image = container("registry.example.org/ci:1");
+        let TaskSpec::Container(spec) = &mut image.spec else {
+            unreachable!()
+        };
+        spec.env = vec![EnvVar::plain("LD_LIBRARY_PATH", "/opt/lib")];
+        assert!(profile.admit(&image).is_ok());
     }
 
     #[test]

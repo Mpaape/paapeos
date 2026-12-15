@@ -308,7 +308,7 @@ impl Running {
             server: url,
             machine: MachineId(1),
             registration,
-            executors: Executors::new(vec![Arc::new(ProcessExecutor)]),
+            executors: Executors::new(vec![Arc::new(ProcessExecutor::default())]),
             secrets: Secrets::new(paths.secrets_dir()),
             inputs: Inputs::new(paths.bundles_dir(), None),
             paths,

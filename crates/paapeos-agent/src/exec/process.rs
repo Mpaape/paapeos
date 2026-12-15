@@ -1,7 +1,8 @@
 //! The process executor: a program of the machine's own system.
 
-use super::{base_env, with_env, CommandLine, Executor, Job, Prepared, Refusal};
+use super::{base_env, find_program, with_env, CommandLine, Executor, Job, Prepared, Refusal};
 use paapeos_core::pool::{Enforcement, RefusalKind, RunnerKind, TaskSpec};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 /// Runs a task's program directly (never through a shell), in the
@@ -9,8 +10,32 @@ use std::path::{Component, Path, PathBuf};
 /// the time limit only: processor, memory, disk and network limits need
 /// isolation it does not have, so a task that requires them is never
 /// placed on it.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ProcessExecutor;
+///
+/// A program named without a path is looked up in the agent's own search
+/// path, before the task's variables are applied: a task's `PATH` changes
+/// what its program finds, never which program starts, so a profile that
+/// allows `cargo` runs the machine's `cargo`, not one from the task's
+/// inputs.
+#[derive(Debug, Clone)]
+pub struct ProcessExecutor {
+    search_path: Option<OsString>,
+}
+
+impl Default for ProcessExecutor {
+    /// Looks programs up in the agent's own `PATH`.
+    fn default() -> Self {
+        ProcessExecutor::with_search_path(std::env::var_os("PATH"))
+    }
+}
+
+impl ProcessExecutor {
+    /// An executor that looks programs up in `search_path` (a `PATH`
+    /// value), whatever the tasks set.
+    #[must_use]
+    pub fn with_search_path(search_path: Option<OsString>) -> ProcessExecutor {
+        ProcessExecutor { search_path }
+    }
+}
 
 impl Executor for ProcessExecutor {
     fn kind(&self) -> RunnerKind {
@@ -43,7 +68,17 @@ impl Executor for ProcessExecutor {
         })?;
         let command = Path::new(&spec.command);
         let has_separator = spec.command.contains('/') || spec.command.contains('\\');
-        let program = if has_separator && command.is_relative() {
+        let program = if !has_separator && !command.is_absolute() {
+            find_program(&spec.command, self.search_path.as_deref()).ok_or_else(|| {
+                Refusal::new(
+                    RefusalKind::RunnerUnavailable,
+                    format!(
+                        "{} is not in the search path of this machine's agent",
+                        spec.command
+                    ),
+                )
+            })?
+        } else if command.is_relative() {
             cwd.join(command)
         } else {
             command.to_path_buf()

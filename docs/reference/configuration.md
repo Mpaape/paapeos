@@ -131,7 +131,7 @@ Every task names a profile and gets only what it allows. A profile without
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. |
+| `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. A name without a path is looked up in the search path of the machine's agent, never the task's; such a task may not set `PATH`, `PATHEXT`, `ComSpec`, `GCONV_PATH` or a variable under `LD_` or `DYLD_`. An allowed program still does what its inputs say (a build runs the build scripts it is given), and may read other variables of its own. |
 | `images` | list of strings | `[]` | Images a container task may use: exact references, or prefixes ending in `*`. |
 | `free_form` | boolean | `false` | Any command or image. Only for profiles kept to trusted callers. |
 | `runners` | list of `"process"`, `"container"`, `"cluster"` | all | Runners its tasks may use. |

@@ -98,7 +98,9 @@ impl Engine {
 /// trying the extensions of `PATHEXT` on Windows.
 #[must_use]
 pub fn find_program(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    let extensions: Vec<String> = if cfg!(windows) {
+    // On Windows a name without an extension is tried with each of
+    // `PATHEXT`; one that has an extension is taken as it is.
+    let extensions: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
             .split(';')
