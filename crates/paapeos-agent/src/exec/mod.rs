@@ -29,7 +29,7 @@ use paapeos_core::pool::{
 };
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -201,6 +201,73 @@ impl Stop {
     }
 }
 
+/// How often a lease that has not run out on the monotonic clock is
+/// looked at on the wall clock.
+const WALL_CHECK: Duration = Duration::from_secs(1);
+
+/// When a lease runs out, on two clocks. The monotonic clock is not moved
+/// by a change of the system's time, but it stops while the machine sleeps
+/// (on Linux and macOS); the wall clock goes on. The lease has run out once
+/// either says so, so a laptop that wakes after its lease kills the attempt
+/// within a second, whatever its next heartbeat says. A wall clock set
+/// forward only fences early, never late.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lease {
+    at: Instant,
+    wall: SystemTime,
+}
+
+impl Lease {
+    /// The lease that runs out `length` after `start`, a moment already
+    /// passed (when the request that brought it was sent).
+    #[must_use]
+    pub fn after(start: Instant, length: Duration) -> Lease {
+        let now = SystemTime::now();
+        let since = Instant::now().saturating_duration_since(start);
+        let wall_start = now.checked_sub(since).unwrap_or(now);
+        Lease {
+            at: start + length,
+            // Too far to say: it has run out, the safe side.
+            wall: wall_start.checked_add(length).unwrap_or(wall_start),
+        }
+    }
+
+    /// A lease on two clocks that disagree, as after a sleep.
+    #[cfg(test)]
+    pub(crate) fn on_clocks(at: Instant, wall: SystemTime) -> Lease {
+        Lease { at, wall }
+    }
+
+    /// Whether it has run out at `now` on the monotonic clock, or now on
+    /// the wall clock.
+    #[must_use]
+    pub fn ran_out(&self, now: Instant) -> bool {
+        now >= self.at || SystemTime::now() >= self.wall
+    }
+
+    /// Whether it lasts longer than `other` (on the monotonic clock).
+    #[must_use]
+    pub fn outlasts(&self, other: &Lease) -> bool {
+        self.at > other.at
+    }
+
+    /// When to look at it again: when it runs out on the monotonic clock,
+    /// or sooner for the wall clock.
+    fn next_check(&self, now: Instant) -> Instant {
+        self.at.min(now + WALL_CHECK)
+    }
+}
+
+/// Waits until `lease` has run out.
+async fn lapse(lease: Lease) {
+    loop {
+        tokio::time::sleep_until(lease.next_check(Instant::now())).await;
+        if lease.ran_out(Instant::now()) {
+            return;
+        }
+    }
+}
+
 /// What the rest of the agent tells a running attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Control {
@@ -209,7 +276,7 @@ pub struct Control {
     /// When its lease runs out: kill it then, unless renewed. Before the
     /// server accepted its start, when the agent stops preparing it. `None`
     /// when it has none.
-    pub lease: Option<Instant>,
+    pub lease: Option<Lease>,
 }
 
 impl Control {
@@ -219,7 +286,7 @@ impl Control {
     pub fn stop_at(&self, now: Instant) -> Option<Stop> {
         self.stop.or_else(|| {
             self.lease
-                .filter(|lease| now >= *lease)
+                .filter(|lease| lease.ran_out(now))
                 .map(|_| Stop::Fence)
         })
     }
@@ -235,7 +302,7 @@ pub async fn stopped(control: &mut watch::Receiver<Control>) -> Stop {
         }
         let lapsed = async {
             match now.lease {
-                Some(lease) => tokio::time::sleep_until(lease).await,
+                Some(lease) => lapse(lease).await,
                 None => std::future::pending().await,
             }
         };
@@ -325,7 +392,8 @@ pub async fn supervise(
     let deadline = Instant::now() + timeout;
     let far = Instant::now() + Duration::from_secs(100 * 365 * 86_400);
     let ended = loop {
-        let lease = control.borrow().lease.unwrap_or(far);
+        let lease = control.borrow().lease;
+        let check = lease.map_or(far, |lease| lease.next_check(Instant::now()));
         tokio::select! {
             status = child.wait() => {
                 break match status {
@@ -334,7 +402,11 @@ pub async fn supervise(
                 };
             }
             () = tokio::time::sleep_until(deadline) => break Ended::TimedOut(timeout),
-            () = tokio::time::sleep_until(lease) => break Ended::Stopped(Stop::Fence),
+            () = tokio::time::sleep_until(check) => {
+                if lease.is_some_and(|lease| lease.ran_out(Instant::now())) {
+                    break Ended::Stopped(Stop::Fence);
+                }
+            }
             changed = control.changed() => {
                 if changed.is_err() {
                     // Nobody can stop it any more: the agent is going away.

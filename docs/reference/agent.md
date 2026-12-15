@@ -170,6 +170,13 @@ GPU.
   counted from when the heartbeat was **sent**. When a lease runs out (the
   server cannot be reached, or does not renew it), the agent kills the
   attempt's whole process tree and reports it `fenced`, never succeeded.
+  A lease runs out on whichever clock says so first: the monotonic clock,
+  which a change of the system's time does not move, or the wall clock,
+  which goes on while the machine sleeps (the monotonic clock stops then
+  on Linux and macOS). A laptop that wakes after a lease kills the attempt
+  within a second, before its next heartbeat.
+- A `conflict` answer to a start or a report (others changed the same
+  records first) is asked again, like a server that cannot be reached.
 - A heartbeat's answer may fence an attempt (killed, nothing reported) or
   cancel it (asked to stop, killed after the grace period, reported
   `cancelled`).

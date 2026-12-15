@@ -18,7 +18,7 @@
 //! - The agent stops on a signal: it stops polling, asks what runs to stop,
 //!   kills what is left after the grace period, and reports it fenced.
 
-use crate::exec::{self, Control, Ended, Executors, Job, Stop};
+use crate::exec::{self, Control, Ended, Executors, Job, Lease, Stop};
 use crate::facts::Sampler;
 use crate::inputs::Inputs;
 use crate::logs::{self, LogBuffer, SharedLog};
@@ -495,6 +495,19 @@ impl Session {
     async fn heartbeat(&self) {
         let (held, running): (Vec<AttemptRef>, Vec<(AttemptKey, u32)>) = {
             let table = self.lock_held();
+            // A machine that slept past a lease kills the attempt before it
+            // says anything to the server.
+            let now = Instant::now();
+            for held in table.values() {
+                held.control.send_if_modified(|control| {
+                    let ran_out = control.lease.is_some_and(|lease| lease.ran_out(now));
+                    let fence = control.stop.is_none() && ran_out;
+                    if fence {
+                        control.stop = Some(Stop::Fence);
+                    }
+                    fence
+                });
+            }
             (
                 table.values().map(|held| held.reference).collect(),
                 table
@@ -524,7 +537,7 @@ impl Session {
                     .timing
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = answer.timing;
-                let until = sent + Duration::from_secs(answer.timing.lease_seconds);
+                let until = Lease::after(sent, Duration::from_secs(answer.timing.lease_seconds));
                 {
                     let table = self.lock_held();
                     for reference in &answer.renewed {
@@ -532,7 +545,7 @@ impl Session {
                             if held.reference == *reference {
                                 held.control
                                     .send_if_modified(|control| match control.lease {
-                                        Some(lease) if lease < until => {
+                                        Some(lease) if until.outlasts(&lease) => {
                                             control.lease = Some(until);
                                             true
                                         }
@@ -618,7 +631,10 @@ impl Session {
         }
         let (sender, control) = watch::channel(Control {
             stop: None,
-            lease: Some(asked + Duration::from_secs(self.timing().lease_seconds)),
+            lease: Some(Lease::after(
+                asked,
+                Duration::from_secs(self.timing().lease_seconds),
+            )),
         });
         {
             let mut table = self.lock_held();
@@ -774,7 +790,7 @@ impl Session {
             let table = self.lock_held();
             let held = table.get(&key)?;
             held.control.send_modify(|control| {
-                control.lease = Some(sent + Duration::from_secs(lease_seconds));
+                control.lease = Some(Lease::after(sent, Duration::from_secs(lease_seconds)));
             });
         }
         self.set_phase(key, Phase::Running);

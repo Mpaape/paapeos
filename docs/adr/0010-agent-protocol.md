@@ -95,11 +95,15 @@ below treats that network as trusted.
   know them or they are no longer current) and those to stop because they
   were cancelled.
 - The agent counts a lease from the moment it **sent** the heartbeat that
-  renewed it, so its own deadline always comes before the server's. When a
-  lease runs out without renewal, the agent kills the attempt's whole
-  process group (on Windows, which has no process group to signal, every
-  descendant process it can find; a job object, which would hold them all,
-  is still to come) and reports `fenced`, never success.
+  renewed it, so its own deadline always comes before the server's. It
+  holds that deadline on two clocks, the monotonic one and the wall clock,
+  and takes the first to say so: the monotonic clock stops while the
+  machine sleeps, so a woken laptop would otherwise run on past a lease the
+  server already expired. When a lease runs out without renewal, the agent
+  kills the attempt's whole process group (on Windows, which has no process
+  group to signal, every descendant process it can find; a job object,
+  which would hold them all, is still to come) and reports `fenced`, never
+  success.
   The server waits for the lease and a margin before anything runs again
   (ADR 9).
 - Before running an attempt, the agent checks every input against its

@@ -62,6 +62,27 @@ fn control() -> (watch::Sender<Control>, watch::Receiver<Control>) {
 use std::path::Path;
 
 #[test]
+fn a_lease_runs_out_on_whichever_clock_says_so_first() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let wall = std::time::SystemTime::now();
+    let lease = Lease::after(now, Duration::from_secs(60));
+    assert!(!lease.ran_out(now));
+    assert!(lease.ran_out(later));
+    // Slept: the wall clock went on, the monotonic one did not.
+    let slept = Lease::on_clocks(later, wall - Duration::from_secs(1));
+    assert!(slept.ran_out(now));
+    let control = Control {
+        stop: None,
+        lease: Some(slept),
+    };
+    assert_eq!(control.stop_at(now), Some(Stop::Fence));
+    // A renewal is kept when it lasts longer.
+    assert!(Lease::after(now, Duration::from_secs(90)).outlasts(&lease));
+    assert!(!lease.outlasts(&Lease::after(now, Duration::from_secs(90))));
+}
+
+#[test]
 fn a_path_must_stay_inside_the_scratch_directory() {
     let base = Path::new("scratch");
     assert_eq!(inside(base, "src/app").unwrap(), base.join("src/app"));
@@ -491,13 +512,15 @@ mod unix {
         let dir = TempDir::new("lease");
         let prepared = shell(&dir.0, "sleep 60");
         let (tx, rx) = control();
-        tx.send_modify(|control| control.lease = Some(Instant::now() + Duration::from_millis(600)));
+        tx.send_modify(|control| {
+            control.lease = Some(Lease::after(Instant::now(), Duration::from_millis(600)));
+        });
         let renew = tx.clone();
         tokio::spawn(async move {
             // One renewal, then silence: the lease runs out.
             tokio::time::sleep(Duration::from_millis(300)).await;
             renew.send_modify(|control| {
-                control.lease = Some(Instant::now() + Duration::from_millis(900));
+                control.lease = Some(Lease::after(Instant::now(), Duration::from_millis(900)));
             });
         });
         let begun = Instant::now();
@@ -519,6 +542,43 @@ mod unix {
         assert!(
             took < Duration::from_secs(5),
             "fencing waited for grace: {took:?}"
+        );
+        drop(tx);
+    }
+
+    /// After a sleep the monotonic clock is behind: the lease is far off on
+    /// it, but ran out on the wall clock. The attempt is fenced within a
+    /// second, not when the monotonic clock catches up.
+    #[tokio::test]
+    async fn a_lease_that_ran_out_while_the_machine_slept_fences_the_process() {
+        let dir = TempDir::new("slept");
+        let prepared = shell(&dir.0, "sleep 60");
+        let (tx, rx) = control();
+        tx.send_modify(|control| {
+            control.lease = Some(Lease::on_clocks(
+                Instant::now() + Duration::from_secs(60),
+                std::time::SystemTime::now() + Duration::from_millis(300),
+            ));
+        });
+        let begun = Instant::now();
+        let ended = tokio::time::timeout(
+            Duration::from_secs(10),
+            supervise(
+                &prepared,
+                rx,
+                log(1 << 20, &[]),
+                Duration::from_secs(60),
+                Duration::from_secs(5),
+                |_| {},
+            ),
+        )
+        .await
+        .expect("the lease that ran out on the wall clock was not seen");
+        assert_eq!(ended, Ended::Stopped(Stop::Fence));
+        assert!(
+            begun.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            begun.elapsed()
         );
         drop(tx);
     }
