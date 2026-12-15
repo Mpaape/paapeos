@@ -57,10 +57,12 @@ impl SecretDigest {
     #[must_use]
     pub fn to_hex(&self) -> String {
         use std::fmt::Write;
-        self.0.iter().fold(String::with_capacity(64), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
+        self.0
+            .iter()
+            .fold(String::with_capacity(64), |mut text, byte| {
+                let _ = write!(text, "{byte:02x}");
+                text
+            })
     }
 
     /// Reads 64 hexadecimal digits; `None` for anything else.
@@ -614,10 +616,12 @@ mod tests {
         ] {
             let json = serde_json::to_string(&refusal).unwrap();
             assert_eq!(json, format!("\"{}\"", refusal.slug()));
-            assert_eq!(serde_json::from_str::<DeviceRefusal>(&json).unwrap(), refusal);
+            assert_eq!(
+                serde_json::from_str::<DeviceRefusal>(&json).unwrap(),
+                refusal
+            );
         }
-        let body: DeviceRefusalBody =
-            serde_json::from_str(r#"{"error":"expired_token"}"#).unwrap();
+        let body: DeviceRefusalBody = serde_json::from_str(r#"{"error":"expired_token"}"#).unwrap();
         assert_eq!(body.error, DeviceRefusal::ExpiredToken);
         assert!(!body.error.keep_polling());
         let authorization: DeviceAuthorization = serde_json::from_value(serde_json::json!({

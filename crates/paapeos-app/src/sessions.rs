@@ -335,9 +335,7 @@ impl Sessions {
                     now,
                 );
                 self.audit.record(refused).await.map_err(|error| {
-                    SessionError::NotAudited(format!(
-                        "the refusal could not be recorded: {error}"
-                    ))
+                    SessionError::NotAudited(format!("the refusal could not be recorded: {error}"))
                 })?;
                 return Err(SessionError::TooMany { retry_after });
             }
@@ -460,8 +458,7 @@ impl Sessions {
             if now >= self.policy.ends_at(&record) {
                 return Ok(Renewal::Unchanged);
             }
-            let Some((next, issued)) = advance(&record, presented, fresh, now, &self.policy)
-            else {
+            let Some((next, issued)) = advance(&record, presented, fresh, now, &self.policy) else {
                 return Ok(Renewal::Unchanged);
             };
             if self
@@ -807,7 +804,9 @@ mod tests {
             .unwrap();
         assert!(!record.remember);
         assert_eq!(record.expires_at, 12 * 3600);
-        assert!(valid(&lab.sessions.check("s", &digest(1), 3600).await.unwrap()));
+        assert!(valid(
+            &lab.sessions.check("s", &digest(1), 3600).await.unwrap()
+        ));
         lab.sessions
             .renew("s", &digest(1), &digest(2), 3600)
             .await
@@ -815,7 +814,10 @@ mod tests {
         let later = lab.store.session("s").await.unwrap().unwrap();
         assert_eq!(later.expires_at, 12 * 3600, "use does not extend it");
         assert_eq!(
-            lab.sessions.check("s", &digest(1), 12 * 3600).await.unwrap(),
+            lab.sessions
+                .check("s", &digest(1), 12 * 3600)
+                .await
+                .unwrap(),
             Checked::Invalid
         );
         assert!(lab.store.session("s").await.unwrap().is_none(), "removed");
@@ -872,7 +874,10 @@ mod tests {
             .await
             .unwrap();
         assert!(valid(
-            &lab.sessions.check("s", &digest(1), 30 * DAY - 1).await.unwrap()
+            &lab.sessions
+                .check("s", &digest(1), 30 * DAY - 1)
+                .await
+                .unwrap()
         ));
         assert_eq!(
             lab.sessions.check("s", &digest(1), 30 * DAY).await.unwrap(),
@@ -940,11 +945,16 @@ mod tests {
         );
         // Due: a new secret is handed out.
         assert!(matches!(
-            lab.sessions.renew("s", &digest(1), &digest(2), t).await.unwrap(),
+            lab.sessions
+                .renew("s", &digest(1), &digest(2), t)
+                .await
+                .unwrap(),
             Renewal::Issued { .. }
         ));
         // A second tab, with the old secret, at the same moment: still in.
-        assert!(valid(&lab.sessions.check("s", &digest(1), t + 5).await.unwrap()));
+        assert!(valid(
+            &lab.sessions.check("s", &digest(1), t + 5).await.unwrap()
+        ));
         assert_eq!(
             lab.sessions
                 .renew("s", &digest(1), &digest(3), t + 5)
@@ -954,7 +964,9 @@ mod tests {
             "no second secret while the first is on its way"
         );
         // The new secret comes back: it becomes current.
-        assert!(valid(&lab.sessions.check("s", &digest(2), t + 6).await.unwrap()));
+        assert!(valid(
+            &lab.sessions.check("s", &digest(2), t + 6).await.unwrap()
+        ));
         assert_eq!(
             lab.sessions
                 .renew("s", &digest(2), &digest(4), t + 6)
@@ -988,7 +1000,10 @@ mod tests {
         );
         // The legitimate device is signed out too, and must sign in again.
         assert_eq!(
-            lab.sessions.check("s", &digest(2), t + 8 + GRACE).await.unwrap(),
+            lab.sessions
+                .check("s", &digest(2), t + 8 + GRACE)
+                .await
+                .unwrap(),
             Checked::Invalid
         );
     }
@@ -1002,12 +1017,17 @@ mod tests {
             .unwrap();
         let t = ROTATE_EVERY;
         assert!(matches!(
-            lab.sessions.renew("s", &digest(1), &digest(2), t).await.unwrap(),
+            lab.sessions
+                .renew("s", &digest(1), &digest(2), t)
+                .await
+                .unwrap(),
             Renewal::Issued { .. }
         ));
         // The answer never arrived: the next day the device still has 1.
         let next_day = t + DAY;
-        assert!(valid(&lab.sessions.check("s", &digest(1), next_day).await.unwrap()));
+        assert!(valid(
+            &lab.sessions.check("s", &digest(1), next_day).await.unwrap()
+        ));
         assert!(matches!(
             lab.sessions
                 .renew("s", &digest(1), &digest(3), next_day)
@@ -1016,7 +1036,10 @@ mod tests {
             Renewal::Issued { .. }
         ));
         assert!(valid(
-            &lab.sessions.check("s", &digest(3), next_day + 1).await.unwrap()
+            &lab.sessions
+                .check("s", &digest(3), next_day + 1)
+                .await
+                .unwrap()
         ));
         // The lost secret is retired: if it ever shows up, it was copied.
         let stored = lab.store.session("s").await.unwrap().unwrap();
@@ -1067,7 +1090,11 @@ mod tests {
         async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
             self.inner.sessions().await
         }
-        async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        async fn save(
+            &self,
+            record: &SessionRecord,
+            expected: Option<u64>,
+        ) -> ProviderResult<bool> {
             let race = expected.is_some() && {
                 let mut lost = self.lost.lock().unwrap();
                 !std::mem::replace(&mut *lost, true)
@@ -1106,10 +1133,7 @@ mod tests {
         });
         let audit = Arc::new(MemoryStore::default());
         let sessions = Sessions::new(store.clone(), audit, Policy::default(), true);
-        sessions
-            .open(new("s", 1, phone(), true), 0)
-            .await
-            .unwrap();
+        sessions.open(new("s", 1, phone(), true), 0).await.unwrap();
         let t = ROTATE_EVERY;
         sessions
             .renew("s", &digest(1), &digest(2), t)
@@ -1130,7 +1154,9 @@ mod tests {
         assert_eq!(stored.secrets.current, digest(2));
         assert!(stored.secrets.pending.is_none());
         // Tab B, still on the old secret, is let in.
-        assert!(valid(&sessions.check("s", &digest(1), t + 3).await.unwrap()));
+        assert!(valid(
+            &sessions.check("s", &digest(1), t + 3).await.unwrap()
+        ));
     }
 
     #[tokio::test]
@@ -1211,7 +1237,9 @@ mod tests {
             ids(lab.sessions.list(&phone(), 31).await.unwrap()),
             vec!["p2", "p1"]
         );
-        assert!(valid(&lab.sessions.check("p1", &digest(1), 31).await.unwrap()));
+        assert!(valid(
+            &lab.sessions.check("p1", &digest(1), 31).await.unwrap()
+        ));
         assert_eq!(
             lab.sessions.check("t1", &digest(3), 31).await.unwrap(),
             Checked::Invalid
@@ -1327,7 +1355,9 @@ mod tests {
             Renewal::Recorded,
             "used, never replaced"
         );
-        assert!(valid(&lab.sessions.check("d", &digest(1), t + DAY).await.unwrap()));
+        assert!(valid(
+            &lab.sessions.check("d", &digest(1), t + DAY).await.unwrap()
+        ));
         let stored = lab.store.session("d").await.unwrap().unwrap();
         assert!(stored.secrets.pending.is_none());
         assert_eq!(stored.expires_at, t + 30 * DAY);
@@ -1353,6 +1383,9 @@ mod tests {
         let record = lab.sessions.open(lesser, 0).await.unwrap();
         assert_eq!(record.principal.role, Role::Viewer);
         assert_eq!(record.origin_role, Role::Operator);
-        assert_eq!(record.info(false).approved_from.as_deref(), Some("Firefox · Android"));
+        assert_eq!(
+            record.info(false).approved_from.as_deref(),
+            Some("Firefox · Android")
+        );
     }
 }

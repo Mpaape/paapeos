@@ -159,9 +159,7 @@ impl AuthSettings {
             ));
         }
         if !(1..=self.remember_max_days).contains(&self.remember_idle_days) {
-            return Err(
-                "auth.remember_idle_days must be from 1 to remember_max_days".to_string(),
-            );
+            return Err("auth.remember_idle_days must be from 1 to remember_max_days".to_string());
         }
         Ok(Policy {
             short: Duration::from_secs(self.session_hours * 3600),
@@ -447,7 +445,10 @@ impl Auth {
                     entry.name
                 ));
             }
-            if tokens.iter().any(|known| known.principal.name == entry.name) {
+            if tokens
+                .iter()
+                .any(|known| known.principal.name == entry.name)
+            {
                 return Err(format!("auth.tokens: \"{}\" is listed twice", entry.name));
             }
             let hash = match (&entry.sha256, &entry.token_file) {
@@ -734,10 +735,12 @@ impl Auth {
             .await;
         match renewal {
             // Only a browser's secret is replaced, and only it has a cookie.
-            Ok(Renewal::Issued { expires_at }) if session.kind == SessionKind::Browser => Some(SessionCookie {
-                value: format!("{}.{fresh}", session.id),
-                max_age: expires_at.saturating_sub(now),
-            }),
+            Ok(Renewal::Issued { expires_at }) if session.kind == SessionKind::Browser => {
+                Some(SessionCookie {
+                    value: format!("{}.{fresh}", session.id),
+                    max_age: expires_at.saturating_sub(now),
+                })
+            }
             Ok(Renewal::Issued { .. } | Renewal::Recorded | Renewal::Unchanged) => None,
             Err(error) => {
                 report(&error);
@@ -850,7 +853,10 @@ impl Auth {
         decision: Decision,
     ) -> Result<(), DeviceLoginError> {
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
-        let sessions = self.sessions.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let sessions = self
+            .sessions
+            .as_ref()
+            .ok_or(DeviceLoginError::Unavailable)?;
         let record = sessions
             .session(session)
             .await
@@ -967,7 +973,8 @@ fn report(error: &SessionError) {
 /// The id and the secret of a cookie value `<id>.<secret>`.
 fn split_cookie(value: &str) -> Option<(&str, &str)> {
     let (id, secret) = value.trim().split_once('.')?;
-    let hex_of = |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let hex_of =
+        |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
     (hex_of(id, 32) && hex_of(secret, 64)).then_some((id, secret))
 }
 
@@ -978,7 +985,8 @@ fn split_credential(token: &str) -> Option<(&str, &str)> {
         .trim()
         .strip_prefix(DEVICE_CREDENTIAL_PREFIX)?
         .split_once('_')?;
-    let hex_of = |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let hex_of =
+        |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
     (hex_of(id, 32) && hex_of(secret, 64)).then_some((id, secret))
 }
 
@@ -998,7 +1006,9 @@ fn origin_of(hash: &[u8; 32]) -> String {
 pub fn device_hint(text: &str) -> String {
     let kept: String = text
         .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '·' | '-' | '.' | '_' | '(' | ')' | '/'))
+        .filter(|c| {
+            c.is_alphanumeric() || matches!(c, ' ' | '·' | '-' | '.' | '_' | '(' | ')' | '/')
+        })
         .take(40)
         .collect();
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1131,9 +1141,11 @@ mod tests {
     const PHONE: &str = "token-phone-0123456789abcdef";
 
     fn with_store(raw: &str, store: &Arc<MemoryStore>) -> Auth {
-        Auth::from_settings(&settings(raw))
-            .unwrap()
-            .with_sessions(store.clone(), store.clone(), true)
+        Auth::from_settings(&settings(raw)).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            true,
+        )
     }
 
     #[test]
@@ -1152,7 +1164,8 @@ mod tests {
 
     #[test]
     fn tokens_verify_to_their_holder_and_nothing_else() {
-        let raw = entry("phone", "operator", PHONE) + &entry("tv", "viewer", "token-tv-0123456789abcdef");
+        let raw =
+            entry("phone", "operator", PHONE) + &entry("tv", "viewer", "token-tv-0123456789abcdef");
         let auth = Auth::from_settings(&settings(&raw)).unwrap();
         let phone = auth.verify(PHONE).unwrap();
         assert_eq!(phone.name, "phone");
@@ -1286,7 +1299,13 @@ mod tests {
             max_age: 60,
         };
         let header = cookie.header();
-        for attribute in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=60"] {
+        for attribute in [
+            "HttpOnly",
+            "Secure",
+            "SameSite=Strict",
+            "Path=/",
+            "Max-Age=60",
+        ] {
             assert!(header.contains(attribute), "{header}");
         }
         assert!(SessionCookie::clear().contains("Max-Age=0"));
@@ -1304,7 +1323,11 @@ mod tests {
             .expect("a configured token");
         assert_eq!(principal.name, "phone");
         assert_eq!(cookie.max_age, 30 * 86_400, "remembered: the idle limit");
-        assert!(auth.open_session("wrong", "", false).await.unwrap().is_none());
+        assert!(auth
+            .open_session("wrong", "", false)
+            .await
+            .unwrap()
+            .is_none());
         let now = time::now_unix();
         let session = auth.resume(&cookie.value, now).await.expect("open");
         assert_eq!(session.principal, principal);
@@ -1381,12 +1404,18 @@ mod tests {
         ];
         for changed in changes {
             let cookie = open(with_store(&raw, &store)).await;
-            assert!(with_store(&raw, &store).resume(&cookie, now).await.is_some());
+            assert!(with_store(&raw, &store)
+                .resume(&cookie, now)
+                .await
+                .is_some());
             // The server restarts with the changed configuration.
             let after = with_store(&changed, &store);
             assert!(after.resume(&cookie, now).await.is_none(), "{changed}");
             // Ended for good, even if the old configuration came back.
-            assert!(with_store(&raw, &store).resume(&cookie, now).await.is_none());
+            assert!(with_store(&raw, &store)
+                .resume(&cookie, now)
+                .await
+                .is_none());
         }
         let log = AuditLog::recent(store.as_ref(), 100).await.unwrap();
         let refusals: Vec<String> = log
@@ -1398,7 +1427,9 @@ mod tests {
             })
             .collect();
         assert_eq!(refusals.len(), 3, "{refusals:?}");
-        assert!(refusals.iter().any(|why| why.contains("no longer in the configuration")));
+        assert!(refusals
+            .iter()
+            .any(|why| why.contains("no longer in the configuration")));
         assert!(refusals.iter().any(|why| why.contains("is now viewer")));
         assert!(refusals.iter().any(|why| why.contains("was replaced")));
     }
@@ -1416,6 +1447,9 @@ mod tests {
         assert!(renewed.value.starts_with(&format!("{}.", session.id)));
         let next = auth.resume(&renewed.value, later + 1).await.expect("valid");
         assert_eq!(next.csrf, session.csrf, "forms keep working");
-        assert!(auth.renew(&next, later + 1).await.is_none(), "confirmed, nothing to send");
+        assert!(
+            auth.renew(&next, later + 1).await.is_none(),
+            "confirmed, nothing to send"
+        );
     }
 }

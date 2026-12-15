@@ -440,7 +440,12 @@ impl DeviceLogins {
         }
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        if requests.iter().filter(|pending| pending.waiting(now)).count() >= MAX_PENDING {
+        if requests
+            .iter()
+            .filter(|pending| pending.waiting(now))
+            .count()
+            >= MAX_PENDING
+        {
             return Err(DeviceError::Full);
         }
         let hint = new.user_code.chars().skip(4).collect();
@@ -466,8 +471,11 @@ impl DeviceLogins {
             AuditOutcome::Requested,
             now,
         );
-        self.record(asked, "the request could not be recorded, so it was dropped")
-            .await?;
+        self.record(
+            asked,
+            "the request could not be recorded, so it was dropped",
+        )
+        .await?;
         let ticket = Ticket {
             expires_at: pending.expires_at,
             interval: pending.interval,
@@ -566,8 +574,11 @@ impl DeviceLogins {
             AuditOutcome::Succeeded,
             now,
         );
-        self.record(decided, "the decision could not be recorded, so nothing was done")
-            .await?;
+        self.record(
+            decided,
+            "the decision could not be recorded, so nothing was done",
+        )
+        .await?;
         pending.state = state;
         Ok(())
     }
@@ -631,7 +642,10 @@ impl DeviceLogins {
     /// How many requests wait for approval at `now`.
     pub async fn waiting(&self, now: u64) -> usize {
         let requests = self.requests.lock().await;
-        requests.iter().filter(|pending| pending.waiting(now)).count()
+        requests
+            .iter()
+            .filter(|pending| pending.waiting(now))
+            .count()
     }
 
     /// Counts one lookup by `viewer` against the limit.
@@ -796,7 +810,15 @@ mod tests {
             .unwrap();
         assert_eq!(ticket.expires_at, REQUEST_TTL);
         assert_eq!(ticket.interval, INTERVAL);
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 1).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 1)
+                .await
+                .unwrap(),
+            Poll::Pending {
+                expires_at: REQUEST_TTL
+            }
+        );
         let phone = approver(Role::Operator);
         let waiting = lab
             .logins
@@ -824,8 +846,19 @@ mod tests {
             Ok(None)
         );
         // Someone with the user code but not the device code gets nothing.
-        assert_eq!(lab.logins.poll("r", &digest(2), SessionKind::Device, 10).await.unwrap(), Poll::Invalid);
-        let Poll::Approved(grant) = lab.logins.poll("r", &digest(1), SessionKind::Device, 10).await.unwrap() else {
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(2), SessionKind::Device, 10)
+                .await
+                .unwrap(),
+            Poll::Invalid
+        );
+        let Poll::Approved(grant) = lab
+            .logins
+            .poll("r", &digest(1), SessionKind::Device, 10)
+            .await
+            .unwrap()
+        else {
             panic!("approved");
         };
         assert_eq!(grant.principal.name, "phone");
@@ -833,7 +866,13 @@ mod tests {
         assert_eq!(grant.origin, "token:0011");
         assert_eq!(grant.kind, SessionKind::Device);
         assert_eq!(grant.approved_from, "Firefox · Android");
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 20).await.unwrap(), Poll::Invalid);
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 20)
+                .await
+                .unwrap(),
+            Poll::Invalid
+        );
         assert_eq!(
             actions(&lab.audit).await,
             vec![
@@ -843,7 +882,10 @@ mod tests {
         );
         let log = AuditLog::recent(lab.audit.as_ref(), 10).await.unwrap();
         assert!(log[0].target.contains("as operator"), "{}", log[0].target);
-        assert!(!log[0].target.contains("BCDF"), "the code is not recorded whole");
+        assert!(
+            !log[0].target.contains("BCDF"),
+            "the code is not recorded whole"
+        );
     }
 
     #[tokio::test]
@@ -866,12 +908,25 @@ mod tests {
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Browser, 2).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Browser, 2)
+                .await
+                .unwrap(),
+            Poll::Pending {
+                expires_at: REQUEST_TTL
+            }
+        );
         lab.logins
             .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Viewer), 3)
             .await
             .unwrap();
-        let Poll::Approved(grant) = lab.logins.poll("r", &digest(1), SessionKind::Browser, 9).await.unwrap() else {
+        let Poll::Approved(grant) = lab
+            .logins
+            .poll("r", &digest(1), SessionKind::Browser, 9)
+            .await
+            .unwrap()
+        else {
             panic!("approved");
         };
         assert_eq!(grant.principal.role, Role::Viewer);
@@ -888,8 +943,20 @@ mod tests {
             .decide(&approver(Role::Operator), "BCDFGHJK", Decision::Deny, 1)
             .await
             .unwrap();
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 5).await.unwrap(), Poll::Denied);
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 10).await.unwrap(), Poll::Invalid);
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 5)
+                .await
+                .unwrap(),
+            Poll::Denied
+        );
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 10)
+                .await
+                .unwrap(),
+            Poll::Invalid
+        );
         assert_eq!(
             actions(&lab.audit).await[1],
             ("phone".into(), DENY_ACTION.into(), "succeeded".into())
@@ -903,17 +970,45 @@ mod tests {
             .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
             .await
             .unwrap();
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 0).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
         assert_eq!(
-            lab.logins.poll("r", &digest(1), SessionKind::Device, 2).await.unwrap(),
-            Poll::SlowDown { interval: 10, expires_at: REQUEST_TTL }
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 0)
+                .await
+                .unwrap(),
+            Poll::Pending {
+                expires_at: REQUEST_TTL
+            }
         );
         assert_eq!(
-            lab.logins.poll("r", &digest(1), SessionKind::Device, 7).await.unwrap(),
-            Poll::SlowDown { interval: 15, expires_at: REQUEST_TTL },
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 2)
+                .await
+                .unwrap(),
+            Poll::SlowDown {
+                interval: 10,
+                expires_at: REQUEST_TTL
+            }
+        );
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 7)
+                .await
+                .unwrap(),
+            Poll::SlowDown {
+                interval: 15,
+                expires_at: REQUEST_TTL
+            },
             "the new interval counts from the last poll"
         );
-        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 22).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 22)
+                .await
+                .unwrap(),
+            Poll::Pending {
+                expires_at: REQUEST_TTL
+            }
+        );
     }
 
     #[tokio::test]
@@ -926,16 +1021,27 @@ mod tests {
         let phone = approver(Role::Operator);
         assert_eq!(
             lab.logins
-                .decide(&phone, "BCDFGHJK", Decision::Approve(Role::Viewer), REQUEST_TTL)
+                .decide(
+                    &phone,
+                    "BCDFGHJK",
+                    Decision::Approve(Role::Viewer),
+                    REQUEST_TTL
+                )
                 .await,
             Err(DeviceError::NotFound)
         );
         assert_eq!(
-            lab.logins.poll("r", &digest(1), SessionKind::Device, REQUEST_TTL + 1).await.unwrap(),
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, REQUEST_TTL + 1)
+                .await
+                .unwrap(),
             Poll::Expired
         );
         assert_eq!(
-            lab.logins.poll("r", &digest(1), SessionKind::Device, REQUEST_TTL + 2).await.unwrap(),
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, REQUEST_TTL + 2)
+                .await
+                .unwrap(),
             Poll::Invalid
         );
         let log = actions(&lab.audit).await;
@@ -964,7 +1070,9 @@ mod tests {
         );
         let last = AuditLog::recent(lab.audit.as_ref(), 1).await.unwrap();
         assert_eq!(last[0].action, EXPIRE_ACTION);
-        assert!(matches!(&last[0].outcome, AuditOutcome::Failed(why) if why.contains("never collected")));
+        assert!(
+            matches!(&last[0].outcome, AuditOutcome::Failed(why) if why.contains("never collected"))
+        );
     }
 
     #[tokio::test]
@@ -1035,7 +1143,10 @@ mod tests {
             .unwrap();
         let phone = approver(Role::Operator);
         for wrong in ["CCCCCCCC", "DDDDDDDD", "not a code"] {
-            assert_eq!(lab.logins.lookup(&phone.principal, wrong, 1).await, Ok(None));
+            assert_eq!(
+                lab.logins.lookup(&phone.principal, wrong, 1).await,
+                Ok(None)
+            );
         }
         assert!(matches!(
             lab.logins.lookup(&phone.principal, "BCDFGHJK", 1).await,
@@ -1090,7 +1201,13 @@ mod tests {
             Err(DeviceError::NotAudited(_))
         ));
         assert_eq!(logins.waiting(0).await, 0);
-        assert_eq!(logins.poll("r", &digest(1), SessionKind::Device, 1).await.unwrap(), Poll::Invalid);
+        assert_eq!(
+            logins
+                .poll("r", &digest(1), SessionKind::Device, 1)
+                .await
+                .unwrap(),
+            Poll::Invalid
+        );
     }
 
     #[tokio::test]
@@ -1101,7 +1218,12 @@ mod tests {
             .await
             .unwrap();
         lab.logins
-            .decide(&approver(Role::Viewer), "BCDFGHJK", Decision::Approve(Role::Viewer), 1)
+            .decide(
+                &approver(Role::Viewer),
+                "BCDFGHJK",
+                Decision::Approve(Role::Viewer),
+                1,
+            )
             .await
             .unwrap();
         assert_eq!(

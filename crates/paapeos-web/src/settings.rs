@@ -105,7 +105,12 @@ mod tests {
             base("public_url = \"http://192.0.2.10:8080/lab\"\n"),
             Ok(Some("http://192.0.2.10:8080/lab".to_string()))
         );
-        for wrong in ["paapeos.example.org", "ftp://x", "https://", "https://a?b=c"] {
+        for wrong in [
+            "paapeos.example.org",
+            "ftp://x",
+            "https://",
+            "https://a?b=c",
+        ] {
             assert!(
                 base(&format!("public_url = \"{wrong}\"\n")).is_err(),
                 "{wrong}"

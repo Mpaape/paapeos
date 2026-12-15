@@ -14,8 +14,8 @@
 //!   approving or denying is a `POST` with the session's CSRF token.
 
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, SessionCookie,
-    Via, DEVICE_LOGIN_COOKIE,
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, SessionCookie, Via,
+    DEVICE_LOGIN_COOKIE,
 };
 use crate::views::{self, ApproveView, DeviceProblem};
 use crate::{cookie_value, page, qr, same_origin, Shared};
@@ -26,9 +26,7 @@ use axum::{Extension, Form, Json};
 use paapeos_app::device_login::{Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Role};
-use paapeos_core::session::{
-    DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind,
-};
+use paapeos_core::session::{DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind};
 use serde::Deserialize;
 use std::net::SocketAddr;
 
@@ -193,8 +191,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
         Ok(code) => code,
         Err(error) => return refusal_of(&error),
     };
-    let (verification_uri, complete) =
-        approval_links(&base_url(&state, &headers), &code.user_code);
+    let (verification_uri, complete) = approval_links(&base_url(&state, &headers), &code.user_code);
     let qr_svg = qr::svg(&complete, "QR code of the approval link");
     Json(DeviceAuthorization {
         device_code: code.device_code,
@@ -210,7 +207,10 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
 
 /// `POST /api/v1/device/token`: a program collects its credential once a
 /// person approved it.
-pub(crate) async fn api_token(State(state): State<Shared>, Form(form): Form<TokenForm>) -> Response {
+pub(crate) async fn api_token(
+    State(state): State<Shared>,
+    Form(form): Form<TokenForm>,
+) -> Response {
     if form.grant_type != DEVICE_GRANT {
         return refusal(
             StatusCode::BAD_REQUEST,
@@ -314,7 +314,14 @@ pub(crate) async fn waiting_page(
         Ok(Collected::SlowDown {
             interval,
             expires_at,
-        }) => waiting(&state, &cx, &headers, &user_code, expires_at, Some(interval)),
+        }) => waiting(
+            &state,
+            &cx,
+            &headers,
+            &user_code,
+            expires_at,
+            Some(interval),
+        ),
         Ok(Collected::Denied) => ended(DeviceProblem::Denied),
         Ok(Collected::Expired | Collected::Invalid | Collected::Credential(_)) => {
             ended(DeviceProblem::Expired)
@@ -434,9 +441,10 @@ pub(crate) async fn approve_page(
             },
         ),
         Ok(None) => (StatusCode::NOT_FOUND, ApproveView::NotFound { code: &code }),
-        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => {
-            (StatusCode::TOO_MANY_REQUESTS, ApproveView::Problem("device.lookup_too_many"))
-        }
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            ApproveView::Problem("device.lookup_too_many"),
+        ),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             ApproveView::Problem("device.unavailable"),
@@ -466,7 +474,13 @@ pub(crate) async fn decide(
         ("deny", _) => Decision::Deny,
         ("approve", "viewer") => Decision::Approve(Role::Viewer),
         ("approve", "operator") => Decision::Approve(Role::Operator),
-        _ => return (StatusCode::BAD_REQUEST, "choose approve or deny, and a role").into_response(),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "choose approve or deny, and a role",
+            )
+                .into_response()
+        }
     };
     let decided = state
         .auth
@@ -483,12 +497,14 @@ pub(crate) async fn decide(
             StatusCode::NOT_FOUND,
             ApproveView::NotFound { code: &form.code },
         ),
-        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => {
-            (StatusCode::FORBIDDEN, ApproveView::Problem("device.not_allowed"))
-        }
-        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => {
-            (StatusCode::TOO_MANY_REQUESTS, ApproveView::Problem("device.lookup_too_many"))
-        }
+        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => (
+            StatusCode::FORBIDDEN,
+            ApproveView::Problem("device.not_allowed"),
+        ),
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            ApproveView::Problem("device.lookup_too_many"),
+        ),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             ApproveView::Problem("device.unavailable"),
@@ -523,6 +539,9 @@ mod tests {
     fn links_name_the_approval_page_and_carry_only_the_user_code() {
         let (uri, complete) = approval_links("https://paapeos.example.org", "BCDF-GHJK");
         assert_eq!(uri, "https://paapeos.example.org/device");
-        assert_eq!(complete, "https://paapeos.example.org/device?code=BCDF-GHJK");
+        assert_eq!(
+            complete,
+            "https://paapeos.example.org/device?code=BCDF-GHJK"
+        );
     }
 }

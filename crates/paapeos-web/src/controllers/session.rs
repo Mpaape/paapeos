@@ -104,7 +104,11 @@ fn signed_out(state: &Shared) -> Response {
         AuthMode::Token => "/login",
         AuthMode::Open => "/",
     };
-    ([(header::SET_COOKIE, SessionCookie::clear())], Redirect::to(to)).into_response()
+    (
+        [(header::SET_COOKIE, SessionCookie::clear())],
+        Redirect::to(to),
+    )
+        .into_response()
 }
 
 /// Closes the caller's session. Needs the session's CSRF token, so another

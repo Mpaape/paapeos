@@ -189,8 +189,8 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(%listen, version = env!("CARGO_PKG_VERSION"), "paapeOS is serving");
     // The peer's address tells a person approving a new device where the
     // request came from.
-    let app = paapeos_web::router(state)
-        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let app =
+        paapeos_web::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await?;

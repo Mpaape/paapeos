@@ -6,15 +6,15 @@
 //! length, a line's points) are SVG attributes; colours are classes.
 
 use crate::auth::{Auth, Caller};
-use paapeos_app::device_login::Waiting as WaitingDevice;
-use paapeos_core::model::{time, Principal, Role};
-use paapeos_core::session::SessionKind;
 use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use maud::{html, Markup, DOCTYPE};
+use paapeos_app::device_login::Waiting as WaitingDevice;
 use paapeos_core::model::Module;
+use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use paapeos_core::session::SessionKind;
 use paapeos_core::session::SessionList;
 use paapeos_core::Section;
 use std::fmt::Write as _;
