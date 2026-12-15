@@ -63,7 +63,17 @@ green. Update `CHANGELOG.md` and the docs in the same change.
 ## Next (0.10), in this order
 
 1. Machine pool and enrolment, task scheduler and runner adapters.
-2. App and section manifests, per-app permissions, event bus
+2. Identity: single sign-on. paapeOS is an OpenID Connect relying party for
+   people (any standards-compliant provider; none is assumed) and keeps
+   tokens for machines and agents. Roles come from provider groups. The
+   apps it lists should sign in through the same provider, so nobody
+   re-authenticates per app. Nothing downstream may invent its own login.
+3. App and section manifests, per-app permissions, event bus
    (draft: [docs/reference/widget-manifest.md](docs/reference/widget-manifest.md)).
-3. The visual shell (desktop and phone), drawn from the API.
-4. Modules as apps: library, news, finance, health, study, games.
+4. Communications: one outbound port with channel adapters (SMTP e-mail,
+   push, webhook, the in-app notification centre). A message has a kind
+   (alert, notice, transactional, digest) and policy routes kinds to
+   channels; apps publish events and never talk to a mail server or a push
+   service themselves. Delivery is recorded and retried.
+5. The visual shell (desktop and phone), drawn from the API.
+6. Modules as apps: library, news, finance, health, study, games.
