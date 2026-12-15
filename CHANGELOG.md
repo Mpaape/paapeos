@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Documentation in the Diátaxis model, indexed in [docs/README.md](docs/README.md): tutorials (first deploy with Docker Compose, first deploy on Kubernetes, a first adapter), how-to guides (add a service, turn on token sign-in, allow the restart action, connect an agent over MCP, use the command line and terminal interface on Linux, macOS and Windows, install the app on a phone, run with systemd, install offline, update, publish a release), reference (every configuration key with its default, the HTTP API, the MCP tools, the command line, the adapters) and explanation (hexagonal architecture with a Mermaid diagram, UI in blocks, the security model, why Rust).
+- Tests that fail when `docs/reference/api.md` leaves out a route of the catalog or lists one the server does not have, and when the Portuguese or Spanish README loses a section of the English one.
+- ADRs 6 (command line and terminal interface), 7 (service registry) and 8 (MCP over plain HTTP), an index of records in `docs/adr/README.md` and a template.
+- Open project files: `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue forms for bugs and features, a pull request template, and `CONTRIBUTING.md` with the commit convention and the checklist (fmt, clippy, test, doc).
 - Every crate has a `README.md` (purpose, place in the architecture, a minimal example) that is also its crate documentation (`#![doc = include_str!("../README.md")]`), so the README examples run as doc-tests.
 - Doc-tests for the main types and functions of `paapeos-providers`, `paapeos-app` and `paapeos-web`: `registry::build`, `registry::find`, `prometheus::parse_vector`, `alertmanager::parse_alerts`, `kubernetes::restart_path`, `probe::health_for_status`, `dns::encode_query`, `http::client`, `Service`, `screens::overview`, `routes::catalog` and `router`.
 - [ADR 5](docs/adr/0005-installable-app-and-service-worker.md): the service worker of the installable app is the one exception to "no script" in ADR 2.
@@ -20,10 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The automatic refresh can be turned off per browser (`/refresh/{on|off}`, and a link at the foot of every page), and is off for browsers that report a preference for reduced motion (the `Sec-CH-Prefers-Reduced-Motion` client hint, asked for with `Accept-CH`).
 - `Cell::Trend`, a screen cell with values over time (from 0 to 1, oldest first) and a label in words. The service map has a "Last checks" column with the latest 60 health samples of each service when health history is kept (`Service::trends`), drawn as a sparkline on the web and as block characters (`▁▅█`) in the terminal.
 - CI tests and builds `paapeos-client` and `paapeos-cli` on macOS and Windows, and keeps the `paapeos` binaries as artifacts.
-- `paapeos`, a command line and terminal interface for Linux, macOS and Windows (crate `paapeos-cli`, [docs/cli.md](docs/cli.md)). A command for every route of the server: `status`, `apps`, `infra`, `storage`, `monitoring`, `media`, `code`, `ml`, `vault`, `agents`, `dns`, `services`, `inventory`, `adapters`, `context`, `alerts`, `audit`, `history <service>`, `whoami`, `routes`, `version`, `ping`, `restart <ns>/<kind>/<name>` (asks first, `--yes` to skip; audited by the server), `call [tool] [json]` (a bridge to the MCP tools), `login`/`logout`, `ui <module>`, `tui` and `completions bash|zsh|fish|powershell`. Module commands draw the module's screen as text; `--json` prints the server's JSON as sent. Options come from flags, `PAAPEOS_*` variables and a user configuration file (`~/.config/paapeos/config.toml` and its macOS and Windows equivalents), with the token given directly, in a file or by a command (for password managers); `login` checks the token and writes the file with mode 600 on Unix. `--lang en|es|pt`, `--no-color`, `NO_COLOR` and `TERM=dumb` are honoured, and exit codes tell errors apart.
+- `paapeos`, a command line and terminal interface for Linux, macOS and Windows (crate `paapeos-cli`, [docs/reference/cli.md](docs/reference/cli.md)). A command for every route of the server: `status`, `apps`, `infra`, `storage`, `monitoring`, `media`, `code`, `ml`, `vault`, `agents`, `dns`, `services`, `inventory`, `adapters`, `context`, `alerts`, `audit`, `history <service>`, `whoami`, `routes`, `version`, `ping`, `restart <ns>/<kind>/<name>` (asks first, `--yes` to skip; audited by the server), `call [tool] [json]` (a bridge to the MCP tools), `login`/`logout`, `ui <module>`, `tui` and `completions bash|zsh|fish|powershell`. Module commands draw the module's screen as text; `--json` prints the server's JSON as sent. Options come from flags, `PAAPEOS_*` variables and a user configuration file (`~/.config/paapeos/config.toml` and its macOS and Windows equivalents), with the token given directly, in a file or by a command (for password managers); `login` checks the token and writes the file with mode 600 on Unix. `--lang en|es|pt`, `--no-color`, `NO_COLOR` and `TERM=dumb` are honoured, and exit codes tell errors apart.
 - A text renderer for `ui::Screen`: aligned tables measured with `unicode-width`, bars for meters, and a symbol with every state (`●` `▲` `✖` `○`), so colour is never the only sign. Control characters and bidirectional overrides from providers are shown escaped.
-- `paapeos tui`: an interactive interface on ratatui 0.30 and crossterm with the Charm palette of `ratatui-bubbletea-theme`. Header with the server, the caller and the time since the last load; a sidebar of modules (tabs below 96 columns); the screen's blocks; a footer of keys; a minimum size message. Loads in the background without blocking keys and refreshes on an interval. Keys `q`/`Esc`/`Ctrl-C`, `↑↓`/`j k`, `Tab`/`Shift-Tab`, `Enter`, `r`/`R`, `/` (filter), `?` (help) and `y` (copies the equivalent command over OSC 52); a restart needs a yes in a dialog; optional mouse. It refuses to start without a terminal or with `TERM=dumb`. Contract in [docs/TUI_DESIGN.md](docs/TUI_DESIGN.md).
-- [docs/CLI_TUI_PARITY.md](docs/CLI_TUI_PARITY.md) maps every route of the catalog to its command and its place in the terminal interface; tests fail when a route has no command, a command named there does not exist, or a document leaves one out.
+- `paapeos tui`: an interactive interface on ratatui 0.30 and crossterm with the Charm palette of `ratatui-bubbletea-theme`. Header with the server, the caller and the time since the last load; a sidebar of modules (tabs below 96 columns); the screen's blocks; a footer of keys; a minimum size message. Loads in the background without blocking keys and refreshes on an interval. Keys `q`/`Esc`/`Ctrl-C`, `↑↓`/`j k`, `Tab`/`Shift-Tab`, `Enter`, `r`/`R`, `/` (filter), `?` (help) and `y` (copies the equivalent command over OSC 52); a restart needs a yes in a dialog; optional mouse. It refuses to start without a terminal or with `TERM=dumb`. Contract in [docs/explanation/tui-design.md](docs/explanation/tui-design.md).
+- [docs/reference/cli-tui-parity.md](docs/reference/cli-tui-parity.md) maps every route of the catalog to its command and its place in the terminal interface; tests fail when a route has no command, a command named there does not exist, or a document leaves one out.
 - Interface texts of the command line and the terminal interface in `locales/{en,es,pt}.toml` (`cli.*`, `tui.*`).
 - `paapeos-client`: a typed, documented HTTP client for the JSON API and the MCP endpoint. It reads answers into the server's own types, sends the API token as `Authorization: Bearer`, has a time limit, uses rustls with an optional extra CA bundle, never follows a redirect, and reports `ClientError` variants (`Unauthorized`, `Forbidden`, `NotFound`, `Timeout`, `Unreachable`, `Decode`, `Mcp`...). Tests run it against the real router with fake providers on a loopback port.
 - The aggregate types of `paapeos-app` (`Overview`, `Infra`, `Storage`, `Network`, `Monitoring`, `Media`, `Code`, `MachineLearning`, `Vault`, `Snapshot`...) implement `Deserialize`, so a Rust client reads the JSON API into them.
@@ -48,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/v1/actions/restart` (`{namespace, kind, name}`), the `restart_workload` MCP tool (annotated destructive; bearer tokens only) and a restart button on the Infra page, all through the audited use case.
 - `GET /api/v1/whoami`, `GET /api/v1/audit` and `GET /api/v1/history/{service}`. The route catalog lists each route's `access` (`public`, `read`, `act`).
 - paaped samples the health of every service in the background and opens the state store at start, warning when it is kept in memory.
-- `docs/api.md` documents authentication and actions; `docs/deploy.md` persistent state, tokens in Secrets and the Role that allows restarts; `SECURITY.md` has a threat model.
+- The API reference documents authentication and actions; the deployment guides cover persistent state, tokens in Secrets and the Role that allows restarts; a threat model (now in `docs/explanation/security.md`).
 - The Kubernetes adapter lists DaemonSets among the workloads (ready and desired nodes), and reads CronJobs and Jobs, PersistentVolumeClaims of every storage class, Services of type `LoadBalancer` and Ingresses. New model types `ScheduledJob`, `FailedJob`, `Jobs`, `VolumeClaim`, `LoadBalancer`, `IngressRoute`, `Pool` and `Disk`, each with a `health()`.
 - `ClusterProvider::{jobs, claims, load_balancers, ingresses}` and `MachineProvider::{pools, disks}`, with default implementations that answer `Unsupported`, which a screen shows as not configured.
 - Infra shows the scheduled jobs (schedule, last run, last success, suspended, running) and the failed runs not followed by a success; Storage shows storage pools, disks and storage claims; Network shows load balancer addresses and ingress routes. These blocks only appear when there is something to show or their source failed.
@@ -56,13 +60,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Prometheus adapter reports storage pools from `node_zfs_zpool_state` (`node_exporter`) or `zfs_pool_health` and its size metrics (`zfs_exporter`), and disks from `smartctl_exporter` (`smartctl_device*`) or the `smartmon` text-file collector: model, capacity, SMART result, temperature, reallocated and pending sectors, hours powered on. Without those metrics the lists are empty and the blocks do not appear.
 - Media managers, each optional as a `[[services]]` entry: `sonarr` and `radarr` (download queue and missing items, API v3 with `X-Api-Key`), `qbittorrent` (total speeds and active torrents, Web API v2, with an optional login by `options.username` and a password file) and `seerr` (requests waiting for approval in Overseerr, Jellyseerr or Seerr, with their titles). New capabilities `downloads`, `wanted` and `requests`, ports `DownloadProvider`, `WantedProvider` and `RequestProvider`, and model types `Download`, `Downloads`, `Transfer`, `WantedItem`, `Wanted`, `MediaRequest` and `Requests`. The Media screen shows one block per source.
 - Parsing of every new adapter is tested against JSON fixtures in `crates/paapeos-providers/tests/fixtures/`, and a test checks that each adapter delivers only the capabilities it declares.
-- `docs/adapters.md`: every adapter with its capabilities, whether it needs a `url` and a `token_file`, its options and defaults, the endpoints it calls, paging limits and the Kubernetes resources it reads.
+- The adapter reference (`docs/reference/adapters.md`): every adapter with its capabilities, whether it needs a `url` and a `token_file`, its options and defaults, the endpoints it calls, paging limits and the Kubernetes resources it reads.
 - The context for agents lists scheduled jobs, pools, disks, storage claims, load balancer addresses, downloads, missing items and pending requests.
 - `deploy/kubernetes/paapeos.yaml` grants `list` on daemonsets, cronjobs, jobs, persistentvolumeclaims and services, and documents what each resource is read for and the per-namespace `patch` a restart needs.
 - `OptionError` and `I18nError` replace `String` errors in `ServiceEntry::{string, boolean, strings}` and `I18n::load`.
 
 ### Changed
 
+- The documents in `docs/` moved to `tutorials/`, `how-to/`, `reference/` and `explanation/`; old paths in code comments and messages follow them. Contradictions are gone: the version is no longer called 0.1, Plex is listed as shipped rather than planned, the module layout and the number of clients agree everywhere, and the content security policy is described as it is (scripts only from the server itself, for the service worker).
+- The READMEs in English, Spanish and Portuguese have the same sections, including documentation and status.
+- `SECURITY.md` names the supported versions and the reporting channel: GitHub Security Advisories (private vulnerability reporting) on the repository.
 - `missing_docs`, `clippy::missing_errors_doc` and `clippy::missing_panics_doc` are denied in every crate; the temporary allowances in `paapeos-app`, `paapeos-providers`, `paapeos-web` and `paaped` are gone, and every public item has a summary, details and an `# Errors` section where it returns a `Result`.
 - The content security policy no longer allows inline styles (`'unsafe-inline'` is gone): bars and sparklines are SVG with attributes, poster colours are one of 24 classes. It names `script-src 'self'`, `object-src 'none'`, `img-src`, `worker-src` and `manifest-src`.
 - `/assets/app.css` is now one of the files served by `/assets/{file}`, kept for a day and asked for with the version.
@@ -72,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Probes of apps, agents and services and DNS lookups run at most 16 at a time.
 - `screens::services` takes the health samples of each service as a third argument.
 - `AppState::service` is an `Arc<Service>`, and `AppState` holds the `Auth` built from `[auth]`.
-- The MCP server's instructions and `docs/api.md` no longer call paapeOS read-only. ADR 1 (read-only first) is superseded by ADR 4.
+- The MCP server's instructions and the API reference no longer call paapeOS read-only. ADR 1 (read-only first) is superseded by ADR 4.
 
 - `paapeos-core` is split into the domain (`model`, `ports`, `service`, `section`, `config`) and `presentation` (`ui`, `i18n`, `format`), with a one-way boundary ([ADR 3](docs/adr/0003-core-as-a-stable-api.md)). `paapeos_core::ui` is now `paapeos_core::presentation::ui`, and so on.
 - Translation keys left the domain enums: `Health` and `Module` get theirs from the `presentation::i18n::TextKey` trait.
@@ -88,7 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On phones, the restart confirmation opens inside the row's card instead of past the screen's edge, error details scroll inside their box, and the danger button keeps AA contrast in the dark theme; the footer's grey text is AA on the light background.
-- The deployment files ran the previous image with a configuration it refuses: `deploy/kubernetes/paapeos.yaml`, `deploy/compose/compose.yaml` and the image archive in `docs/deploy.md` now name 0.9.0, and a test fails when any of them names another version than the crate.
+- The deployment files ran the previous image with a configuration it refuses: `deploy/kubernetes/paapeos.yaml`, `deploy/compose/compose.yaml` and the image archive in the offline install guide now name 0.9.0, and a test fails when any of them names another version than the crate.
 - The Kubernetes deployment updates with `strategy: Recreate` instead of a rolling update. With `[state] path` on a volume, a surge pod waited for the old pod's lock on the state file (and for a ReadWriteOnce attachment) while the old pod waited for it, so the rollout never finished. A test keeps it that way.
 
 - `nosniff`, `no-store`, `Referrer-Policy` and the content security policy are set on every answer (JSON, Markdown, errors), not only on pages; files of the interface keep their own cache rule.
@@ -111,3 +118,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 
 - The `[providers]` section of the configuration file. It still works: `paapeos_providers::legacy` turns each block into the equivalent `[[services]]` entry and `paaped` logs a warning.
+
+## [0.8.0] - 2026-12-14
+
+### Added
+
+- The `hangar` adapter: reads a Hangar model hub through its own API, so the machine learning screen tells what is really stored from what is only listed.
+- `[[inventory]]`: the machines and devices as the owner declares them (address, role, system, hardware, access, what runs there, notes), served at `/api/v1/inventory`, as the MCP tool `inventory` and as a section of the context for agents.
+
+## [0.7.0] - 2026-12-14
+
+### Added
+
+- `GET /api/v1/ui/{module}`: any module's screen as generic, translated blocks, for any front end.
+
+### Changed
+
+- The kernel builds all twelve screens as blocks (`paapeos_app::screens`). The web layer keeps one renderer (`render.rs`) and no module-specific view.
+
+### Fixed
+
+- A test that assumed the order of modules.
+
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- The service registry: every service is declared once as a `[[services]]` entry with an `adapter`, and every adapter is one row of one table (`paapeos_providers::registry::ADAPTERS`).
+- The Services screen, `/api/v1/services`, `/api/v1/adapters`, `paaped --adapters` and the MCP tools `services` and `adapters`: the map of what runs and what feeds each screen.
+- The screen contract: screens as generic blocks any front end can draw, starting with the Services screen.
+- The `hf-hub` adapter, for any hub that speaks the Hugging Face Hub API.
+
+### Changed
+
+- The screen renderer lives in its own file of `paapeos-web`.
+
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- The route catalog: every route is declared once, with its kind and summary; the router, `/api/v1/routes` and the context for agents are built from it.
+- `POST /mcp`: a Model Context Protocol server that offers every module as a read-only tool.
+
+### Changed
+
+- `paapeos-web` is organized as one controller function per route.
+
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- `GET /api/v1/context` (and `/context.md`): one Markdown document for AI agents, with the owner's notes (`[context] notes_file`) and then the live state of every module.
+
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- The Media module, with the Plex adapter: libraries with their size and what is playing.
+- The Code module, with the Forgejo adapter (Forgejo and Gitea): repositories, most recently updated first.
+
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- The Agents module: each AI agent declared in `[[agents]]`, with the workload that runs it and whether its address answers.
+- The Network module: every configured DNS server is asked for every app host and listed name, and a name that a server does not know needs attention.
+- CI runs on every branch, and lints and tests even when the format check fails.
+
+## [0.1.1] - 2026-12-13
+
+### Fixed
+
+- Apps are never probed more than once every 15 seconds, and paapeOS answers a probe of itself without rendering a page: listed among its own apps, each probe rendered a page that probed again.
+
+## [0.1.0] - 2026-12-13
+
+### Added
+
+- paapeOS, a read-only control panel for a homelab: one static Rust binary (`paaped`) that reads the tools already running and shows one picture, with nothing made up. A module whose provider is missing says "not configured"; one whose provider fails shows the error.
+- Modules Overview, Apps, Infrastructure, Storage, Monitoring, Machine learning and Vault, each a server-rendered page and a JSON endpoint under `/api/v1/`.
+- Providers for Prometheus (`node_exporter`), Alertmanager, Gatus, Kubernetes (nodes, workloads, Ingress hosts as apps), Longhorn, Vaultwarden, OpenAI-compatible model servers and Hugging Face.
+- One configuration file; every provider optional; unknown keys are errors; `paaped --check`.
+- English, Spanish and Portuguese, chosen from the browser or with one click.
+- Deployment files for Kubernetes (a read-only role), Docker Compose and systemd; a release workflow that builds static amd64 and arm64 binaries and a multi-architecture image.
+- ADR 1 (read-only first) and ADR 2 (server-rendered HTML).
+
+### Fixed
+
+- ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
+
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Mpaape/paapeos/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/Mpaape/paapeos/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/Mpaape/paapeos/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/Mpaape/paapeos/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/Mpaape/paapeos/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/Mpaape/paapeos/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Mpaape/paapeos/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/Mpaape/paapeos/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Mpaape/paapeos/releases/tag/v0.1.0

@@ -1,57 +1,84 @@
 # paapeOS
 
-Un único panel para el homelab: aplicaciones, infraestructura, almacenamiento, monitoreo, aprendizaje automático y la bóveda de contraseñas, en un solo lugar.
+Un único panel para el homelab: aplicaciones, infraestructura, almacenamiento, red, monitoreo, medios, código, modelos, agentes de IA y la bóveda de contraseñas, en un solo lugar, para personas, terminales y agentes de IA.
 
 [English](README.md) · [Português](README.pt-BR.md)
 
-paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertmanager, Gatus, Kubernetes, Longhorn, Vaultwarden, cualquier servidor de modelos compatible con la API de OpenAI, Hugging Face) y muestra una imagen única.
+paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertmanager, Gatus, Kubernetes, Longhorn, Vaultwarden, Forgejo, Plex, Sonarr, Radarr, qBittorrent, Seerr, cualquier servidor de modelos compatible con la API de OpenAI, hubs compatibles con Hugging Face) y muestra una imagen única.
 
-- **Nada es inventado.** Cada número viene de un proveedor. Un módulo sin proveedor dice "sin configurar"; si el proveedor falla, se muestra el error.
-- **Agnóstico.** Nada de una red concreta está en el código. Todo vive en un archivo de configuración y cada proveedor es opcional.
+- **Nada es inventado.** Cada número viene de un servicio. Un módulo sin servicio dice "sin configurar"; si el servicio falla, se muestra el error.
+- **Agnóstico.** Nada de una red concreta está en el código. Todo vive en un archivo de configuración y cada servicio es opcional.
 - **Primero lee; actúa solo si se permite.** Nunca lee secretos. La única acción, reiniciar una carga de trabajo, necesita un token de operador, está apagada hasta que listes los namespaces permitidos y cada intento queda en un registro de auditoría.
 - **Un binario estático**, escrito en Rust. Una pequeña base de datos embebida propia (auditoría, historial de salud), ninguna externa. Páginas generadas en el servidor que se instalan en el teléfono como app, sin framework y con un único service worker pequeño.
+- **Cada interfaz dibuja las mismas pantallas**: las páginas web, la línea de comandos e interfaz de terminal `paapeos`, y cualquier otro cliente de la API JSON.
 - **Inglés, español y portugués**, elegidos por el navegador o con un clic.
 
 ## Módulos
 
-| Módulo | Muestra | Proveedor |
+| Módulo | Muestra | Servicios |
 |---|---|---|
-| Resumen | Salud general y lo que requiere atención | todos los siguientes |
-| Aplicaciones | Todas las apps web y si responden | archivo de configuración, Ingress de Kubernetes |
-| Multimedia | Bibliotecas, lo que se está reproduciendo, descargas, lo que falta, pedidos pendientes | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr |
+| Resumen | Salud general y lo que necesita atención | todos los de abajo |
+| Aplicaciones | Cada app web y si responde | archivo de configuración, Ingress de Kubernetes |
+| Medios | Bibliotecas, lo que se reproduce, descargas, lo que falta, solicitudes pendientes | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr |
 | Código | Repositorios | Forgejo, Gitea |
 | Agentes | Tus agentes de IA y la carga que ejecuta cada uno | archivo de configuración, Kubernetes |
 | Infraestructura | Máquinas, nodos del clúster, cargas de trabajo (DaemonSets incluidos), tareas programadas y ejecuciones fallidas | Prometheus (node_exporter), Kubernetes |
-| Almacenamiento | Sistemas de archivos, pools ZFS, salud SMART de los discos, reclamaciones de almacenamiento (PVC), volúmenes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
-| Red | Cada nombre, tal como lo resuelve cada servidor DNS; direcciones de balanceador y rutas de entrada | cliente DNS integrado, Kubernetes |
+| Almacenamiento | Sistemas de archivos, pools ZFS, salud SMART de los discos, solicitudes de almacenamiento (PVCs), volúmenes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
+| Red | Cada nombre, como lo resuelve cada servidor DNS; direcciones de balanceadores y rutas de entrada | cliente DNS integrado, Kubernetes |
 | Monitoreo | Alertas activas, comprobaciones de salud | Alertmanager, Gatus |
-| Aprendizaje automático | Modelos que sirves y publicas | servidores compatibles con OpenAI, Hugging Face |
+| Aprendizaje automático | Modelos que sirves y publicas | servidores compatibles con OpenAI, hubs compatibles con Hugging Face, Hangar |
 | Bóveda | Si la bóveda de contraseñas responde | Vaultwarden |
+| Servicios | El mapa de servicios: cada servicio registrado, lo que alimenta y si responde, con su historial de salud | el archivo de configuración |
 
-Cada módulo es una página y un endpoint JSON en `/api/v1/`.
+Cada módulo es una página, un endpoint JSON en `/api/v1/`, una pantalla de bloques genéricos en `/api/v1/ui/{module}` y una herramienta MCP. Las máquinas, tal como las describes en `[[inventory]]`, están en `/api/v1/inventory`.
 
-## Cómo ejecutarlo
+## Inicio rápido
 
 ```sh
-cp config.example.toml config.toml     # deja solo los proveedores que tengas
+cp config.example.toml config.toml     # deja solo los servicios que tienes
+paaped --config config.toml --check    # valida el archivo
 paaped --config config.toml            # http://localhost:8080
 ```
 
-Con contenedor, Kubernetes o systemd, y para actualizar: [docs/deploy.md](docs/deploy.md) (en inglés).
+Paso a paso con [Docker Compose](docs/tutorials/first-deploy-compose.md) o [Kubernetes](docs/tutorials/first-deploy-kubernetes.md); también [systemd](docs/how-to/run-with-systemd.md) e [instalación sin registro de imágenes](docs/how-to/install-offline.md). La documentación está en inglés.
 
-## Desde la terminal
+## Desde una terminal
 
-`paapeos` es la línea de comandos y la interfaz de terminal, para Linux, macOS y Windows:
+`paapeos` es la línea de comandos y la interfaz de terminal, para Linux, macOS y Windows. Lee las mismas pantallas y el mismo JSON que las páginas web:
 
 ```sh
 cargo install --path crates/paapeos-cli
 paapeos login --url https://paapeos.homelab.example
-paapeos status --lang es
-paapeos tui
+paapeos status --lang es  # el resumen, en texto
+paapeos infra --json      # la respuesta de la API JSON, para scripts y agentes
+paapeos tui               # la interfaz interactiva
 ```
 
-Vea [docs/cli.md](docs/cli.md) (en inglés).
+Consulta [cómo usarlo](docs/how-to/use-the-cli.md) y [todos los comandos](docs/reference/cli.md).
+
+## Para agentes de IA
+
+`GET /api/v1/context` es un documento Markdown con tus notas y el estado actual de cada módulo. `POST /mcp` ofrece cada módulo como herramienta del Model Context Protocol, además de un reinicio auditado para tokens de operador. Consulta [cómo conectar un agente](docs/how-to/connect-an-agent-mcp.md).
+
+## Documentación
+
+El [índice de la documentación](docs/README.md) se organiza en tutoriales, guías prácticas, referencia y explicación. Algunos puntos de partida:
+
+- [Arquitectura](docs/explanation/architecture.md): las capas y dónde va cada cambio
+- [Referencia de configuración](docs/reference/configuration.md): cada clave y su valor por defecto
+- Referencias de la [API HTTP](docs/reference/api.md) y del [MCP](docs/reference/mcp.md)
+- [Adaptadores](docs/reference/adapters.md): cada tipo de servicio, lo que lee y sus opciones
+- [Modelo de seguridad](docs/explanation/security.md) y [registros de decisiones](docs/adr/README.md)
+- [Changelog](CHANGELOG.md) y [roadmap](docs/roadmap.md)
+
+## Estado
+
+Por defecto la lectura funciona sin inicio de sesión (`[auth] mode = "open"`, con un aviso); `mode = "token"` cierra todo detrás de tokens de API y sesiones del navegador ([cómo](docs/how-to/enable-token-login.md)). Las acciones necesitan un token de operador y se auditan ([ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)). No expongas paapeOS a internet; consulta la [política de seguridad](SECURITY.md).
+
+## Contribuir
+
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y el [código de conducta](CODE_OF_CONDUCT.md). Informa de vulnerabilidades de forma privada, como explica [SECURITY.md](SECURITY.md).
 
 ## Licencia
 
-Apache-2.0.
+[Apache-2.0](LICENSE).
