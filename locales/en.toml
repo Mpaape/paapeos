@@ -369,7 +369,6 @@
 "cli.col.last_used" = "Last used"
 "cli.col.expires" = "Ends"
 "cli.remembered" = "remembered"
-"cli.outcome.done" = "Done"
 "cli.col.name" = "Name"
 "cli.col.adapter" = "Adapter"
 "cli.col.health" = "Health"

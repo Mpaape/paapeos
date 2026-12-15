@@ -1,14 +1,15 @@
 //! What each command does.
 
-use crate::args::{module_api_path, Cli, Command, Global, Target};
+use crate::args::{module_api_path, Cli, Command, Global, SessionsAction, Target};
 use crate::config::{self, Settings, TokenSource};
 use crate::render::{self, Line, Paint, Role, Span};
 use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
-use paapeos_client::{Client, ClientConfig, ClientError, RestartOutcome, ToolInfo};
+use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
+use paapeos_core::session::{DeviceRefusal, SessionKind};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -72,7 +73,13 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         out,
     };
     match &cli.command {
-        Command::Login => return login(&cli.global, settings, &mut ctx).await,
+        Command::Login { device, prompt } => {
+            return if login_by_device(&cli.global, *device, *prompt) {
+                device_login(settings, &mut ctx).await
+            } else {
+                login(&cli.global, settings, *prompt, &mut ctx).await
+            };
+        }
         Command::Logout => return logout(settings, &mut ctx),
         _ => {}
     }
@@ -101,6 +108,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Audit { limit } => audit(&client, *limit, &mut ctx).await,
         Command::History { service, limit } => history(&client, service, *limit, &mut ctx).await,
         Command::Whoami => whoami(&client, settings, &mut ctx).await,
+        Command::Sessions { action } => match action {
+            SessionsAction::List => sessions(&client, &mut ctx).await,
+            SessionsAction::Revoke { id } => revoke_session(&client, id, &mut ctx).await,
+        },
         Command::Version => version(&client, &mut ctx).await,
         Command::Ping => {
             let body = client.health().await?;
@@ -727,8 +738,15 @@ fn tools_table(ctx: &Ctx<'_>, tools: &[ToolInfo]) -> Block {
 
 /// Reads the token to log in with: from the command line, the environment
 /// or a prompt; never from the file being written.
-fn login_token(global: &Global, texts: &Texts) -> Result<(TokenSource, String), CliError> {
-    let source = if let Some(token) = &global.token {
+fn login_token(
+    global: &Global,
+    prompt: bool,
+    texts: &Texts,
+) -> Result<(TokenSource, String), CliError> {
+    let source = if prompt {
+        let token = rpassword::prompt_password(texts.t("cli.login.prompt"))?;
+        TokenSource::Literal(token)
+    } else if let Some(token) = &global.token {
         TokenSource::Literal(token.clone())
     } else if let Some(path) = &global.token_file {
         TokenSource::File(path.clone())
@@ -746,12 +764,26 @@ fn login_token(global: &Global, texts: &Texts) -> Result<(TokenSource, String), 
     Ok((source, token))
 }
 
-async fn login(global: &Global, settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+/// Whether `paapeos login` approves this device from another one: when
+/// asked to, or in a terminal when no token is given and no prompt asked
+/// for.
+fn login_by_device(global: &Global, device: bool, prompt: bool) -> bool {
+    let token_given =
+        global.token.is_some() || global.token_file.is_some() || global.token_cmd.is_some();
+    device || (!prompt && !token_given && std::io::stdin().is_terminal())
+}
+
+async fn login(
+    global: &Global,
+    settings: &Settings,
+    prompt: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
     let url = settings
         .url
         .clone()
         .ok_or_else(|| CliError::Usage(ctx.t("cli.no_server")))?;
-    let (source, token) = login_token(global, ctx.texts)?;
+    let (source, token) = login_token(global, prompt, ctx.texts)?;
     let mut config = ClientConfig::new(&url)?
         .with_timeout(settings.timeout)
         .with_token(token.clone());
@@ -796,6 +828,207 @@ async fn login(global: &Global, settings: &Settings, ctx: &mut Ctx<'_>) -> Resul
         );
         ctx.lines(&[Line::of(format!("● {}", clean(&text)), Role::Good)])
     }
+}
+
+/// How this device names itself when it asks to sign in: the program and
+/// the system, and the machine's name when the environment gives one.
+fn device_name() -> String {
+    let host = ["HOSTNAME", "COMPUTERNAME"]
+        .iter()
+        .find_map(|key| std::env::var(key).ok())
+        .filter(|host| !host.trim().is_empty());
+    match host {
+        Some(host) => format!("paapeos · {} ({})", host.trim(), std::env::consts::OS),
+        None => format!("paapeos · {}", std::env::consts::OS),
+    }
+}
+
+/// `paapeos login` without a token: asks the server for a code, shows it
+/// with the link to approve it, waits for a person to approve it on a
+/// device where they are signed in, and saves the credential this device
+/// gets in the configuration file (mode 600).
+async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let url = settings
+        .url
+        .clone()
+        .ok_or_else(|| CliError::Usage(ctx.t("cli.no_server")))?;
+    let anonymous = Settings {
+        token: None,
+        ..settings.clone()
+    };
+    let client = client(&anonymous, ctx.texts)?;
+    let asked = client.device_code(&device_name()).await?;
+    let minutes = asked.expires_in.div_ceil(60).to_string();
+    let open = ctx.texts.fill(
+        "cli.login.device_open",
+        &[("uri", &asked.verification_uri), ("code", &asked.user_code)],
+    );
+    let link = ctx.texts.fill(
+        "cli.login.device_link",
+        &[("link", &asked.verification_uri_complete)],
+    );
+    let waiting = ctx
+        .texts
+        .fill("cli.login.device_waiting", &[("minutes", &minutes)]);
+    let lines = [
+        Line::of(clean(&open), Role::Strong),
+        Line::of(clean(&link), Role::Muted),
+        Line::of(clean(&waiting), Role::Muted),
+    ];
+    if ctx.json {
+        // The answer on standard output stays one JSON document; people
+        // read the code on the standard error.
+        eprintln!("{}", ctx.paint.lines(&lines));
+    } else {
+        ctx.lines(&lines)?;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(asked.expires_in);
+    let mut interval = asked.interval.max(1);
+    let credential = loop {
+        tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+        match client.device_token(&asked.device_code).await? {
+            DevicePoll::Approved(credential) => break credential,
+            DevicePoll::Refused(refusal) => match refusal.error {
+                DeviceRefusal::AuthorizationPending => {}
+                DeviceRefusal::SlowDown => interval += 5,
+                DeviceRefusal::AccessDenied => {
+                    return Err(CliError::NotDone(ctx.t("cli.login.device_denied")))
+                }
+                DeviceRefusal::ExpiredToken | DeviceRefusal::InvalidGrant => {
+                    return Err(CliError::NotDone(ctx.t("cli.login.device_expired")))
+                }
+                _ => {
+                    return Err(CliError::Client(ClientError::Status {
+                        status: 400,
+                        message: if refusal.error_description.is_empty() {
+                            refusal.error.slug().to_string()
+                        } else {
+                            refusal.error_description
+                        },
+                    }))
+                }
+            },
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(CliError::NotDone(ctx.t("cli.login.device_expired")));
+        }
+    };
+    config::update_file(&settings.path, |table| {
+        table.insert("url".into(), url.clone().into());
+        for key in ["token", "token_file", "token_cmd"] {
+            table.remove(key);
+        }
+        table.insert("token".into(), credential.access_token.clone().into());
+    })?;
+    let path = settings.path.display().to_string();
+    let role = credential.role.slug();
+    if ctx.json {
+        ctx.json_value(&json!({
+            "saved": path,
+            "name": credential.name,
+            "role": role,
+            "session": credential.session,
+        }))
+    } else {
+        let text = ctx.texts.fill(
+            "cli.login.device_saved",
+            &[("name", &credential.name), ("role", role), ("path", &path)],
+        );
+        ctx.lines(&[Line::of(format!("● {}", clean(&text)), Role::Good)])
+    }
+}
+
+/// `paapeos sessions list`.
+async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let value = client.get_json("api/v1/sessions").await?;
+        return ctx.json_value(&value);
+    }
+    let list = client.sessions().await?;
+    if let Some(notice) = section_notice(ctx, "cli.sessions", &list.sessions) {
+        return ctx.blocks(&[notice]);
+    }
+    let sessions = list.sessions.ready().cloned().unwrap_or_default();
+    let rows = sessions
+        .iter()
+        .map(|session| {
+            let mut device = if session.device.is_empty() {
+                ctx.t("sessions.unknown_device")
+            } else {
+                session.device.clone()
+            };
+            let mut tags = Vec::new();
+            if session.current {
+                tags.push(ctx.t("sessions.this_device"));
+            }
+            if session.kind == SessionKind::Device {
+                tags.push(ctx.t("sessions.program"));
+            }
+            if session.remember {
+                tags.push(ctx.t("cli.remembered"));
+            }
+            if !tags.is_empty() {
+                device = format!("{device} ({})", tags.join(", "));
+            }
+            vec![
+                Cell::code(&session.id),
+                Cell::text(device),
+                Cell::text(format!(
+                    "{} · {}",
+                    session.name,
+                    ctx.t(&format!("role.{}", session.role.slug()))
+                )),
+                Cell::code(&session.last_used_at),
+                Cell::code(&session.expires_at),
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.sessions",
+        &[
+            ("cli.col.id", false),
+            ("cli.col.device", false),
+            ("cli.col.name", false),
+            ("cli.col.last_used", false),
+            ("cli.col.expires", false),
+        ],
+        rows,
+    );
+    let mut blocks = vec![empty_or(ctx, block, sessions.is_empty())];
+    if !list.persistent {
+        blocks.push(Block::Notice {
+            title: ctx.t("cli.sessions"),
+            tone: Tone::Empty,
+            text: ctx.t("cli.sessions.memory"),
+            detail: None,
+            code: None,
+        });
+    }
+    ctx.blocks(&blocks)
+}
+
+/// `paapeos sessions revoke <id>`.
+async fn revoke_session(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let event = client.revoke_session(id).await?;
+    if ctx.json {
+        ctx.json_value(&serde_json::to_value(&event).unwrap_or(Value::Null))?;
+    } else {
+        let text = ctx.texts.fill("cli.sessions.revoked", &[("id", id)]);
+        let role = if event.outcome == AuditOutcome::Succeeded {
+            Role::Good
+        } else {
+            Role::Bad
+        };
+        ctx.lines(&[Line::of(format!("● {}", clean(&text)), role)])?;
+    }
+    if event.outcome != AuditOutcome::Succeeded {
+        return Err(CliError::NotDone(format!(
+            "the revocation {}",
+            event.outcome.slug()
+        )));
+    }
+    Ok(())
 }
 
 fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
