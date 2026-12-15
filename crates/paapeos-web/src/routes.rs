@@ -6,6 +6,7 @@ use crate::controllers::{actions, api, mcp, pages, pool, session, system};
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
+use paapeos_core::presentation::ui::Target;
 use serde_json::{json, Value};
 
 /// What a route is for.
@@ -120,6 +121,31 @@ pub fn page_path(module: Module) -> &'static str {
         Module::Ml => "/ml",
         Module::Vault => "/vault",
         Module::Services => "/services",
+        Module::Pool => "/pool",
+    }
+}
+
+/// The address of a place inside paapeOS that a screen leads to; `None`
+/// for a place this build does not know, which is drawn as plain text.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::pool::TaskId;
+/// use paapeos_core::presentation::ui::Target;
+/// use paapeos_web::routes::target_path;
+///
+/// assert_eq!(target_path(&Target::Task { task: TaskId(7) }).as_deref(), Some("/pool/tasks/7"));
+/// assert_eq!(target_path(&Target::Unknown), None);
+/// ```
+#[must_use]
+pub fn target_path(target: &Target) -> Option<String> {
+    match target {
+        Target::Module { module } => Some(page_path(*module).to_string()),
+        Target::Task { task } => Some(format!("/pool/tasks/{task}")),
+        Target::TaskForm => Some("/pool/tasks/new".to_string()),
+        Target::EnrolmentForm => Some("/pool/enrol".to_string()),
+        _ => None,
     }
 }
 
@@ -219,6 +245,34 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/pool",
+            Page,
+            "The machine pool: its machines, the capacity they offer now and the newest tasks",
+            || get(pages::pool),
+        ),
+        route(
+            "GET",
+            "/pool/enrol",
+            Page,
+            "Form that creates a single-use enrolment token for a machine (operators)",
+            || get(pages::pool_enrol),
+        ),
+        route(
+            "GET",
+            "/pool/tasks/new",
+            Page,
+            "Form that submits a task to the pool (operators)",
+            || get(pages::pool_task_form),
+        ),
+        route(
+            "GET",
+            "/pool/tasks/{id}",
+            Page,
+            "One task of the pool: its attempts, how the scheduler saw each machine, its output",
+            || get(pages::pool_task),
+        ),
+        route(
+            "GET",
             "/lang/{code}",
             Page,
             "Choose the interface language (en, es, pt) and go back",
@@ -271,6 +325,14 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Restart button of the Infra page (namespace, kind, name, csrf); audited",
             || post(actions::form_restart),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/actions/command",
+            Page,
+            "Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits",
+            || post(actions::form_command),
         )
         .with(Access::Act),
         route(

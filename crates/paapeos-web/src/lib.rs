@@ -475,6 +475,9 @@ mod access_tests;
 mod pool_tests;
 
 #[cfg(test)]
+mod pool_page_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -50,6 +50,10 @@ reaches only the `machine` routes, about that machine (see
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
+| `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
+| `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
+| `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
+| `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
@@ -57,6 +61,7 @@ reaches only the `machine` routes, about that machine (see
 | `POST` | `/login` | page | public | Sign in form (token, next): sets an HttpOnly session cookie |
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
+| `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
 ### JSON API (clients, scripts and agents)
 
@@ -224,6 +229,26 @@ curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: appl
 | 503 | the audit log cannot be written; when the request itself could not be recorded nothing was done |
 
 A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.
+
+### `POST /actions/command`
+
+What the web pages post for every command and form of a screen
+([blocks](blocks.md)) other than a restart: cancelling, running again or
+draining in the pool, creating an enrolment token, submitting a task. It
+takes a browser session only, as an HTML form (`application/x-www-form-urlencoded`):
+
+| Field | What |
+|---|---|
+| `csrf` | the session's CSRF token |
+| `command` | the screen's `Command`, as JSON (`{"action":"cancel_task","task":7}`) |
+| any other | a form's fields, by name, as the screen's `Form` block names them |
+
+The answer is a page: `303 See Other` to what changed (the task's page, the
+pool's page), the form again with what is wrong (`422`), the refusal of the
+use case with the status its kind has in the pool's API, or `403` when the
+session or its CSRF token is missing. Clients with a token use the JSON
+routes of the pool instead; the use cases, their checks and their audit are
+the same.
 
 ### `GET /api/v1/audit?limit=100`
 

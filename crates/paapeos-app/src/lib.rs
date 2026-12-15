@@ -815,6 +815,14 @@ impl Service {
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),
+            Module::Pool => {
+                let data = screens::pool::PoolOverview::load(
+                    self.pool.as_deref(),
+                    paapeos_core::model::time::now_unix(),
+                )
+                .await;
+                screens::pool::overview(tx, &data)
+            }
             Module::Services => {
                 let services = self.services().await;
                 let trends = self.trends(&services).await;

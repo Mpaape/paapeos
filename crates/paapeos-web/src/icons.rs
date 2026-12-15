@@ -47,9 +47,18 @@ fn shape(name: &str) -> &'static str {
         "services" => {
             r#"<path d="m12 2.8 8.5 4.6v9.2L12 21.2l-8.5-4.6V7.4z"/><path d="M3.5 7.4 12 12l8.5-4.6M12 12v9.2"/>"#
         }
+        "pool" => {
+            r#"<rect x="3" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="8.5" y="16" width="7" height="5" rx="1.5"/><path d="M6.5 8v3.5h11V8M12 11.5V16"/>"#
+        }
         "more" => {
             r#"<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>"#
         }
+        "copy" => {
+            r#"<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>"#
+        }
+        "play" => r#"<path d="M7.5 4.5v15l12-7.5z"/>"#,
+        "stop" => r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#,
+        "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
         "close" => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
         "sun" => {
             r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>"#

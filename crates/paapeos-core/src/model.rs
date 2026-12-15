@@ -99,6 +99,9 @@ pub enum Module {
     Agents,
     /// Machines, cluster nodes and workloads.
     Infra,
+    /// The machine pool: the machines that joined it to run tasks, and the
+    /// tasks the scheduler places on them.
+    Pool,
     /// Filesystems and replicated volumes.
     Storage,
     /// Every name, as each DNS server resolves it.
@@ -115,13 +118,14 @@ pub enum Module {
 
 impl Module {
     /// Every module, in navigation order.
-    pub const ALL: [Module; 12] = [
+    pub const ALL: [Module; 13] = [
         Module::Overview,
         Module::Apps,
         Module::Media,
         Module::Code,
         Module::Agents,
         Module::Infra,
+        Module::Pool,
         Module::Storage,
         Module::Network,
         Module::Monitoring,
@@ -141,6 +145,7 @@ impl Module {
             Module::Agents => "agents",
             Module::Network => "network",
             Module::Infra => "infra",
+            Module::Pool => "pool",
             Module::Storage => "storage",
             Module::Monitoring => "monitoring",
             Module::Ml => "ml",

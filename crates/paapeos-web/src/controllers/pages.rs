@@ -7,7 +7,11 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::Extension;
-use paapeos_core::model::Module;
+use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview, TaskPage};
+use paapeos_core::api::pool::PoolRefusalKind;
+use paapeos_core::model::{time, Module};
+use paapeos_core::pool::TaskId;
+use paapeos_core::presentation::forms;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
 
 /// Every module page is the same three steps: ask the kernel for the screen,
@@ -130,6 +134,121 @@ pub(crate) async fn services(
     headers: HeaderMap,
 ) -> Response {
     show(&state, &headers, &caller, Module::Services).await
+}
+
+pub(crate) async fn pool(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Pool).await
+}
+
+/// `GET /pool/tasks/{id}`: one task, its attempts and its output.
+pub(crate) async fn pool_task(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Pool));
+    let Ok(id) = id.parse::<u64>().map(TaskId) else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let now = time::now_unix();
+    let (status, screen) = match state.pool() {
+        None => (
+            StatusCode::NOT_FOUND,
+            screens::overview(&tx, &PoolOverview::off(now)),
+        ),
+        Some(pool) => match TaskPage::load(pool, id, now).await {
+            Ok(task) => (StatusCode::OK, screens::task(&tx, &task)),
+            Err(error) => {
+                let status = match error.kind() {
+                    Some(PoolRefusalKind::NotFound) => StatusCode::NOT_FOUND,
+                    Some(kind) => crate::controllers::pool::status_of(kind),
+                    None => StatusCode::SERVICE_UNAVAILABLE,
+                };
+                (status, screens::task_failed(&tx, id, &error))
+            }
+        },
+    };
+    (status, page(render::screen(&cx, &screen))).into_response()
+}
+
+/// The status of a form's page: a refusal for a caller who may not use it.
+fn form_status(caller: &Caller) -> StatusCode {
+    let operates = caller
+        .principal
+        .as_ref()
+        .is_some_and(|principal| principal.role.may_act());
+    if operates {
+        StatusCode::OK
+    } else {
+        StatusCode::FORBIDDEN
+    }
+}
+
+/// `GET /pool/enrol`: the form that creates an enrolment token.
+pub(crate) async fn pool_enrol(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Pool));
+    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let (status, screen) = match state.pool() {
+        // Like a module's page: what is missing, not an error.
+        None => (
+            StatusCode::OK,
+            screens::overview(&tx, &PoolOverview::off(time::now_unix())),
+        ),
+        Some(pool) => (
+            form_status(&caller),
+            screens::enrolment_form(
+                &tx,
+                pool.settings().enrolment_ttl_seconds,
+                &FormState::default(),
+            ),
+        ),
+    };
+    (status, page(render::still_screen(&cx, &screen))).into_response()
+}
+
+/// `GET /pool/tasks/new`: the form that submits a task, with a new
+/// idempotency key, so sending it twice submits one task.
+pub(crate) async fn pool_task_form(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Pool));
+    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let (status, screen) = match state.pool() {
+        // Like a module's page: what is missing, not an error.
+        None => (
+            StatusCode::OK,
+            screens::overview(&tx, &PoolOverview::off(time::now_unix())),
+        ),
+        Some(pool) => {
+            let profiles: Vec<String> = pool.settings().profiles.keys().cloned().collect();
+            let mut values = forms::task::defaults();
+            match crate::auth::random_hex() {
+                Ok(key) => {
+                    values.insert(forms::task::KEY.into(), key);
+                }
+                Err(_) => {
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+            }
+            (
+                form_status(&caller),
+                screens::task_form(&tx, &profiles, &FormState::new(values)),
+            )
+        }
+    };
+    (status, page(render::still_screen(&cx, &screen))).into_response()
 }
 
 /// Sets a preference cookie and returns to the page the person was on.
