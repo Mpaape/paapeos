@@ -114,6 +114,12 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Call { tool, arguments } => {
             call(&client, tool.as_deref(), arguments.as_deref(), &mut ctx).await
         }
+        Command::Pool { command } => {
+            crate::pool::commands::pool(&client, command.as_ref(), settings, &mut ctx).await
+        }
+        Command::Tasks { command } => {
+            crate::pool::commands::tasks(&client, command, &mut ctx).await
+        }
         Command::Tui {
             interval,
             mouse,
@@ -131,7 +137,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 color: !cli.global.no_color
                     && !config::Environment::current().no_color
                     && settings.file.color.unwrap_or(true),
-                first: module.unwrap_or(Module::Overview),
+                first: module.unwrap_or(crate::tui::app::Tab::Module(Module::Overview)),
             };
             crate::tui::run(client, texts.clone(), options).await
         }
@@ -166,15 +172,15 @@ pub fn client(settings: &Settings, texts: &Texts) -> Result<Client, CliError> {
 }
 
 /// Where a command writes, and how.
-struct Ctx<'a> {
-    texts: &'a Texts,
-    paint: Paint,
-    json: bool,
-    out: &'a mut dyn Write,
+pub(crate) struct Ctx<'a> {
+    pub(crate) texts: &'a Texts,
+    pub(crate) paint: Paint,
+    pub(crate) json: bool,
+    pub(crate) out: &'a mut dyn Write,
 }
 
 impl Ctx<'_> {
-    fn write(&mut self, text: &str) -> Result<(), CliError> {
+    pub(crate) fn write(&mut self, text: &str) -> Result<(), CliError> {
         self.out.write_all(text.as_bytes())?;
         if !text.ends_with('\n') {
             self.out.write_all(b"\n")?;
@@ -183,21 +189,21 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn lines(&mut self, lines: &[Line]) -> Result<(), CliError> {
+    pub(crate) fn lines(&mut self, lines: &[Line]) -> Result<(), CliError> {
         let text = self.paint.lines(lines);
         self.write(&text)
     }
 
-    fn json_value(&mut self, value: &Value) -> Result<(), CliError> {
+    pub(crate) fn json_value(&mut self, value: &Value) -> Result<(), CliError> {
         let text = pretty(value);
         self.write(&text)
     }
 
-    fn blocks(&mut self, blocks: &[Block]) -> Result<(), CliError> {
+    pub(crate) fn blocks(&mut self, blocks: &[Block]) -> Result<(), CliError> {
         self.lines(&render::blocks(blocks))
     }
 
-    fn t(&self, key: &str) -> String {
+    pub(crate) fn t(&self, key: &str) -> String {
         self.texts.t(key)
     }
 }
@@ -605,7 +611,7 @@ async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
 }
 
 /// Asks a yes-or-no question on the terminal; anything but yes is no.
-fn confirm(question: &str) -> Result<bool, CliError> {
+pub(crate) fn confirm(question: &str) -> Result<bool, CliError> {
     eprint!("{question}");
     std::io::stderr().flush()?;
     let mut answer = String::new();

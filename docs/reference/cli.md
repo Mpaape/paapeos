@@ -72,10 +72,10 @@ With `--json`, every command prints JSON on standard output: module commands pri
 | 0 | Done. |
 | 1 | Any other error (configuration, an unexpected answer). |
 | 2 | Usage: a wrong argument, no server configured, a confirmation that needs a terminal. |
-| 3 | Not signed in, or not allowed (HTTP 401 or 403). |
-| 4 | Not found (HTTP 404), such as an unknown service in `history`. |
+| 3 | Not signed in, or not allowed (HTTP 401 or 403), including what the machine pool's policy does not allow: a change by a viewer, a task its profile does not allow. |
+| 4 | Not found (HTTP 404), such as an unknown service in `history`, or a machine or task the pool does not have. |
 | 5 | The server cannot be reached, or took too long. |
-| 6 | An action was refused or failed (the audit event says why), or an MCP tool reported a failure. |
+| 6 | An action was refused or failed (the audit event says why), an MCP tool reported a failure, the machine pool refused (it is off, or the task or machine is not in a state that allows it), or a task followed with `--follow` did not succeed. |
 | 130 | Cancelled at the confirmation question. |
 
 ## Commands
@@ -198,13 +198,51 @@ paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homel
 
 Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else.
 
+### `paapeos pool [machines|show|enroll|drain|resume|label|remove]`
+
+The machine pool: machines of any architecture and system that joined to run tasks. The pool is off unless the server's configuration turns it on (`[pool] enabled = true`); while it is off, the reads say so and every other command exits with code 6. Reading needs a viewer token; everything else needs an operator token, and the server audits it.
+
+- `paapeos pool` alone: how many machines take work, how many tasks run, wait or wait for an operator, then the machines and the newest tasks. `--json`: `{"machines": ..., "tasks": ...}`, the answers of `/api/v1/pool/machines` and `/api/v1/tasks`.
+- `paapeos pool machines` (`ls`): every machine, whether the server hears from it (online, late, offline; draining), its CPU and memory in use, what is free for tasks after the reservations, how many tasks it holds, its system and when it was last heard from. `--json`: `/api/v1/pool/machines`.
+- `paapeos pool show <id>`: one machine in full: what it lends the pool, its load sample, its runners and the limits each can enforce, its GPUs by device id and which are held, its labels and who set each (an operator's labels are the ones a profile may trust; `self.*` labels are what the machine says of itself), its incarnation and agent version. `--json`: `/api/v1/pool/machines/{id}`.
+- `paapeos pool enroll [--ttl DURATION] [--note TEXT] [--server URL]`: creates a single-use enrolment token, valid for `--ttl` (`30m`, `2h`; the server's `[pool] enrolment_ttl_seconds` otherwise, one hour by default), and prints the one line to paste on the new machine:
+
+  ```sh
+  paapeos-agent join --url https://paapeos.example.org --token paapeos_enrol_... && paapeos-agent run
+  ```
+
+  The address is the one this command uses, or `--server` when the machine reaches the server at another (`--server http://192.0.2.10:8080`). It warns when that address is plain HTTP, and when this command trusts an extra CA (`--ca-cert`), which the machine needs too (`paapeos-agent join --ca <file>`). The token is shown once and never logged; the agent trades it for a credential of the machine's own. `--json`: `{"token", "expires_at", "join"}`.
+- `paapeos pool drain <id>`: the machine finishes what it runs and takes nothing new. `paapeos pool resume <id>` lets it take work again. Both print the machine; `--json` its view.
+- `paapeos pool label <id> KEY=VALUE... KEY-...`: sets or removes operator labels; the others stay. The server refuses `self.*` keys, which only the machine sets.
+- `paapeos pool remove <id> [--yes]`: removes the machine and revokes its credential. What it had reserved goes back to the queue, since it never ran; what it was running becomes uncertain and follows its lease, after which a task whose policy is `never` waits for an operator. The machine may join again with a new token. Asks `[y/N]` first, like `restart`; `--json` prints the machine and the attempts left uncertain.
+
+### `paapeos tasks [list|run|show|logs|cancel|retry]`
+
+Tasks of the machine pool. A task says what it needs; it never names a machine. The scheduler places it on a machine that has the room, the architecture, the system, the GPUs, the labels and the runner it asks for, and that can enforce its limits when it asks for isolation.
+
+- `paapeos tasks list [--active] [--limit N] [--before ID]` (`ls`): newest first (50), with the state, the current attempt and its machine, the profile, and why it waits. `--active` leaves out the ones that ended; `--before` reads the next page, and the last line says which id to give it. `--json`: `/api/v1/tasks`.
+- `paapeos tasks run --profile NAME [options] -- PROGRAM [ARGS...]`: submits a task. What follows `--` runs as it is, with no shell. The profile is the operator's (`[pool.profiles.<name>]` on the server, or `PAAPEOS_PROFILE`), and says which programs or images may run and how big. The command checks the request the way the server will, so a mistake is a usage error (code 2) before anything is sent. Options:
+  - what it needs: `--cpu 2` (or `0.5`, `1500m`; 1 by default), `--memory 4G` (512M), `--disk 10G`, `--timeout 30m` (1h), `--arch arm64`, `--os linux`, `--gpu N` with `--gpu-vendor` and `--gpu-memory`, `--label KEY=VALUE` (the machine must have it), `--prefer KEY=VALUE` (only breaks a tie, such as data locality), `--runner process|container|cluster`, `--isolated` (only where its limits are enforced), `--no-network`;
+  - what runs: `--image IMAGE` runs a container of the image instead of a process, and what follows `--` replaces the image's program; `--workdir PATH`; `--env NAME=VALUE`; `--sensitive-env NAME` takes the value from this command's own environment, so it is not on the command line, and the server keeps it out of every read and redacts it from the output on a best-effort basis; `--secret NAME=SECRET` lets the machine fill the variable from a secret of its own, so the value never travels; `--bundle sha256:<digest>[#PATH]` and `--git URL#COMMIT[#PATH]` are inputs the agent verifies before the task starts;
+  - what happens if it fails: `--retry never|idempotent` (`never` by default: an attempt whose outcome is not known waits for an operator instead of running again), `--max-attempts N`, `--priority interactive|normal|batch`, `--idempotency-key KEY` (submitting again with the same key gives back the same task).
+
+  It prints the task's id and state, and the commands that follow it. `--follow` (`-f`) prints its output until it ends, and exits with 0 only when it succeeded (6 otherwise). `--json` prints `{"task", "replayed"}`; with `--follow`, one JSON object per line: that, each chunk of output, and the task as it ended.
+
+  ```sh
+  paapeos tasks run --profile builds --cpu 4 --memory 8G --label trust=builds -- make release
+  paapeos tasks run --profile web --image registry.example.org/team/tool:1 --gpu 1 -f -- serve --port 8080
+  ```
+- `paapeos tasks show <id>`: what it runs and needs, its policy, its current attempt, why it waits or why it ended, every attempt (machine, state, exit code, score), and what the scheduler thought of every machine at the last placement: the parts of each score (slack, spread, GPU, locality) or why the machine was left out. Sensitive values show as `[redacted]`. `--json`: `/api/v1/tasks/{id}`.
+- `paapeos tasks logs <id> [--follow]`: its output, attempt by attempt, with the agent's own lines marked `[agent]`. The server keeps a bounded amount of it per task, and redacts the sensitive values it knows of on a best-effort basis; control characters are removed before printing. `--follow` (`-f`) waits for more until the task ends or waits for an operator, and exits like `tasks run --follow`. `--json`: `{"chunks", "next"}`, or, with `--follow`, one JSON object per chunk.
+- `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
+
 ### `paapeos ui <module>`
 
 Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 
-The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
+The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. The Pool tab (`--module pool`) shows the machines with their CPU and memory meters and the newest tasks; `Enter` on a machine or a task opens it (a task with the end of its output), `Esc` or `Backspace` comes back. It only reads the pool: every change is a `paapeos pool` or `paapeos tasks` command. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
 
 ### `paapeos completions <shell>`
 

@@ -6,7 +6,8 @@
 /// How the terminal interface reaches a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tui {
-    /// A module in the sidebar, by its slug.
+    /// A tab of the sidebar, by its slug: a module's, or `pool`; `*` for
+    /// every module.
     Module(&'static str),
     /// The confirmation dialog of a restart (Enter on a row with ↻).
     RestartDialog,
@@ -38,6 +39,14 @@ const fn entry(method: &'static str, path: &'static str, cli: &'static str, tui:
         tui,
     }
 }
+
+/// Why the terminal interface does not change the pool: it shows what the
+/// server draws or sends, and adds no action of its own.
+const ACTS_ON_THE_POOL: &str =
+    "the interface only reads the pool; the command acts, and asks first where it is destructive";
+
+/// Why a route has no command: only a machine's agent calls it.
+const AGENT: &str = "called by paapeos-agent, with the machine's own credential";
 
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
@@ -168,6 +177,90 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state"),
     ),
     entry("GET", "/api/v1/ui/{module}", "ui", Tui::Module("*")),
+    entry(
+        "POST",
+        "/api/v1/pool/enrolments",
+        "pool enroll",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "GET",
+        "/api/v1/pool/machines",
+        "pool machines",
+        Tui::Module("pool"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/pool/machines/{id}",
+        "pool show",
+        Tui::Module("pool"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/pool/machines/{id}",
+        "pool remove",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "POST",
+        "/api/v1/pool/machines/{id}/drain",
+        "pool drain",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "PUT",
+        "/api/v1/pool/machines/{id}/labels",
+        "pool label",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "POST",
+        "/api/v1/tasks",
+        "tasks run",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry("GET", "/api/v1/tasks", "tasks list", Tui::Module("pool")),
+    entry(
+        "GET",
+        "/api/v1/tasks/{id}",
+        "tasks show",
+        Tui::Module("pool"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/tasks/{id}/logs",
+        "tasks logs",
+        Tui::Module("pool"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/tasks/{id}/cancel",
+        "tasks cancel",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "POST",
+        "/api/v1/tasks/{id}/retry",
+        "tasks retry",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "POST",
+        "/api/v1/pool/join",
+        "--",
+        Tui::Gap("paapeos-agent join, on the new machine, with a token from paapeos pool enroll"),
+    ),
+    entry("POST", "/api/v1/pool/session", "--", Tui::Gap(AGENT)),
+    entry("POST", "/api/v1/pool/heartbeat", "--", Tui::Gap(AGENT)),
+    entry("POST", "/api/v1/pool/work", "--", Tui::Gap(AGENT)),
+    entry("POST", "/api/v1/pool/attempts/start", "--", Tui::Gap(AGENT)),
+    entry("POST", "/api/v1/pool/attempts/logs", "--", Tui::Gap(AGENT)),
+    entry(
+        "POST",
+        "/api/v1/pool/attempts/report",
+        "--",
+        Tui::Gap(AGENT),
+    ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
     entry("GET", "/healthz", "ping", Tui::Header),
     entry(

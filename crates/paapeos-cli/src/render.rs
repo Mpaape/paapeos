@@ -12,6 +12,7 @@
 
 use crate::text::{clean, pad, truncate, width};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
+use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
 
 /// What a piece of text is, which decides how it looks.
@@ -69,6 +70,24 @@ pub enum LineAction {
     },
     /// Open another module.
     Open(Module),
+    /// Show a task of the machine pool.
+    Task(TaskId),
+    /// Show a machine of the pool.
+    Machine(MachineId),
+}
+
+/// The lines of one table block, with `actions[i]` on the line of row `i`.
+/// Any other block is drawn as [`blocks`] draws it, without actions.
+#[must_use]
+pub fn table_with_actions(block: &Block, actions: Vec<Option<LineAction>>) -> Vec<Line> {
+    let mut lines = blocks(std::slice::from_ref(block));
+    if let Block::Table { rows, .. } = block {
+        let first = lines.len().saturating_sub(rows.len());
+        for (line, action) in lines[first..].iter_mut().zip(actions) {
+            line.action = action;
+        }
+    }
+    lines
 }
 
 /// One line of output.

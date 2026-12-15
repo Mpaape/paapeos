@@ -3,11 +3,14 @@
 //! [`Effect`]s the runner carries out. Tests drive it directly.
 
 use crate::args::module_command;
+use crate::pool::{self, PoolData, TaskData};
 use crate::render::{self, Line, LineAction, Role};
 use crate::text::clean;
 use crate::Texts;
 use paapeos_client::{RestartOutcome, WhoAmI};
+use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
+use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::ui::Screen;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -15,6 +18,113 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Position, Rect};
 use std::collections::HashMap;
 use std::time::Instant;
+
+/// How many chunks of a task's output its view keeps: its end.
+pub const OUTPUT_CHUNKS: usize = 200;
+
+/// How many of the newest tasks the Pool tab lists.
+pub const POOL_TASKS: usize = 50;
+
+/// A place in the sidebar: a module whose screen the server draws, or the
+/// machine pool, drawn here from the pool's JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tab {
+    /// A module.
+    Module(Module),
+    /// The machine pool: machines, their load, and tasks.
+    Pool,
+}
+
+impl Tab {
+    /// Every tab, in sidebar order: the modules, with the pool where the
+    /// navigation lists it, or last when it does not.
+    #[must_use]
+    pub fn all() -> Vec<Tab> {
+        let mut tabs: Vec<Tab> = Module::ALL.iter().map(|module| Tab::of(*module)).collect();
+        if !tabs.contains(&Tab::Pool) {
+            tabs.push(Tab::Pool);
+        }
+        tabs
+    }
+
+    /// A module's tab. The pool is drawn here from its JSON, which carries
+    /// what the panel needs to open a task or a machine, whether or not the
+    /// server draws a screen of its own for it.
+    #[must_use]
+    pub fn of(module: Module) -> Tab {
+        if module.slug() == POOL {
+            Tab::Pool
+        } else {
+            Tab::Module(module)
+        }
+    }
+
+    /// The tab of a slug: a module's, or `pool`.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Tab> {
+        if slug == POOL {
+            Some(Tab::Pool)
+        } else {
+            Module::from_slug(slug).map(Tab::of)
+        }
+    }
+
+    /// Its slug, as `paapeos tui` takes it.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Tab::Module(module) => module.slug(),
+            Tab::Pool => POOL,
+        }
+    }
+
+    /// The text key of its name.
+    #[must_use]
+    pub fn name_key(self) -> String {
+        match self {
+            Tab::Module(module) => format!("nav.{}", module.slug()),
+            Tab::Pool => "tui.pool".into(),
+        }
+    }
+
+    /// What the panel shows when the tab opens.
+    #[must_use]
+    pub fn view(self) -> View {
+        match self {
+            Tab::Module(module) => View::Module(module),
+            Tab::Pool => View::Pool,
+        }
+    }
+}
+
+/// The slug of the pool's tab.
+const POOL: &str = "pool";
+
+/// What the panel shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum View {
+    /// A module's screen.
+    Module(Module),
+    /// The pool: machines and the newest tasks.
+    Pool,
+    /// One task, its attempts, why, and the end of its output.
+    Task(TaskId),
+    /// One machine of the pool.
+    Machine(MachineId),
+}
+
+impl View {
+    /// The command line that shows the same.
+    #[must_use]
+    pub fn command(self) -> String {
+        match self {
+            View::Module(module) => format!("paapeos {}", module_command(module)),
+            View::Pool => "paapeos pool".into(),
+            View::Task(id) => format!("paapeos tasks show {id}"),
+            View::Machine(id) => format!("paapeos pool show {id}"),
+        }
+    }
+}
 
 /// Which pane the arrow keys move in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,10 +135,10 @@ pub enum Focus {
     Panel,
 }
 
-/// One module's screen, as last loaded.
+/// One view's lines, as last loaded.
 #[derive(Debug, Clone, Default)]
 pub struct Page {
-    /// The screen's title.
+    /// The title.
     pub title: String,
     /// Its blocks, as lines.
     pub lines: Vec<Line>,
@@ -75,10 +185,17 @@ pub enum Msg {
     Mouse(MouseEvent),
     /// A second went by, or the terminal was resized: draw again.
     Tick,
-    /// Time to refresh the open module.
+    /// Time to refresh what the panel shows.
     Refresh,
     /// A module's screen arrived, or failed.
     Screen(Module, Result<Screen, String>),
+    /// The pool's machines and tasks arrived, or failed.
+    Pool(Result<PoolData, String>),
+    /// A task arrived, or failed.
+    Task(TaskId, Result<Box<TaskData>, String>),
+    /// A machine arrived, with when it was read (seconds since 1970, by
+    /// this computer's clock), or failed.
+    Machine(MachineId, Result<(Box<MachineView>, u64), String>),
     /// The server said who we are.
     Who(Result<WhoAmI, String>),
     /// A restart ended.
@@ -90,8 +207,8 @@ pub enum Msg {
 pub enum Effect {
     /// Leave.
     Quit,
-    /// Load a module's screen.
-    Load(Module),
+    /// Load what a view shows.
+    Load(View),
     /// Ask who we are.
     Who,
     /// Restart a workload; the person already said yes.
@@ -103,9 +220,9 @@ pub enum Effect {
 /// Where things were drawn last, for the mouse.
 #[derive(Debug, Clone, Default)]
 pub struct HitAreas {
-    /// The module list, inside its border; one row per module.
+    /// The tab list, inside its border; one row per tab.
     pub sidebar: Option<Rect>,
-    /// Each tab and its module index.
+    /// Each tab and its index.
     pub tabs: Vec<(Rect, usize)>,
     /// The panel, inside its border.
     pub panel: Rect,
@@ -118,14 +235,16 @@ pub struct App {
     pub texts: Texts,
     /// The server's address, for the header.
     pub server: String,
-    /// Every module, in sidebar order.
-    pub modules: Vec<Module>,
-    /// The open module, as an index of `modules`.
+    /// Every tab, in sidebar order.
+    pub tabs: Vec<Tab>,
+    /// The open tab, as an index of `tabs`.
     pub selected: usize,
+    /// A task or a machine opened from the Pool tab, shown instead of it.
+    pub detail: Option<View>,
     /// Where the arrow keys move.
     pub focus: Focus,
-    /// Every screen loaded so far.
-    pub pages: HashMap<Module, Page>,
+    /// Every view loaded so far.
+    pub pages: HashMap<View, Page>,
     /// The highlighted line of the panel, among the visible ones.
     pub cursor: usize,
     /// The first visible line of the panel; kept by the view.
@@ -142,8 +261,8 @@ pub struct App {
     pub status: Option<(String, Role)>,
     /// Who the server says we are.
     pub who: Option<String>,
-    /// Modules being loaded.
-    pub loading: Vec<Module>,
+    /// Views being loaded.
+    pub loading: Vec<View>,
     /// Where things were drawn, for the mouse.
     pub hits: HitAreas,
 }
@@ -151,14 +270,15 @@ pub struct App {
 impl App {
     /// A new interface on `first`.
     #[must_use]
-    pub fn new(texts: Texts, server: String, first: Module) -> App {
-        let modules = Module::ALL.to_vec();
-        let selected = modules.iter().position(|m| *m == first).unwrap_or(0);
+    pub fn new(texts: Texts, server: String, first: Tab) -> App {
+        let tabs = Tab::all();
+        let selected = tabs.iter().position(|tab| *tab == first).unwrap_or(0);
         App {
             texts,
             server,
-            modules,
+            tabs,
             selected,
+            detail: None,
             focus: Focus::Sidebar,
             pages: HashMap::new(),
             cursor: 0,
@@ -174,23 +294,36 @@ impl App {
         }
     }
 
-    /// What to do first: ask who we are and load the first module.
+    /// What to do first: ask who we are and load the first tab.
     pub fn start(&mut self) -> Vec<Effect> {
-        let module = self.module();
-        self.loading.push(module);
-        vec![Effect::Who, Effect::Load(module)]
+        let view = self.view();
+        self.loading.push(view);
+        vec![Effect::Who, Effect::Load(view)]
     }
 
-    /// The open module.
+    /// The open tab.
     #[must_use]
-    pub fn module(&self) -> Module {
-        self.modules[self.selected]
+    pub fn tab(&self) -> Tab {
+        self.tabs[self.selected]
     }
 
-    /// The open module's page, if loaded.
+    /// What the panel shows: a task or machine opened from the Pool tab,
+    /// else the open tab.
+    #[must_use]
+    pub fn view(&self) -> View {
+        self.detail.unwrap_or_else(|| self.tab().view())
+    }
+
+    /// The name of a tab, translated.
+    #[must_use]
+    pub fn tab_name(&self, index: usize) -> String {
+        self.texts.t(&self.tabs[index].name_key())
+    }
+
+    /// What the panel shows, if loaded.
     #[must_use]
     pub fn page(&self) -> Option<&Page> {
-        self.pages.get(&self.module())
+        self.pages.get(&self.view())
     }
 
     /// The lines of the panel after the filter; headings always stay, so a
@@ -222,36 +355,62 @@ impl App {
             Some(LineAction::Restart { kind, workload }) => {
                 format!("paapeos restart {}", Dialog { kind, workload }.cli_target())
             }
-            Some(LineAction::Open(module)) => format!("paapeos {}", module_command(module)),
-            None => format!("paapeos {}", module_command(self.module())),
+            Some(LineAction::Open(module)) => View::Module(module).command(),
+            Some(LineAction::Task(id)) => View::Task(id).command(),
+            Some(LineAction::Machine(id)) => View::Machine(id).command(),
+            None => self.view().command(),
         }
     }
 
-    fn select(&mut self, index: usize) -> Vec<Effect> {
-        if index == self.selected && self.page().is_some() {
-            return Vec::new();
-        }
-        self.selected = index;
+    fn reset_panel(&mut self) {
         self.cursor = 0;
         self.offset = 0;
         self.filter.clear();
+    }
+
+    fn select(&mut self, index: usize) -> Vec<Effect> {
+        if index == self.selected && self.detail.is_none() && self.page().is_some() {
+            return Vec::new();
+        }
+        self.selected = index;
+        self.detail = None;
+        self.reset_panel();
         if self.page().is_none() {
-            self.load(self.module())
+            self.load(self.view())
         } else {
             Vec::new()
         }
     }
 
-    fn load(&mut self, module: Module) -> Vec<Effect> {
-        if self.loading.contains(&module) {
-            return Vec::new();
-        }
-        self.loading.push(module);
-        vec![Effect::Load(module)]
+    /// Opens a task or a machine over the Pool tab, and loads it afresh.
+    fn open_detail(&mut self, view: View) -> Vec<Effect> {
+        self.detail = Some(view);
+        self.focus = Focus::Panel;
+        self.reset_panel();
+        self.load(view)
     }
 
-    fn step_module(&mut self, forward: bool) -> Vec<Effect> {
-        let count = self.modules.len();
+    /// Back from a task or a machine to the Pool tab.
+    fn close_detail(&mut self) -> Vec<Effect> {
+        self.detail = None;
+        self.reset_panel();
+        if self.page().is_none() {
+            self.load(self.view())
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn load(&mut self, view: View) -> Vec<Effect> {
+        if self.loading.contains(&view) {
+            return Vec::new();
+        }
+        self.loading.push(view);
+        vec![Effect::Load(view)]
+    }
+
+    fn step_tab(&mut self, forward: bool) -> Vec<Effect> {
+        let count = self.tabs.len();
         let next = if forward {
             (self.selected + 1) % count
         } else {
@@ -266,31 +425,80 @@ impl App {
         self.cursor = target.min(last);
     }
 
+    /// Keeps what a view loaded, or why it failed (the old lines stay).
+    fn loaded(&mut self, view: View, result: Result<(String, Vec<Line>), String>) {
+        self.loading.retain(|v| *v != view);
+        let page = self.pages.entry(view).or_default();
+        match result {
+            Ok((title, lines)) => {
+                page.title = title;
+                page.lines = lines;
+                page.loaded_at = Some(Instant::now());
+                page.error = None;
+            }
+            Err(error) => {
+                let text = self.texts.fill("tui.failed", &[("error", &clean(&error))]);
+                page.error = Some(error);
+                self.status = Some((text, Role::Bad));
+            }
+        }
+        let last = self.visible().len().saturating_sub(1);
+        self.cursor = self.cursor.min(last);
+    }
+
+    /// The lines of a task's view: the task, then the end of its output.
+    fn task_lines(&self, data: &TaskData) -> Vec<Line> {
+        let mut lines = render::blocks(&pool::view::task_blocks(&self.texts, data));
+        lines.push(Line::blank());
+        lines.push(Line::of(self.texts.t("cli.pool.output"), Role::Heading));
+        if data.output.is_empty() {
+            lines.push(Line::of(
+                format!("○ {}", self.texts.t("cli.pool.no_output")),
+                Role::Muted,
+            ));
+        } else {
+            lines.extend(pool::view::output_lines(&self.texts, &data.output));
+        }
+        lines
+    }
+
     /// Changes the state for one message, and says what to do.
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
         match msg {
             Msg::Key(key) => self.key(key),
             Msg::Mouse(mouse) => self.mouse(mouse),
             Msg::Tick => Vec::new(),
-            Msg::Refresh => self.load(self.module()),
+            Msg::Refresh => self.load(self.view()),
             Msg::Screen(module, result) => {
-                self.loading.retain(|m| *m != module);
-                let page = self.pages.entry(module).or_default();
-                match result {
-                    Ok(screen) => {
-                        page.title = clean(&screen.title);
-                        page.lines = render::blocks(&screen.blocks);
-                        page.loaded_at = Some(Instant::now());
-                        page.error = None;
-                    }
-                    Err(error) => {
-                        let text = self.texts.fill("tui.failed", &[("error", &clean(&error))]);
-                        page.error = Some(error);
-                        self.status = Some((text, Role::Bad));
-                    }
-                }
-                let last = self.visible().len().saturating_sub(1);
-                self.cursor = self.cursor.min(last);
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Module(module), result);
+                Vec::new()
+            }
+            Msg::Pool(result) => {
+                let result = result.map(|data| {
+                    (
+                        self.texts.t("tui.pool"),
+                        pool::view::overview_lines(&self.texts, &data),
+                    )
+                });
+                self.loaded(View::Pool, result);
+                Vec::new()
+            }
+            Msg::Task(id, result) => {
+                let result = result.map(|data| {
+                    let title = clean(&format!("#{id} {}", data.detail.task.name));
+                    (title, self.task_lines(&data))
+                });
+                self.loaded(View::Task(id), result);
+                Vec::new()
+            }
+            Msg::Machine(id, result) => {
+                let result = result.map(|(machine, now)| {
+                    let blocks = pool::view::machine_blocks(&self.texts, &machine, now);
+                    (clean(&machine.machine.name), render::blocks(&blocks))
+                });
+                self.loaded(View::Machine(id), result);
                 Vec::new()
             }
             Msg::Who(result) => {
@@ -323,7 +531,7 @@ impl App {
                     }
                     Err(error) => (format!("✖ {}", clean(&error)), Role::Bad),
                 });
-                self.load(self.module())
+                self.load(self.view())
             }
         }
     }
@@ -379,38 +587,44 @@ impl App {
         match key.code {
             KeyCode::Char('q') => return vec![Effect::Quit],
             KeyCode::Esc => {
-                if self.filter.is_empty() {
+                if !self.filter.is_empty() {
+                    self.filter.clear();
+                    self.cursor = 0;
+                } else if self.detail.is_some() {
+                    return self.close_detail();
+                } else {
                     return vec![Effect::Quit];
                 }
-                self.filter.clear();
-                self.cursor = 0;
             }
+            KeyCode::Backspace if self.detail.is_some() => return self.close_detail(),
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('/') => {
                 self.editing_filter = true;
                 self.focus = Focus::Panel;
             }
-            KeyCode::Char('r') => return self.load(self.module()),
+            KeyCode::Char('r') => return self.load(self.view()),
             KeyCode::Char('R') => {
                 let mut effects = vec![Effect::Who];
-                for module in self.modules.clone() {
-                    if module == self.module() || self.pages.contains_key(&module) {
-                        effects.extend(self.load(module));
-                    }
+                let mut views: Vec<View> = self.pages.keys().copied().collect();
+                views.push(self.view());
+                views.sort_by_key(|view| format!("{view:?}"));
+                views.dedup();
+                for view in views {
+                    effects.extend(self.load(view));
                 }
                 return effects;
             }
             KeyCode::Char('y') => return vec![Effect::Copy(self.equivalent_command())],
-            KeyCode::Tab => return self.step_module(true),
-            KeyCode::BackTab => return self.step_module(false),
+            KeyCode::Tab => return self.step_tab(true),
+            KeyCode::BackTab => return self.step_tab(false),
             KeyCode::Left | KeyCode::Char('h') => self.focus = Focus::Sidebar,
             KeyCode::Right | KeyCode::Char('l') => self.focus = Focus::Panel,
             KeyCode::Up | KeyCode::Char('k') => match self.focus {
-                Focus::Sidebar => return self.step_module(false),
+                Focus::Sidebar => return self.step_tab(false),
                 Focus::Panel => self.move_cursor(-1),
             },
             KeyCode::Down | KeyCode::Char('j') => match self.focus {
-                Focus::Sidebar => return self.step_module(true),
+                Focus::Sidebar => return self.step_tab(true),
                 Focus::Panel => self.move_cursor(1),
             },
             KeyCode::PageUp => self.move_cursor(-10),
@@ -438,9 +652,15 @@ impl App {
                 Vec::new()
             }
             Some(LineAction::Open(module)) => {
-                let index = self.modules.iter().position(|m| *m == module).unwrap_or(0);
+                let index = self
+                    .tabs
+                    .iter()
+                    .position(|tab| *tab == Tab::Module(module))
+                    .unwrap_or(0);
                 self.select(index)
             }
+            Some(LineAction::Task(id)) => self.open_detail(View::Task(id)),
+            Some(LineAction::Machine(id)) => self.open_detail(View::Machine(id)),
             None => Vec::new(),
         }
     }
@@ -451,7 +671,7 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(sidebar) = self.hits.sidebar.filter(|r| r.contains(at)) {
                     let index = usize::from(at.y - sidebar.y);
-                    if index < self.modules.len() {
+                    if index < self.tabs.len() {
                         self.focus = Focus::Sidebar;
                         return self.select(index);
                     }
@@ -481,189 +701,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use paapeos_core::model::Health;
-    use paapeos_core::presentation::i18n::Lang;
-    use paapeos_core::presentation::ui::{Block, Cell, Column, Command};
-
-    fn key(code: KeyCode) -> Msg {
-        Msg::Key(KeyEvent::new(code, KeyModifiers::NONE))
-    }
-
-    fn infra() -> Screen {
-        Screen {
-            module: Module::Infra,
-            title: "Infrastructure".into(),
-            blocks: vec![Block::Table {
-                title: "Workloads".into(),
-                note: None,
-                columns: vec![
-                    Column::text("Name"),
-                    Column::text("State"),
-                    Column::text(""),
-                ],
-                rows: vec![
-                    vec![
-                        Cell::code("web/site"),
-                        Cell::Status {
-                            health: Health::Up,
-                            label: "Up".into(),
-                        },
-                        Cell::Command {
-                            label: "Restart".into(),
-                            command: Command::RestartWorkload {
-                                kind: WorkloadKind::Deployment,
-                                namespace: "web".into(),
-                                name: "site".into(),
-                            },
-                        },
-                    ],
-                    vec![
-                        Cell::code("ai/bot"),
-                        Cell::Status {
-                            health: Health::Down,
-                            label: "Down".into(),
-                        },
-                        Cell::Empty,
-                    ],
-                ],
-            }],
-        }
-    }
-
-    fn app() -> App {
-        let mut app = App::new(
-            Texts::new(Lang::En),
-            "https://lab.example".into(),
-            Module::Infra,
-        );
-        assert_eq!(app.start(), vec![Effect::Who, Effect::Load(Module::Infra)]);
-        app.update(Msg::Screen(Module::Infra, Ok(infra())));
-        app
-    }
-
-    #[test]
-    fn quitting_keys() {
-        for code in [KeyCode::Char('q'), KeyCode::Esc] {
-            assert_eq!(app().update(key(code)), vec![Effect::Quit]);
-        }
-        let ctrl_c = Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
-        assert_eq!(app().update(ctrl_c), vec![Effect::Quit]);
-    }
-
-    #[test]
-    fn tab_and_arrows_change_modules_and_load_them_once() {
-        let mut app = app();
-        assert_eq!(
-            app.update(key(KeyCode::Tab)),
-            vec![Effect::Load(Module::Storage)]
-        );
-        assert_eq!(app.module(), Module::Storage);
-        assert_eq!(app.update(key(KeyCode::BackTab)), Vec::new());
-        assert_eq!(app.module(), Module::Infra);
-        assert_eq!(app.update(key(KeyCode::Char('j'))), Vec::new());
-        assert_eq!(
-            app.module(),
-            Module::Storage,
-            "still loading, not asked again"
-        );
-    }
-
-    #[test]
-    fn enter_on_a_restart_row_asks_first_and_y_confirms() {
-        let mut app = app();
-        app.update(key(KeyCode::Enter));
-        assert_eq!(app.focus, Focus::Panel);
-        // The panel starts with the table's title, then its heading row.
-        app.update(key(KeyCode::Down));
-        app.update(key(KeyCode::Down));
-        assert_eq!(
-            app.equivalent_command(),
-            "paapeos restart web/deployment/site"
-        );
-        assert!(app.update(key(KeyCode::Enter)).is_empty());
-        let dialog = app.dialog.clone().expect("a dialog");
-        assert_eq!(dialog.target(), "Deployment web/site");
-        assert_eq!(
-            app.update(key(KeyCode::Char('y'))),
-            vec![Effect::Restart(dialog)]
-        );
-        assert!(app.dialog.is_none());
-    }
-
-    #[test]
-    fn escape_cancels_a_restart_without_quitting() {
-        let mut app = app();
-        app.dialog = Some(Dialog {
-            kind: WorkloadKind::Deployment,
-            workload: WorkloadRef {
-                namespace: "web".into(),
-                name: "site".into(),
-            },
-        });
-        assert!(app.update(key(KeyCode::Esc)).is_empty());
-        assert!(app.dialog.is_none());
-    }
-
-    #[test]
-    fn the_filter_keeps_matching_rows_and_headings_and_q_types() {
-        let mut app = app();
-        app.update(key(KeyCode::Char('/')));
-        for c in "bot".chars() {
-            app.update(key(KeyCode::Char(c)));
-        }
-        app.update(key(KeyCode::Char('q')));
-        assert_eq!(app.filter, "botq");
-        app.update(key(KeyCode::Backspace));
-        app.update(key(KeyCode::Enter));
-        let visible: Vec<String> = app.visible().iter().map(|l| l.plain()).collect();
-        assert_eq!(visible.len(), 2, "{visible:?}");
-        assert!(visible[1].contains("ai/bot"));
-        assert!(
-            app.update(key(KeyCode::Esc)).is_empty(),
-            "Esc clears the filter first"
-        );
-        assert!(app.filter.is_empty());
-    }
-
-    #[test]
-    fn y_copies_the_module_command_and_r_reloads() {
-        let mut app = app();
-        assert_eq!(
-            app.update(key(KeyCode::Char('y'))),
-            vec![Effect::Copy("paapeos infra".into())]
-        );
-        assert_eq!(
-            app.update(key(KeyCode::Char('r'))),
-            vec![Effect::Load(Module::Infra)]
-        );
-        assert_eq!(
-            app.update(key(KeyCode::Char('r'))),
-            Vec::new(),
-            "already loading"
-        );
-        let all = app.update(key(KeyCode::Char('R')));
-        assert_eq!(all, vec![Effect::Who]);
-    }
-
-    #[test]
-    fn a_failed_load_keeps_the_old_lines_and_says_why() {
-        let mut app = app();
-        app.update(Msg::Refresh);
-        app.update(Msg::Screen(Module::Infra, Err("timed out".into())));
-        assert!(!app.page().unwrap().lines.is_empty());
-        let (text, role) = app.status.clone().unwrap();
-        assert!(text.contains("timed out"));
-        assert_eq!(role, Role::Bad);
-    }
-
-    #[test]
-    fn help_opens_and_any_key_closes_it() {
-        let mut app = app();
-        app.update(key(KeyCode::Char('?')));
-        assert!(app.help);
-        assert!(app.update(key(KeyCode::Esc)).is_empty());
-        assert!(!app.help);
-    }
-}
+mod tests;

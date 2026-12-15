@@ -1,9 +1,10 @@
 //! The interactive terminal interface (`paapeos tui`).
 //!
 //! Keys: `q` `Esc` `Ctrl-C` quit · `↑↓` `j k` move · `←→` `h l` focus ·
-//! `Tab` `Shift-Tab` module · `Enter` open or act · `PgUp` `PgDn` `g` `G`
-//! scroll · `r` refresh · `R` refresh all · `/` filter · `y` copy the
-//! equivalent command · `?` help. See `docs/explanation/tui-design.md`.
+//! `Tab` `Shift-Tab` module · `Enter` open or act · `Esc` `Backspace` back
+//! from a task or a machine · `PgUp` `PgDn` `g` `G` scroll · `r` refresh ·
+//! `R` refresh all · `/` filter · `y` copy the equivalent command · `?`
+//! help. See `docs/explanation/tui-design.md`.
 //!
 //! The interface never waits on the network: every request runs in its own
 //! task and comes back as a message on a channel, and keys are read on a
@@ -14,9 +15,8 @@ pub mod theme;
 pub mod view;
 
 use crate::{CliError, Texts};
-use app::{App, Effect, Msg};
+use app::{App, Effect, Msg, Tab, View};
 use paapeos_client::Client;
-use paapeos_core::model::Module;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 use std::io::IsTerminal;
@@ -36,8 +36,8 @@ pub struct Options {
     pub mouse: bool,
     /// Whether to use colours.
     pub color: bool,
-    /// The module to open first.
-    pub first: Module,
+    /// The tab to open first.
+    pub first: Tab,
 }
 
 /// Whether this terminal can hold the interface: a terminal on both ends,
@@ -93,6 +93,36 @@ fn read_input(sender: UnboundedSender<Msg>, stop: Arc<AtomicBool>) {
     });
 }
 
+/// Loads what a view shows, as the message that carries it.
+async fn load(client: &Client, view: View) -> Msg {
+    match view {
+        View::Module(module) => Msg::Screen(
+            module,
+            client.screen(module).await.map_err(|e| e.to_string()),
+        ),
+        View::Pool => Msg::Pool(
+            crate::pool::load_pool(client, app::POOL_TASKS)
+                .await
+                .map_err(|e| e.to_string()),
+        ),
+        View::Task(id) => Msg::Task(
+            id,
+            crate::pool::load_task(client, id, app::OUTPUT_CHUNKS)
+                .await
+                .map(Box::new)
+                .map_err(|e| e.to_string()),
+        ),
+        View::Machine(id) => Msg::Machine(
+            id,
+            client
+                .pool_machine(id)
+                .await
+                .map(|machine| (Box::new(machine), paapeos_core::model::time::now_unix()))
+                .map_err(|e| e.to_string()),
+        ),
+    }
+}
+
 async fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     client: Client,
@@ -113,11 +143,10 @@ async fn event_loop(
         for effect in pending.drain(..) {
             match effect {
                 Effect::Quit => quit = true,
-                Effect::Load(module) => {
+                Effect::Load(view) => {
                     let (client, sender) = (client.clone(), sender.clone());
                     tokio::spawn(async move {
-                        let result = client.screen(module).await.map_err(|e| e.to_string());
-                        let _ = sender.send(Msg::Screen(module, result));
+                        let _ = sender.send(load(&client, view).await);
                     });
                 }
                 Effect::Who => {

@@ -4,6 +4,7 @@ pub mod args;
 pub mod commands;
 pub mod config;
 pub mod parity;
+pub mod pool;
 pub mod render;
 pub mod text;
 pub mod tui;
@@ -50,6 +51,20 @@ impl Texts {
         }
         text
     }
+
+    /// The text for `count` things: `key.one` or `key.other`, with
+    /// `{count}` filled in.
+    #[must_use]
+    pub fn count(&self, key: &str, count: u64) -> String {
+        self.i18n.count(self.lang, key, count)
+    }
+
+    /// Whether this language has its own text for `key`, without falling
+    /// back to English.
+    #[must_use]
+    pub fn has(&self, key: &str) -> bool {
+        self.i18n.has(self.lang, key)
+    }
 }
 
 /// Why a command did not finish.
@@ -83,14 +98,26 @@ pub enum CliError {
 impl CliError {
     /// The exit code: 1 any error, 2 usage, 3 not signed in or not allowed,
     /// 4 not found, 5 server unreachable or too slow, 6 action refused or
-    /// failed, 130 cancelled.
+    /// failed, 130 cancelled. A refusal of the machine pool is 3 when its
+    /// policy does not allow the caller or the request, 4 when what it
+    /// names does not exist, 6 otherwise (the pool is off, a state that
+    /// does not allow it...).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
+        use paapeos_core::api::pool::PoolRefusalKind;
         match self {
             CliError::Usage(_) => 2,
             CliError::Client(ClientError::Unauthorized(_) | ClientError::Forbidden(_)) => 3,
             CliError::Client(ClientError::NotFound(_)) => 4,
-            CliError::Client(ClientError::Unreachable(_) | ClientError::Timeout(_)) => 5,
+            CliError::Client(error) => match error.refusal() {
+                Some(PoolRefusalKind::Policy | PoolRefusalKind::Enrolment) => 3,
+                Some(PoolRefusalKind::NotFound) => 4,
+                Some(_) => 6,
+                None => match error {
+                    ClientError::Unreachable(_) | ClientError::Timeout(_) => 5,
+                    _ => 1,
+                },
+            },
             CliError::NotDone(_) => 6,
             CliError::Cancelled(_) => 130,
             CliError::OutputClosed => 0,
@@ -144,5 +171,32 @@ mod tests {
         assert_eq!(unauthorized.kind(), "unauthorized");
         assert_eq!(CliError::NotDone("x".into()).exit_code(), 6);
         assert_eq!(CliError::Usage("x".into()).exit_code(), 2);
+        let unreachable = CliError::Client(ClientError::Unreachable("x".into()));
+        assert_eq!(unreachable.exit_code(), 5);
+    }
+
+    #[test]
+    fn a_refusal_of_the_pool_says_whether_it_is_allowed_missing_or_refused() {
+        use paapeos_core::api::pool::{PoolRefusal, PoolRefusalKind};
+        let refused = |status: u16, kind: PoolRefusalKind| {
+            CliError::Client(ClientError::Refused {
+                status,
+                refusal: PoolRefusal {
+                    kind,
+                    message: "why".into(),
+                },
+            })
+            .exit_code()
+        };
+        assert_eq!(refused(403, PoolRefusalKind::Policy), 3);
+        assert_eq!(refused(403, PoolRefusalKind::Enrolment), 3);
+        assert_eq!(refused(404, PoolRefusalKind::NotFound), 4);
+        assert_eq!(
+            refused(404, PoolRefusalKind::Disabled),
+            6,
+            "the pool is off"
+        );
+        assert_eq!(refused(409, PoolRefusalKind::State), 6);
+        assert_eq!(refused(400, PoolRefusalKind::Invalid), 6);
     }
 }
