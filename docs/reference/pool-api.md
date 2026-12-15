@@ -1,0 +1,539 @@
+# Machine pool API reference
+
+Every route of the machine pool and its tasks, with what each takes and
+gives back. The bodies are the types of `paapeos_core::api::pool` and
+`paapeos_core::pool` (their rustdoc has every field). A test
+(`crates/paapeos-web/tests/pool_api_reference.rs`) keeps this page in step
+with the server: a pool route added, removed or given another access rule
+fails the build until it is listed here, and every example body marked
+below is parsed as the type it claims to be.
+
+What the pool is and how its scheduler decides:
+[the pool and its scheduler](../explanation/pool-and-scheduler.md). The
+rest of the API, authentication and the route catalog: [HTTP API](api.md).
+The same operations from the command line: `paapeos pool` and
+`paapeos tasks` ([command line](cli.md)); for AI agents, the read-only MCP
+tools `pool_machines` and `tasks` ([MCP](mcp.md)).
+
+## Switching it on
+
+The pool is off unless `[pool] enabled = true`
+([configuration](configuration.md#pool)), which needs `[auth] mode =
+"token"`. While it is off, `GET /api/v1/pool/machines` and
+`GET /api/v1/tasks` answer `{"enabled": false, ...}` with nothing in them,
+and every other route below refuses with the kind `disabled`.
+
+## Who calls what
+
+| Caller | Credential | May |
+|---|---|---|
+| A viewer | an API token or a session of role `viewer` | read machines, tasks, attempts and output, always redacted |
+| An operator | an API token or a session of role `operator` | also create enrolment tokens, submit, cancel and retry tasks, and drain, label and remove machines; every one is audited, accepted or refused |
+| A machine | its own credential (`paapeos_machine_...`), role `machine` | only the `machine` routes, and only about itself and its current attempts |
+| Anyone | a single-use enrolment token (`paapeos_enrol_...`) in the body | join, once |
+
+Every credential goes in `Authorization: Bearer <token>`. A browser
+session that calls an operator's route must also send its CSRF token in
+`X-CSRF-Token`, from the same origin. A machine's credential reaches no
+other route of the server, and a person's token reaches no `machine` route.
+
+## Routes
+
+| Method | Path | Kind | Access | What |
+|---|---|---|---|---|
+| `POST` | `/api/v1/pool/enrolments` | api | act | Create a single-use enrolment token (operator) |
+| `GET` | `/api/v1/pool/machines` | api | read | Every machine: what it is, connectivity, load, free capacity |
+| `GET` | `/api/v1/pool/machines/{id}` | api | read | One machine |
+| `DELETE` | `/api/v1/pool/machines/{id}` | api | act | Remove a machine and revoke its credential (operator) |
+| `POST` | `/api/v1/pool/machines/{id}/drain` | api | act | Drain a machine, or let it take work again (operator) |
+| `PUT` | `/api/v1/pool/machines/{id}/labels` | api | act | Replace a machine's operator labels (operator) |
+| `POST` | `/api/v1/tasks` | api | act | Submit a task (operator) |
+| `GET` | `/api/v1/tasks` | api | read | Tasks, newest first |
+| `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts and the scheduler's verdicts |
+| `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output |
+| `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task (operator) |
+| `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task that waits for an operator (operator) |
+| `POST` | `/api/v1/pool/join` | api | public | Trade an enrolment token for the machine's credential |
+| `POST` | `/api/v1/pool/session` | api | machine | The agent started: a new incarnation |
+| `POST` | `/api/v1/pool/heartbeat` | api | machine | Load and held attempts; renews leases |
+| `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run |
+| `POST` | `/api/v1/pool/attempts/start` | api | machine | Ask to start the attempt fetched |
+| `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the current attempt |
+| `POST` | `/api/v1/pool/attempts/report` | api | machine | How the current attempt ended |
+
+**Access**: `read` needs a viewer's or an operator's token; `act` needs a
+token, and the use case then checks for the operator's role and audits;
+`machine` needs a machine's credential; `public` needs nothing but what is
+in the body.
+
+The pool's web pages (`/pool`, `/pool/enrol`, `/pool/tasks/new`,
+`/pool/tasks/{id}`) are in the [HTTP API](api.md#pages-html-for-people)
+reference; their forms go through `POST /actions/command`, which calls the
+same use cases.
+
+## Refusals
+
+A refused call answers with the status below and
+`{"error", "kind", "message"}`, where `error` repeats the message for
+clients that only read that. Clients act on `kind`, never on the message.
+
+```json
+{"error": "the attempt is not the task's current one", "kind": "not_current", "message": "the attempt is not the task's current one"}
+```
+
+| Kind | Status | Meaning | What a client does |
+|---|---|---|---|
+| `disabled` | 404 | the pool is off | nothing; tell the operator |
+| `invalid` | 400 | the body or a parameter breaks a rule | fix the request |
+| `policy` | 403 | not an operator, or the task's profile does not allow it | ask an operator, or change the profile |
+| `enrolment` | 403 | the enrolment token is unknown, used or expired (which of them is not said) | ask for a new token |
+| `not_current` | 409 | the attempt is not the task's current one on this machine | an agent kills and forgets it |
+| `old_incarnation` | 409 | the call comes from an older start of the agent | an agent opens a new session |
+| `state` | 409 | the task or attempt is not in a state that allows it | read it again |
+| `conflict` | 409 | the records changed meanwhile, or an idempotency key was used for another request | try again, or choose another key |
+| `not_found` | 404 | no such machine or task | nothing |
+
+`401` means no credential or one the server does not know (a removed
+machine's, for one: its agent exits with code 3). `403` without a pool
+body means the credential is of the wrong kind for the route. `503` means
+the pool's store or the audit log could not be used: nothing changed.
+
+## Operators
+
+### `POST /api/v1/pool/enrolments`
+
+Creates a single-use enrolment token. `ttl_seconds` is 60 to 604800, the
+server's `[pool] enrolment_ttl_seconds` (3600) when not given; `note` is
+for people and goes to the audit log.
+
+<!-- body: CreateEnrolment -->
+```json
+{"ttl_seconds": 1800, "note": "the attic workstation"}
+```
+
+The answer shows the token once; only its hash is kept.
+
+<!-- body: EnrolmentCreated -->
+```json
+{"token": "paapeos_enrol_...", "expires_at": "2026-01-01T12:30:00Z"}
+```
+
+### `POST /api/v1/tasks`
+
+Submits a task under a profile of the server (`[pool.profiles.<name>]`).
+The task never names a machine: it says what it needs.
+
+<!-- body: TaskRequest -->
+```json
+{
+  "name": "release-build",
+  "kind": "build",
+  "profile": "builds",
+  "spec": {
+    "type": "process",
+    "command": "cargo",
+    "args": ["build", "--release", "--locked"],
+    "env": [
+      {"name": "CARGO_TERM_COLOR", "value": "never"},
+      {"name": "REGISTRY_TOKEN", "secret": "registry"}
+    ],
+    "workdir": "src"
+  },
+  "inputs": [
+    {"type": "git", "url": "https://git.example.org/team/app.git", "commit": "0123456789abcdef0123456789abcdef01234567", "path": "src"}
+  ],
+  "requirements": {
+    "cpu_millis": 4000,
+    "memory_bytes": 8589934592,
+    "disk_bytes": 21474836480,
+    "timeout_seconds": 3600,
+    "arch": "amd64",
+    "os": "linux",
+    "labels": {"trust": "builds"},
+    "preferred_labels": {"self.zone": "attic"},
+    "runners": ["process"],
+    "isolation": "best_effort",
+    "network": "allowed"
+  },
+  "retry": "idempotent",
+  "max_attempts": 3,
+  "priority": "normal",
+  "idempotency_key": "release-2026-01-01"
+}
+```
+
+| Field | Default | Rules |
+|---|---|---|
+| `name`, `kind`, `profile` | required | letters, digits, `-`, `_`, `.`; at most 63 |
+| `spec` | required | `{"type": "process", "command", "args", "env", "workdir"}` or `{"type": "container", "image", "command", "args", "env"}`. A command runs as it is, with no shell; at most 256 arguments |
+| `spec.env[]` | none | `{"name", "value"}`, `{"name", "value", "sensitive": true}` (kept out of every read, redacted from output on a best-effort basis) or `{"name", "secret"}` (the machine fills it from a secret of its own: the value never travels). At most 128 |
+| `inputs[]` | none | `{"type": "bundle", "digest": "sha256:<64 hex>", "path"}` or `{"type": "git", "url", "commit": "<40 or 64 hex>", "path"}`; paths relative to the scratch directory. At most 32 |
+| `requirements.cpu_millis` | `1000` | thousandths of a processor |
+| `requirements.memory_bytes` | 512 MiB | |
+| `requirements.disk_bytes` | `0` | scratch disk |
+| `requirements.timeout_seconds` | `3600` | at most 7 days |
+| `requirements.arch` | any | `amd64`, `arm64`, `arm`, `x86`, `riscv64`, `ppc64le`, `s390x`, `loongarch64` |
+| `requirements.os` | any | `linux`, `macos`, `windows`, `freebsd` |
+| `requirements.gpu` | none | `{"count", "vendor", "min_memory_bytes"}`; each device reserved by id |
+| `requirements.labels` | none | the machine must have each, with this value; keys under `self.` match what machines say of themselves |
+| `requirements.preferred_labels` | none | only break a tie between machines that score the same |
+| `requirements.runners` | any that fits | `process`, `container`, `cluster` |
+| `requirements.isolation` | `best_effort` | `required`: only a runner that enforces every limit asked for (processor, memory, time; disk when `disk_bytes` > 0; network when `network` is `none`) |
+| `requirements.network` | `allowed` | `none` forbids it |
+| `retry` | `never` | `never`: an attempt whose outcome is not known leaves the task waiting for an operator; `idempotent`: it may run again, up to `max_attempts` |
+| `max_attempts` | `3` | 1 to 10 |
+| `priority` | `normal` | `interactive`, `normal`, `batch` |
+| `idempotency_key` | none | at most 128 characters; submitting again with the same key and the same request gives back the first task (`replayed: true`), with another request `conflict` |
+
+The profile is checked first: its commands or images, its limits, runners,
+secrets, the operator labels it puts on the task, and its isolation. A
+refusal is `policy`, and audited. The answer is `{"task", "replayed"}`,
+`task` being the task as stored, redacted.
+
+### `POST /api/v1/tasks/{id}/cancel` and `POST /api/v1/tasks/{id}/retry`
+
+No body. Cancel ends a task that waits at once; one whose attempt was handed
+out becomes `cancelling` until its machine confirms (`cancelled`), or
+`cancel_uncertain` if the machine is never heard from again. Retry applies
+only to a task in `attempt_uncertain` (a `never` task whose last attempt's
+outcome is not known) with attempts left, and queues it for another attempt, which may run its
+work twice. Both answer `{"task"}`.
+
+### Machines
+
+- `POST /api/v1/pool/machines/{id}/drain` with `{"drain": true}` keeps the
+  machine from taking new work (what it runs finishes); `{"drain": false}`
+  lets it take work again. Draining survives the agent's restarts.
+- `PUT /api/v1/pool/machines/{id}/labels` replaces its operator labels:
+
+  <!-- body: LabelsRequest -->
+  ```json
+  {"labels": {"trust": "builds", "zone": "attic"}}
+  ```
+
+  Keys under `self.` are refused: only the machine says those.
+- `DELETE /api/v1/pool/machines/{id}` revokes its credential and removes
+  it. Its reservations go back to the queue; its running attempts become
+  uncertain and follow their lease. The answer is
+  `{"machine", "attempts"}`: the attempts left uncertain.
+
+All three answer the machine's view (but `DELETE`), and are audited.
+
+## Reading
+
+- `GET /api/v1/pool/machines` answers `{"enabled", "machines"}`. Each
+  machine's view is `{"machine", "connectivity", "available",
+  "attempts"}`: the machine as it registered (with its operator labels,
+  last sample, incarnation and whether it drains), `online`, `stale` or
+  `offline`, what is free for tasks after every commitment, and how many
+  attempts it holds.
+- `GET /api/v1/pool/machines/{id}` answers one such view.
+- `GET /api/v1/tasks?active=true&before=<id>&limit=50` answers
+  `{"enabled", "tasks", "next"}`, newest first (at most 500 a page).
+  `active=true` leaves out the tasks that ended; `next` is the `before` of
+  the next page.
+- `GET /api/v1/tasks/{id}` answers `{"task", "attempts", "why"}`: the
+  task, every attempt (machine, incarnation, state, exit code, reason,
+  times, GPU devices, score), and `why`, what the scheduler thought of
+  every machine at its last placement: a score
+  (`{"total", "slack", "spread", "gpu_penalty", "locality"}`) or the
+  reasons it was left out.
+- `GET /api/v1/tasks/{id}/logs?after_generation=1&after_seq=40&limit=200`
+  answers `{"chunks", "next"}`, oldest first, at most 1000 a page. Each
+  chunk is `{"attempt": {"task", "generation"}, "chunk": {"seq",
+  "stream", "received_unix", "text"}}`; `stream` is `stdout`, `stderr` or
+  `agent` (the agent's own lines). Give both cursor parameters, or
+  neither. The server keeps `[pool] task_log_bytes` per task, dropping the
+  oldest first.
+
+Sensitive values and secrets never appear in a read; output is redacted of
+the values the server knows of, on a best-effort basis.
+
+### Why a machine was left out
+
+| `reason` | Fields | Meaning |
+|---|---|---|
+| `offline` | | it stopped reporting |
+| `stale` | | its newest sample is too old |
+| `not_reconciled` | | it has not reported since the server started |
+| `draining` | | an operator drains it |
+| `arch`, `os` | `wanted`, `has` | not the architecture or system the task needs |
+| `runner` | | no runner of it carries out the spec, or none the task accepts |
+| `isolation` | `missing` | the task requires limits no fitting runner enforces |
+| `label` | `key`, `wanted`, `has` | a required label is missing or has another value |
+| `too_small` | `resource`, `requested`, `allocatable` | it never fits there, even empty |
+| `insufficient` | `resource`, `requested`, `available` | not enough is free now |
+| `held` | `task` | it is held for a task that has waited too long |
+
+`resource` is `cpu`, `memory`, `disk`, `tasks` (attempts at once) or `gpus`.
+
+### States
+
+| Task state | Means |
+|---|---|
+| `queued` | waits for a machine |
+| `reserved` | capacity is committed on a machine; its agent has not fetched it |
+| `dispatched` | the agent fetched it and has not started it |
+| `running` | the agent started it; its lease is renewed |
+| `uncertain` | its machine is not heard from; it may still run |
+| `cancelling` | cancelled; its machine has not confirmed yet |
+| `attempt_uncertain` | a `never` task whose last attempt's outcome is not known: an operator retries or cancels it |
+| `succeeded`, `failed` | it ended |
+| `attempts_exhausted` | no attempt left |
+| `cancelled` | cancelled, confirmed |
+| `cancel_uncertain` | cancelled, and its machine was never heard from again |
+
+An attempt is `reserved`, `dispatched`, `running`, `uncertain`, then one of
+`succeeded`, `failed`, `refused` (nothing ran), `fenced` (its agent killed
+it when its lease ran out), `expired` (the lease and its margin ran out
+without a word), `cancelled` or `abandoned` (never started).
+
+## Machines: the agent's protocol
+
+An agent ([reference](agent.md)) always calls the server; the server
+never opens a connection to a machine. The decisions behind the protocol
+are in [ADR 10](../adr/0010-agent-protocol.md).
+
+```mermaid
+sequenceDiagram
+    participant A as agent
+    participant S as server
+    A->>S: POST /api/v1/pool/join (enrolment token, registration)
+    S-->>A: machine id, credential (shown once), timing
+    A->>S: POST /api/v1/pool/session (registration)
+    S-->>A: incarnation, timing
+    loop every heartbeat_seconds
+        A->>S: POST /api/v1/pool/heartbeat (incarnation, sample, held attempts)
+        S-->>A: renewed, fence, cancel
+    end
+    A->>S: POST /api/v1/pool/work (incarnation, wait_seconds)
+    S-->>A: an attempt (or none after the wait)
+    Note over A: checks its inputs, its runner, its limits
+    A->>S: POST /api/v1/pool/attempts/start (attempt)
+    S-->>A: run: true, lease_seconds
+    A->>S: POST /api/v1/pool/attempts/logs (numbered pieces)
+    A->>S: POST /api/v1/pool/attempts/report (attempt, outcome)
+    S-->>A: the task's state
+```
+
+Every call about an attempt carries its **fencing token**, which names the
+task, the attempt's generation, the machine and the incarnation it was
+given to. A call whose token is not the task's current attempt is refused
+(`not_current`) and audited; one from an older incarnation is refused
+(`old_incarnation`).
+
+<!-- body: AttemptRef -->
+```json
+{"task": 7, "generation": 1, "machine": 3, "incarnation": 12}
+```
+
+### `POST /api/v1/pool/join`
+
+No sign-in: the body carries the enrolment token and what the machine is.
+Joining again with the same `identity` (a stable id of the hardware or the
+system, at least 16 characters) replaces the machine: same id, a new
+credential, its drain kept, its operator labels dropped.
+
+<!-- body: JoinRequest -->
+```json
+{
+  "token": "paapeos_enrol_...",
+  "registration": {
+    "name": "attic-workstation",
+    "identity": "3f1e0c5a9b7d2e4f6a8c0b1d3e5f7a9c",
+    "arch": "amd64",
+    "os": "linux",
+    "os_version": "Linux 6.12",
+    "cpu_cores": 16,
+    "memory_bytes": 68719476736,
+    "disk_bytes": 1000204886016,
+    "gpus": [{"id": "GPU-00000000-0000-0000-0000-000000000000", "name": "a GPU model", "vendor": "NVIDIA", "memory_bytes": 25769803776}],
+    "labels": {"self.zone": "attic", "self.tool.cargo": "1.100"},
+    "runners": [
+      {"kind": "process", "enforces": {"time": true}},
+      {"kind": "container", "enforces": {"cpu": true, "memory": true, "time": true, "network": true}}
+    ],
+    "allocatable": {"cpu_millis": 14000, "memory_bytes": 60129542144, "disk_bytes": 500000000000, "max_tasks": 8},
+    "storage_group": null,
+    "agent_version": "0.10.0"
+  }
+}
+```
+
+The answer carries the credential once; the agent keeps it in a file only
+its user can read.
+
+<!-- body: JoinResponse -->
+```json
+{"machine": 3, "name": "attic-workstation", "credential": "paapeos_machine_...", "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25}}
+```
+
+A machine may not announce the `cluster` runner, and every label it gives
+must be under `self.` (but not `self.cluster.`).
+
+### `POST /api/v1/pool/session`
+
+`{"registration"}`, sent every time the agent starts. It answers
+`{"machine", "incarnation", "timing"}`. What the previous start held is
+settled: a reservation follows the new incarnation, an attempt fetched and
+never started is abandoned, a running one becomes uncertain.
+
+### `POST /api/v1/pool/heartbeat`
+
+<!-- body: HeartbeatRequest -->
+```json
+{
+  "incarnation": 12,
+  "sample": {
+    "seq": 1042,
+    "received_unix": 0,
+    "cpu_free_millis": 9500,
+    "memory_free_bytes": 40000000000,
+    "disk_free_bytes": 400000000000,
+    "usage": [{"attempt": {"task": 7, "generation": 1}, "cpu_millis": 3900, "memory_bytes": 6000000000, "disk_bytes": 2000000000}]
+  },
+  "held": [{"task": 7, "generation": 1, "machine": 3, "incarnation": 12}]
+}
+```
+
+`seq` goes up by one each time; a sample that is not newer than the one
+the server has is ignored (`sample_ignored`). Freshness is judged by when
+the server received it, never by the machine's clock: the server sets
+`received_unix` itself (an agent sends `0`). `held` is every
+attempt the agent holds.
+
+<!-- body: HeartbeatResponse -->
+```json
+{
+  "renewed": [{"task": 7, "generation": 1, "machine": 3, "incarnation": 12}],
+  "fence": [],
+  "cancel": [],
+  "sample_ignored": false,
+  "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25}
+}
+```
+
+- `renewed`: their leases now last `lease_seconds` more. The agent counts
+  that from when it **sent** the heartbeat, so its deadline comes first.
+- `fence`: kill them now and report nothing; they are not current.
+- `cancel`: ask them to stop, kill them after the grace period, report
+  `cancelled`.
+
+An attempt the agent holds whose lease it could not renew in time is
+killed, with its whole process tree, and reported `fenced`.
+
+### `POST /api/v1/pool/work`
+
+<!-- body: WorkRequest -->
+```json
+{"incarnation": 12, "wait_seconds": 25}
+```
+
+Held open up to `wait_seconds` (at most `poll_seconds`) until an attempt is
+reserved for this machine. The answer is `{"work": null}`, or:
+
+<!-- body: WorkResponse -->
+```json
+{
+  "work": {
+    "attempt": {"task": 7, "generation": 1, "machine": 3, "incarnation": 12},
+    "name": "release-build",
+    "spec": {"type": "process", "command": "cargo", "args": ["build", "--release"], "env": []},
+    "inputs": [{"type": "bundle", "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}],
+    "requirements": {"cpu_millis": 4000, "memory_bytes": 8589934592, "timeout_seconds": 3600},
+    "runner": "process",
+    "gpus": []
+  }
+}
+```
+
+The attempt is now `dispatched`. `gpus` are the device ids it holds.
+Sensitive values reach only the machine the attempt was given to.
+
+### `POST /api/v1/pool/attempts/start`
+
+<!-- body: StartRequest -->
+```json
+{"attempt": {"task": 7, "generation": 1, "machine": 3, "incarnation": 12}}
+```
+
+Sent after the agent checked the inputs, the runner and the limits, and
+before anything runs. It answers `{"run": true, "lease_seconds": 45}` (the
+attempt runs and its lease starts), or `{"run": false, ...}` when the task
+was cancelled meanwhile: nothing may run.
+
+<!-- body: StartResponse -->
+```json
+{"run": true, "lease_seconds": 45}
+```
+
+### `POST /api/v1/pool/attempts/logs`
+
+<!-- body: LogsRequest -->
+```json
+{
+  "attempt": {"task": 7, "generation": 1, "machine": 3, "incarnation": 12},
+  "pieces": [
+    {"seq": 1, "stream": "stdout", "text": "Compiling app v1.0.0\n"},
+    {"seq": 2, "stream": "agent", "text": "input bundle checked\n"}
+  ]
+}
+```
+
+Pieces are numbered per attempt from 1; a piece already stored is not
+stored twice, so sending again after a lost answer is safe. At most 64 KiB
+of text a piece. It answers `{"accepted"}`, the number of new pieces. The
+agent redacts the values it knows to be secret before sending, and the
+server redacts the sensitive values it knows of again.
+
+### `POST /api/v1/pool/attempts/report`
+
+<!-- body: ReportRequest -->
+```json
+{"attempt": {"task": 7, "generation": 1, "machine": 3, "incarnation": 12}, "outcome": {"outcome": "succeeded", "exit_code": 0}}
+```
+
+| `outcome` | Fields | When |
+|---|---|---|
+| `succeeded` | `exit_code` | it exited with success |
+| `failed` | `exit_code`, `reason` | it exited with an error, was killed, or ran out of time |
+| `refused` | `kind`, `reason` | nothing ran: `input_mismatch`, `input_unavailable`, `runner_unavailable`, `limit_unavailable` or `unsupported` |
+| `fenced` | `reason` | the agent killed it when its lease ran out |
+| `cancelled` | | it stopped because it was cancelled |
+
+The server takes a report only from the task's current attempt, while it
+runs or is uncertain (before the margin after its lease runs out); a
+refusal may also come before it started. A late result is refused
+(`not_current`) and audited, and changes nothing. It answers
+`{"task": "<state>"}`, the task's state afterwards.
+
+<!-- body: ReportResponse -->
+```json
+{"task": "succeeded"}
+```
+
+What becomes of the task:
+
+- `succeeded`: it succeeded.
+- `failed`: an `idempotent` task with attempts left goes back to the queue;
+  otherwise it failed (or ran out of attempts).
+- `refused`: it never ran, so it goes back to the queue while attempts are
+  left, keeping its place; but `input_mismatch` fails it, since the same
+  content would be fetched anywhere.
+- `fenced`: its outcome is not known: an `idempotent` task goes back to the
+  queue, a `never` task waits for an operator (`attempt_uncertain`).
+- `cancelled`: it is cancelled.
+
+## Limits
+
+| What | Most |
+|---|---|
+| A name (machine, task, kind, profile) | 63 characters |
+| Labels on a machine or a task | 32, keys and values of 63 characters |
+| Arguments, environment variables, inputs | 256, 128, 32 |
+| One argument; one variable's value; the command | 8 KiB; 32 KiB; 4 KiB |
+| Attempts of a task | 10 (3 by default) |
+| A task's time limit | 7 days (1 hour by default) |
+| An enrolment token's life | 7 days, at least one minute (1 hour by default) |
+| Output kept per task | `[pool] task_log_bytes` (1 MiB by default) |
+| Attempts a machine runs at once | 1024 |

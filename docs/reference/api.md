@@ -175,7 +175,9 @@ unless `[pool] enabled = true`, and it needs `[auth] mode = "token"`:
 submitting a task runs a command on a machine. When it is off,
 `GET /api/v1/pool/machines` and `GET /api/v1/tasks` answer
 `{"enabled": false, ...}` and every other pool route refuses with the kind
-`disabled`. The bodies are the types of `paapeos_core::api::pool`.
+`disabled`. The bodies are the types of `paapeos_core::api::pool`; every
+route with its bodies, the agent's protocol and the states are in the
+[machine pool API reference](pool-api.md).
 
 A machine joins with a single-use enrolment token that an operator created,
 and gets its own credential, shown once. It sends that credential as
