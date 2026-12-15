@@ -3,18 +3,13 @@
 
 use anyhow::{bail, Context as _};
 use clap::{Parser, Subcommand, ValueEnum};
-use paapeos_agent::exec::{
-    find_program, ContainerExecutor, Engine, EngineKind, Executor, Executors, ProcessExecutor,
-};
+use paapeos_agent::exec::EngineKind;
 use paapeos_agent::facts::{self, Announce};
-use paapeos_agent::inputs::Inputs;
-use paapeos_agent::secrets::Secrets;
+use paapeos_agent::setup::{self, client, JoinOptions, RunOptions};
 use paapeos_agent::status::Status;
-use paapeos_agent::{identity, Agent, AgentError, AgentPaths, State};
-use paapeos_client::{Client, ClientConfig, ClientError};
-use paapeos_core::api::pool::JoinRequest;
+use paapeos_agent::{identity, AgentError, AgentPaths, State};
 use paapeos_core::model::time::{now_unix, rfc3339};
-use paapeos_core::pool::{validate_name, Registration};
+use paapeos_core::pool::Registration;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -192,66 +187,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
-fn client(server: &str, token: Option<&str>, ca_pem: Option<&str>) -> anyhow::Result<Client> {
-    let mut config = ClientConfig::new(server)?.with_timeout(Duration::from_secs(30));
-    if let Some(token) = token {
-        config = config.with_token(token);
-    }
-    if let Some(pem) = ca_pem {
-        config = config.extra_ca_pem(pem.as_bytes().to_vec());
-    }
-    Ok(Client::new(config)?)
-}
-
-fn warn_if_plain(server: &str) {
-    if server.trim().to_ascii_lowercase().starts_with("http://") {
-        tracing::warn!(
-            "the server's address is plain http: whoever controls the network can read this \
-             machine's credential and send it work. Use https unless the network is trusted"
-        );
-    }
-}
-
-async fn executors(choice: EngineChoice, grace: Duration) -> Executors {
-    let mut executors: Vec<Arc<dyn Executor>> = vec![Arc::new(ProcessExecutor)];
-    if let Some(engine) = Engine::detect(choice.kinds()).await {
-        tracing::info!(
-            engine = engine.kind.command(),
-            "containers run with this engine"
-        );
-        executors.push(Arc::new(ContainerExecutor::new(engine, grace)));
-    }
-    Executors::new(executors)
-}
-
 async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
-    paths
-        .create()
-        .with_context(|| format!("cannot create {}", paths.root().display()))?;
-    let existing = State::load(&paths.state_file())?;
-    if let Some(existing) = &existing {
-        tracing::warn!(
-            server = %existing.server,
-            machine = %existing.machine,
-            "this directory had joined a pool already; joining again replaces its credential"
-        );
-    }
-    let name = args.name.unwrap_or_else(facts::default_name);
-    validate_name("name", &name).map_err(|error| anyhow::anyhow!("--name: {error}"))?;
-    let labels =
-        facts::parse_labels(&args.labels).map_err(|error| anyhow::anyhow!("--label: {error}"))?;
-    if let Some(group) = &args.storage_group {
-        validate_name("storage_group", group)
-            .map_err(|error| anyhow::anyhow!("--storage-group: {error}"))?;
-    }
-    let identity = match (args.identity, existing.as_ref()) {
-        (Some(text), _) => identity::derive(&text),
-        (None, Some(existing)) => existing.identity.clone(),
-        (None, None) => match identity::from_system().await {
-            Some(identity) => identity,
-            None => identity::generated(),
-        },
-    };
     let ca_pem = match &args.ca {
         Some(path) => Some(
             std::fs::read_to_string(path)
@@ -259,48 +195,20 @@ async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
         ),
         None => None,
     };
-    let announce = Announce {
-        name,
-        identity: identity.clone(),
-        labels: labels.clone(),
-        max_tasks: args.max_tasks,
-        storage_group: args.storage_group.clone(),
-    };
-    let executors = executors(EngineChoice::Auto, Duration::from_secs(10)).await;
-    let registration = facts::registration(&announce, executors.runners(), &paths.work_dir());
-    registration.validate().map_err(|error| {
-        anyhow::anyhow!("this machine cannot be described to the pool: {error}")
-    })?;
-    warn_if_plain(&args.url);
-    let client = client(&args.url, None, ca_pem.as_deref())?;
-    let joined = client
-        .pool_join(&JoinRequest {
+    let state = setup::join(
+        paths,
+        JoinOptions {
+            url: args.url,
             token: args.token,
-            registration,
-        })
-        .await
-        .map_err(|error| match error {
-            ClientError::Refused { refusal, .. } => {
-                anyhow::anyhow!(
-                    "the server refused to let this machine join: {}",
-                    refusal.message
-                )
-            }
-            other => anyhow::anyhow!(other),
-        })?;
-    let state = State {
-        server: client.base().to_string(),
-        machine: joined.machine,
-        name: joined.name.clone(),
-        credential: joined.credential,
-        identity,
-        joined_unix: now_unix(),
-        labels,
-        max_tasks: args.max_tasks,
-        storage_group: args.storage_group,
-        ca_pem,
-    };
-    state.save(&paths.state_file())?;
+            name: args.name,
+            labels: args.labels,
+            max_tasks: args.max_tasks,
+            storage_group: args.storage_group,
+            ca_pem,
+            identity: args.identity,
+        },
+    )
+    .await?;
     println!(
         "Joined {} as {} (machine {}). The credential is in {}.\nStart working with: paapeos-agent run",
         state.server,
@@ -339,49 +247,19 @@ fn lock(paths: &AgentPaths) -> anyhow::Result<std::fs::File> {
     Ok(file)
 }
 
-fn announce(state: &State) -> Announce {
-    Announce {
-        name: state.name.clone(),
-        identity: state.identity.clone(),
-        labels: state.labels.clone(),
-        max_tasks: state.max_tasks,
-        storage_group: state.storage_group.clone(),
-    }
-}
-
 async fn run(paths: &AgentPaths, args: RunArgs) -> anyhow::Result<()> {
     let state = joined(paths)?;
     paths
         .create()
         .with_context(|| format!("cannot create {}", paths.root().display()))?;
     let _lock = lock(paths)?;
-    warn_if_plain(&state.server);
-    let grace = Duration::from_secs(args.grace_seconds);
-    let executors = executors(args.container_engine, grace).await;
-    let registration =
-        facts::registration(&announce(&state), executors.runners(), &paths.work_dir());
-    registration.validate().map_err(|error| {
-        anyhow::anyhow!("this machine cannot be described to the pool: {error}")
-    })?;
-    let path = std::env::var_os("PATH");
-    let git = find_program("git", path.as_deref());
-    let agent = Arc::new(Agent {
-        client: client(
-            &state.server,
-            Some(&state.credential),
-            state.ca_pem.as_deref(),
-        )?,
-        server: state.server.clone(),
-        machine: state.machine,
-        registration,
-        executors,
-        paths: paths.clone(),
-        secrets: Secrets::new(paths.secrets_dir()),
-        inputs: Inputs::new(args.bundles.unwrap_or_else(|| paths.bundles_dir()), git),
-        grace,
+    let options = RunOptions {
+        grace: Duration::from_secs(args.grace_seconds),
+        engines: args.container_engine.kinds().to_vec(),
+        bundles: args.bundles,
         log_buffer_bytes: args.log_buffer_bytes,
-        hidden: vec![state.credential.clone()],
-    });
+    };
+    let agent = Arc::new(setup::agent(paths, &state, options).await?);
     tracing::info!(
         server = %state.server,
         machine = %state.machine,
@@ -561,7 +439,7 @@ async fn leave(paths: &AgentPaths, operator_token: Option<String>) -> anyhow::Re
 async fn registration_for_facts(paths: &AgentPaths) -> Registration {
     let state = State::load(&paths.state_file()).ok().flatten();
     let announce = match &state {
-        Some(state) => announce(state),
+        Some(state) => setup::announce(state),
         None => Announce {
             name: facts::default_name(),
             identity: match identity::from_system().await {
@@ -573,7 +451,7 @@ async fn registration_for_facts(paths: &AgentPaths) -> Registration {
             storage_group: None,
         },
     };
-    let executors = executors(EngineChoice::Auto, Duration::from_secs(10)).await;
+    let executors = setup::executors(EngineChoice::Auto.kinds(), Duration::from_secs(10)).await;
     facts::registration(&announce, executors.runners(), &paths.work_dir())
 }
 
