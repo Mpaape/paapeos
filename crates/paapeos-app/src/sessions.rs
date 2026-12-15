@@ -194,7 +194,7 @@ fn store_error(error: impl std::fmt::Display) -> SessionError {
 pub enum Checked {
     /// A live session: the secret is its current one, the one just handed
     /// out, or the one just replaced.
-    Valid(SessionRecord),
+    Valid(Box<SessionRecord>),
     /// No live session: an unknown id or secret, an expired session, or one
     /// just ended because a replaced secret came back.
     Invalid,
@@ -417,7 +417,7 @@ impl Sessions {
         }
         match record.secrets.classify(presented, now) {
             SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous => {
-                Ok(Checked::Valid(record))
+                Ok(Checked::Valid(Box::new(record)))
             }
             SecretMatch::Retired => {
                 self.refuse(

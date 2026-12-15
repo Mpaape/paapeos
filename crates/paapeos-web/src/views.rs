@@ -330,7 +330,7 @@ impl LoginProblem {
 /// A duration as whole days when it is a number of days, else hours.
 fn duration(cx: &Ctx, length: Duration) -> String {
     let seconds = length.as_secs();
-    if seconds >= 86_400 && seconds % 86_400 == 0 {
+    if seconds >= 86_400 && seconds.is_multiple_of(86_400) {
         cx.i18n.count(cx.lang, "duration.days", seconds / 86_400)
     } else {
         cx.i18n

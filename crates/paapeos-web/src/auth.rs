@@ -659,7 +659,7 @@ impl Auth {
         let sessions = self.sessions.as_ref()?;
         let presented = SecretDigest(digest(secret));
         let record = match sessions.check(id, &presented, now).await {
-            Ok(Checked::Valid(record)) => record,
+            Ok(Checked::Valid(record)) => *record,
             Ok(Checked::Invalid) => return None,
             Err(error) => {
                 report(&error);
