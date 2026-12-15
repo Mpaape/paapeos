@@ -1,0 +1,7 @@
+# The Rust that builds releases and runs CI. Raise it on purpose, in its own
+# commit, after the checks pass on the new version. The oldest Rust that
+# builds paapeOS is `rust-version` in Cargo.toml; CI checks both.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

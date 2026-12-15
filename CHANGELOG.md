@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI and releases build with the Rust pinned in `rust-toolchain.toml` (1.100.1) instead of whatever stable is current, and the container image starts from `distroless/static-debian12:nonroot` pinned by digest, so a tag builds the same way on any day. Raising either is a commit of its own.
 - The documents in `docs/` moved to `tutorials/`, `how-to/`, `reference/` and `explanation/`; old paths in code comments and messages follow them. Contradictions are gone: the version is no longer called 0.1, Plex is listed as shipped rather than planned, the module layout and the number of clients agree everywhere, and the content security policy is described as it is (scripts only from the server itself, for the service worker).
 - The READMEs in English, Spanish and Portuguese have the same sections, including documentation and status.
 - `SECURITY.md` names the supported versions and the reporting channel: GitHub Security Advisories (private vulnerability reporting) on the repository.
