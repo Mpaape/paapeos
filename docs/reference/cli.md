@@ -110,7 +110,7 @@ Repositories on each code host. `--json`: `/api/v1/code`.
 
 ### `paapeos ml`
 
-Model sources and their models. `--json`: `/api/v1/ml`.
+Model sources and their models, and the download queue of each hub that has one (counts, the first transfers with their progress, and a link to the hub). `--json`: `/api/v1/ml`.
 
 ### `paapeos vault`
 

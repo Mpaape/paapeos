@@ -291,6 +291,26 @@ pub trait ModelProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn models(&self) -> ProviderResult<Vec<Model>>;
+
+    /// Where people open the source in a browser, when it has pages of its
+    /// own: the address the service is registered with. `None` by default.
+    fn url(&self) -> Option<String> {
+        None
+    }
+
+    /// The model files the source is fetching, waits to fetch, or lately
+    /// fetched or failed to fetch, such as a hub's mirroring queue.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked;
+    /// [`ProviderError::Unsupported`] by default, for a source without a
+    /// queue, which the use cases show as "not configured".
+    async fn transfers(&self) -> ProviderResult<crate::model::ModelTransfers> {
+        Err(ProviderError::Unsupported(
+            "transfers are not supported".to_string(),
+        ))
+    }
 }
 
 /// A password vault. Only its status: paapeOS never reads secrets.

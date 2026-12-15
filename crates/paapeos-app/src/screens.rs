@@ -6,13 +6,13 @@
 //! this file names no product either.
 
 use crate::{
-    Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, Monitoring,
-    Network, Overview, Storage, Vault,
+    Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, ModelSource,
+    Monitoring, Network, Overview, Storage, Vault,
 };
 use paapeos_core::model::{
     Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, IngressRoute, Jobs,
-    LoadBalancer, Machine, Module, Pool, Principal, Requests, VolumeClaim, Wanted, Workload,
-    WorkloadKind,
+    LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal, Requests,
+    VolumeClaim, Wanted, Workload, WorkloadKind,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -1465,8 +1465,151 @@ pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
                 }
             },
         ));
+        blocks.extend(transfers_blocks(tx, source));
     }
     tx.screen(Module::Ml, blocks)
+}
+
+/// How many running transfers get a bar on the queue's card.
+const RUNNING_BARS: usize = 3;
+
+/// What a model source is fetching: a card with the counts and a link to
+/// the source, then the transfers worth seeing first. Nothing for a source
+/// without a queue; the error alone when the queue failed, so the models
+/// above still show.
+fn transfers_blocks(tx: &Texts, source: &ModelSource) -> Vec<Block> {
+    let title = format!("{} · {}", source.name, tx.t("ml.transfers"));
+    let queue = match &source.transfers {
+        Section::NotConfigured => return Vec::new(),
+        Section::Failed(error) => return vec![tx.failed(title, error)],
+        Section::Ready(queue) => queue,
+    };
+    let mut lines: Vec<String> = [
+        ("ml.transfers_queued", queue.queued),
+        ("ml.transfers_deferred", queue.deferred),
+        ("ml.transfers_failed", queue.failed),
+        ("ml.transfers_done", queue.done),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(key, count)| tx.count(key, count))
+    .collect();
+    if queue.total > queue.items.len() as u64 {
+        lines.push(format!(
+            "{} {} {}",
+            queue.items.len(),
+            tx.t("media.shown_of"),
+            queue.total
+        ));
+    }
+    let health = if queue.failed > 0 {
+        Health::Degraded
+    } else {
+        Health::Up
+    };
+    let card = Card {
+        title: if queue.total == 0 {
+            tx.t("ml.transfers_none")
+        } else {
+            tx.count("ml.transfers_running", queue.running)
+        },
+        status: Some(tx.status(health)),
+        lines,
+        meters: queue
+            .items
+            .iter()
+            .filter(|item| item.state == ModelTransferState::Running)
+            .take(RUNNING_BARS)
+            .map(|item| Meter {
+                label: item.file.clone().unwrap_or_else(|| item.model.clone()),
+                percent: item.progress_percent(),
+            })
+            .collect(),
+        footer: (!queue.complete).then(|| tx.t("ml.transfers_partial")),
+        action: source.url.as_ref().map(|url| Action {
+            label: tx.t("ml.transfers_open"),
+            url: url.clone(),
+        }),
+        ..Card::default()
+    };
+    let mut blocks = vec![Block::Cards {
+        title,
+        style: CardStyle::Panel,
+        cards: vec![card],
+    }];
+    if !queue.items.is_empty() {
+        blocks.push(Block::Table {
+            title: String::new(),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("ml.model")),
+                Column::text(tx.t("ml.file")),
+                Column::text(tx.t("infra.state")),
+                Column::text(tx.t("media.progress")),
+                Column::number(tx.t("storage.size")),
+                Column::number(tx.t("media.speed")),
+                Column::number(tx.t("media.eta")),
+                Column::text(tx.t("ml.detail")),
+            ],
+            rows: queue
+                .items
+                .iter()
+                .map(|item| transfer_row(tx, item))
+                .collect(),
+        });
+    }
+    blocks
+}
+
+fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
+    let started = item.done_bytes.is_some_and(|done| done > 0);
+    let waiting = item.state == ModelTransferState::Queued && !started;
+    let size = match (item.done_bytes, item.total_bytes) {
+        (Some(done), Some(total)) if started && item.state != ModelTransferState::Done => {
+            format!(
+                "{} / {}",
+                format::bytes(tx.lang, done),
+                format::bytes(tx.lang, total)
+            )
+        }
+        (_, Some(total)) => format::bytes(tx.lang, total),
+        (Some(done), None) => format::bytes(tx.lang, done),
+        (None, None) => String::new(),
+    };
+    vec![
+        Cell::link(item.model.as_str(), item.url.as_deref()),
+        match &item.file {
+            Some(file) => Cell::code(file.as_str()),
+            None => Cell::Empty,
+        },
+        Cell::Status {
+            health: item.state.health(),
+            label: tx.t(&format!("ml.transfer.{}", item.state.slug())),
+        },
+        match item.progress_percent() {
+            Some(percent) if !waiting => Cell::Meter {
+                percent,
+                label: tx.t("media.progress"),
+            },
+            _ => Cell::Empty,
+        },
+        Cell::optional(Some(size.as_str())),
+        match item.bytes_per_second {
+            Some(rate) => Cell::text(speed(tx, rate)),
+            None => Cell::Empty,
+        },
+        match item.eta_seconds {
+            Some(eta) => Cell::text(duration(eta)),
+            None => Cell::Empty,
+        },
+        match (&item.issue, &item.finished_at) {
+            (Some(issue), _) => Cell::Warning {
+                text: issue.clone(),
+            },
+            (None, Some(at)) => Cell::text(format::timestamp(at)),
+            (None, None) => Cell::Empty,
+        },
+    ]
 }
 
 /// The vault screen: whether the password vault answers, and its version.
@@ -2233,5 +2376,173 @@ mod tests {
         assert_eq!(duration(600), "10m");
         assert_eq!(duration(3725), "1h 02m");
         assert_eq!(duration(90_000), "1d 1h");
+    }
+
+    fn transfer(state: ModelTransferState, file: &str, done: u64, total: u64) -> ModelTransfer {
+        ModelTransfer {
+            model: "example/big-model".to_string(),
+            file: Some(file.to_string()),
+            state,
+            done_bytes: Some(done),
+            total_bytes: Some(total),
+            bytes_per_second: (state == ModelTransferState::Running).then_some(2_000_000),
+            eta_seconds: (state == ModelTransferState::Running).then_some(3725),
+            issue: (state == ModelTransferState::Failed).then(|| "lease expired".to_string()),
+            finished_at: (state == ModelTransferState::Done)
+                .then(|| "2026-12-01T12:30:00.5Z".to_string()),
+            url: Some("https://hub.example.org/example/big-model".to_string()),
+        }
+    }
+
+    fn hub(transfers: Section<paapeos_core::model::ModelTransfers>) -> MachineLearning {
+        use paapeos_core::model::Model;
+        MachineLearning {
+            sources: vec![ModelSource {
+                name: "Hub".to_string(),
+                url: Some("https://hub.example.org".to_string()),
+                models: Section::Ready(vec![Model {
+                    id: "example/big-model".to_string(),
+                    ..Model::default()
+                }]),
+                transfers,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_model_screen_shows_the_hub_queue_with_a_link_to_the_hub() {
+        use paapeos_core::model::ModelTransfers;
+        let queue = ModelTransfers {
+            items: vec![
+                transfer(ModelTransferState::Running, "part-2.gguf", 250, 1000),
+                transfer(ModelTransferState::Failed, "part-9.gguf", 10, 1000),
+                transfer(ModelTransferState::Done, "part-1.gguf", 1000, 1000),
+                transfer(ModelTransferState::Queued, "part-3.gguf", 0, 1000),
+                transfer(ModelTransferState::Unknown, "part-4.gguf", 0, 0),
+            ],
+            running: 1,
+            queued: 40,
+            deferred: 0,
+            failed: 1,
+            done: 1,
+            total: 44,
+            complete: false,
+        };
+        let screen = with(Lang::Pt, &[], |tx| {
+            machine_learning(tx, &hub(Section::Ready(queue)))
+        });
+        let Some(Block::Cards { title, cards, .. }) = screen.blocks.get(1) else {
+            panic!("the queue's card after the models: {:?}", screen.blocks);
+        };
+        assert_eq!(title, "Hub · Downloads");
+        let card = &cards[0];
+        assert_eq!(card.title, "1 baixando");
+        assert_eq!(
+            card.lines,
+            vec![
+                "40 na fila",
+                "1 com falha",
+                "1 concluído recentemente",
+                "5 mostrados de 44"
+            ]
+        );
+        assert_eq!(
+            card.status.as_ref().map(|s| s.health),
+            Some(Health::Degraded)
+        );
+        assert_eq!(card.meters[0].percent, Some(25.0));
+        assert_eq!(card.meters[0].label, "part-2.gguf");
+        assert!(card.footer.as_deref().unwrap().contains("mínimo"));
+        let action = card.action.as_ref().expect("a link to the hub");
+        assert_eq!(action.url, "https://hub.example.org");
+        assert_eq!(action.label, "Abrir o hub");
+        let Some(Block::Table { columns, rows, .. }) = screen.blocks.get(2) else {
+            panic!("the transfers");
+        };
+        assert_eq!(columns.len(), rows[0].len());
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows[0][0],
+            Cell::link(
+                "example/big-model",
+                Some("https://hub.example.org/example/big-model")
+            )
+        );
+        assert_eq!(rows[0][1], Cell::code("part-2.gguf"));
+        assert_eq!(
+            rows[0][2],
+            Cell::Status {
+                health: Health::Up,
+                label: "Baixando".to_string()
+            }
+        );
+        assert!(matches!(rows[0][3], Cell::Meter { percent, .. } if percent == 25.0));
+        assert_eq!(rows[0][4], Cell::text("250 B / 1000 B"));
+        assert_eq!(rows[0][6], Cell::text("1h 02m"));
+        assert_eq!(
+            rows[1][7],
+            Cell::Warning {
+                text: "lease expired".to_string()
+            }
+        );
+        assert_eq!(rows[2][4], Cell::text("1000 B"));
+        assert_eq!(rows[2][7], Cell::text("2026-12-01 12:30 UTC"));
+        // Waiting, nothing fetched: no bar, the size alone.
+        assert_eq!(rows[3][3], Cell::Empty);
+        assert_eq!(rows[3][4], Cell::text("1000 B"));
+        assert_eq!(
+            rows[4][2],
+            Cell::Status {
+                health: Health::Unknown,
+                label: "Desconhecido".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_queue_says_so_and_still_links_to_the_hub() {
+        use paapeos_core::model::ModelTransfers;
+        let queue = ModelTransfers {
+            items: Vec::new(),
+            running: 0,
+            queued: 0,
+            deferred: 0,
+            failed: 0,
+            done: 0,
+            total: 0,
+            complete: true,
+        };
+        let screen = with(Lang::En, &[], |tx| {
+            machine_learning(tx, &hub(Section::Ready(queue)))
+        });
+        assert_eq!(screen.blocks.len(), 2, "models and the card, no table");
+        let Some(Block::Cards { cards, .. }) = screen.blocks.last() else {
+            panic!("the queue's card");
+        };
+        assert_eq!(cards[0].title, "Nothing to download.");
+        assert!(cards[0].lines.is_empty() && cards[0].footer.is_none());
+        assert_eq!(cards[0].status.as_ref().map(|s| s.health), Some(Health::Up));
+        assert!(cards[0].action.is_some());
+    }
+
+    #[test]
+    fn a_failed_queue_is_said_and_the_models_still_show() {
+        use paapeos_core::section::{Failure, FailureKind};
+        let failed = Section::Failed(Failure::new(
+            FailureKind::NotFound,
+            "Hangar: HTTP 404: this Hangar has no job list",
+        ));
+        let screen = with(Lang::En, &[], |tx| machine_learning(tx, &hub(failed)));
+        assert!(matches!(screen.blocks[0], Block::Table { ref rows, .. } if rows.len() == 1));
+        assert!(matches!(
+            &screen.blocks[1],
+            Block::Notice { title, tone: Tone::Failed, code: Some(code), .. }
+                if title == "Hub · Downloads" && code.contains("no job list")
+        ));
+        // A source without a queue adds nothing under its models.
+        let screen = with(Lang::En, &[], |tx| {
+            machine_learning(tx, &hub(Section::NotConfigured))
+        });
+        assert_eq!(screen.blocks.len(), 1);
     }
 }

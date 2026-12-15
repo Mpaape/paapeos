@@ -162,13 +162,26 @@ pub struct Monitoring {
     pub checks: Section<Vec<Check>>,
 }
 
-/// One model server or hub and the models it lists.
+/// One model server or hub, the models it lists and what it is fetching.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelSource {
     /// The source's name, as configured.
     pub name: String,
+    /// Where people open it, when it has pages of its own. Absent from
+    /// servers before 0.10.
+    #[serde(default)]
+    pub url: Option<String>,
     /// Its models.
     pub models: Section<Vec<Model>>,
+    /// What it is fetching: not configured for a source without a queue.
+    /// Servers before 0.10 do not send it; it then reads as not configured.
+    #[serde(default = "not_configured")]
+    pub transfers: Section<crate::model::ModelTransfers>,
+}
+
+/// What a section a server did not send reads as.
+fn not_configured<T>() -> Section<T> {
+    Section::NotConfigured
 }
 
 /// The models module: every configured model source.
@@ -276,5 +289,40 @@ mod tests {
         .unwrap();
         assert_eq!(item.kind, AttentionKind::Other);
         assert_eq!(item.kind.text_key(), "attention.other");
+    }
+
+    #[test]
+    fn a_model_source_from_an_older_server_has_no_queue() {
+        let source: ModelSource = serde_json::from_value(serde_json::json!({
+            "name": "hub",
+            "models": {"state": "ready", "data": []}
+        }))
+        .unwrap();
+        assert_eq!(source.url, None);
+        assert!(!source.transfers.is_configured());
+        let json = serde_json::to_value(&source).unwrap();
+        assert_eq!(json["transfers"]["state"], "not_configured");
+    }
+
+    #[test]
+    fn a_transfer_in_a_state_this_build_does_not_know_still_reads() {
+        let source: ModelSource = serde_json::from_value(serde_json::json!({
+            "name": "hub",
+            "url": "https://hub.example.org",
+            "models": {"state": "ready", "data": []},
+            "transfers": {"state": "ready", "data": {
+                "items": [{"model": "example/tiny-model", "file": null, "state": "verifying",
+                           "done_bytes": null, "total_bytes": null, "bytes_per_second": null,
+                           "eta_seconds": null, "issue": null, "finished_at": null, "url": null}],
+                "running": 0, "queued": 0, "deferred": 0, "failed": 0, "done": 0,
+                "total": 1, "complete": true
+            }}
+        }))
+        .unwrap();
+        let transfers = source.transfers.ready().unwrap();
+        assert_eq!(
+            transfers.items[0].state,
+            crate::model::ModelTransferState::Unknown
+        );
     }
 }
