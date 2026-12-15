@@ -43,7 +43,8 @@ Even in open mode, actions need an operator token.
 
 - There is one action: a rolling restart of a Deployment, StatefulSet or DaemonSet. It needs the `operator` role, a namespace listed in `[actions] restart_namespaces` (empty by default, so off), and a Kubernetes role that grants `patch` in that namespace, which the shipped manifests do not.
 - Every attempt is recorded in the audit log (who, when, what, outcome), refusals included. An attempt is recorded before anything changes; if it cannot be recorded, nothing is done.
-- Without `[state] path`, the audit log is kept in memory and lost on restart.
+- Without `[state] path`, the audit log is kept in memory and lost on restart. It holds the latest 10 000 events, and refusals are dropped before real actions, so a caller that only gets refused cannot push actions out of it.
+- Each caller may ask for 10 actions a minute, refusals included; beyond that the API answers 429 and only the first attempt over the limit is recorded. Any signed-in caller, a viewer too, can reach the action endpoints, so without the limit it could write audit events as fast as it can send requests. The file log keeps every event, so its growth is bounded by this rate ([configuration](../reference/configuration.md#state)).
 
 ## What paapeOS reads
 

@@ -291,6 +291,34 @@ async fn a_viewer_reads_but_its_restart_is_refused_and_audited() {
 }
 
 #[tokio::test]
+async fn a_flood_of_restarts_is_turned_away_and_not_recorded() {
+    let lab = lab("token");
+    let auth = bearer(VIEWER);
+    let headers = [
+        ("authorization", auth.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let mut statuses = Vec::new();
+    for _ in 0..40 {
+        let answer = call(&lab, "POST", "/api/v1/actions/restart", &headers, RESTART).await;
+        if answer.status == StatusCode::TOO_MANY_REQUESTS {
+            assert!(answer.headers.contains_key(header::RETRY_AFTER));
+        }
+        statuses.push(answer.status);
+    }
+    let burst = paapeos_app::ActionLimit::default().burst as usize;
+    assert!(statuses[..burst]
+        .iter()
+        .all(|status| *status == StatusCode::FORBIDDEN));
+    assert!(statuses[burst..]
+        .iter()
+        .all(|status| *status == StatusCode::TOO_MANY_REQUESTS));
+    // The refusals within the limit and one note of the flood; the rest of
+    // the flood leaves no trace.
+    assert_eq!(lab.audit.recent(100).await.unwrap().len(), burst + 1);
+}
+
+#[tokio::test]
 async fn an_operator_restarts_and_the_audit_log_shows_it() {
     let lab = lab("token");
     let auth = bearer(OPERATOR);

@@ -134,6 +134,7 @@
 "action.refused" = "Se rechazó el reinicio."
 "action.failed" = "El reinicio falló."
 "action.not_audited" = "No se pudo registrar la acción en el registro de auditoría."
+"action.too_many" = "Demasiadas acciones en poco tiempo. Espera un minuto y vuelve a intentarlo."
 "action.expired" = "Este formulario caducó. Recarga la página e inténtalo de nuevo."
 "action.back" = "Volver a infraestructura"
 "auth.open_warning" = "Modo abierto: cualquiera que alcance este servidor lee todo lo que muestra, incluido el contexto para agentes."

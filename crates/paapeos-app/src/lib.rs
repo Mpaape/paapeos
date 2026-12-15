@@ -168,20 +168,100 @@ where
         .collect::<Vec<T>>()
 }
 
-/// An action whose outcome could not be written to the audit log.
-///
-/// When the request itself cannot be recorded, nothing was done. When only
-/// the result cannot, the message says what happened.
+/// Why an action came back without an audited outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotAudited(pub String);
+#[non_exhaustive]
+pub enum ActionError {
+    /// The outcome could not be written to the audit log. When the request
+    /// itself cannot be recorded, nothing was done; when only the result
+    /// cannot, the message says what happened.
+    NotAudited(String),
+    /// The caller asked for more actions than [`ActionLimit`] allows; nothing
+    /// was tried. Only the first attempt over the limit in a window is
+    /// recorded, so a flood cannot fill the audit log.
+    TooMany {
+        /// When the caller may try again.
+        retry_after: Duration,
+    },
+}
 
-impl std::fmt::Display for NotAudited {
+impl std::fmt::Display for ActionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            ActionError::NotAudited(message) => f.write_str(message),
+            ActionError::TooMany { retry_after } => write!(
+                f,
+                "too many actions in a short time: try again in {} s",
+                retry_after.as_secs().max(1)
+            ),
+        }
     }
 }
 
-impl std::error::Error for NotAudited {}
+impl std::error::Error for ActionError {}
+
+/// How many actions one caller may ask for in a window of time, refusals
+/// included.
+///
+/// Every attempt is audited, so without a limit any signed-in caller, even a
+/// viewer, could write events as fast as it can send requests: pushing real
+/// events out of a bounded log, or growing a file without end. Callers are
+/// the configured tokens, so the limiter holds one small entry per token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionLimit {
+    /// Attempts allowed in each window.
+    pub burst: u32,
+    /// The length of a window.
+    pub window: Duration,
+}
+
+impl Default for ActionLimit {
+    /// 10 attempts a minute: far above what a person or an agent restarting
+    /// workloads needs, and at most 11 audit events a minute per token.
+    fn default() -> ActionLimit {
+        ActionLimit {
+            burst: 10,
+            window: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Attempts of each caller in its current window.
+#[derive(Default)]
+struct Throttle {
+    windows: std::sync::Mutex<HashMap<String, (Instant, u32)>>,
+}
+
+/// What the throttle says about one attempt.
+#[derive(Debug, PartialEq, Eq)]
+enum Admission {
+    /// Within the limit.
+    Allowed,
+    /// The first attempt over the limit in this window: refuse and record it.
+    FirstOver(Duration),
+    /// Over the limit again: refuse without recording.
+    Over(Duration),
+}
+
+impl Throttle {
+    fn admit(&self, actor: &str, limit: ActionLimit, now: Instant) -> Admission {
+        let mut windows = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        windows.retain(|_, (start, _)| now.duration_since(*start) < limit.window);
+        let (start, count) = windows.entry(actor.to_string()).or_insert((now, 0));
+        *count = count.saturating_add(1);
+        let retry_after = limit.window.saturating_sub(now.duration_since(*start));
+        if *count <= limit.burst {
+            Admission::Allowed
+        } else if *count == limit.burst.saturating_add(1) {
+            Admission::FirstOver(retry_after)
+        } else {
+            Admission::Over(retry_after)
+        }
+    }
+}
 
 /// The audit name of a rolling restart.
 pub const RESTART_ACTION: &str = "workload.restart";
@@ -232,6 +312,8 @@ pub struct Service {
     services_cache: Cached<Vec<ServiceStatus>>,
     caches: Caches,
     pool: Option<Arc<pool::Pool>>,
+    action_limit: ActionLimit,
+    throttle: Throttle,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -274,6 +356,8 @@ impl Service {
             services_cache: Cached::new(PROBE_TTL),
             caches: Caches::new(),
             pool: None,
+            action_limit: ActionLimit::default(),
+            throttle: Throttle::default(),
         }
     }
 
@@ -316,6 +400,13 @@ impl Service {
         self
     }
 
+    /// How many actions one caller may ask for in a window; the default is
+    /// [`ActionLimit::default`].
+    pub fn with_action_limit(mut self, limit: ActionLimit) -> Service {
+        self.action_limit = limit;
+        self
+    }
+
     /// Where actions are recorded. Without it, every action is refused.
     pub fn with_audit(mut self, audit: Arc<dyn AuditLog>) -> Service {
         self.audit_log = Some(audit);
@@ -353,19 +444,25 @@ impl Service {
     /// A refusal is not an error: it comes back as an event whose outcome is
     /// [`AuditOutcome::Refused`], with the reason.
     ///
+    /// Each caller may try [`ActionLimit::burst`] times per window, refusals
+    /// included. The first attempt over the limit is recorded as a refusal;
+    /// the next ones in the same window are turned away unrecorded.
+    ///
     /// # Errors
     ///
-    /// [`NotAudited`] when no audit log is configured, or an event cannot be
-    /// written. If the `requested` event cannot be written, nothing was done;
-    /// if only the result cannot, the message says what happened.
+    /// [`ActionError::TooMany`] when the caller is over its [`ActionLimit`].
+    /// [`ActionError::NotAudited`] when no audit log is configured, or an
+    /// event cannot be written. If the `requested` event cannot be written,
+    /// nothing was done; if only the result cannot, the message says what
+    /// happened.
     pub async fn restart(
         &self,
         actor: &Principal,
         kind: WorkloadKind,
         workload: WorkloadRef,
-    ) -> Result<AuditEvent, NotAudited> {
+    ) -> Result<AuditEvent, ActionError> {
         let Some(audit) = &self.audit_log else {
-            return Err(NotAudited(
+            return Err(ActionError::NotAudited(
                 "no audit log is configured, so no action is carried out".to_string(),
             ));
         };
@@ -384,6 +481,24 @@ impl Service {
             target: target.clone(),
             outcome,
         };
+        match self
+            .throttle
+            .admit(&actor.name, self.action_limit, Instant::now())
+        {
+            Admission::Allowed => {}
+            Admission::FirstOver(retry_after) => {
+                let refused = event(AuditOutcome::Refused(format!(
+                    "more than {} actions in {} s: further attempts in this window are refused without being recorded",
+                    self.action_limit.burst,
+                    self.action_limit.window.as_secs()
+                )));
+                audit.record(refused).await.map_err(|error| {
+                    ActionError::NotAudited(format!("the refusal could not be recorded: {error}"))
+                })?;
+                return Err(ActionError::TooMany { retry_after });
+            }
+            Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
+        }
         let refusal = if !actor.role.may_act() {
             Some("only an operator may restart workloads".to_string())
         } else if !WorkloadKind::ALL.contains(&kind) {
@@ -407,7 +522,7 @@ impl Service {
             (refusal, _) => {
                 let refused = event(AuditOutcome::Refused(refusal.unwrap_or_default()));
                 audit.record(refused.clone()).await.map_err(|error| {
-                    NotAudited(format!("the refusal could not be recorded: {error}"))
+                    ActionError::NotAudited(format!("the refusal could not be recorded: {error}"))
                 })?;
                 return Ok(refused);
             }
@@ -416,7 +531,7 @@ impl Service {
             .record(event(AuditOutcome::Requested))
             .await
             .map_err(|error| {
-                NotAudited(format!(
+                ActionError::NotAudited(format!(
                     "the request could not be recorded, so nothing was done: {error}"
                 ))
             })?;
@@ -435,7 +550,7 @@ impl Service {
         }
         let done = event(outcome);
         audit.record(done.clone()).await.map_err(|error| {
-            NotAudited(format!(
+            ActionError::NotAudited(format!(
                 "the restart {} but its result could not be recorded: {error}",
                 done.outcome.slug()
             ))
@@ -1582,6 +1697,73 @@ mod tests {
 
     fn site() -> WorkloadRef {
         "web/site".parse().unwrap()
+    }
+
+    #[test]
+    fn the_throttle_counts_per_caller_and_per_window() {
+        let throttle = Throttle::default();
+        let limit = ActionLimit {
+            burst: 2,
+            window: Duration::from_secs(60),
+        };
+        let start = Instant::now();
+        assert_eq!(throttle.admit("tv", limit, start), Admission::Allowed);
+        assert_eq!(throttle.admit("tv", limit, start), Admission::Allowed);
+        let later = start + Duration::from_secs(20);
+        assert_eq!(
+            throttle.admit("tv", limit, later),
+            Admission::FirstOver(Duration::from_secs(40))
+        );
+        assert!(matches!(
+            throttle.admit("tv", limit, later),
+            Admission::Over(_)
+        ));
+        // Another caller has a window of its own.
+        assert_eq!(throttle.admit("phone", limit, later), Admission::Allowed);
+        // A new window starts once the old one is over.
+        let next = start + Duration::from_secs(61);
+        assert_eq!(throttle.admit("tv", limit, next), Admission::Allowed);
+    }
+
+    #[tokio::test]
+    async fn a_flood_of_attempts_records_only_up_to_the_limit() {
+        let control = FakeControl::answering(Ok(()));
+        let store = Arc::new(MemoryStore::default());
+        let service =
+            acting_service(&control, store.clone(), Vec::new()).with_action_limit(ActionLimit {
+                burst: 3,
+                window: Duration::from_secs(60),
+            });
+        let viewer = principal("tv", Role::Viewer);
+        for _ in 0..3 {
+            let event = service
+                .restart(&viewer, WorkloadKind::Deployment, site())
+                .await
+                .unwrap();
+            assert_eq!(event.outcome.slug(), "refused");
+        }
+        for _ in 0..50 {
+            let error = service
+                .restart(&viewer, WorkloadKind::Deployment, site())
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ActionError::TooMany { .. }), "{error}");
+        }
+        let log = store.recent(100).await.unwrap();
+        assert_eq!(log.len(), 4, "three refusals and one note of the flood");
+        assert!(
+            matches!(&log[0].outcome, AuditOutcome::Refused(why) if why.contains("more than 3"))
+        );
+        // An operator is not held back by a viewer's flood.
+        let event = service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::Deployment,
+                site(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(event.outcome, AuditOutcome::Succeeded);
     }
 
     #[tokio::test]

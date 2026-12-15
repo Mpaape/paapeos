@@ -84,6 +84,14 @@ See [allow the restart action](../how-to/allow-restart.md).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | path | none | The redb file for the audit log and the health history. Without it they are kept in memory and lost on restart. One process at a time may open it. |
+
+The audit log in the file keeps every event: nothing prunes it. Each caller
+may ask for at most 10 actions a minute, refusals included, and only the
+first attempt over that is recorded, so one token adds at most 11 events a
+minute (a few hundred bytes each). To start a new log, stop paaped and move
+the file away; the health history starts again with it. In memory the log
+keeps the latest 10 000 events, and a refusal is dropped before any event
+of an action that was requested, succeeded or failed.
 | `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 

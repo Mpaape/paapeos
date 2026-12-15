@@ -319,7 +319,7 @@ async fn restart(
                 "isError": event.outcome != AuditOutcome::Succeeded,
             }))
         }
-        Err(error) => Ok(tool_error(&error.0)),
+        Err(error) => Ok(tool_error(&error.to_string())),
     }
 }
 

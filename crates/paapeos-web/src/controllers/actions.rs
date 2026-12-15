@@ -12,6 +12,7 @@ use axum::{Extension, Form, Json};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
 use paapeos_app::screens::Texts;
+use paapeos_app::ActionError;
 use paapeos_core::api::pool::DrainRequest;
 use paapeos_core::model::{
     time, AuditEvent, AuditOutcome, Module, Principal, WorkloadKind, WorkloadRef,
@@ -110,7 +111,18 @@ pub(crate) async fn api_restart(
     };
     match state.service.restart(&principal, kind, workload).await {
         Ok(event) => (status_of(&event.outcome), Json(event)).into_response(),
-        Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.0),
+        Err(ActionError::TooMany { retry_after }) => {
+            let mut response = error(
+                StatusCode::TOO_MANY_REQUESTS,
+                &ActionError::TooMany { retry_after }.to_string(),
+            );
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from(retry_after.as_secs().max(1)),
+            );
+            response
+        }
+        Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.to_string()),
     }
 }
 
@@ -188,11 +200,17 @@ async fn restart(
             };
             answer(status_of(&event.outcome), tone, key, Some(detail))
         }
+        Err(ActionError::TooMany { .. }) => answer(
+            StatusCode::TOO_MANY_REQUESTS,
+            Tone::Failed,
+            "action.too_many",
+            None,
+        ),
         Err(problem) => answer(
             StatusCode::SERVICE_UNAVAILABLE,
             Tone::Failed,
             "action.not_audited",
-            Some(problem.0),
+            Some(problem.to_string()),
         ),
     }
 }
