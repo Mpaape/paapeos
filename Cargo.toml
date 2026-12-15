@@ -19,6 +19,8 @@ axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 futures = "0.3"
+# Random secrets: enrolment tokens, machine credentials, sessions.
+getrandom = "0.4"
 maud = "0.27"
 # The agent kills the process group of a task it must fence (Unix only).
 nix = { version = "0.30", default-features = false, features = ["signal", "process"] }
