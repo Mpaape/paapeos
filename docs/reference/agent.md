@@ -145,7 +145,7 @@ one the task encodes or transforms, gets through.
 | Runner | Offered when | Enforces | Notes |
 |---|---|---|---|
 | `process` | always | time | The program runs directly, never through a shell. On Unix it leads its own process group, and stopping it stops every process in it. On Windows the agent stops it by terminating it and every descendant it finds; there is no grace period for the task, and a process whose parent already exited is not found. |
-| `container` | `podman` or `docker` is on the `PATH` and answers | processor, memory, time, network | The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through the engine's environment, never its command line. Disk is not limited. |
+| `container` | `podman` or `docker` is on the `PATH` and answers | processor, memory, time, network | The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through an environment file only the agent's user can read, beside the scratch directory and removed with the attempt: never through the engine command's own environment (which runs on the machine, outside the container) nor its command line. A value with a line break is refused. Disk is not limited. |
 
 A task whose isolation is `required` is refused (`limit_unavailable`) on a
 runner that cannot enforce every limit it asks for, and the scheduler does

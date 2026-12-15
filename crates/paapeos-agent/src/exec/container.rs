@@ -3,15 +3,25 @@
 //!
 //! The container gets the attempt's scratch directory as `/work`, starts
 //! there, and is limited to the processor and memory the task asked for
-//! (`--cpus`, `--memory`), and to no network when it must have none. Values
-//! of the task's environment reach it through the environment of the
-//! engine's command, never on its command line (where other users of the
-//! machine could read them), except for the few names the engine itself
-//! reads, which must not be sensitive. On a system with `SELinux`, Podman may
-//! need the volume relabelled, which this executor does not do.
+//! (`--cpus`, `--memory`), and to no network when it must have none.
+//!
+//! The task's environment reaches the container through an `--env-file`
+//! that only the agent's user can read, written beside the scratch directory
+//! (never inside it, where the container could change it) and removed with
+//! the attempt. It never reaches the environment of the engine's own
+//! command, which runs on the machine, outside the container, as the
+//! agent's user: a variable such as `LD_PRELOAD` would otherwise load a
+//! library of the task's into it. Nor is it ever on the command line, where
+//! other users of the machine could read it. The engine's command starts in
+//! the agent's work directory, not in the scratch directory. On a system
+//! with `SELinux`, Podman may need the volume relabelled, which this
+//! executor does not do.
 
-use super::{base_env, with_env, CommandLine, Executor, Job, Prepared, Refusal, StopCommands};
+use super::{
+    base_env, env_file, with_env, CommandLine, Executor, Job, Prepared, Refusal, StopCommands,
+};
 use paapeos_core::pool::{Enforcement, NetworkAccess, RefusalKind, RunnerKind, TaskSpec};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -264,59 +274,76 @@ impl Executor for ContainerExecutor {
                 .chain([("PAAPEOS_SCRATCH".to_string(), "/work".to_string())]),
         );
         task_env.retain(|(name, _)| !name.is_empty());
-        let sensitive: Vec<&str> = job
-            .spec
-            .env()
-            .iter()
-            .filter(|var| var.sensitive)
-            .map(|var| var.name.as_str())
-            .collect();
-        let mut passed = Vec::new();
-        for (name, value) in task_env {
-            if engine_reads(&name) {
-                if sensitive.contains(&name.as_str()) {
-                    return Err(Refusal::new(
-                        RefusalKind::Unsupported,
-                        format!(
-                            "{name} is read by the container engine itself, so a sensitive \
-                             value of it would show on its command line"
-                        ),
-                    ));
-                }
-                args.extend(["--env".into(), format!("{name}={value}")]);
-            } else {
-                args.extend(["--env".into(), name.clone()]);
-                passed.push((name, value));
-            }
-        }
+        let file = env_file(&job.scratch);
+        write_env_file(&file, &task_env)?;
+        args.extend(["--env-file".into(), file.display().to_string()]);
         if let Some(command) = &spec.command {
             args.extend(["--entrypoint".into(), command.clone()]);
         }
         args.push(spec.image.clone());
         args.extend(spec.args.iter().cloned());
 
-        let cli_env = with_env(with_env(base_env(&job.scratch), engine_env()), passed);
-        let quiet_env = with_env(base_env(&job.scratch), engine_env());
+        // The engine's command runs on the machine: it gets the agent's
+        // minimal environment and what the engine needs, never a variable
+        // of the task's, and starts outside the scratch directory.
+        let outside = job
+            .scratch
+            .parent()
+            .map_or_else(|| job.scratch.clone(), Path::to_path_buf);
+        let cli_env = with_env(base_env(&outside), engine_env());
         let grace = self.grace.as_secs().to_string();
         Ok(Prepared {
-            command: self.line(args, cli_env, &job.scratch),
+            command: self.line(args, cli_env.clone(), &outside),
             stop: Some(StopCommands {
                 graceful: self.line(
                     vec!["stop".into(), "--time".into(), grace, name.clone()],
-                    quiet_env.clone(),
-                    &job.scratch,
+                    cli_env.clone(),
+                    &outside,
                 ),
-                kill: self.line(
-                    vec!["kill".into(), name.clone()],
-                    quiet_env.clone(),
-                    &job.scratch,
-                ),
-                cleanup: self.line(
-                    vec!["rm".into(), "--force".into(), name],
-                    quiet_env,
-                    &job.scratch,
-                ),
+                kill: self.line(vec!["kill".into(), name.clone()], cli_env.clone(), &outside),
+                cleanup: self.line(vec!["rm".into(), "--force".into(), name], cli_env, &outside),
             }),
         })
     }
+}
+
+/// Writes `env` to `file` in the format of `--env-file` (one `NAME=value`
+/// per line), readable by the agent's user only (mode `0600` on Unix).
+///
+/// # Errors
+///
+/// A [`Refusal`]: `unsupported` for a value with a line break, which the
+/// format cannot hold, `runner_unavailable` when the file cannot be written.
+fn write_env_file(file: &Path, env: &[(String, String)]) -> Result<(), Refusal> {
+    let mut text = String::new();
+    for (name, value) in env {
+        if value.contains(['\n', '\r']) {
+            return Err(Refusal::new(
+                RefusalKind::Unsupported,
+                format!("the value of {name} has a line break, which a container's environment file cannot hold"),
+            ));
+        }
+        text.push_str(name);
+        text.push('=');
+        text.push_str(value);
+        text.push('\n');
+    }
+    let unwritable = |error: std::io::Error| {
+        Refusal::new(
+            RefusalKind::RunnerUnavailable,
+            format!("cannot write the container's environment file: {error}"),
+        )
+    };
+    // A file left by an earlier start keeps its mode: start afresh.
+    let _ = std::fs::remove_file(file);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut out = options.open(file).map_err(unwritable)?;
+    out.write_all(text.as_bytes()).map_err(unwritable)?;
+    out.sync_all().map_err(unwritable)
 }

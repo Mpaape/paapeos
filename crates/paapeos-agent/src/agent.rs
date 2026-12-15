@@ -246,11 +246,18 @@ impl Agent {
     }
 }
 
-/// Removes what earlier starts of the agent left in the work directory.
+/// Removes what earlier starts of the agent left in the work directory:
+/// scratch directories and the files beside them.
 fn clean(work: &Path) {
     if let Ok(entries) = std::fs::read_dir(work) {
         for entry in entries.flatten() {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let path = entry.path();
+            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            let _ = if is_dir {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
         }
     }
     let _ = std::fs::create_dir_all(work);
@@ -641,6 +648,7 @@ impl Session {
             self.report(reference, outcome, log.as_ref()).await;
         }
         let _ = tokio::fs::remove_dir_all(&scratch).await;
+        let _ = tokio::fs::remove_file(exec::env_file(&scratch)).await;
         self.lock_held().remove(&reference.key());
         self.write_status();
     }

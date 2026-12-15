@@ -133,14 +133,17 @@ fn engine(kind: EngineKind) -> ContainerExecutor {
 #[test]
 fn a_container_is_limited_and_never_shows_a_value_on_its_command_line() {
     let dir = TempDir::new("container");
+    let scratch = dir.0.join("12-2-5");
+    std::fs::create_dir_all(&scratch).unwrap();
     let mut spec = ContainerSpec::new("registry.example.org/build:1");
     spec.command = Some("/bin/make".into());
     spec.args = vec!["all".into()];
     spec.env = vec![
         EnvVar::sensitive("TOKEN", "hunter22-value"),
+        EnvVar::sensitive("DOCKER_CONFIG", "/secret/place"),
         EnvVar::plain("DOCKER_HOST", "tcp://192.0.2.10:2375"),
     ];
-    let mut job = job(&dir.0, TaskSpec::Container(spec));
+    let mut job = job(&scratch, TaskSpec::Container(spec));
     job.requirements.cpu_millis = 1500;
     job.requirements.memory_bytes = 1 << 30;
     job.requirements.network = NetworkAccess::None;
@@ -152,20 +155,43 @@ fn a_container_is_limited_and_never_shows_a_value_on_its_command_line() {
         "{args}"
     );
     assert!(args.contains("--cpus 1.500 --memory 1073741824b"), "{args}");
-    assert!(args.contains(&format!("--volume {}:/work", dir.0.display())));
+    assert!(args.contains(&format!("--volume {}:/work", scratch.display())));
     assert!(args.contains("--network none"));
     assert!(args.contains("--gpus device=GPU-1"));
-    assert!(args.contains("--env TOKEN "), "{args}");
+    let file = env_file(&scratch);
+    assert_eq!(
+        file,
+        dir.0.join("12-2-5.env"),
+        "beside the scratch directory"
+    );
     assert!(
-        args.contains("--env DOCKER_HOST=tcp://192.0.2.10:2375"),
+        args.contains(&format!("--env-file {}", file.display())),
         "{args}"
     );
     assert!(args.ends_with("--entrypoint /bin/make registry.example.org/build:1 all"));
-    assert!(!args.contains("hunter22-value"));
+    assert!(!args.contains("hunter22-value") && !args.contains("192.0.2.10"));
+    let written = std::fs::read_to_string(&file).unwrap();
+    for line in [
+        "TOKEN=hunter22-value",
+        "DOCKER_CONFIG=/secret/place",
+        "DOCKER_HOST=tcp://192.0.2.10:2375",
+        "PAAPEOS_SCRATCH=/work",
+        "PAAPEOS_TASK=12",
+    ] {
+        assert!(written.lines().any(|l| l == line), "{line} in {written}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // Nothing of the task's reaches the engine's own environment.
     let env = &prepared.command.env;
-    assert!(env.contains(&("TOKEN".into(), "hunter22-value".into())));
-    assert!(env.contains(&("PAAPEOS_SCRATCH".into(), "/work".into())));
+    assert!(env.iter().all(|(name, _)| name != "TOKEN"));
+    assert!(env.iter().all(|(_, value)| value != "hunter22-value"));
     assert!(!env.contains(&("DOCKER_HOST".into(), "tcp://192.0.2.10:2375".into())));
+    assert_eq!(prepared.command.cwd, dir.0, "not the scratch directory");
     let stop = prepared.stop.unwrap();
     assert_eq!(
         stop.graceful.args,
@@ -186,20 +212,58 @@ fn a_container_is_limited_and_never_shows_a_value_on_its_command_line() {
         .join(" ")
         .contains("--device nvidia.com/gpu=GPU-1"));
 
-    // A sensitive value the engine would read itself is refused.
+    // A line break cannot be written to an environment file.
     let mut spec = ContainerSpec::new("example.org/x:1");
-    spec.env = vec![EnvVar::sensitive("DOCKER_CONFIG", "/secret/place")];
+    spec.env = vec![EnvVar::plain("MULTI", "one\nTWO=two")];
     let refused = engine(EngineKind::Docker)
-        .prepare(&self::job(&dir.0, TaskSpec::Container(spec)))
+        .prepare(&self::job(&scratch, TaskSpec::Container(spec)))
         .unwrap_err();
     assert_eq!(refused.kind, RefusalKind::Unsupported);
     let dashed = ContainerSpec::new("--privileged");
     assert!(engine(EngineKind::Docker)
-        .prepare(&self::job(&dir.0, TaskSpec::Container(dashed)))
+        .prepare(&self::job(&scratch, TaskSpec::Container(dashed)))
         .is_err());
     let runner = engine(EngineKind::Podman).runner();
     assert_eq!(runner.kind, RunnerKind::Container);
     assert!(runner.enforces.cpu && runner.enforces.network && !runner.enforces.disk);
+}
+
+/// A variable of the task's that a dynamic loader reads (`LD_PRELOAD`)
+/// would load a library of the task's into the engine's command, which runs
+/// on the machine outside the container: it goes to the container only.
+#[test]
+fn a_loader_variable_never_reaches_the_engines_own_command() {
+    let dir = TempDir::new("preload");
+    let scratch = dir.0.join("1-1-1");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let mut spec = ContainerSpec::new("registry.example.org/build:1");
+    spec.env = vec![
+        EnvVar::plain("LD_PRELOAD", "./x.so"),
+        EnvVar::plain("LD_LIBRARY_PATH", "."),
+        EnvVar::plain("GCONV_PATH", "."),
+        EnvVar::plain("PATH", "."),
+    ];
+    for kind in [EngineKind::Docker, EngineKind::Podman] {
+        let prepared = engine(kind)
+            .prepare(&job(&scratch, TaskSpec::Container(spec.clone())))
+            .unwrap();
+        let line = &prepared.command;
+        for name in ["LD_PRELOAD", "LD_LIBRARY_PATH", "GCONV_PATH"] {
+            assert!(
+                line.env.iter().all(|(n, _)| n != name),
+                "{name} reached the engine"
+            );
+        }
+        assert!(line.env.iter().all(|(_, value)| value != "."));
+        assert_ne!(line.cwd, scratch);
+        let stop = prepared.stop.unwrap();
+        for helper in [&stop.graceful, &stop.kill, &stop.cleanup] {
+            assert!(helper.env.iter().all(|(n, _)| n != "LD_PRELOAD"));
+            assert_ne!(helper.cwd, scratch);
+        }
+        let written = std::fs::read_to_string(env_file(&scratch)).unwrap();
+        assert!(written.lines().any(|l| l == "LD_PRELOAD=./x.so"));
+    }
 }
 
 #[cfg(unix)]

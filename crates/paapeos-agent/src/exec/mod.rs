@@ -11,7 +11,9 @@
 //! - [`ContainerExecutor`]: a container, through the command line of a
 //!   container engine (Docker or Podman) found on the machine. It enforces
 //!   processor, memory, time and network limits. Without an engine that
-//!   answers, the machine does not announce this runner.
+//!   answers, the machine does not announce this runner. The task's
+//!   environment reaches the container through a private file
+//!   ([`env_file`]), never the environment of the engine's own command.
 
 mod container;
 mod process;
@@ -443,6 +445,19 @@ pub fn base_env(scratch: &std::path::Path) -> Vec<(String, String)> {
     }
     env.push(("PAAPEOS_SCRATCH".to_string(), scratch));
     env
+}
+
+/// The file beside `scratch` (never inside it) where an executor may keep
+/// what the attempt's container must read and its task must not change:
+/// the container's environment. The agent removes it with the scratch
+/// directory.
+#[must_use]
+pub fn env_file(scratch: &std::path::Path) -> PathBuf {
+    let name = scratch
+        .file_name()
+        .map_or_else(|| "attempt".into(), |name| name.to_string_lossy());
+    let dir = scratch.parent().unwrap_or(scratch);
+    dir.join(format!("{name}.env"))
 }
 
 /// `env` with each of `more` set, replacing a variable of the same name

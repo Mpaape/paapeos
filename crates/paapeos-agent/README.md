@@ -97,8 +97,11 @@ scratch directory, with its inputs checked first.
   and answers): the container gets the scratch directory as `/work`,
   `--cpus` and `--memory` from the task's requirements, `--network none`
   when the task must have no network, and the GPUs it holds. Variables
-  reach it through the engine's environment, never its command line. It
-  enforces processor, memory, time and network, not disk.
+  reach it through an environment file only the agent's user can read,
+  beside the scratch directory and removed with the attempt; never through
+  the environment of the engine's own command, which runs on the machine
+  outside the container (a task's `LD_PRELOAD` would load into it), nor its
+  command line. It enforces processor, memory, time and network, not disk.
 
 A task whose isolation is `required` is refused (`limit_unavailable`) when
 its runner cannot enforce every limit it asks for; it never runs

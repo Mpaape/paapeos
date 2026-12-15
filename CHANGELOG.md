@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The agent's `join` and `run` live in its library (`paapeos_agent::setup`), so the end-to-end tests run the same agent the binary runs.
 - ADR 10 says what the agent does on Windows: it stops a task's descendants one by one (there is no job object yet), and keeps its credential in the user's own data directory without setting an access list itself.
 
+### Fixed
+
+- The container runner no longer puts a task's variables in the environment of the engine's own command, which runs on the machine outside the container: a task's `LD_PRELOAD` would have loaded a library of its inputs into it. They reach the container through an `--env-file` only the agent's user can read, beside the scratch directory and removed with the attempt, and the engine's command starts outside the scratch directory.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added
