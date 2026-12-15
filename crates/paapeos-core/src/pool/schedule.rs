@@ -1,0 +1,666 @@
+//! The scheduler: a pure function from a task and the pool to a machine,
+//! or to the reason each machine was not chosen.
+//!
+//! [`schedule`] places one task. It **filters** every machine (online and
+//! reconciled, not drained, architecture, system, a runner that can carry
+//! out the spec and, for `isolation = "required"`, enforce every limit the
+//! task asks for, labels, then the free processor, memory, scratch disk,
+//! attempt slots and GPU devices after every commitment), then **scores**
+//! the ones left by the slack they keep and how few attempts they run,
+//! with a small penalty for taking a machine's free GPUs with a task that
+//! needs none. Preferred labels (data locality) only break ties between
+//! equal scores, then the machine id does: the same input always gives the
+//! same answer, whatever the order of the machines.
+//!
+//! [`plan`] places a whole queue in one pass. Tasks go in priority order,
+//! older first, each class climbing one level every
+//! [`Timing::aging_seconds`] it waits. Every placement is committed before
+//! the next task is looked at, so two tasks never take the same free
+//! capacity. A task that does not fit yet does not stop smaller ones from
+//! filling the gaps (backfill), until it has waited
+//! [`Timing::hold_after_seconds`]: then the machine where it fits best is
+//! held for it, and smaller tasks stop taking that machine. There is no
+//! preemption: a hold only waits for what runs there to finish.
+//!
+//! Nothing here does I/O or reads a clock; the pass is as good as the view
+//! it is given, and the store's compare-and-swap on the task and machine
+//! versions makes sure a placement made on an old view is not committed.
+
+use super::attempt::{AttemptKey, Commitment};
+use super::capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, Resource};
+use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, RunnerKind};
+use super::task::{Isolation, Task, TaskId, TaskState};
+use super::timing::Timing;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// What the scheduler sees of the pool at one moment.
+#[derive(Debug, Clone, Copy)]
+pub struct PoolView<'a> {
+    /// Every machine.
+    pub machines: &'a [Machine],
+    /// What every attempt that is not final holds.
+    pub holdings: &'a [Holding],
+    /// Now, in seconds since 1970 (UTC).
+    pub now: u64,
+    /// The pool's clocks.
+    pub timing: &'a Timing,
+    /// Samples received before this moment do not count. After the server
+    /// starts, it is set to the start: a machine takes new work only once
+    /// it reported again, so the server knows what it runs.
+    pub reconciled_since: u64,
+}
+
+/// Why a machine was not chosen for a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Reason {
+    /// It stopped reporting.
+    Offline,
+    /// Its newest sample of load is too old.
+    Stale,
+    /// It has not reported since the server started, so what it runs is
+    /// not known yet.
+    NotReconciled,
+    /// An operator is draining it.
+    Draining,
+    /// Its architecture is not the one the task needs.
+    Arch {
+        /// What the task needs.
+        wanted: Arch,
+        /// What the machine is.
+        has: Arch,
+    },
+    /// Its operating system is not the one the task needs.
+    Os {
+        /// What the task needs.
+        wanted: Os,
+        /// What the machine runs.
+        has: Os,
+    },
+    /// None of its runners can carry out the task's spec, or none is one
+    /// the task accepts.
+    Runner,
+    /// The task requires its limits enforced, and no fitting runner of the
+    /// machine enforces these.
+    Isolation {
+        /// The limits no runner enforces.
+        missing: Vec<Limit>,
+    },
+    /// It lacks a label the task requires, or has another value.
+    Label {
+        /// The label.
+        key: String,
+        /// The value the task requires.
+        wanted: String,
+        /// The value the machine has, if any.
+        has: Option<String>,
+    },
+    /// Even empty, it does not have enough: the task never fits here.
+    TooSmall {
+        /// The resource.
+        resource: Resource,
+        /// What the task asks for.
+        requested: u64,
+        /// The most the machine offers.
+        allocatable: u64,
+    },
+    /// Not enough is free now; it may fit when other attempts finish.
+    Insufficient {
+        /// The resource.
+        resource: Resource,
+        /// What the task asks for.
+        requested: u64,
+        /// What is free.
+        available: u64,
+    },
+    /// The machine is held for a task that has waited too long.
+    Held {
+        /// The task it is held for.
+        task: TaskId,
+    },
+    /// A reason this build does not know, sent by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Reason {
+    /// The reason's name in the API.
+    #[must_use]
+    pub fn slug(&self) -> &'static str {
+        match self {
+            Reason::Offline => "offline",
+            Reason::Stale => "stale",
+            Reason::NotReconciled => "not_reconciled",
+            Reason::Draining => "draining",
+            Reason::Arch { .. } => "arch",
+            Reason::Os { .. } => "os",
+            Reason::Runner => "runner",
+            Reason::Isolation { .. } => "isolation",
+            Reason::Label { .. } => "label",
+            Reason::TooSmall { .. } => "too_small",
+            Reason::Insufficient { .. } => "insufficient",
+            Reason::Held { .. } => "held",
+            Reason::Unknown => "unknown",
+        }
+    }
+
+    /// Whether the machine would take the task once capacity frees up.
+    #[must_use]
+    pub fn is_capacity(&self) -> bool {
+        matches!(self, Reason::Insufficient { .. } | Reason::Held { .. })
+    }
+}
+
+/// Why a machine scores what it scores. Higher is better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Score {
+    /// What decides: the mean of `slack` and `spread`, less `gpu_penalty`.
+    pub total: u32,
+    /// The share of the machine's processor or memory, whichever is
+    /// smaller, still free after the task is placed, in percent.
+    pub slack: u32,
+    /// The share of its attempt slots free before the task is placed, in
+    /// percent.
+    pub spread: u32,
+    /// Taken off when a task that needs no GPU would sit on a machine with
+    /// free GPUs.
+    pub gpu_penalty: u32,
+    /// How many of the task's preferred labels the machine has. Only a
+    /// tie-break between equal totals.
+    pub locality: u32,
+}
+
+/// The penalty for taking a machine with free GPUs for a task that needs
+/// none.
+pub const GPU_PENALTY: u32 = 10;
+
+/// What the scheduler thought of one machine for one task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    /// The machine.
+    pub machine: MachineId,
+    /// Its name.
+    pub name: String,
+    /// Its score, when it could take the task.
+    pub score: Option<Score>,
+    /// Why it could not, every reason found; empty when it could.
+    pub reasons: Vec<Reason>,
+}
+
+/// Where a task goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placement {
+    /// The machine.
+    pub machine: MachineId,
+    /// The runner that carries it out there.
+    pub runner: RunnerKind,
+    /// The GPU devices it gets, by id.
+    pub gpus: Vec<String>,
+    /// The machine's score.
+    pub score: Score,
+    /// What the scheduler thought of every machine, by id.
+    pub verdicts: Vec<Verdict>,
+}
+
+/// Why a task goes nowhere for now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unschedulable {
+    /// What the scheduler thought of every machine, by id.
+    pub verdicts: Vec<Verdict>,
+}
+
+impl Unschedulable {
+    /// Whether some machine would take the task once capacity frees up.
+    #[must_use]
+    pub fn waits_for_capacity(&self) -> bool {
+        self.verdicts
+            .iter()
+            .any(|verdict| verdict.reasons.iter().all(Reason::is_capacity))
+    }
+
+    /// A short sentence for people, counting machines by their first
+    /// reason: `no machine fits: 2 insufficient, 1 offline`.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        if self.verdicts.is_empty() {
+            return "no machine in the pool".to_string();
+        }
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for verdict in &self.verdicts {
+            if let Some(first) = verdict.reasons.first() {
+                *counts.entry(first.slug()).or_default() += 1;
+            }
+        }
+        let parts: Vec<String> = counts
+            .iter()
+            .map(|(reason, count)| format!("{count} {reason}"))
+            .collect();
+        format!("no machine fits: {}", parts.join(", "))
+    }
+}
+
+/// What the scheduler decided for one task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "decision", rename_all = "snake_case")]
+pub enum Decision {
+    /// Place it there.
+    Place(Placement),
+    /// It waits.
+    Wait(Unschedulable),
+}
+
+/// The rules that do not depend on what is free: whether the machine could
+/// ever take the task now. Returns the reasons and the runner it would use.
+fn static_reasons(
+    task: &Task,
+    machine: &Machine,
+    view: &PoolView<'_>,
+) -> (Vec<Reason>, Option<RunnerKind>) {
+    let mut reasons = Vec::new();
+    let needs = &task.requirements;
+    match machine.connectivity(view.now, view.timing) {
+        Connectivity::Online => {
+            let reported_since = machine
+                .sample
+                .as_ref()
+                .is_some_and(|sample| sample.received_unix >= view.reconciled_since);
+            if !reported_since {
+                reasons.push(Reason::NotReconciled);
+            }
+        }
+        Connectivity::Stale => reasons.push(Reason::Stale),
+        Connectivity::Offline | Connectivity::Unknown => reasons.push(Reason::Offline),
+    }
+    if machine.drain {
+        reasons.push(Reason::Draining);
+    }
+    if let Some(wanted) = needs.arch {
+        if wanted != machine.arch || wanted == Arch::Unknown {
+            reasons.push(Reason::Arch {
+                wanted,
+                has: machine.arch,
+            });
+        }
+    }
+    if let Some(wanted) = needs.os {
+        if wanted != machine.os || wanted == Os::Unknown {
+            reasons.push(Reason::Os {
+                wanted,
+                has: machine.os,
+            });
+        }
+    }
+
+    // Runners that can carry out the spec and that the task accepts, in a
+    // stable order; with required isolation, only those that enforce every
+    // limit asked for.
+    let mut fitting: Vec<_> = machine
+        .runners
+        .iter()
+        .filter(|runner| runner.kind != RunnerKind::Unknown && runner.kind.runs(&task.spec))
+        .filter(|runner| needs.runners.is_empty() || needs.runners.contains(&runner.kind))
+        .collect();
+    fitting.sort_by_key(|runner| runner.kind);
+    let runner = if fitting.is_empty() {
+        reasons.push(Reason::Runner);
+        None
+    } else if needs.isolation == Isolation::BestEffort {
+        fitting.first().map(|runner| runner.kind)
+    } else {
+        let wanted = needs.wanted_limits();
+        match fitting
+            .iter()
+            .find(|runner| runner.enforces.missing(&wanted).is_empty())
+        {
+            Some(runner) => Some(runner.kind),
+            None => {
+                // Name what the best of them still misses.
+                let missing = fitting
+                    .iter()
+                    .map(|runner| runner.enforces.missing(&wanted))
+                    .min_by_key(Vec::len)
+                    .unwrap_or_default();
+                reasons.push(Reason::Isolation { missing });
+                None
+            }
+        }
+    };
+
+    for (key, wanted) in &needs.labels {
+        let has = machine.labels.get(key);
+        if has != Some(wanted) {
+            reasons.push(Reason::Label {
+                key: key.clone(),
+                wanted: wanted.clone(),
+                has: has.cloned(),
+            });
+        }
+    }
+
+    let allocatable = &machine.allocatable;
+    for (resource, requested, offered) in [
+        (Resource::Cpu, needs.cpu_millis, allocatable.cpu_millis),
+        (
+            Resource::Memory,
+            needs.memory_bytes,
+            allocatable.memory_bytes,
+        ),
+        (Resource::Disk, needs.disk_bytes, allocatable.disk_bytes),
+    ] {
+        if requested > offered {
+            reasons.push(Reason::TooSmall {
+                resource,
+                requested,
+                allocatable: offered,
+            });
+        }
+    }
+    if let Some(gpu) = &needs.gpu {
+        let matching = machine
+            .gpus
+            .iter()
+            .filter(|device| gpu_matches(device, gpu))
+            .count();
+        let matching = u64::try_from(matching).unwrap_or(u64::MAX);
+        if u64::from(gpu.count) > matching {
+            reasons.push(Reason::TooSmall {
+                resource: Resource::Gpus,
+                requested: u64::from(gpu.count),
+                allocatable: matching,
+            });
+        }
+    }
+    (reasons, runner)
+}
+
+/// The rules that depend on what is free now.
+fn capacity_reasons(task: &Task, machine: &Machine, free: &Availability) -> Vec<Reason> {
+    let needs = &task.requirements;
+    let mut reasons = Vec::new();
+    for (resource, requested, available) in [
+        (Resource::Cpu, needs.cpu_millis, free.cpu_millis),
+        (Resource::Memory, needs.memory_bytes, free.memory_bytes),
+        (Resource::Disk, needs.disk_bytes, free.disk_bytes),
+        (Resource::Tasks, 1, u64::from(free.tasks)),
+    ] {
+        if requested > available {
+            reasons.push(Reason::Insufficient {
+                resource,
+                requested,
+                available,
+            });
+        }
+    }
+    if let Some(gpu) = &needs.gpu {
+        if pick_gpus(machine, &free.free_gpus, gpu).is_none() {
+            let free_matching = free
+                .free_gpus
+                .iter()
+                .filter(|id| {
+                    machine
+                        .gpus
+                        .iter()
+                        .any(|device| &device.id == *id && gpu_matches(device, gpu))
+                })
+                .count();
+            reasons.push(Reason::Insufficient {
+                resource: Resource::Gpus,
+                requested: u64::from(gpu.count),
+                available: u64::try_from(free_matching).unwrap_or(u64::MAX),
+            });
+        }
+    }
+    reasons
+}
+
+fn percent(part: u64, whole: u64) -> u32 {
+    if whole == 0 {
+        return 0;
+    }
+    let value = u128::from(part) * 100 / u128::from(whole);
+    u32::try_from(value.min(100)).unwrap_or(100)
+}
+
+fn score(task: &Task, machine: &Machine, free: &Availability, holding_count: usize) -> Score {
+    let needs = &task.requirements;
+    let cpu_after = free.cpu_millis.saturating_sub(needs.cpu_millis);
+    let memory_after = free.memory_bytes.saturating_sub(needs.memory_bytes);
+    let slack = percent(cpu_after, machine.allocatable.cpu_millis)
+        .min(percent(memory_after, machine.allocatable.memory_bytes));
+    let spread = 100u32.saturating_sub(percent(
+        u64::try_from(holding_count).unwrap_or(u64::MAX),
+        u64::from(machine.allocatable.max_tasks),
+    ));
+    let gpu_penalty = if needs.gpu_count() == 0 && !free.free_gpus.is_empty() {
+        GPU_PENALTY
+    } else {
+        0
+    };
+    let locality = needs
+        .preferred_labels
+        .iter()
+        .filter(|(key, value)| machine.labels.get(*key) == Some(*value))
+        .count();
+    Score {
+        total: ((slack + spread) / 2).saturating_sub(gpu_penalty),
+        slack,
+        spread,
+        gpu_penalty,
+        locality: u32::try_from(locality).unwrap_or(u32::MAX),
+    }
+}
+
+/// The runner and GPU devices a task would use on a machine it fits.
+type Chosen = (RunnerKind, Vec<String>);
+
+/// What the scheduler thinks of each machine, sorted by id, with the
+/// runner and devices it would use where the task fits. `holds` maps a
+/// held machine to the task it is held for.
+fn verdicts(
+    task: &Task,
+    view: &PoolView<'_>,
+    holdings: &[Holding],
+    holds: &BTreeMap<MachineId, TaskId>,
+) -> Vec<(Verdict, Option<Chosen>, Availability)> {
+    let mut machines: Vec<&Machine> = view.machines.iter().collect();
+    machines.sort_by_key(|machine| machine.id);
+    machines
+        .into_iter()
+        .map(|machine| {
+            let (mut reasons, runner) = static_reasons(task, machine, view);
+            let free = availability(machine, view.machines, holdings);
+            // What is free on a machine the server does not hear from is
+            // not worth reporting.
+            let reachable = !reasons
+                .iter()
+                .any(|reason| matches!(reason, Reason::Offline | Reason::Stale));
+            if reachable {
+                reasons.extend(capacity_reasons(task, machine, &free));
+            }
+            if let Some(holder) = holds.get(&machine.id) {
+                if *holder != task.id {
+                    reasons.push(Reason::Held { task: *holder });
+                }
+            }
+            let gpus = match &task.requirements.gpu {
+                Some(gpu) => pick_gpus(machine, &free.free_gpus, gpu),
+                None => Some(Vec::new()),
+            };
+            let chosen = match (reasons.is_empty(), runner, gpus) {
+                (true, Some(runner), Some(gpus)) => Some((runner, gpus)),
+                _ => None,
+            };
+            let holding_count = holdings
+                .iter()
+                .filter(|holding| holding.machine == machine.id)
+                .count();
+            let verdict = Verdict {
+                machine: machine.id,
+                name: machine.name.clone(),
+                score: chosen
+                    .as_ref()
+                    .map(|_| score(task, machine, &free, holding_count)),
+                reasons,
+            };
+            (verdict, chosen, free)
+        })
+        .collect()
+}
+
+fn decide(
+    task: &Task,
+    view: &PoolView<'_>,
+    holdings: &[Holding],
+    holds: &BTreeMap<MachineId, TaskId>,
+) -> (Decision, Vec<Availability>) {
+    let judged = verdicts(task, view, holdings, holds);
+    let best = judged
+        .iter()
+        .filter_map(|(verdict, chosen, _)| Some((verdict.machine, verdict.score?, chosen.clone()?)))
+        .min_by(|(a_id, a, _), (b_id, b, _)| {
+            b.total
+                .cmp(&a.total)
+                .then_with(|| b.locality.cmp(&a.locality))
+                .then_with(|| a_id.cmp(b_id))
+        });
+    let free: Vec<Availability> = judged.iter().map(|(_, _, free)| free.clone()).collect();
+    let verdicts: Vec<Verdict> = judged.into_iter().map(|(verdict, _, _)| verdict).collect();
+    let decision = match best {
+        Some((machine, score, (runner, gpus))) => Decision::Place(Placement {
+            machine,
+            runner,
+            gpus,
+            score,
+            verdicts,
+        }),
+        None => Decision::Wait(Unschedulable { verdicts }),
+    };
+    (decision, free)
+}
+
+/// Places one task on the pool `view` shows, or says why each machine
+/// cannot take it. Pure and deterministic: the order of the machines does
+/// not matter, and the same view always gives the same answer.
+#[must_use]
+pub fn schedule(task: &Task, view: &PoolView<'_>) -> Decision {
+    decide(task, view, view.holdings, &BTreeMap::new()).0
+}
+
+/// A task's priority level at `now`: its class's
+/// [`level`](super::Priority::level), one less for every
+/// [`Timing::aging_seconds`] it has waited, down to 0 (interactive).
+#[must_use]
+pub fn effective_level(task: &Task, now: u64, timing: &Timing) -> u64 {
+    let waited = now.saturating_sub(task.queued_unix);
+    task.priority
+        .level()
+        .saturating_sub(waited / timing.aging_seconds.max(1))
+}
+
+/// The tasks of `tasks` that wait for the scheduler (queued, not being
+/// cancelled), in the order it looks at them: lowest effective level
+/// first, then the longest waiting, then the lowest id.
+#[must_use]
+pub fn queue_order<'a>(tasks: &'a [Task], now: u64, timing: &Timing) -> Vec<&'a Task> {
+    let mut queue: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.state == TaskState::Queued && !task.cancel_requested)
+        .collect();
+    queue.sort_by_key(|task| {
+        (
+            effective_level(task, now, timing),
+            task.queued_unix,
+            task.id,
+        )
+    });
+    queue
+}
+
+/// What one scheduling pass decided.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Plan {
+    /// The tasks to reserve, in the order they were placed.
+    pub placements: Vec<(TaskId, Placement)>,
+    /// The tasks that wait, with why.
+    pub waiting: Vec<(TaskId, Unschedulable)>,
+    /// The machines held for a task that has waited too long.
+    pub holds: Vec<(MachineId, TaskId)>,
+}
+
+/// Places every waiting task of `tasks` in one pass over `view`.
+///
+/// Each placement is added to the holdings before the next task is looked
+/// at, so the plan never promises the same capacity twice. See the module
+/// documentation for the order, the backfill and the holds.
+#[must_use]
+pub fn plan(tasks: &[Task], view: &PoolView<'_>) -> Plan {
+    let mut holdings: Vec<Holding> = view.holdings.to_vec();
+    let mut holds: BTreeMap<MachineId, TaskId> = BTreeMap::new();
+    let mut result = Plan::default();
+    for task in queue_order(tasks, view.now, view.timing) {
+        let (decision, free) = decide(task, view, &holdings, &holds);
+        match decision {
+            Decision::Place(placement) => {
+                holdings.push(Holding {
+                    machine: placement.machine,
+                    attempt: AttemptKey {
+                        task: task.id,
+                        generation: task.generation + 1,
+                    },
+                    commitment: Commitment {
+                        cpu_millis: task.requirements.cpu_millis,
+                        memory_bytes: task.requirements.memory_bytes,
+                        disk_bytes: task.requirements.disk_bytes,
+                        gpus: placement.gpus.clone(),
+                    },
+                });
+                result.placements.push((task.id, placement));
+            }
+            Decision::Wait(unschedulable) => {
+                let starving =
+                    view.now.saturating_sub(task.queued_unix) >= view.timing.hold_after_seconds;
+                if starving {
+                    if let Some(machine) = hold_candidate(task, &unschedulable, &free) {
+                        holds.insert(machine, task.id);
+                        result.holds.push((machine, task.id));
+                    }
+                }
+                result.waiting.push((task.id, unschedulable));
+            }
+        }
+    }
+    result
+}
+
+/// The machine to hold for a task that waits too long: among the machines
+/// it would fit once capacity frees up and that no one else holds, the one
+/// with the most of what it needs free already, then the lowest id.
+fn hold_candidate(
+    task: &Task,
+    unschedulable: &Unschedulable,
+    free: &[Availability],
+) -> Option<MachineId> {
+    let needs = &task.requirements;
+    unschedulable
+        .verdicts
+        .iter()
+        .zip(free)
+        .filter(|(verdict, _)| {
+            verdict
+                .reasons
+                .iter()
+                .all(|reason| matches!(reason, Reason::Insufficient { .. }))
+        })
+        .map(|(verdict, free)| {
+            let ready = percent(free.cpu_millis, needs.cpu_millis.max(1))
+                .min(percent(free.memory_bytes, needs.memory_bytes.max(1)));
+            (verdict.machine, ready)
+        })
+        .min_by(|(a_id, a), (b_id, b)| b.cmp(a).then_with(|| a_id.cmp(b_id)))
+        .map(|(machine, _)| machine)
+}
+
+#[cfg(test)]
+mod tests;
