@@ -316,6 +316,33 @@ pub fn reserve(
     Ok((next, attempt, machine.touched()))
 }
 
+/// The other machines a reservation of `task` on `machine` must also move
+/// to their next version, out of `machines`, each with the version it is
+/// expected at: when it commits scratch disk of a storage group, every
+/// other member of the group, whose free space it takes too. Written in the
+/// same transaction, they make the store refuse a second reservation
+/// decided on the same view of the group, even on another member (ADR 9:
+/// two passes never both win).
+#[must_use]
+pub fn storage_peers<'a>(
+    task: &Task,
+    machine: &Machine,
+    machines: impl IntoIterator<Item = &'a Machine>,
+) -> Vec<(Machine, u64)> {
+    let Some(group) = machine
+        .storage_group
+        .as_ref()
+        .filter(|_| task.requirements.disk_bytes > 0)
+    else {
+        return Vec::new();
+    };
+    machines
+        .into_iter()
+        .filter(|other| other.id != machine.id && other.storage_group.as_ref() == Some(group))
+        .map(|other| (other.touched(), other.version))
+        .collect()
+}
+
 /// Hands the reserved `attempt` to its machine, which fetched it. Its agent
 /// must still have it accepted as started before running anything.
 ///

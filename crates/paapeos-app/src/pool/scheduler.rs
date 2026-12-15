@@ -41,7 +41,8 @@ impl Pool {
     /// Then the queue is placed with the pure
     /// [`plan`] over what the store holds, and
     /// each placement is reserved in one compare-and-swap transaction (the
-    /// task, its new attempt and the machine's version), so a placement
+    /// task, its new attempt and the machine's version, with every other
+    /// member of its storage group when it commits scratch disk), so a placement
     /// decided on a view someone else changed meanwhile is never committed:
     /// the pass plans again instead. Tasks that wait get why.
     ///
@@ -153,14 +154,23 @@ impl Pool {
             else {
                 continue;
             };
-            let changes = Changes::new()
+            // Scratch disk of a storage group is every member's: the whole
+            // group is compared, not only the machine chosen.
+            let peers = lifecycle::storage_peers(task, machine, current.values());
+            let mut changes = Changes::new()
                 .task(next_task.clone(), task.version)
                 .attempt(attempt.clone())
                 .machine(next_machine.clone(), machine.version);
+            for (peer, expected) in &peers {
+                changes = changes.machine(peer.clone(), *expected);
+            }
             match self.store.commit(changes).await {
                 Ok(()) => {
                     placed += 1;
                     current.insert(next_machine.id, next_machine);
+                    for (peer, _) in peers {
+                        current.insert(peer.id, peer);
+                    }
                     self.reserved(&next_task, &attempt, placement.runner)
                         .await?;
                 }

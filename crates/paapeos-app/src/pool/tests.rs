@@ -11,8 +11,8 @@ use paapeos_core::api::pool::{
 use paapeos_core::model::Role;
 use paapeos_core::pool::{
     Arch, AttemptRef, AttemptState, Connectivity, EnvVar, Isolation, Joined, LogStream, Os,
-    Outcome, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy, RunnerKind, Sample,
-    StoreResult, Submission, Submitted, TaskQuery, TaskRequest, TaskSpec, TaskState,
+    Outcome, Priority, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy, RunnerKind,
+    Sample, StoreResult, Submission, Submitted, TaskQuery, TaskRequest, TaskSpec, TaskState,
 };
 use paapeos_core::ports::{MachineRegistry, ManualClock, ProviderResult, TaskStore};
 use paapeos_store::{MemoryStore, RedbStore};
@@ -881,18 +881,37 @@ async fn a_late_report_within_the_margin_is_heard() {
 // ------------------------------------------------------------- A2: double booking
 
 /// A store that holds the first `commit`s at a barrier until both
-/// schedulers reached it: both decided on the same view.
+/// schedulers reached it: both decided on the same view. When `sequenced`,
+/// the commits after those two also wait until the first one is written,
+/// so that the two reservations land one after the other, before anything
+/// else either pass writes.
 struct Gated {
     inner: Arc<MemoryStore>,
     armed: AtomicUsize,
     barrier: Barrier,
+    sequenced: Option<tokio::sync::watch::Sender<bool>>,
 }
 
 impl Gated {
-    async fn gate(&self) {
-        if self.armed.fetch_add(1, Ordering::SeqCst) < 2 {
-            self.barrier.wait().await;
+    fn new(inner: Arc<MemoryStore>, sequenced: bool) -> Gated {
+        Gated {
+            inner,
+            armed: AtomicUsize::new(usize::MAX / 2),
+            barrier: Barrier::new(2),
+            sequenced: sequenced.then(|| tokio::sync::watch::channel(false).0),
         }
+    }
+
+    /// Waits as the commit numbered on arrival must; returns its number.
+    async fn gate(&self) -> usize {
+        let index = self.armed.fetch_add(1, Ordering::SeqCst);
+        if index < 2 {
+            self.barrier.wait().await;
+        } else if let (Some(first), true) = (&self.sequenced, index < usize::MAX / 4) {
+            let mut done = first.subscribe();
+            let _ = done.wait_for(|done| *done).await;
+        }
+        index
     }
 }
 
@@ -945,8 +964,12 @@ impl TaskStore for Gated {
         self.inner.active_attempts().await
     }
     async fn commit(&self, changes: Changes) -> StoreResult<()> {
-        self.gate().await;
-        self.inner.commit(changes).await
+        let index = self.gate().await;
+        let result = self.inner.commit(changes).await;
+        if let (0, Some(first)) = (index, &self.sequenced) {
+            first.send_replace(true);
+        }
+        result
     }
     async fn append_log(
         &self,
@@ -969,11 +992,7 @@ impl TaskStore for Gated {
 #[tokio::test]
 async fn a2_two_schedulers_on_one_view_never_book_the_same_capacity() {
     let inner = Arc::new(MemoryStore::default());
-    let gated = Arc::new(Gated {
-        inner: inner.clone(),
-        armed: AtomicUsize::new(usize::MAX / 2),
-        barrier: Barrier::new(2),
-    });
+    let gated = Arc::new(Gated::new(inner.clone(), false));
     let clock = Arc::new(ManualClock::new(T0));
     let first = Pool::new(gated.clone(), inner.clone(), clock.clone(), settings());
     let second = Pool::new(gated.clone(), inner.clone(), clock.clone(), settings());
@@ -1019,6 +1038,73 @@ async fn a2_two_schedulers_on_one_view_never_book_the_same_capacity() {
         .waiting
         .as_deref()
         .is_some_and(|why| why.contains("waiting for capacity")));
+}
+
+/// A2 for a shared storage group: two passes that decide on different
+/// views (a task submitted between them) reserve on two members of one
+/// group, whose scratch disk is one. Only one may win, though each
+/// reserves on another machine.
+#[tokio::test]
+async fn a2_two_passes_never_overbook_a_shared_storage_group() {
+    let inner = Arc::new(MemoryStore::default());
+    let gated = Arc::new(Gated::new(inner.clone(), true));
+    let clock = Arc::new(ManualClock::new(T0));
+    let first = Arc::new(Pool::new(
+        gated.clone(),
+        inner.clone(),
+        clock.clone(),
+        settings(),
+    ));
+    let second = Pool::new(gated.clone(), inner.clone(), clock.clone(), settings());
+    // Two machines on one storage of 100 GiB, told apart by architecture.
+    for (name, arch) in [("left", Arch::Arm64), ("right", Arch::Amd64)] {
+        let mut registration = registration(name);
+        registration.arch = arch;
+        registration.storage_group = Some("shared".into());
+        let mut agent = Agent::enrol_as(&first, registration).await;
+        agent.beat(&first, &[]).await;
+    }
+    let task = |name: &str, arch: Arch, priority: Priority| {
+        let mut request = request(name, RetryPolicy::Never, 1000);
+        request.requirements.disk_bytes = 60 << 30;
+        request.requirements.arch = Some(arch);
+        request.priority = priority;
+        request
+    };
+    first
+        .submit(&operator(), task("on-left", Arch::Arm64, Priority::Normal))
+        .await
+        .unwrap();
+
+    // The first pass decides on a view with one task, and waits at the
+    // store; a second task, more urgent, comes before the second pass.
+    gated.armed.store(0, Ordering::SeqCst);
+    let pass = tokio::spawn({
+        let first = first.clone();
+        async move { first.tick().await }
+    });
+    while gated.armed.load(Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+    second
+        .submit(
+            &operator(),
+            task("on-right", Arch::Amd64, Priority::Interactive),
+        )
+        .await
+        .unwrap();
+    let b = second.tick().await.unwrap();
+    let a = pass.await.unwrap().unwrap();
+    assert_eq!(a.placed + b.placed, 1, "{a:?} {b:?}");
+    let committed: u64 = inner
+        .active_attempts()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|attempt| attempt.holds_capacity())
+        .map(|attempt| attempt.commitment.disk_bytes)
+        .sum();
+    assert_eq!(committed, 60 << 30, "the shared 100 GiB overbooked");
 }
 
 // ------------------------------------------------------------- A3: restarts

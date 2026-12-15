@@ -918,6 +918,29 @@ fn attempts_that_never_started_use_none_of_max_attempts() {
     );
 }
 
+/// A reservation that takes scratch disk of a storage group moves every
+/// member of the group, so that the store compares them all.
+#[test]
+fn a_reservation_of_shared_disk_moves_the_whole_storage_group() {
+    let grouped = |id| {
+        let mut machine = online(machine(id));
+        machine.storage_group = Some("shared".into());
+        machine
+    };
+    let (chosen, peer, alone) = (grouped(1), grouped(2), online(machine(3)));
+    let pool = [chosen.clone(), peer.clone(), alone];
+    let mut needs_disk = never(1);
+    needs_disk.requirements.disk_bytes = GIB;
+    let peers = storage_peers(&needs_disk, &chosen, &pool);
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].0.id, peer.id);
+    assert_eq!(peers[0].0.version, peer.version + 1);
+    assert_eq!(peers[0].1, peer.version);
+    // No disk asked for, or no group: the machine alone.
+    assert!(storage_peers(&never(2), &chosen, &pool).is_empty());
+    assert!(storage_peers(&needs_disk, &pool[2], &pool).is_empty());
+}
+
 /// A task no machine ever starts does not pile up attempts for ever.
 #[test]
 fn a_task_that_never_starts_gives_up_after_the_most_attempts_in_all() {

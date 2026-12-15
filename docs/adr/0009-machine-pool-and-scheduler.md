@@ -115,6 +115,9 @@ what they have and how busy they are, and the scheduler chooses.
 - A reservation writes the task, the new attempt and the machine in one
   transaction that compares each one's version (compare-and-swap). Two
   passes, or two schedulers, working from the same view can never both win.
+  A reservation that takes scratch disk of a storage group also moves every
+  other member of the group, whose free space it takes too, so two
+  reservations on two members cannot both win either.
 - One machine per physical identity: enrolling the same identity again
   keeps the machine's id, gives it a new incarnation and a new credential,
   keeps its drain and drops the labels an operator gave it. It never makes a
