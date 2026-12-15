@@ -8,10 +8,12 @@
 //!
 //! Rules that span sections are checked here too: the machine pool
 //! (`[pool] enabled = true`) runs commands on machines, so it refuses to
-//! start without sign-in (`[auth] mode = "token"`).
+//! start without sign-in (`[auth] mode = "token"`), and its cluster runner
+//! (`[pool.kubernetes]`, read by the adapter) needs the pool on.
 
 use paapeos_core::config::{Config, ConfigError};
 use paapeos_providers::http::HttpSettings;
+use paapeos_providers::kubernetes_jobs::JobRunnerSettings;
 use paapeos_providers::legacy::LegacyProviders;
 use paapeos_store::StateSettings;
 use paapeos_web::auth::{AuthMode, AuthSettings};
@@ -31,6 +33,9 @@ pub struct Settings {
     pub auth: AuthSettings,
     /// `[state]`: where paapeOS keeps its audit log and health history.
     pub state: StateSettings,
+    /// `[pool.kubernetes]`: whether the server runs the pool's attempts as
+    /// Kubernetes Jobs, and how.
+    pub pool_kubernetes: JobRunnerSettings,
     /// Whether the file still uses the deprecated `[providers]` section.
     pub uses_legacy_providers: bool,
 }
@@ -46,6 +51,7 @@ impl Settings {
         let state: StateSettings = section(&mut table, "state")?;
         let legacy: LegacyProviders = section(&mut table, "providers")?;
         legacy.validate()?;
+        let pool_kubernetes = pool_kubernetes(&mut table)?;
         let mut config = Config::from_table(table)?;
         let migrated = legacy.services();
         let uses_legacy_providers = !migrated.is_empty();
@@ -60,15 +66,38 @@ impl Settings {
                     .to_string(),
             ));
         }
+        if pool_kubernetes.enabled && !config.pool.enabled {
+            return Err(ConfigError::Invalid(
+                "[pool.kubernetes] enabled = true needs [pool] enabled = true".to_string(),
+            ));
+        }
         Ok(Settings {
             config,
             server,
             http,
             auth,
             state,
+            pool_kubernetes,
             uses_legacy_providers,
         })
     }
+}
+
+/// Takes `[pool.kubernetes]` out of `[pool]`, which the kernel reads
+/// without it, and checks it; the default when absent.
+fn pool_kubernetes(table: &mut toml::Table) -> Result<JobRunnerSettings, ConfigError> {
+    let value = match table.get_mut("pool") {
+        Some(toml::Value::Table(pool)) => pool.remove("kubernetes"),
+        _ => None,
+    };
+    let settings: JobRunnerSettings = match value {
+        None => JobRunnerSettings::default(),
+        Some(value) => value.try_into().map_err(|error: toml::de::Error| {
+            ConfigError::Parse(format!("[pool.kubernetes]: {error}"))
+        })?,
+    };
+    settings.validate().map_err(ConfigError::Invalid)?;
+    Ok(settings)
 }
 
 /// Takes one top-level section out of the file, or its default when absent.
@@ -192,6 +221,51 @@ mod tests {
             Settings::from_toml(&format!("{token}[pool]\nenrolment_ttl_seconds = 1\n")).is_err()
         );
         assert!(Settings::from_toml("[pool]\nnodes = 3\n").is_err());
+    }
+
+    #[test]
+    fn the_cluster_runner_is_off_unless_asked_for_and_needs_the_pool() {
+        let defaults = Settings::from_toml("").unwrap();
+        assert!(!defaults.pool_kubernetes.enabled);
+        assert_eq!(defaults.pool_kubernetes.namespace, "paapeos-tasks");
+        let token = "[auth]\nmode = \"token\"\n[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n";
+        let on = Settings::from_toml(&format!(
+            "{token}[pool]\nenabled = true\n\
+             [pool.kubernetes]\nenabled = true\nnamespace = \"lab-tasks\"\npending_seconds = 300\n\
+             [[pool.kubernetes.tolerations]]\nkey = \"gpu\"\noperator = \"Exists\"\neffect = \"NoSchedule\"\n"
+        ))
+        .unwrap();
+        assert!(on.config.pool.enabled);
+        let runner = &on.pool_kubernetes;
+        assert!(runner.enabled);
+        assert_eq!(runner.namespace, "lab-tasks");
+        assert_eq!(runner.pending_seconds, 300);
+        assert_eq!(runner.tolerations[0].key.as_deref(), Some("gpu"));
+
+        // Not without the pool, and never with a mistake.
+        let alone = Settings::from_toml("[pool.kubernetes]\nenabled = true\n")
+            .expect_err("the pool is off");
+        assert!(
+            alone.to_string().contains("[pool] enabled = true"),
+            "{alone}"
+        );
+        assert!(Settings::from_toml("[pool.kubernetes]\nnamespace = \"Tasks!\"\n").is_err());
+        assert!(Settings::from_toml("[pool.kubernetes]\nreplicas = 2\n").is_err());
+        assert!(Settings::from_toml(
+            "[[pool.kubernetes.tolerations]]\nkey = \"gpu\"\noperator = \"Maybe\"\n"
+        )
+        .is_err());
+        // Off, it may still be described.
+        let described =
+            Settings::from_toml("[pool.kubernetes]\nnamespace = \"lab-tasks\"\n").unwrap();
+        assert!(!described.pool_kubernetes.enabled);
+        assert!(!described.config.pool.enabled);
+    }
+
+    #[test]
+    fn the_node_label_is_one_only_the_cluster_runner_writes() {
+        assert!(paapeos_providers::kubernetes_jobs::NODE_LABEL
+            .starts_with(paapeos_app::pool::CLUSTER_LABEL_PREFIX));
     }
 
     #[test]
