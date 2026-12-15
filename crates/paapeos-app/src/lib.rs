@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
+pub mod pool;
 pub mod screens;
 
 pub use paapeos_core::ports::Providers;
