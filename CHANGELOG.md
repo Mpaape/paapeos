@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Kubernetes deployment updates with `strategy: Recreate` instead of a rolling update. With `[state] path` on a volume, a surge pod waited for the old pod's lock on the state file (and for a ReadWriteOnce attachment) while the old pod waited for it, so the rollout never finished. A test keeps it that way.
 
 - `nosniff`, `no-store`, `Referrer-Policy` and the content security policy are set on every answer (JSON, Markdown, errors), not only on pages; files of the interface keep their own cache rule.
+- An `Authorization` header with a scheme other than `Bearer` (HTTP Basic from a reverse proxy, say) answered 401 on every route, `/healthz` and open mode included. Other schemes are now ignored, and `Bearer` is matched without regard to case.
 - Preference cookies (language, theme, refresh) are not `Secure`: they hold no secret, and browsers drop a `Secure` cookie set over plain `http://`, so the choices did not stick on a server reached over HTTP on a LAN.
 - An unknown address answered 404 with an empty body; it now gets a page with the navigation, or JSON under `/api/` and for clients that ask for JSON.
 - Counts are written in the singular or the plural (`1 title`, `12 titles`) through `I18n::count`, which reads `key.one` and `key.other`; the media screen no longer says "1 títulos".

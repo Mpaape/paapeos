@@ -189,6 +189,64 @@ async fn a_wrong_token_is_refused_everywhere() {
 }
 
 #[tokio::test]
+async fn another_authorization_scheme_is_ignored() {
+    // A reverse proxy with HTTP Basic in front passes its `Authorization`
+    // header on: it is not ours, and must not close the site or `/healthz`.
+    let lab = lab("open");
+    for scheme in [
+        "Basic dXNlcjpwYXNz",
+        "Digest username=\"x\"",
+        "Negotiate abc",
+    ] {
+        for path in ["/healthz", "/", "/api/v1/infra"] {
+            let answer = call(&lab, "GET", path, &[("authorization", scheme)], "").await;
+            assert_eq!(answer.status, StatusCode::OK, "{scheme} on {path}");
+        }
+    }
+}
+
+/// In token mode another scheme counts as no credentials: public routes
+/// answer, the rest ask for a token.
+#[tokio::test]
+async fn another_scheme_in_token_mode_is_no_credentials() {
+    let lab = lab("token");
+    let basic = [("authorization", "Basic dXNlcjpwYXNz")];
+    assert_eq!(
+        call(&lab, "GET", "/healthz", &basic, "").await.status,
+        StatusCode::OK
+    );
+    let read = call(&lab, "GET", "/api/v1/infra", &basic, "").await;
+    assert_eq!(read.status, StatusCode::UNAUTHORIZED);
+    assert!(!read
+        .headers
+        .get(header::WWW_AUTHENTICATE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .contains("invalid_token"));
+}
+
+#[tokio::test]
+async fn the_bearer_scheme_is_case_insensitive() {
+    let lab = lab("token");
+    for scheme in ["Bearer", "bearer", "BEARER", "BeArEr"] {
+        let header = format!("{scheme} {VIEWER}");
+        let answer = call(
+            &lab,
+            "GET",
+            "/api/v1/infra",
+            &[("authorization", &header)],
+            "",
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{scheme}");
+    }
+    for value in ["BEARER nope", "Bearer", "Bearer "] {
+        let answer = call(&lab, "GET", "/healthz", &[("authorization", value)], "").await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{value:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_viewer_reads_but_its_restart_is_refused_and_audited() {
     let lab = lab("token");
     let auth = bearer(VIEWER);

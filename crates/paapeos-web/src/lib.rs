@@ -188,21 +188,27 @@ async fn secure_headers(request: Request, next: Next) -> Response {
     response
 }
 
+/// The credentials of an `Authorization: Bearer` header, if the header uses
+/// that scheme. The scheme is compared without regard to case (RFC 9110
+/// §11.1); any other scheme (`Basic` from a reverse proxy, say) is not ours
+/// and gives `None`.
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim().to_string())
+}
+
 /// Finds out who is calling: a bearer token, else a session cookie, else
 /// nobody. A bearer token that is not valid is refused here, whatever the
-/// route, so a client with a wrong token learns it at once.
+/// route, so a client with a wrong token learns it at once. An
+/// `Authorization` header with another scheme is ignored.
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
     let mode = state.auth.mode();
-    let bearer = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .map(|value| value.to_str().unwrap_or_default().to_string());
-    let caller = if let Some(value) = bearer {
-        let principal = value
-            .strip_prefix("Bearer ")
-            .or_else(|| value.strip_prefix("bearer "))
-            .and_then(|token| state.auth.verify(token));
-        let Some(principal) = principal else {
+    let bearer = bearer_token(request.headers());
+    let caller = if let Some(token) = bearer {
+        let Some(principal) = state.auth.verify(&token) else {
             return unauthorized("invalid_token", "the bearer token is not valid");
         };
         Caller {
