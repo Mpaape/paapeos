@@ -200,7 +200,10 @@ agent runs:
 - **One machine per host.** A node's physical identity is the hash the
   agent derives from the system's machine id, read from the node's status,
   so a host that runs the agent and is a node is one machine with both
-  runners (matched by identity, then by name); its load then comes from its
+  runners (matched by identity only: a name is anyone's to give, and a node
+  joined to another host by its name would lend that host's capacity to
+  attempts pinned to the node; a node whose name is taken joins as
+  `<node>-node`); its load then comes from its
   agent's heartbeats. Only the server's runner gives a machine the `cluster`
   runner or labels under `self.cluster.` (the node's name, which attempts
   are pinned to): an agent that announces either is refused, so it cannot

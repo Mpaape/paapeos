@@ -800,6 +800,22 @@ async fn nodes_are_kept_up_to_date_with_the_operators_labels_and_drain() {
     assert_eq!(ids, BTreeSet::from([first.id.0, first.id.0 + 1]));
 }
 
+#[test]
+fn a_node_whose_name_is_taken_gets_one_of_its_own() {
+    let machine = |id: u64, name: &str| {
+        Machine::new(MachineId(id), agent_registration(name), Origin::Agent, 0)
+    };
+    let machines = vec![machine(1, "host"), machine(2, "host-node")];
+    assert_eq!(cluster::free_name("other", &machines), "other");
+    assert_eq!(cluster::free_name("host", &machines), "host-node-2");
+    let long = "n".repeat(paapeos_core::pool::limits::NAME_MAX);
+    let taken = vec![machine(3, &long)];
+    let free = cluster::free_name(&long, &taken);
+    assert_eq!(free.len(), paapeos_core::pool::limits::NAME_MAX);
+    assert!(free.ends_with("-node"));
+    assert!(paapeos_core::pool::validate_name("name", &free).is_ok());
+}
+
 #[tokio::test]
 async fn a_host_with_an_agent_and_a_node_is_one_machine() {
     let bench = bench(600);
@@ -807,7 +823,8 @@ async fn a_host_with_an_agent_and_a_node_is_one_machine() {
     // Same physical identity, another name.
     let by_identity = agent_registration("host-b");
     let (b, _) = enrol(&bench.pool, &by_identity).await;
-    // Same name, an identity the cluster derives differently.
+    // Same name, another physical identity: another host, never joined by
+    // its name alone.
     let by_name = agent_registration("host-c");
     let (c, _) = enrol(&bench.pool, &by_name).await;
     bench.fake.with(|fake| {
@@ -818,19 +835,32 @@ async fn a_host_with_an_agent_and_a_node_is_one_machine() {
     });
 
     let report = bench.sync().await;
-    assert_eq!((report.joined, report.nodes), (0, 2));
-    assert_eq!(bench.machines().await.len(), 2);
-    for (id, node_name, name) in [(b, "node-b", "host-b"), (c, "host-c", "host-c")] {
-        let machine = bench.machine(id).await;
-        assert_eq!(machine.name, name);
-        assert_eq!(machine.origin, Origin::Agent);
-        let kinds: Vec<_> = machine.runners.iter().map(|runner| runner.kind).collect();
-        assert_eq!(kinds, vec![RunnerKind::Process, RunnerKind::Cluster]);
-        assert_eq!(
-            machine.labels.get("self.cluster.node").map(String::as_str),
-            Some(node_name)
-        );
-    }
+    assert_eq!((report.joined, report.nodes), (1, 2));
+    assert_eq!(bench.machines().await.len(), 3);
+    let machine = bench.machine(b).await;
+    assert_eq!(machine.name, "host-b");
+    assert_eq!(machine.origin, Origin::Agent);
+    let kinds: Vec<_> = machine.runners.iter().map(|runner| runner.kind).collect();
+    assert_eq!(kinds, vec![RunnerKind::Process, RunnerKind::Cluster]);
+    assert_eq!(
+        machine.labels.get("self.cluster.node").map(String::as_str),
+        Some("node-b")
+    );
+    let agent_c = bench.machine(c).await;
+    assert_eq!(agent_c.runner(RunnerKind::Cluster), None, "joined by name");
+    assert_eq!(agent_c.labels.get("self.cluster.node"), None);
+    let node_c = bench
+        .machines()
+        .await
+        .into_iter()
+        .find(|machine| machine.identity == "identity-of-the-node-host-c")
+        .expect("the node is a machine of its own");
+    assert_eq!(node_c.origin, Origin::Cluster);
+    assert_eq!(node_c.name, "host-c-node", "a name of its own");
+    assert_eq!(
+        node_c.labels.get("self.cluster.node").map(String::as_str),
+        Some("host-c")
+    );
     assert!(audited(
         &bench.audit().await,
         actions::DISCOVER,
@@ -841,17 +871,16 @@ async fn a_host_with_an_agent_and_a_node_is_one_machine() {
     assert_eq!(bench.machine(b).await.version, version, "nothing new");
 
     // Its node goes away: the agent's runners stay.
-    bench.fake.with(|fake| fake.nodes.truncate(1));
+    bench.fake.with(|fake| fake.nodes.clear());
     bench.sync().await;
     let kinds: Vec<_> = bench
-        .machine(c)
+        .machine(b)
         .await
         .runners
         .iter()
         .map(|runner| runner.kind)
         .collect();
     assert_eq!(kinds, vec![RunnerKind::Process]);
-    assert!(bench.machine(b).await.runner(RunnerKind::Cluster).is_some());
     assert!(audited(
         &bench.audit().await,
         actions::DISCOVER,

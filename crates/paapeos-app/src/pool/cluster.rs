@@ -108,6 +108,30 @@ fn runner_error(error: &ProviderError) -> PoolError {
     PoolError::Unavailable(format!("the cluster runner cannot be used: {error}"))
 }
 
+/// `name`, or the first of `name-node`, `name-node-2`... that no machine
+/// in `machines` has: a node whose name another host took joins under a
+/// name of its own (cut to the most a name may have).
+pub(super) fn free_name(name: &str, machines: &[Machine]) -> String {
+    let taken = |candidate: &str| machines.iter().any(|machine| machine.name == candidate);
+    if !taken(name) {
+        return name.to_string();
+    }
+    (1..)
+        .map(|n| {
+            let suffix = if n == 1 {
+                "-node".to_string()
+            } else {
+                format!("-node-{n}")
+            };
+            let keep = limits::NAME_MAX
+                .saturating_sub(suffix.len())
+                .min(name.len());
+            format!("{}{suffix}", &name[..keep])
+        })
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| name.to_string())
+}
+
 /// Whether every runner of `machine` is the server's: a node without an
 /// agent.
 fn cluster_only(machine: &Machine) -> bool {
@@ -710,14 +734,11 @@ impl Pool {
         for _ in 0..RETRIES {
             let now = self.now();
             let machines = self.store.machines().await.map_err(provider)?;
+            // Only the physical identity says two are the same host: a name
+            // is anyone's to give, so a node never joins a machine by it.
             let found = machines
                 .iter()
-                .find(|machine| machine.identity == registration.identity)
-                .or_else(|| {
-                    machines
-                        .iter()
-                        .find(|machine| machine.name == registration.name)
-                });
+                .find(|machine| machine.identity == registration.identity);
             match found {
                 None => {
                     let id = MachineId(
@@ -728,7 +749,9 @@ impl Pool {
                             .unwrap_or(0)
                             .max(CLUSTER_MACHINE_IDS),
                     );
-                    let fresh = Machine::new(id, registration.clone(), Origin::Cluster, now);
+                    let mut registration = registration.clone();
+                    registration.name = free_name(&registration.name, &machines);
+                    let fresh = Machine::new(id, registration, Origin::Cluster, now);
                     let sample = Sample {
                         seq: 1,
                         ..node.sample.clone()

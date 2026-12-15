@@ -74,7 +74,9 @@ is not ready is left out.
 
 A host that runs the agent and is a node too is **one** machine with both
 runners: the node is matched by the physical identity the agent derives,
-else by name. Its load then comes from its agent's heartbeats.
+never by name alone. Its load then comes from its agent's heartbeats. A
+node whose name an agent of another host already has is a machine of its
+own, named `<node>-node`.
 
 ## 4. Run a task there
 
