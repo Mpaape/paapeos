@@ -251,7 +251,7 @@ fn section_notice<T>(ctx: &Ctx<'_>, title: &str, section: &Section<T>) -> Option
             title: ctx.t(title),
             tone: Tone::Failed,
             text: ctx.t("state.failed"),
-            detail: Some(error.clone()),
+            detail: Some(error.message.clone()),
             code: None,
         }),
     }

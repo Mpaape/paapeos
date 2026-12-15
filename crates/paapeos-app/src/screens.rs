@@ -19,6 +19,7 @@ use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Tone,
 };
+use paapeos_core::section::Failure;
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
@@ -119,13 +120,13 @@ impl Texts<'_> {
         }
     }
 
-    fn failed(&self, title: String, error: &str) -> Block {
+    fn failed(&self, title: String, error: &Failure) -> Block {
         Block::Notice {
             title,
             tone: Tone::Failed,
             text: self.t("state.failed"),
             detail: None,
-            code: Some(error.to_string()),
+            code: Some(error.message.clone()),
         }
     }
 
@@ -2076,7 +2077,7 @@ mod tests {
                         addresses: Vec::new(),
                         ports: vec!["53/UDP".to_string()],
                     }]),
-                    ingresses: Section::Failed("kubernetes: HTTP 403".to_string()),
+                    ingresses: Section::Failed("kubernetes: HTTP 403".into()),
                 },
             )
         });

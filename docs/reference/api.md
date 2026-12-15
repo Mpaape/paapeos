@@ -191,8 +191,16 @@ Every piece of data in a JSON answer is a section in one of three states:
 ```json
 { "state": "ready", "data": [] }
 { "state": "not_configured" }
-{ "state": "failed", "data": "prometheus: connection failed" }
+{ "state": "failed", "data": "prometheus: connection failed", "kind": "unreachable" }
 ```
+
+`data` of a failed section is a sentence for people. `kind` says what kind
+of failure it is, so a client can react without parsing the sentence:
+`timeout`, `unauthorized` (check the service's token), `not_found`,
+`unreachable`, `invalid` (an answer paapeOS cannot read, or a configuration
+that cannot work), `unsupported` or `other`. `timeout` and `unreachable` may
+pass if asked again later. A client should read a kind it does not know,
+and a failed section without `kind` (servers before 0.9), as `other`.
 
 An empty list inside `ready` means the provider answered and has nothing. It is never used to hide a failure.
 

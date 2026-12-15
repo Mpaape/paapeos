@@ -9,6 +9,7 @@ use paapeos_core::model::{
 };
 use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::section::{Failure, FailureKind};
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
@@ -244,8 +245,8 @@ where
         Some(future) => match tokio::time::timeout(limit, future).await {
             Ok(Ok(value)) => Section::Ready(value),
             Ok(Err(ProviderError::Unsupported(_))) => Section::NotConfigured,
-            Ok(Err(error)) => Section::Failed(error.to_string()),
-            Err(_) => Section::Failed("timed out".to_string()),
+            Ok(Err(error)) => Section::Failed(Failure::from(&error)),
+            Err(_) => Section::Failed(Failure::new(FailureKind::Timeout, "timed out")),
         },
     }
 }
@@ -2103,7 +2104,9 @@ mod tests {
     async fn what_a_provider_does_not_offer_is_not_configured() {
         let service = lab();
         let storage = service.storage().await;
-        assert!(matches!(storage.claims, Section::Failed(ref e) if e.contains("403")));
+        assert!(
+            matches!(storage.claims, Section::Failed(ref e) if e.message.contains("403") && e.kind == FailureKind::Unauthorized)
+        );
         assert_eq!(storage.pools.ready().map(Vec::len), Some(1));
         let network = service.network().await;
         assert!(matches!(network.load_balancers, Section::NotConfigured));

@@ -90,7 +90,7 @@ Every piece of data on a screen is a `Section<T>`:
 
 - `NotConfigured`: no service was configured for it.
 - `Ready(T)`: what the service returned.
-- `Failed(String)`: the service's error, as a sentence for people.
+- `Failed(Failure)`: the service's error: its kind (`timeout`, `unauthorized`, `unreachable`...) and a sentence for people.
 
 There is no fourth state and no default value. A front end cannot draw a
 number that no service supplied, and an unreachable service is itself

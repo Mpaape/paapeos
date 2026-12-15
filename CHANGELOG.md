@@ -104,6 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - A client built against an older core failed the whole answer when a newer server sent a kind it did not know: `#[non_exhaustive]` only helps at compile time. `Block`, `Cell`, `Command`, `CardStyle`, `Tone`, `Capability`, `TokenUse`, `AppSource`, `AuditOutcome`, `WorkloadKind` and `Role` now read an unknown value as `Unknown`, and `AttentionKind` (now `#[non_exhaustive]`) as `Other`, so the rest of the screen or answer still reads. `Role::Unknown` may do nothing and is refused in `[auth]`; the restart use case refuses `WorkloadKind::Unknown`. ADR 3 states the rule, and a test reads a screen with blocks, cells, tones, styles and commands it does not know.
 - The release verification guide used one `OWNER` for the certificate identity, which keeps the repository's exact case, and for the image name, which is lower-case: it now sets `REPO` and `IMAGE` apart.
 - On phones, the restart confirmation opens inside the row's card instead of past the screen's edge, error details scroll inside their box, and the danger button keeps AA contrast in the dark theme; the footer's grey text is AA on the light background.
@@ -151,6 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - A test that assumed the order of modules.
 
 ## [0.6.0] - 2026-12-14
@@ -202,6 +204,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - Apps are never probed more than once every 15 seconds, and paapeOS answers a probe of itself without rendering a page: listed among its own apps, each probe rendered a page that probed again.
 
 ## [0.1.0] - 2026-12-13
@@ -218,6 +221,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
 [Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.8.0...HEAD
