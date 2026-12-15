@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `deny.toml` and a `cargo deny` job in CI: RustSec advisories and yanked crates fail, licenses must be permissive (MIT, Apache-2.0, BSD, ISC, Unicode, Zlib, MPL-2.0), duplicate versions warn, and crates.io is the only source.
+- Dependabot proposes weekly updates for the cargo dependencies, the GitHub Actions and the base image of the Dockerfile.
 - Documentation in the Diátaxis model, indexed in [docs/README.md](docs/README.md): tutorials (first deploy with Docker Compose, first deploy on Kubernetes, a first adapter), how-to guides (add a service, turn on token sign-in, allow the restart action, connect an agent over MCP, use the command line and terminal interface on Linux, macOS and Windows, install the app on a phone, run with systemd, install offline, update, publish a release), reference (every configuration key with its default, the HTTP API, the MCP tools, the command line, the adapters) and explanation (hexagonal architecture with a Mermaid diagram, UI in blocks, the security model, why Rust).
 - Tests that fail when `docs/reference/api.md` leaves out a route of the catalog or lists one the server does not have, and when the Portuguese or Spanish README loses a section of the English one.
 - ADRs 6 (command line and terminal interface), 7 (service registry) and 8 (MCP over plain HTTP), an index of records in `docs/adr/README.md` and a template.
@@ -67,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The workspace crates are marked `publish = false`: they are built from this repository, not published to crates.io.
+- Every GitHub Action is pinned by its full commit SHA with the version in a comment. Workflows have no permissions by default, each job asks only for what it needs, and checkouts keep no credentials.
+- CI runs doc-tests as a step of their own, checks the minimum Rust read from `rust-version` in `Cargo.toml` (so the two cannot drift apart), and builds and tests the `paapeos` command on Linux as well as macOS and Windows. `.github/actions/setup-rust` installs the pinned toolchain in every job.
 - CI and releases build with the Rust pinned in `rust-toolchain.toml` (1.100.1) instead of whatever stable is current, and the container image starts from `distroless/static-debian12:nonroot` pinned by digest, so a tag builds the same way on any day. Raising either is a commit of its own.
 - The documents in `docs/` moved to `tutorials/`, `how-to/`, `reference/` and `explanation/`; old paths in code comments and messages follow them. Contradictions are gone: the version is no longer called 0.1, Plex is listed as shipped rather than planned, the module layout and the number of clients agree everywhere, and the content security policy is described as it is (scripts only from the server itself, for the service worker).
 - The READMEs in English, Spanish and Portuguese have the same sections, including documentation and status.

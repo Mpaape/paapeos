@@ -8,8 +8,11 @@ issue.
 
 ## Build and run
 
-You need Rust `1.90` or newer (the `rust-version` in `Cargo.toml`, what the
-locked dependencies need; CI checks it) from [rustup.rs](https://rustup.rs).
+You need [rustup](https://rustup.rs). `rust-toolchain.toml` pins the Rust
+that CI and releases use, and rustup installs it on the first `cargo`
+command. paapeOS also builds on Rust `1.90` (the `rust-version` in
+`Cargo.toml`, what the locked dependencies need; CI checks it). Raise either
+on purpose, in its own commit.
 
 ```sh
 cargo build --workspace
@@ -31,7 +34,13 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked                      # unit, integration and doc-tests
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+cargo deny --all-features --locked check             # cargo install cargo-deny --locked
 ```
+
+`cargo deny` checks the dependencies against `deny.toml`: RustSec advisories,
+licenses (permissive only), duplicate versions and sources (crates.io only).
+GitHub Actions in `.github/` are pinned by full commit SHA with the version
+in a comment; Dependabot proposes updates every week.
 
 And check that:
 

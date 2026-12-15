@@ -8,6 +8,9 @@ edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/Mpaape/paapeos"
 rust-version = "1.90"
+# The crates are built from this repository, not published to crates.io
+# (which also lets cargo-deny accept path dependencies without a version).
+publish = false
 
 [workspace.dependencies]
 anyhow = "1"
