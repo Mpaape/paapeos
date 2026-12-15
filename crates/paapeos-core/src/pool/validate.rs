@@ -54,6 +54,18 @@ pub mod limits {
     pub const ATTEMPTS_DEFAULT: u32 = 3;
     /// The most attempts a task may ask for.
     pub const ATTEMPTS_MAX: u32 = 10;
+    /// The most attempts a task gets in all, counting those given up or
+    /// refused before they started (which `max_attempts` does not count):
+    /// past it the task is out of attempts, so that a task no machine ever
+    /// starts does not pile up attempts for ever.
+    pub const GENERATIONS_MAX: u32 = 100;
+    /// How long a machine that refused an attempt of a task for want of
+    /// something is not given that task again, unless its agent starts
+    /// again first: ten minutes.
+    pub const REFUSAL_COOLDOWN_SECONDS: u64 = 600;
+    /// The most machines a task remembers as having refused it; the oldest
+    /// is forgotten first.
+    pub const REFUSALS_KEPT: usize = 64;
     /// Longest reason kept with a task or an attempt (why it failed, was
     /// refused or is waiting), in bytes. Longer reasons are cut.
     pub const REASON_MAX_BYTES: usize = 1024;

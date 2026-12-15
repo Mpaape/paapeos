@@ -181,7 +181,7 @@ The task never names a machine: it says what it needs.
 | `requirements.isolation` | `best_effort` | `required`: only a runner that enforces every limit asked for (processor, memory, time; disk when `disk_bytes` > 0; network when `network` is `none`). With `network` `none`, only a runner that cuts the network, whatever the isolation |
 | `requirements.network` | `allowed` | `none` forbids it |
 | `retry` | `never` | `never`: an attempt whose outcome is not known leaves the task waiting for an operator; `idempotent`: it may run again, up to `max_attempts` |
-| `max_attempts` | `3` | 1 to 10 |
+| `max_attempts` | `3` | 1 to 10 attempts that start; one given up or refused before it started does not count (the task's `runs` counts those that started), but a task is out of attempts after 100 in all |
 | `priority` | `normal` | `interactive`, `normal`, `batch` |
 | `idempotency_key` | none | at most 128 characters; submitting again with the same key and the same request gives back the first task (`replayed: true`), with another request `conflict` |
 

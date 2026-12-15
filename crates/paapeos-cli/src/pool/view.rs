@@ -970,7 +970,7 @@ pub fn task_blocks(texts: &Texts, data: &TaskData) -> Vec<Block> {
                     }
                 )),
             ),
-            ("generation", &task.generation.to_string()),
+            ("runs", &task.runs.to_string()),
             ("max", &task.max_attempts.to_string()),
             ("priority", task.priority.slug()),
         ],

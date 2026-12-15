@@ -868,7 +868,7 @@ fn tasks_table(
                 attempt.map_or(Cell::Empty, |attempt| {
                     Cell::text(machine_name(machines, attempt.machine))
                 }),
-                Cell::text(format!("{}/{}", task.generation, task.max_attempts)),
+                Cell::text(format!("{}/{}", task.runs, task.max_attempts)),
                 attempt.map_or(Cell::Empty, |attempt| ran_for(attempt, now)),
                 Cell::text(tx.ago(now, task.submitted_unix)),
                 Cell::optional(task.waiting.as_deref().or(task.reason.as_deref())),
@@ -948,7 +948,7 @@ fn task_card(tx: &Texts, task: &Task) -> Card {
         tx.fill(
             "pool.detail.attempts",
             &[
-                ("count", &task.generation.to_string()),
+                ("count", &task.runs.to_string()),
                 ("max", &task.max_attempts.to_string()),
             ],
         ),

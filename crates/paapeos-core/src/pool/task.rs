@@ -1095,7 +1095,8 @@ pub struct Task {
     pub requirements: Requirements,
     /// Whether it may run again on its own.
     pub retry: RetryPolicy,
-    /// How many attempts it may get in all.
+    /// How many of its attempts may start, in all. An attempt given up or
+    /// refused before it started does not count ([`Task::runs`]).
     pub max_attempts: u32,
     /// How soon it should run.
     pub priority: Priority,
@@ -1105,6 +1106,11 @@ pub struct Task {
     pub state: TaskState,
     /// How many attempts it has had: the generation of the newest.
     pub generation: u32,
+    /// How many of its attempts started (the server accepted their start),
+    /// less those its machine then reported as never run: what
+    /// `max_attempts` counts.
+    #[serde(default)]
+    pub runs: u32,
     /// The generation of the attempt in progress, when there is one.
     pub current: Option<u32>,
     /// Whether an operator asked to cancel it.
@@ -1156,6 +1162,7 @@ impl Task {
             idempotency_key: request.idempotency_key,
             state: TaskState::Queued,
             generation: 0,
+            runs: 0,
             current: None,
             cancel_requested: false,
             submitted_by: actor.to_string(),
@@ -1178,10 +1185,15 @@ impl Task {
         }
     }
 
-    /// Whether another attempt may start: fewer than `max_attempts` so far.
+    /// Whether another attempt may start: fewer than `max_attempts` started
+    /// so far, and fewer than [`limits::GENERATIONS_MAX`] attempts in all.
+    ///
+    /// An attempt that never started (abandoned, refused) does not use one
+    /// of `max_attempts`: an agent that restarts, a laptop that sleeps or a
+    /// lost answer must not use up a task that never ran.
     #[must_use]
     pub fn has_attempts_left(&self) -> bool {
-        self.generation < self.max_attempts
+        self.runs < self.max_attempts && self.generation < limits::GENERATIONS_MAX
     }
 
     /// The task with why it waits set to `waiting` (cut to

@@ -1207,6 +1207,53 @@ async fn an_attempt_held_while_its_inputs_are_fetched_still_starts() {
     assert_eq!(lab.state(id).await, TaskState::Running);
 }
 
+/// An agent that restarts between fetching and starting an attempt, or a
+/// fetch whose answer was lost, do not use up a task that never ran.
+#[tokio::test]
+async fn attempts_that_never_started_do_not_use_up_the_task() {
+    let lab = lab();
+    let pool = &lab.pool;
+    let mut agent = Agent::enrol(pool, "builder").await;
+    agent.beat(pool, &[]).await;
+    let mut request = request("compile", RetryPolicy::Never, 1000);
+    request.max_attempts = 1;
+    let id = pool.submit(&operator(), request).await.unwrap().task.id;
+    for _ in 0..3 {
+        pool.tick().await.unwrap();
+        assert!(agent.fetch(pool).await.is_some());
+        // The agent starts again before starting it.
+        agent.session(pool).await;
+        agent.beat(pool, &[]).await;
+        assert_eq!(lab.state(id).await, TaskState::Queued);
+    }
+    // The answer to a fetch is lost: given up after the time to start.
+    pool.tick().await.unwrap();
+    assert!(agent.fetch(pool).await.is_some());
+    let timing = pool.settings().timing;
+    pass(&lab, &mut agent, timing.dispatch_timeout_seconds + 10).await;
+    // Given up, and placed again by the same pass: it still gets its one
+    // run.
+    pool.tick().await.unwrap();
+    let detail = pool.task(id).await.unwrap();
+    let states: Vec<AttemptState> = detail.attempts.iter().map(|a| a.state).collect();
+    assert_eq!(states.len(), 5);
+    assert_eq!(
+        states
+            .iter()
+            .filter(|s| **s == AttemptState::Abandoned)
+            .count(),
+        4,
+        "{states:?}"
+    );
+    assert_eq!((detail.task.runs, detail.task.max_attempts), (0, 1));
+    let attempt = agent.take(pool).await;
+    assert_eq!(attempt.generation, 5);
+    assert_eq!(
+        agent.report(pool, attempt, success()).await.unwrap(),
+        TaskState::Succeeded
+    );
+}
+
 #[tokio::test]
 async fn a_refusal_for_another_reason_runs_the_attempt_again() {
     let lab = lab();

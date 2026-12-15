@@ -77,7 +77,12 @@ what they have and how busy they are, and the scheduler chooses.
   `succeeded`, `failed`, `refused`, `fenced`, `expired`, `cancelled`,
   `abandoned`. Every transition is a pure function
   (`paapeos_core::pool::lifecycle`).
-- `max_attempts` bounds the generations. Outputs and artifacts belong to an
+- `max_attempts` bounds the attempts that **started** (the task's `runs`):
+  an attempt given up or refused before it started uses none of them, so
+  an agent that restarts, a laptop that sleeps or a lost answer never use
+  up a task that did not run. Every attempt, started or not, still has its
+  own generation, and a task is out of attempts after 100 generations in
+  all (`limits::GENERATIONS_MAX`). Outputs and artifacts belong to an
   attempt, never to a task.
 - Submitting again with the same idempotency key, by the same submitter,
   returns the task the first submit created; the same key with a different

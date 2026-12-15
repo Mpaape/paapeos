@@ -100,7 +100,7 @@ stateDiagram-v2
     attempt_uncertain --> queued: an operator retries
     attempt_uncertain --> cancel_uncertain: an operator cancels
     running --> attempts_exhausted: idempotent, no attempt left
-    dispatched --> attempts_exhausted: never ran, no attempt left
+    dispatched --> attempts_exhausted: never ran, 100 attempts in all
     running --> cancelling: an operator cancels
     cancelling --> cancelled: the agent confirms
     cancelling --> cancel_uncertain: never heard again
@@ -128,7 +128,8 @@ The rules that matter most:
   means a task whose attempt became uncertain stops at
   `attempt_uncertain` and waits for an operator, who retries or cancels it;
   it never runs again by itself. `idempotent` means running it twice does
-  no harm: it is queued again, up to `max_attempts`.
+  no harm: it is queued again, up to `max_attempts` attempts that started.
+  An attempt that never started (given up, refused) does not count.
 - **A late result changes nothing.** A report from an attempt that is no
   longer current (an older generation, an older incarnation) is refused
   and audited.

@@ -186,7 +186,9 @@ fn requeue(task: &Task, now: u64, keep_place: bool, reason: &str) -> Task {
     next
 }
 
-/// What becomes of the task after an attempt that never ran.
+/// What becomes of the task after an attempt that never ran: back in the
+/// queue in its old place, since it used none of its `max_attempts`,
+/// unless it already had [`limits::GENERATIONS_MAX`] attempts in all.
 fn after_unstarted(task: &Task, now: u64, reason: &str) -> Task {
     if task.cancel_requested {
         because(
@@ -196,7 +198,11 @@ fn after_unstarted(task: &Task, now: u64, reason: &str) -> Task {
     } else if task.has_attempts_left() {
         requeue(task, now, true, reason)
     } else {
-        because(moved(task, TaskState::AttemptsExhausted, now), reason)
+        let reason = format!(
+            "{reason}; {} attempts in all, {} of them started: given up",
+            task.generation, task.runs
+        );
+        because(moved(task, TaskState::AttemptsExhausted, now), &reason)
     }
 }
 
@@ -390,7 +396,9 @@ pub fn start(
     let mut next = attempt.moved(AttemptState::Running, now);
     next.started_unix = Some(now);
     next.deadline_unix = now + timing.lease_seconds;
-    Ok(Start::Run(moved(task, TaskState::Running, now), next))
+    let mut task = moved(task, TaskState::Running, now);
+    task.runs += 1;
+    Ok(Start::Run(task, next))
 }
 
 /// Renews the attempt `reference` names, from a heartbeat received at
@@ -490,6 +498,12 @@ pub fn finish(
         Outcome::Refused { kind, reason } => {
             let ended = attempt.moved(AttemptState::Refused, now).because(reason);
             let text = format!("attempt {generation} was refused by its machine: {reason}");
+            // Nothing ran: a start the server had accepted is not a run.
+            let mut task = task.clone();
+            if attempt.state != AttemptState::Dispatched {
+                task.runs = task.runs.saturating_sub(1);
+            }
+            let task = &task;
             let task = if *kind == RefusalKind::InputMismatch && !task.cancel_requested {
                 // The same content would be fetched anywhere else: fail,
                 // so that the mismatch is looked at, not hidden by retries.

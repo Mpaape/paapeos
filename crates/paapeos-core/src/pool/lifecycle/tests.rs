@@ -848,6 +848,97 @@ fn failures_follow_the_policy_and_count_attempts() {
     ));
 }
 
+/// An attempt that never started uses none of `max_attempts` (ADR 9): an
+/// agent that restarts between fetching and starting it, a dispatch whose
+/// answer was lost, or a start the machine then reports as never run send
+/// the task back to the queue, however small `max_attempts` is.
+#[test]
+fn attempts_that_never_started_use_none_of_max_attempts() {
+    let timing = timing();
+    let machine = online(machine(1));
+    let mut task = never(1);
+    task.max_attempts = 1;
+    for restart in 2..=4 {
+        // Fetched, then the agent starts again before starting it.
+        let (reserved, attempt, _) = reserve_on(&task, &machine, NOW);
+        let (dispatched, attempt) = dispatch(&reserved, &attempt, NOW, &timing).unwrap();
+        let (next, abandoned) =
+            lose_contact(&dispatched, &attempt, Contact::Restarted(restart), NOW + 1).unwrap();
+        assert_eq!(abandoned.state, AttemptState::Abandoned);
+        assert_eq!(next.state, TaskState::Queued, "after restart {restart}");
+        assert_eq!(next.runs, 0);
+        task = next;
+    }
+    // The answer to the fetch was lost: given up when the time to start
+    // passed, and queued again.
+    let (reserved, attempt, _) = reserve_on(&task, &machine, NOW);
+    let (dispatched, attempt) = dispatch(&reserved, &attempt, NOW, &timing).unwrap();
+    let (next, _) = expire(&dispatched, &attempt, attempt.deadline_unix + 1, &timing).unwrap();
+    assert_eq!(
+        (next.state, next.generation, next.runs),
+        (TaskState::Queued, 4, 0)
+    );
+    // Started, then reported never run (a runner that failed to launch it):
+    // the start is given back.
+    let (started, attempt) = running(&next, &machine, NOW);
+    assert_eq!(started.runs, 1);
+    let refused = Outcome::Refused {
+        kind: RefusalKind::RunnerUnavailable,
+        reason: "the cluster never placed it on its node".into(),
+    };
+    let (next, _) = finish(
+        &started,
+        &attempt,
+        &attempt.reference(),
+        1,
+        &refused,
+        NOW + 1,
+    )
+    .unwrap();
+    assert_eq!((next.state, next.runs), (TaskState::Queued, 0));
+    // The one attempt it may run, it runs.
+    let (started, attempt) = running(&next, &machine, NOW);
+    let failed = Outcome::Failed {
+        exit_code: Some(1),
+        reason: "exit 1".into(),
+    };
+    let (ended, _) = finish(
+        &started,
+        &attempt,
+        &attempt.reference(),
+        1,
+        &failed,
+        NOW + 2,
+    )
+    .unwrap();
+    assert_eq!(
+        (ended.state, ended.generation, ended.runs),
+        (TaskState::Failed, 6, 1)
+    );
+}
+
+/// A task no machine ever starts does not pile up attempts for ever.
+#[test]
+fn a_task_that_never_starts_gives_up_after_the_most_attempts_in_all() {
+    let timing = timing();
+    let machine = online(machine(1));
+    let mut task = idempotent(1);
+    task.generation = limits::GENERATIONS_MAX - 1;
+    let (reserved, attempt, _) = reserve_on(&task, &machine, NOW);
+    assert_eq!(attempt.generation, limits::GENERATIONS_MAX);
+    let (ended, _) = expire(&reserved, &attempt, attempt.deadline_unix + 1, &timing).unwrap();
+    assert_eq!(ended.state, TaskState::AttemptsExhausted);
+    assert!(
+        ended
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("0 of them started"),
+        "{:?}",
+        ended.reason
+    );
+}
+
 fn reserve_on_result(
     task: &Task,
     machine: &Machine,
@@ -950,10 +1041,22 @@ fn reserve_checks_the_task_and_the_placement() {
     let mut cancelling = never(2);
     cancelling.cancel_requested = true;
     assert!(reserve(&cancelling, &other, &elsewhere, NOW, &timing).is_err());
+    // Out of attempts: as many started as it may have, or the most in all.
     let mut spent = never(3);
     spent.generation = spent.max_attempts;
+    spent.runs = spent.max_attempts;
     assert_eq!(
         reserve(&spent, &other, &elsewhere, NOW, &timing),
         Err(TransitionError::NoAttemptsLeft { task: TaskId(3) })
     );
+    let mut never_started = never(3);
+    never_started.generation = limits::GENERATIONS_MAX;
+    assert_eq!(
+        reserve(&never_started, &other, &elsewhere, NOW, &timing),
+        Err(TransitionError::NoAttemptsLeft { task: TaskId(3) })
+    );
+    // Attempts that never started leave its attempts to it.
+    let mut unstarted = never(3);
+    unstarted.generation = unstarted.max_attempts;
+    assert!(reserve(&unstarted, &other, &elsewhere, NOW, &timing).is_ok());
 }
