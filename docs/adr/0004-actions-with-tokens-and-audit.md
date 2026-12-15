@@ -1,6 +1,6 @@
 # 4. Actions behind tokens, roles and an audit log
 
-Date: 2026-12-14. Status: accepted. Supersedes [ADR 1](0001-read-only-first.md).
+Date: 2026-12-14. Status: accepted, amended by [ADR 9](0009-remembered-devices.md) (sessions kept in the state store, remembered devices, signing in from another device). Supersedes [ADR 1](0001-read-only-first.md).
 
 ## Context
 

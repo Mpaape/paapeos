@@ -1,0 +1,79 @@
+# 9. Remembered devices, and signing in from another device
+
+Date: 2026-12-15. Status: proposed. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (sessions survive a restart).
+
+## Context
+
+ADR 4 exchanges an API token for a session cookie, and keeps sessions in memory: they end after `[auth] session_hours` and on every restart. On a phone that is the wrong trade. paapeOS is opened from the home screen many times a day, the server restarts with each update, and every time the owner has to find and paste a 64-character token again. A longer `session_hours` does not help, since a restart still ends every session.
+
+Typing a token is the second problem. A new browser, a television or a fresh terminal needs a token copied from somewhere, which tempts people to keep tokens in notes and chats. Phones and televisions solve this with the OAuth 2.0 device authorization grant ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)): the new device shows a short code, and a person approves it from a device where they are already signed in.
+
+paapeOS is still one binary with its own embedded database (redb, `[state] path`) and no identity provider. Identity is an API token, and a token can leave the configuration or change role at any time.
+
+## Decision
+
+**Sessions are records behind a port.** The core gains a `SessionStore` port. It is kept in the state database when `[state] path` is set, and in memory otherwise. A record holds only digests of its secrets (SHA-256; the secrets are 256 random bits) and the least metadata the Devices page needs:
+
+- who signed in and with what role;
+- what they proved it with (a fingerprint of the token's hash), and that credential's role at the time;
+- a rough device label from the `User-Agent` (`Firefox · Android`);
+- the device that approved it, if any;
+- whether it is remembered;
+- when it was created and last used, and when it ends.
+
+Every write names the version it read, and the store refuses a stale one. A state file without the table gains it on open.
+
+**Remembering is the person's choice, and only offered when it is true.** `/login` offers "Remember this device" only when the store survives a restart. Unticked, a session lasts `session_hours` from sign-in, as before. Ticked, it renews itself as it is used, and ends after `[auth] remember_idle_days` without use (30 by default) and after `remember_max_days` in any case (90 by default, at most 400, the longest a browser keeps a cookie). The cookie's `Max-Age` follows the session's end. With sessions in memory the page says that a session lasts `session_hours` or until the server restarts, and offers nothing more.
+
+**A browser's secret rotates, tolerating tabs.** After 15 minutes of use, the next response carries a new secret. Until that secret comes back, the old one keeps working, so an answer lost on the way signs nobody out. Once the new one has been used, the old one is still accepted for 60 seconds, for requests already on their way from another tab or a slow network. A secret replaced earlier than that (up to 16 are remembered) means a copy is in other hands. The session is ended and the event audited as `session.use`, so whoever holds the copy, thief or owner, has to sign in again.
+
+**A session is checked against its credential on every request.** It ends when its token leaves the configuration, is replaced by another with the same name, or changes role, as well as on sign-out, on revocation and on expiry. A session's role is never above its token's current role.
+
+**A device signs in by being approved, not by typing a token.** The steps follow RFC 8628:
+
+1. The device asks for a code (`POST /api/v1/device/code`, or "Sign in from another device" on `/login`). It gets a secret *device code*, a *user code* of eight consonants in two groups (`BCDF-GHJK`), the address to approve it, and a QR code of that address drawn as SVG on the server.
+2. A person signed in with a browser enters or scans the code on `/device`. The page shows what asks, from which address, when, and the role it will get. Approving is a `POST` with a CSRF token, never a link. The role granted is at most the approver's own: an operator grants viewer or operator, a viewer only viewer.
+3. The device polls `POST /api/v1/device/token` (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`). It collects the grant once:
+   - a browser gets a remembered session;
+   - a program such as `paapeos login` gets a credential of its own (`paapeos_device_…`), sent as a bearer token. It does not rotate, lasts like a remembered session (or `session_hours` when sessions are in memory), and is listed and revoked with the others.
+
+The rules of the grant:
+
+- A request lasts 10 minutes and works once. The user code alone is never enough: collecting the grant needs the device code.
+- At most 16 requests wait at once. Each address may ask 5 times a minute, and each person may look up 10 codes a minute.
+- Both codes are kept as digests and compared in constant time.
+- Requests, approvals, denials and expiries are audited.
+- Requests live in memory: a restart cancels them, and the device asks again.
+
+**Devices page and API.** `/sessions` lists every session for an operator, and those signed in with the caller's own token otherwise. It marks this device, and offers "Sign out here" and "Revoke" for each other one. The same list is `GET /api/v1/sessions` and `DELETE /api/v1/sessions/{id}`, and on the command line `paapeos sessions list|revoke`. Opening, ending and revoking a session are audited.
+
+**Cookies and caches stay as ADR 4 and ADR 5 set them.** The session cookie is still `HttpOnly; Secure; SameSite=Strict`, and forms still carry the CSRF token. A response that replaces a secret is `no-store`. Renewal never happens on what the service worker keeps (`/offline`, `/sw.js`, the manifest, `/assets/`). No secret goes in a URL or in the log: the user code is in the approval link, but it is not a credential.
+
+**Program clients are unchanged.** The command line, the terminal interface and MCP still send a bearer token. A device credential is only another kind of bearer token.
+
+## Threats
+
+- **A stolen cookie** (malware on the device, a copied profile). It works until it is used from two places: the rotation then ends the session, at the latest about 15 minutes of use later. Until then, `/sessions` shows the device with its last use, and revoking it ends it at once. `HttpOnly` keeps it from scripts, `Secure` from plain HTTP, and `SameSite=Strict` from other sites' requests. Only digests are stored, so a copy of the state file opens no session.
+- **A replayed secret.** It is accepted only as the secret just replaced, within 60 seconds. After that it ends the session and is audited.
+- **Concurrent tabs.** Several requests with the same secret are expected. Renewals are compare-and-swap writes, so only one new secret is handed out at a time, and the old secret stays valid for the grace window. A tab that misses the new cookie picks it up from the next answer.
+- **A lost device.** Revoke it from any other device, or with `paapeos sessions revoke`. Removing or replacing the token it signed in with ends every session opened with that token. A remembered session also ends on its own after `remember_idle_days` without use.
+- **Phishing the approval.** Someone may send the owner a code and hope they approve it. The approval page says plainly to approve only a sign-in started on a device in front of you that shows the same code. It shows where the request came from and the role it grants, needs an explicit `POST` with a CSRF token, and caps the role at the approver's.
+- **Guessing a user code.** There are 20⁸ codes (about 2.6 × 10¹⁰), at most 16 are valid at a time for 10 minutes, and lookups are limited per person and audited. Even a correct guess only shows the request: collecting it still needs the device code.
+
+## Consequences
+
+- On a phone, paapeOS stays signed in across restarts and updates for as long as it is used at least every `remember_idle_days`, and never more than `remember_max_days`.
+- A new device or terminal signs in without a token being copied anywhere.
+- The state file holds a sessions table. A 0.9.0 file opens unchanged and gains it.
+- Each session writes to the state store at most about once a minute, to note its last use.
+- Removing a token from the configuration now ends its sessions, and so do the device credentials it approved.
+- `SameSite=Strict` stays. A link to paapeOS followed from another site (a chat, a mail) arrives without the cookie and shows the sign-in page. Opening paapeOS from the home screen, a bookmark or a scanned QR code is not affected.
+- Device sign-in requests do not survive a restart, and a form loaded before a restart is refused once, because its CSRF key changes.
+
+## Alternatives
+
+- **A longer `session_hours` only.** It does not survive a restart, and a long session that never rotates is a long-lived bearer secret.
+- **Signed, stateless cookies (a JWT or similar).** They cannot be listed or revoked one by one, and they make reuse undetectable. paapeOS already has a database.
+- **Single sign-on with OpenID Connect.** It is the right answer when an identity provider exists, and it is planned for 0.10. It needs a provider that many installations do not run, and it would not remove the need for sessions that last on a phone. This model is ready for it: a session names its origin as an opaque string (a token fingerprint today, an issuer and subject then), and the store, the rotation, the Devices page and device approval do not depend on how someone proved who they are.
+- **Approving devices with the user code alone, or by a link.** The first lets whoever reads the code over a shoulder take the session. The second lets a forged link approve a device. RFC 8628 rules out both.
+- **Keeping pending device requests in the state store.** They last 10 minutes; keeping them in memory avoids writing secrets' digests that are about to expire, and a restart only means asking again.
