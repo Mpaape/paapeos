@@ -281,6 +281,10 @@ impl Git {
             "protocol.ssh.allow=always",
             "-c",
             "protocol.git.allow=always",
+            // The files are the commit's bytes on every system: no line-ending
+            // conversion from the machine's own git configuration.
+            "-c",
+            "core.autocrlf=false",
         ]);
         if self.local {
             command.args(["-c", "protocol.file.allow=always"]);
