@@ -1,4 +1,4 @@
-//! Draws the [`App`] on a ratatui frame. See `docs/TUI_DESIGN.md`.
+//! Draws the [`App`] on a ratatui frame. See `docs/explanation/tui-design.md`.
 
 use super::app::{App, Focus};
 use super::theme::Theme;

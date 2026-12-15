@@ -6,7 +6,7 @@
 
 const KUBERNETES: &str = include_str!("../../../deploy/kubernetes/paapeos.yaml");
 const COMPOSE: &str = include_str!("../../../deploy/compose/compose.yaml");
-const DEPLOY_DOC: &str = include_str!("../../../docs/deploy.md");
+const DEPLOY_DOC: &str = include_str!("../../../docs/how-to/install-offline.md");
 
 fn image() -> String {
     format!("ghcr.io/mpaape/paapeos:{}", env!("CARGO_PKG_VERSION"))
@@ -33,7 +33,10 @@ fn the_compose_file_runs_this_version() {
 #[test]
 fn the_deploy_guide_loads_this_version() {
     let tar = format!("paapeos-image-{}-amd64.tar", env!("CARGO_PKG_VERSION"));
-    assert!(DEPLOY_DOC.contains(&tar), "docs/deploy.md must name {tar}");
+    assert!(
+        DEPLOY_DOC.contains(&tar),
+        "docs/how-to/install-offline.md must name {tar}"
+    );
 }
 
 #[test]

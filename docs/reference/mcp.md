@@ -1,0 +1,85 @@
+# MCP reference
+
+`POST /mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io)
+over HTTP, so an AI agent can read the homelab through tools and, with an
+operator's token, carry out the one action. How to connect a client is in
+[Connect an agent over MCP](../how-to/connect-an-agent-mcp.md).
+
+## Transport
+
+- One JSON-RPC 2.0 message per `POST` request, one JSON answer. A
+  notification (a message without `id`) gets no answer.
+- No event stream: `GET /mcp` answers 405. No session is kept between
+  requests.
+- Protocol revisions `2025-06-18`, `2025-03-26` and `2024-11-05`. `initialize`
+  answers with the revision the client asked for when it is one of these,
+  else the newest.
+- Methods: `initialize`, `ping`, `tools/list` and `tools/call`. Any other
+  method is error `-32601`.
+- Access follows the route's rule (`read`): open to anyone in open mode, a
+  token or a session in token mode. A request that carries an `Origin` header
+  from another site is refused, so a web page cannot drive the endpoint
+  through a browser.
+
+The `initialize` answer carries these instructions for the model:
+
+> A view of a homelab. Call lab_context first: it holds the owner's rules and
+> the live state. The read tools return one module each as JSON, where every
+> section is ready, not_configured or failed. restart_workload changes the
+> lab: use it only when the owner asked, with an operator token; every call is
+> audited.
+
+## Read tools
+
+None takes arguments. Each is annotated `readOnlyHint: true`. Every tool but
+`lab_context` returns its JSON both as text and as `structuredContent`; it is
+the same JSON as the matching route of the [HTTP API](api.md). A test calls
+every read tool, and another checks that this table lists each of them.
+
+| Tool | Title | Returns |
+|---|---|---|
+| `lab_context` | Lab context | Start here. One Markdown document: the owner's rules and notes, then the live state of every module. |
+| `overview` | Overview | Overall health and the list of what needs attention right now. |
+| `apps` | Apps | Every web app with its URL and whether it answers. |
+| `agents` | Agents | The AI agents running in the lab, each with its workload and health. |
+| `infra` | Infrastructure | Machines with CPU, memory and disk; cluster nodes; workloads with ready and desired replicas. |
+| `storage` | Storage | Filesystems with free space and replicated volumes with their health. |
+| `network` | Network | Each DNS server and how it resolves every name that matters. |
+| `monitoring` | Monitoring | Alerts firing now and every health check. |
+| `media` | Media | Media libraries with their size and what is playing. |
+| `code` | Code | Repositories on the code host. |
+| `machine_learning` | Machine learning | Models served and published. |
+| `vault` | Vault | Whether the password vault answers. Never returns secrets. |
+| `services` | Service map | Every registered service: its adapter, what it provides, the modules it feeds, where it runs and whether it answers. |
+| `inventory` | Inventory | The machines and devices of the lab as the owner declared them: address, role, OS, hardware, what runs there and how to reach each. |
+| `adapters` | Adapters | The kinds of service that can be registered, with the options each accepts. |
+| `routes` | Route catalog | Every HTTP route this server answers, with what it returns. |
+
+## Action tool
+
+| Tool | Title | Does |
+|---|---|---|
+| `restart_workload` | Restart a workload | Rolling restart of a cluster workload, the action of `POST /api/v1/actions/restart`. |
+
+- **Arguments:** `namespace` (string), `kind` (`Deployment`, `StatefulSet` or
+  `DaemonSet`) and `name` (string), all required; nothing else is accepted.
+- **Annotations:** `readOnlyHint: false`, `destructiveHint: true`,
+  `idempotentHint: false`, `openWorldHint: false`.
+- **Who:** a bearer token of role `operator`. A browser session is not
+  accepted, because it cannot prove that the call is not forged.
+- **Result:** the audit event, as text and `structuredContent`, with
+  `isError: true` unless the outcome is `succeeded`. Refusals (not an
+  operator, a namespace not in `[actions] restart_namespaces`, nothing that
+  can restart) are audited like every attempt.
+
+## Errors
+
+| Code | When |
+|---|---|
+| `-32600` | the message has no `method` |
+| `-32601` | the method is not one of the four above |
+| `-32602` | a tool call without a name, an unknown tool, or wrong arguments to `restart_workload` |
+| `-32603` | the answer could not be encoded |
+
+A tool that runs but fails (a refused restart, no token) is not a protocol
+error: it is a result with `isError: true` and the reason as text.

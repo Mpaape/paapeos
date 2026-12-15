@@ -8,7 +8,7 @@
 //! [`WorkloadControl::restart`]: a `patch` of the pod template's
 //! `kubectl.kubernetes.io/restartedAt` annotation, what `kubectl rollout
 //! restart` does. It needs the `patch` verb, which the read-only role does
-//! not grant (see `docs/deploy.md`).
+//! not grant (see `docs/how-to/allow-restart.md`).
 
 use crate::http::{self, base, expect, json, secret, text, HttpSettings};
 use async_trait::async_trait;

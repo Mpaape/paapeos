@@ -47,7 +47,7 @@ rules:
 # Restarting workloads (the only write) is NOT granted here. It needs
 # `patch` on deployments, statefulsets and daemonsets, granted per namespace
 # with a Role and a RoleBinding for each namespace listed in
-# `[actions] restart_namespaces`; see "Allowing restarts" in docs/deploy.md:
+# `[actions] restart_namespaces`; see docs/how-to/allow-restart.md:
 #
 #   kind: Role
 #   metadata: {name: paapeos-restart, namespace: <allowed namespace>}

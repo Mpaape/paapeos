@@ -57,7 +57,7 @@ sample_seconds = 60        # one health sample of every service per cycle
 # category) and `health_path` (asked to learn whether it answers).
 # `token_file` is refused on adapters that send no token (vaultwarden, web);
 # Prometheus, Alertmanager and Gatus send it as a bearer token.
-# docs/adapters.md lists every adapter's options.
+# docs/reference/adapters.md lists every adapter's options.
 #
 # The older `[providers.*]` blocks still work but are deprecated: paaped logs
 # a warning and reads each one as the service below with the same id.
@@ -180,14 +180,14 @@ category = "media"
 # in the context for agents, so an agent looks a machine up instead of being
 # told. Only `name` is required. Never put a secret here.
 # [[inventory]]
-# name = "nas"
-# address = "192.0.2.20"
+# name = "storage-1"
+# address = "10.0.0.20"
 # role = "storage"
-# os = "Debian 13"
-# hardware = "8 cores, 16 GB, 5 x 8 TB"
-# access = "ssh by key as root"
-# runs = ["media server", "model hub"]
-# notes = "The pool is RAIDZ1."
+# os = "Linux"
+# hardware = "4 cores, 8 GB, 2 x 4 TB"
+# access = "ssh by key"
+# runs = ["file shares", "backups"]
+# notes = "The disks are a mirror."
 
 # Long-running AI agents: an assistant, a coding agent, a memory server.
 # Each one is up when its workload is ready and, when given, its URL answers.

@@ -3,7 +3,7 @@
 //! Keys: `q` `Esc` `Ctrl-C` quit · `↑↓` `j k` move · `←→` `h l` focus ·
 //! `Tab` `Shift-Tab` module · `Enter` open or act · `PgUp` `PgDn` `g` `G`
 //! scroll · `r` refresh · `R` refresh all · `/` filter · `y` copy the
-//! equivalent command · `?` help. See `docs/TUI_DESIGN.md`.
+//! equivalent command · `?` help. See `docs/explanation/tui-design.md`.
 //!
 //! The interface never waits on the network: every request runs in its own
 //! task and comes back as a message on a channel, and keys are read on a

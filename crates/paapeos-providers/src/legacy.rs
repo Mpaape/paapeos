@@ -14,7 +14,7 @@ use std::path::PathBuf;
 /// What the composition root logs when a file still uses `[providers]`.
 pub const DEPRECATION: &str = "the [providers] section is deprecated and will be removed in a \
      future release; declare each service as a [[services]] block instead (see \
-     config.example.toml and docs/services.md)";
+     config.example.toml and docs/how-to/add-a-service.md)";
 
 /// The `[providers]` section: one optional block per product.
 #[derive(Debug, Clone, Default, Deserialize)]

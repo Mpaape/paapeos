@@ -1,5 +1,5 @@
 //! Every route of the server is reachable from the command line, and the
-//! documents say so. See `docs/CLI_TUI_PARITY.md`.
+//! documents say so. See `docs/reference/cli-tui-parity.md`.
 
 use clap::CommandFactory;
 use paapeos_cli::args::Cli;
@@ -7,7 +7,7 @@ use paapeos_cli::parity::{self, Tui};
 use paapeos_core::model::Module;
 
 fn document(name: &str) -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/reference/");
     std::fs::read_to_string(format!("{path}{name}")).expect("the document exists")
 }
 
@@ -64,12 +64,12 @@ fn every_command_named_exists() {
 
 #[test]
 fn the_parity_document_lists_every_route() {
-    let text = document("CLI_TUI_PARITY.md");
+    let text = document("cli-tui-parity.md");
     for entry in parity::ROUTES {
         let row = format!("| `{}` | `{}` |", entry.method, entry.path);
         assert!(
             text.contains(&row),
-            "CLI_TUI_PARITY.md has no row starting {row}"
+            "docs/reference/cli-tui-parity.md has no row starting {row}"
         );
     }
 }
@@ -79,7 +79,10 @@ fn the_reference_documents_every_command() {
     let text = document("cli.md");
     for command in Cli::command().get_subcommands() {
         let heading = format!("### `paapeos {}", command.get_name());
-        assert!(text.contains(&heading), "docs/cli.md has no {heading}");
+        assert!(
+            text.contains(&heading),
+            "docs/reference/cli.md has no {heading}"
+        );
     }
 }
 

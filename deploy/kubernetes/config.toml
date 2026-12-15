@@ -10,6 +10,6 @@ adapter = "kubernetes"
 discover_ingresses = true
 
 # Reading is open to anyone who reaches the service until you set
-# mode = "token" and add tokens (paaped token new). See docs/deploy.md.
+# mode = "token" and add tokens (paaped token new). See docs/how-to/enable-token-login.md.
 [auth]
 mode = "open"

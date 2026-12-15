@@ -63,7 +63,7 @@ Without `--json`, module commands draw the module's screen, the same blocks as t
 
 Text from the server is cleaned before it is printed: control characters (escape sequences, carriage returns) and bidirectional overrides are shown escaped (`\x1B`), so a provider cannot move the cursor or recolour the terminal.
 
-With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [api.md](api.md). An error is printed as `{"error": {"kind": "...", "message": "..."}}`.
+With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "..."}}`.
 
 ## Exit codes
 
@@ -204,7 +204,7 @@ Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, 
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 
-The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [TUI_DESIGN.md](TUI_DESIGN.md) for its keys and rules.
+The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
 
 ### `paapeos completions <shell>`
 
@@ -219,5 +219,5 @@ paapeos completions powershell >> $PROFILE
 
 ## See also
 
-- [CLI_TUI_PARITY.md](CLI_TUI_PARITY.md): which command reaches each route of the server.
-- [api.md](api.md): the JSON API, tokens and the MCP endpoint.
+- [Parity](cli-tui-parity.md): which command reaches each route of the server.
+- [HTTP API](api.md) and [MCP](mcp.md): the routes, tokens and tools.

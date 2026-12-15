@@ -1,0 +1,254 @@
+# HTTP API reference
+
+Every route the server answers, from the route catalog
+(`paapeos_web::routes::catalog`) and kept in step with it by a test
+(`crates/paapeos-web/tests/api_reference.rs`): a route that is added or
+removed, or whose kind or access rule changes, fails the build until this
+page says so. The same table, as JSON, is served at `GET /api/v1/routes`.
+
+paapeOS answers four kinds of client from one process:
+
+| Client | Entry | Format |
+|---|---|---|
+| People | pages such as `/` and `/infra` | HTML; no script but the service worker |
+| Native clients and scripts | `/api/v1/*` | JSON |
+| Other front ends (phone, TV, desktop, the terminal) | `/api/v1/ui/{module}` | JSON: the screen as generic blocks, translated |
+| AI agents | `/api/v1/context` and `/mcp` | Markdown, Model Context Protocol ([MCP reference](mcp.md)) |
+
+Reading is open by default; `[auth] mode = "token"` puts every route that is
+not `public` behind a token. One route changes something: the restart action.
+
+## Routes
+
+**Kind** says what the route is for. **Access** says who may call it:
+
+| Access | Open mode | Token mode |
+|---|---|---|
+| `public` | anyone | anyone |
+| `read` | anyone | a token or a session |
+| `act` | a token or a session | a token or a session |
+
+Whether the caller may carry out an action (the `operator` role) is decided
+by the action itself, which records the refusal.
+
+### Pages (HTML for people)
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/` | page | read | Overview: overall health and what needs attention |
+| `GET` | `/apps` | page | read | Every web app, with whether it answers |
+| `GET` | `/media` | page | read | Media libraries and what is playing |
+| `GET` | `/code` | page | read | Repositories on the code host |
+| `GET` | `/agents` | page | read | AI agents and the workloads that run them |
+| `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
+| `GET` | `/storage` | page | read | Filesystems and replicated volumes |
+| `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/monitoring` | page | read | Firing alerts and health checks |
+| `GET` | `/ml` | page | read | Models served and published |
+| `GET` | `/vault` | page | read | Whether the password vault answers |
+| `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
+| `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
+| `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
+| `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
+| `GET` | `/login` | page | public | Sign in: exchange an API token for a browser session |
+| `POST` | `/login` | page | public | Sign in form (token, next): sets an HttpOnly session cookie |
+| `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
+| `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
+
+### JSON API (clients, scripts and agents)
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/context` | api | read | Markdown for agents: the owner's notes, then the live state of every module |
+| `GET` | `/context.md` | api | read | Same document as /api/v1/context |
+| `GET` | `/api/v1/routes` | api | read | This catalog |
+| `GET` | `/api/v1/version` | api | public | Server name and version |
+| `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the token's name and role |
+| `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended |
+| `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
+| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({namespace, kind, name}); operator only, audited |
+| `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
+| `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
+| `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
+| `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
+| `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
+| `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
+| `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
+| `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
+| `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
+| `GET` | `/api/v1/ml` | api | read | Model sources and their models |
+| `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |
+| `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, health |
+| `GET` | `/api/v1/inventory` | api | read | Machines and devices as the owner declared them: address, role, hardware, how to reach each |
+| `GET` | `/api/v1/adapters` | api | read | Kinds of service this build can talk to, with the options each accepts |
+| `GET` | `/api/v1/ui/{module}` | api | read | One module's screen as generic blocks, translated (Accept-Language): for any front end |
+
+### MCP (AI agents)
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `POST` | `/mcp` | mcp | read | Model Context Protocol over HTTP: one JSON-RPC message per request |
+
+### System (the server itself)
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/healthz` | system | public | Liveness probe |
+| `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
+| `GET` | `/manifest.webmanifest` | system | public | Web app manifest, to install the interface as an app |
+| `GET` | `/sw.js` | system | public | Service worker: keeps the offline page and the interface's files, never data |
+| `GET` | `/offline` | system | public | What the installed app shows when the server cannot be reached |
+
+Module routes (`/api/v1/<module>`) answer the module's aggregate as
+`paapeos-app` serializes it (`Overview`, `Infra`, `Storage`...); every piece
+of data in it is a [section](#sections). `/api/v1/ui/{module}` takes the
+module's slug: `overview`, `apps`, `media`, `code`, `agents`, `infra`,
+`storage`, `network`, `monitoring`, `ml`, `vault` or `services`.
+
+## Authentication
+
+Clients send an API token:
+
+```sh
+curl -s -H "Authorization: Bearer $PAAPEOS_TOKEN" https://paapeos.homelab.example/api/v1/whoami
+```
+
+```json
+{ "mode": "token", "signed_in": true, "name": "phone", "role": "operator", "via": "token" }
+```
+
+The owner creates a token and gets the entry for the configuration file with:
+
+```sh
+paaped token new --name phone --role operator
+echo "$TOKEN" | paaped token hash     # the hash of an existing token
+```
+
+Each route has an access rule, listed as **Access** in the [route table](#routes).
+
+| Status | Meaning |
+|---|---|
+| 401 | no token or session where one is needed, or a bearer token that is not valid (`WWW-Authenticate: Bearer`) |
+| 403 | the action was refused (body: the audit event), or a browser form without its CSRF token |
+
+People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). A page asked for without a session in token mode redirects there.
+
+
+How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
+
+## Actions
+
+### `POST /api/v1/actions/restart`
+
+Rolling restart of a workload, the way `kubectl rollout restart` does it.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -d '{"namespace":"apps","kind":"Deployment","name":"wiki"}' \
+  https://paapeos.homelab.example/api/v1/actions/restart
+```
+
+`kind` is `Deployment`, `StatefulSet` or `DaemonSet`. The answer is the audit event:
+
+```json
+{ "at": "2026-12-14T18:00:00Z", "actor": "phone", "action": "workload.restart",
+  "target": "Deployment apps/wiki", "outcome": { "result": "succeeded" } }
+```
+
+| Status | Outcome |
+|---|---|
+| 200 | `succeeded`: the cluster accepted the restart |
+| 400 | the body is not `{namespace, kind, name}` or the kind is unknown (not audited) |
+| 403 | `refused`: not an operator, a namespace not in `[actions] restart_namespaces`, an invalid name, or nothing configured that can restart (`detail` says which) |
+| 502 | `failed`: the cluster refused or did not answer (`detail` has its error) |
+| 503 | the audit log cannot be written; when the request itself could not be recorded nothing was done |
+
+A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.
+
+### `GET /api/v1/audit?limit=100`
+
+The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once.
+
+### `GET /api/v1/history/{service}?limit=1440`
+
+One service's health samples, newest first (at most 10000), by service `id`; 404 for an unknown id. One sample of every service is taken every `[state] sample_seconds` and kept for `history_days`.
+
+```json
+{ "state": "ready", "data": [{ "at": "2026-12-14T18:00:00Z", "health": "up" }] }
+```
+
+### `GET /api/v1/whoami`
+
+The access mode and who the caller is (`name` and `role` are `null` for an anonymous caller in open mode).
+
+
+How to allow it: [Allow the restart action](../how-to/allow-restart.md).
+
+## Sections
+
+Every piece of data in a JSON answer is a section in one of three states:
+
+```json
+{ "state": "ready", "data": [] }
+{ "state": "not_configured" }
+{ "state": "failed", "data": "prometheus: connection failed" }
+```
+
+An empty list inside `ready` means the provider answered and has nothing. It is never used to hide a failure.
+
+
+## Errors
+
+An unknown address answers 404: a page with the navigation, or
+`{"error": "not_found"}` under `/api/` and for clients that ask for JSON.
+Every answer, errors included, carries the content security policy,
+`X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (files of the
+interface excepted) and `Referrer-Policy: same-origin`.
+
+## Screens for other front ends
+
+`GET /api/v1/ui/{module}` returns a module's screen as the kernel built it:
+`{ module, title, blocks }`, in the language of `Accept-Language` (`en`,
+`es`, `pt`). The built-in pages are drawn from exactly this. The block
+contract is explained in [UI in blocks](../explanation/ui-blocks.md).
+
+## Context for agents
+
+`GET /api/v1/context` (also `/context.md`) returns one Markdown document: the
+owner's notes file (`[context] notes_file`), then the live state of every
+module, the inventory and the routes. An agent that reads it knows the rules
+of the house and what is true right now. The same document is the MCP tool
+`lab_context`.
+
+## The route catalog
+
+Every route is declared once, in `crates/paapeos-web/src/routes.rs`: method,
+path, kind, access and a one-line summary, next to the controller that serves
+it. Four things are built from or checked against that table, so they cannot
+drift apart:
+
+- the HTTP router;
+- `GET /api/v1/routes`, which returns the table as JSON;
+- the "Routes" section of the context for agents;
+- this page, by the test named above.
+
+A test also requests every `GET` route in the catalog and fails if one is not
+served, and another checks that the `paapeos` command reaches every route
+([parity](cli-tui-parity.md)).
+
+```sh
+curl -s -H "Authorization: Bearer $PAAPEOS_TOKEN" https://paapeos.homelab.example/api/v1/routes
+```
+
+```json
+[{ "method": "GET", "path": "/api/v1/overview", "kind": "api", "access": "read",
+   "summary": "Overall health and the list of what needs attention" }]
+```
+
+## Adding a route
+
+1. Write the controller function in `controllers/` (pages, api, mcp or system). It asks a use case and shapes the answer; it holds no logic.
+2. Add one line to the catalog in `routes.rs`, with `.with(Access::...)` when it is not the default (`read`, or `public` for system routes). An action goes through a use case that audits it; a controller never calls a write port.
+3. Add its row to the route table on this page; the test fails until you do.
+4. For a new MCP read tool, add it to `TOOLS` in `mcp.rs`, to the `match` in `call_tool` and to the [MCP reference](mcp.md). A test calls every read tool and checks that the MCP reference lists it.
+

@@ -29,7 +29,7 @@ A client that only wants the model had to take all of it, and every new product 
 
 8. **Write ports are declared before they are used.** `WorkloadControl`, `StateStore` and `AuditLog` are in `ports` with their contract documented and no implementation. They are not part of `Providers` yet; the release that adds sign-in wires them in, as ADR 1 requires. (Done in 0.9: see [ADR 4](0004-actions-with-tokens-and-audit.md).)
 
-9. **Documented by rule.** `[workspace.lints]` denies missing docs and broken intra-doc links, and clippy denies missing `# Errors` and `# Panics` sections. The core is fully documented now; the other crates carry a temporary `#![allow(missing_docs)]` marked `TODO(docs)`.
+9. **Documented by rule.** `[workspace.lints]` denies missing docs and broken intra-doc links, and clippy denies missing `# Errors` and `# Panics` sections. The core is fully documented now; the other crates carry a temporary `#![allow(missing_docs)]` marked `TODO(docs)`. (Done in 0.9: every crate denies missing docs, and each has a README that is also its crate documentation.)
 
 ## Consequences
 

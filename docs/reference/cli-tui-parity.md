@@ -5,7 +5,7 @@ Every route of the server's catalog (`GET /api/v1/routes`, declared once in `paa
 - a route of the catalog has no entry in `ROUTES`, or an entry names a route that no longer exists;
 - an entry names a command or an option that `paapeos` does not have;
 - a module has no place in the terminal interface;
-- this document has no row for a route, or `docs/cli.md` has no section for a command.
+- this document has no row for a route, or `docs/reference/cli.md` has no section for a command.
 
 So a new route cannot ship without a command, and a new command cannot ship without its documentation.
 

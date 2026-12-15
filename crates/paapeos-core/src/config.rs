@@ -125,7 +125,7 @@ fn default_category() -> String {
 }
 
 /// One service of the homelab: what it is, where it answers and which adapter
-/// talks to it. See `docs/services.md`.
+/// talks to it. See `docs/explanation/services-and-adapters.md`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceEntry {

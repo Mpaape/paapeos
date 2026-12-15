@@ -1,5 +1,5 @@
 //! How every route of the server is reached from the command line and the
-//! terminal interface. `docs/CLI_TUI_PARITY.md` is the same table for
+//! terminal interface. `docs/reference/cli-tui-parity.md` is the same table for
 //! people; tests fail when a route of the catalog is missing here, when a
 //! command named here does not exist, or when the document leaves a route out.
 

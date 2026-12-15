@@ -1,0 +1,56 @@
+# paapeOS documentation
+
+The documentation follows [Diátaxis](https://diataxis.fr): tutorials to
+learn, how-to guides to get something done, reference to look things up,
+and explanation to understand. The API of each crate is in its rustdoc
+(`cargo doc --workspace --no-deps --open`); each crate's README is also its
+crate documentation.
+
+## Tutorials: learn by doing
+
+- [Your first paapeOS with Docker Compose](tutorials/first-deploy-compose.md)
+- [Your first paapeOS on Kubernetes](tutorials/first-deploy-kubernetes.md)
+- [Your first adapter](tutorials/first-adapter.md)
+
+## How-to guides: get something done
+
+- [Add a service](how-to/add-a-service.md)
+- [Turn on token sign-in](how-to/enable-token-login.md)
+- [Allow the restart action](how-to/allow-restart.md)
+- [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
+- [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
+- [Install paapeOS on a phone as an app](how-to/install-as-app.md)
+- [Run with systemd](how-to/run-with-systemd.md)
+- [Install without a registry](how-to/install-offline.md)
+- [Update paapeOS](how-to/update.md)
+- [Publish a release](how-to/publish-a-release.md) (maintainers)
+
+## Reference: look it up
+
+- [Configuration](reference/configuration.md): every key, its type and default
+- [HTTP API](reference/api.md): every route, generated from the route catalog and checked by a test
+- [MCP](reference/mcp.md): every tool for AI agents
+- [Command line](reference/cli.md): every command, option, variable and exit code
+- [Command line and terminal parity](reference/cli-tui-parity.md): which command reaches each route
+- [Adapters](reference/adapters.md): every kind of service, what it reads, its options
+
+## Explanation: understand
+
+- [Architecture](explanation/architecture.md): the hexagon, a request end to end, where a change belongs
+- [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
+- [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
+- [Security model](explanation/security.md): threat model, tokens, actions and audit
+- [Terminal interface design](explanation/tui-design.md)
+- [Use cases](explanation/use-cases.md): the question each module answers
+- [Why Rust](explanation/why-rust.md)
+- [Architecture decision records](adr/README.md)
+
+## Project
+
+- [Roadmap](roadmap.md)
+- [Changelog](../CHANGELOG.md)
+- [Contributing](../CONTRIBUTING.md) · [Code of conduct](../CODE_OF_CONDUCT.md) · [Security policy](../SECURITY.md)
+
+The documentation is written in English. The top-level README is also in
+[Spanish](../README.es.md) and [Portuguese](../README.pt-BR.md), and the
+interface itself speaks all three.

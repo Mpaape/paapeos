@@ -1,6 +1,9 @@
 # Use cases
 
-Each module answers one question a person actually asks. A module shows data only when a provider supplies it.
+Each module answers one question a person actually asks. This page explains
+what each one is for; [the API reference](../reference/api.md) lists their
+routes and [the configuration reference](../reference/configuration.md) what
+fills them. A module shows data only when a provider supplies it.
 
 ## Context for agents: "What does an AI agent need to know to work here?"
 
@@ -20,11 +23,11 @@ Each module answers one question a person actually asks. A module shows data onl
 
 - **Shows:** every web app as a tile that opens it, with whether it answers right now.
 - **Source:** apps listed in the configuration file, plus every Kubernetes Ingress host. Declaring an app once is enough; an Ingress needs no declaration at all.
-- **Answering** means any response below HTTP 500: a login page is an app that works. Apps are probed at most once every 15 seconds, however many people are looking.
+- **Answering** means any response below HTTP 500: a login page is an app that works. "Not found" (404, 410) and "misdirected" (421) mean something answers but not the app, so the app is degraded. Apps are probed at most once every 15 seconds, however many people are looking.
 
 ## Media: "What can we watch, and what is playing?"
 
-- **Shows:** each library of the media server with how many titles it holds, and what is playing right now, for whom and on which player.
+- **Shows:** each library of the media server with how many titles it holds, and what is playing right now, for whom and on which player; download queues and speeds; what the media managers are missing; requests waiting for approval.
 - **Needs** a token the server accepts, kept in a file. paapeOS reads libraries and sessions with it and nothing else.
 - **Does not** play, transcode or control playback yet.
 
@@ -40,18 +43,19 @@ Each module answers one question a person actually asks. A module shows data onl
 
 ## Infrastructure: "What is running, and where?"
 
-- **Shows:** each machine with CPU, memory and free space on its root filesystem; cluster nodes with readiness, roles and version; workloads with ready and desired replicas.
+- **Shows:** each machine with CPU, memory and free space on its root filesystem; cluster nodes with readiness, roles and version; workloads (daemon sets included) with ready and desired replicas; scheduled jobs and their failed runs.
+- **Acts:** an operator may restart a workload of a namespace the owner allowed; every attempt is audited.
 - **A machine that stops reporting** stays listed for a day, marked down, instead of disappearing.
 
 ## Storage: "How much space is left, and is my data safe?"
 
-- **Shows:** real filesystems per machine with free space and usage; replicated volumes with size, replica count and health.
+- **Shows:** real filesystems per machine with free space and usage; storage pools (ZFS) with their state; disks with their SMART health; the cluster's storage claims; replicated volumes with size, replica count and health.
 - **ZFS pools** appear once, not once per dataset. Used space is the sum of what each dataset holds; space held only by snapshots is not reported by node_exporter and is not counted.
 
 ## Network: "Do all my DNS servers agree?"
 
 - **Why:** a home usually hands out two DNS servers. A name only one of them knows works until that server is down, and then fails in a way that is hard to trace.
-- **Shows:** each DNS server and whether it answers; every app host, plus the names you list, as each server resolves it.
+- **Shows:** each DNS server and whether it answers; every app host, plus the names you list, as each server resolves it; the cluster's load balancer addresses and ingress routes.
 - **Needs attention:** a name a server does not know; servers that give different private addresses for the same name; a server that answers nothing (reported once, not once per name).
 - **Does not** change DNS records. Public names that rotate between addresses are not flagged.
 
@@ -63,9 +67,20 @@ Each module answers one question a person actually asks. A module shows data onl
 ## Machine learning: "Which models do I have?"
 
 - **Shows:** the models each configured server offers (any OpenAI-compatible server) and the public models of a Hugging Face account.
-- **Does not** run inference or download models in 0.1.
+- **Does not** run inference or download models.
 
 ## Vault: "Is the password vault up?"
 
 - **Shows:** that the vault answers, its version, and a link to open it.
 - **Never** reads, lists or proxies secrets. paapeOS holds no vault credential.
+
+## Services: "What runs here, and what feeds each screen?"
+
+- **Shows:** every registered service with its adapter, the modules it feeds, where it runs and whether it answers, with its latest health samples when a history is kept.
+- **Why:** it is the map an agent or a newcomer starts from, and the place to see that a module is empty because its service is down.
+
+## Inventory: "What are the machines, and how are they reached?"
+
+- **Shows:** the machines and devices as the owner declared them (`[[inventory]]`): address, role, system, hardware, what runs there and how each is reached. It is declared, not discovered: it holds what no service can report.
+- **Where:** `GET /api/v1/inventory`, the MCP tool `inventory` and a section of the context for agents. It has no page of its own.
+- **Never** a secret: in open mode anyone who reaches the server reads it.

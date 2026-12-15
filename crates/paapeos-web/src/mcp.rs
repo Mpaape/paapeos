@@ -290,3 +290,31 @@ async fn restart(
         Err(error) => Ok(tool_error(&error.0)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REFERENCE: &str = include_str!("../../../docs/reference/mcp.md");
+
+    #[test]
+    fn the_mcp_reference_lists_every_tool() {
+        for name in TOOLS.iter().map(|tool| tool.name).chain([RESTART_TOOL]) {
+            let row = format!("| `{name}` |");
+            assert!(
+                REFERENCE.contains(&row),
+                "docs/reference/mcp.md has no row for the tool {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mcp_reference_names_every_protocol_version() {
+        for version in PROTOCOL_VERSIONS {
+            assert!(
+                REFERENCE.contains(version),
+                "docs/reference/mcp.md does not name protocol {version}"
+            );
+        }
+    }
+}

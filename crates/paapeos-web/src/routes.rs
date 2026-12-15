@@ -33,7 +33,7 @@ impl Kind {
     }
 }
 
-/// Who may call a route. See `docs/api.md`.
+/// Who may call a route. See `docs/reference/api.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// Anyone, in every mode: the liveness probe, the interface's files,

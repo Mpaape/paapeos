@@ -1,0 +1,28 @@
+# Architecture decision records
+
+Each record states one decision about the structure of paapeOS, with its
+context and consequences, in the style of Michael Nygard. Records are
+numbered in order and never renumbered; a decision that changes gets a new
+record that supersedes or amends the old one, which keeps its text and gets
+a new status.
+
+| # | Decision | Date | Status |
+|---|---|---|---|
+| [1](0001-read-only-first.md) | Read-only first; actions only with sign-in | 2026-12-13 | Superseded by 4 |
+| [2](0002-server-rendered-interface.md) | Server-rendered HTML, no client-side script | 2026-12-13 | Accepted, amended by 5 |
+| [3](0003-core-as-a-stable-api.md) | The core is the contract: domain and presentation, no edges | 2026-12-14 | Accepted |
+| [4](0004-actions-with-tokens-and-audit.md) | Actions behind tokens, roles and an audit log | 2026-12-14 | Accepted |
+| [5](0005-installable-app-and-service-worker.md) | An installable app, and the one script it needs | 2026-12-14 | Accepted |
+| [6](0006-command-line-and-terminal-interface.md) | A command line and terminal interface over the JSON API | 2026-12-14 | Accepted |
+| [7](0007-service-registry.md) | A service registry instead of fixed provider blocks | 2026-12-14 | Accepted |
+| [8](0008-mcp-over-plain-http.md) | MCP over plain HTTP, without sessions or streams | 2026-12-14 | Accepted |
+
+## Writing a new record
+
+1. Copy [template.md](template.md) to `NNNN-short-title.md`, with the next
+   number.
+2. Fill in the context, the decision, the consequences and the alternatives.
+   Start with status `proposed`; it becomes `accepted` when the change that
+   carries it is merged.
+3. Add a row to the table above, and update the status of any record it
+   supersedes or amends.

@@ -1,8 +1,8 @@
 # Adapters reference
 
-Every kind of service paapeOS can read, what it reads, and the keys each one accepts. The same list, as data, is at `GET /api/v1/adapters` and `paaped --adapters`. How services, adapters and capabilities fit together is in [services.md](services.md).
+Every kind of service paapeOS can read, what it reads, and the keys each one accepts. The same list, as data, is at `GET /api/v1/adapters` and `paaped --adapters`. How services, adapters and capabilities fit together is in [Services and adapters](../explanation/services-and-adapters.md).
 
-Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category` and `health_path` (see [services.md](services.md#adding-a-service-of-a-kind-paapeos-already-knows)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
+Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category` and `health_path` (see [the configuration reference](configuration.md#services)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
 
 ## Summary
 
@@ -87,7 +87,7 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 
 Every one needs `get` and `list` (`deploy/kubernetes/paapeos.yaml` grants exactly these). A resource the role does not allow shows as failed (HTTP 403) on its own block; the rest keeps working. A scheduled job is failing when its latest failed run is newer than its last success; a failed run that a later success of the same scheduled job made up for is not listed.
 
-Restarting (the only write) patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation, like `kubectl rollout restart`. It needs `patch` on deployments, statefulsets and daemonsets in each namespace listed in `[actions] restart_namespaces`; see [deploy.md](deploy.md#allowing-restarts).
+Restarting (the only write) patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation, like `kubectl rollout restart`. It needs `patch` on deployments, statefulsets and daemonsets in each namespace listed in `[actions] restart_namespaces`; see [allow the restart action](../how-to/allow-restart.md).
 
 ## vaultwarden
 
