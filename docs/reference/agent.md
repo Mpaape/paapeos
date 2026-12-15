@@ -130,7 +130,11 @@ refused (`input_mismatch`) before anything runs, and the task fails. The
 server has no route to send a bundle yet: bundles reach a machine through
 its bundle directory (a shared mount, say). A git input is fetched with the
 machine's `git` (`https`, `http`, `ssh` or `git`), checked out at its full
-commit id, and the checkout is verified.
+commit id, and the checkout is verified. An input's path, like a process's
+working directory, must stay inside the scratch directory: one that goes
+through a symbolic link (which an earlier input may have made) is refused
+(`unsupported`), and a bundle is copied and checked beside the scratch
+directory, not in it.
 
 **Secrets.** A task names a secret; its value never travels. The agent
 reads it from `secrets/<name>` and puts it in the task's environment.

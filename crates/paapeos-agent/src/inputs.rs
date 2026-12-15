@@ -17,7 +17,7 @@
 //!   checked out by its full id; the agent refuses the attempt when the
 //!   commit it checked out is not the one named.
 
-use crate::exec::{inside, Refusal};
+use crate::exec::{directory_inside, Refusal};
 use crate::identity::hex;
 use paapeos_core::pool::{Digest, Input, RefusalKind};
 use sha2::{Digest as _, Sha256};
@@ -78,7 +78,7 @@ impl Inputs {
                     let target = target(scratch, path.as_deref())?;
                     let source = self.bundle_path(digest);
                     let digest = digest.clone();
-                    let staging = scratch.join(".paapeos-inputs");
+                    let staging = staging_dir(scratch);
                     tokio::task::spawn_blocking(move || {
                         place_bundle(&source, &digest, &staging, &target)
                     })
@@ -182,13 +182,27 @@ impl Inputs {
     }
 }
 
-/// Where an input goes: its path inside the scratch directory, or the
-/// scratch directory itself.
+/// Where an input goes: its path inside the scratch directory (created, and
+/// never through a symbolic link an earlier input made), or the scratch
+/// directory itself.
 fn target(scratch: &Path, path: Option<&str>) -> Result<PathBuf, Refusal> {
     match path {
-        Some(path) => inside(scratch, path),
+        Some(path) => directory_inside(scratch, path),
         None => Ok(scratch.to_path_buf()),
     }
+}
+
+/// Where a bundle is copied and checked before it is unpacked: beside the
+/// scratch directory, never inside it, where an earlier input could have
+/// put a symbolic link by that name.
+fn staging_dir(scratch: &Path) -> PathBuf {
+    let name = scratch
+        .file_name()
+        .map_or_else(|| "attempt".into(), |name| name.to_string_lossy());
+    scratch
+        .parent()
+        .unwrap_or(scratch)
+        .join(format!("{name}.inputs"))
 }
 
 /// Copies the bundle at `source` to `staging` while hashing the copy,
@@ -356,7 +370,8 @@ mod tests {
             std::fs::read_to_string(scratch.join("project/src/main.rs")).unwrap(),
             "fn main() {}\n"
         );
-        assert!(!scratch.join(".paapeos-inputs").exists());
+        assert!(!staging_dir(&scratch).exists());
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 1);
     }
 
     /// A4: a bundle whose content is not what its digest names is refused
@@ -377,6 +392,82 @@ mod tests {
         assert_eq!(refusal.kind, RefusalKind::InputMismatch);
         assert!(!scratch.join("run.sh").exists());
         assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    }
+
+    /// An input that makes a symbolic link out of the scratch directory
+    /// cannot lead a later input, nor the working directory, through it:
+    /// nothing is written outside.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_input_cannot_escape_through_a_link_an_earlier_one_made() {
+        let dir = TempDir::new("link");
+        let inputs = inputs(&dir);
+        let outside = dir.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        // The first bundle holds `link`, pointing out of the scratch.
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        builder.append_link(&mut header, "link", &outside).unwrap();
+        let linked = builder.into_inner().unwrap();
+        let link_digest: Digest = format!("sha256:{}", hex(&Sha256::digest(&linked)))
+            .parse()
+            .unwrap();
+        std::fs::write(inputs.bundle_path(&link_digest), &linked).unwrap();
+        let (payload, payload_digest) = bundle(&[("planted.txt", "from the task\n")]);
+        std::fs::write(inputs.bundle_path(&payload_digest), &payload).unwrap();
+
+        let scratch = dir.0.join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let refusal = inputs
+            .place(
+                &[
+                    Input::Bundle {
+                        digest: link_digest,
+                        path: None,
+                    },
+                    Input::Bundle {
+                        digest: payload_digest,
+                        path: Some("link/payload".into()),
+                    },
+                ],
+                &scratch,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::Unsupported, "{}", refusal.reason);
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            0,
+            "nothing was written outside the scratch directory"
+        );
+
+        // The working directory of a process cannot go through it either.
+        let mut spec = paapeos_core::pool::ProcessSpec::new("tool");
+        spec.workdir = Some("link/work".into());
+        let job = crate::exec::Job {
+            attempt: paapeos_core::pool::AttemptRef {
+                task: paapeos_core::pool::TaskId(1),
+                generation: 1,
+                machine: paapeos_core::pool::MachineId(1),
+                incarnation: 1,
+            },
+            spec: paapeos_core::pool::TaskSpec::Process(spec),
+            env: Vec::new(),
+            scratch: scratch.clone(),
+            requirements: paapeos_core::pool::Requirements::default(),
+            gpus: Vec::new(),
+            machine_gpus: Vec::new(),
+        };
+        let refused = crate::exec::Executor::prepare(
+            &crate::exec::ProcessExecutor::with_search_path(None),
+            &job,
+        )
+        .unwrap_err();
+        assert_eq!(refused.kind, RefusalKind::Unsupported);
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     }
 
     #[tokio::test]

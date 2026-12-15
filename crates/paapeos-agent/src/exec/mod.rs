@@ -20,7 +20,7 @@ mod process;
 pub mod tree;
 
 pub use container::{engine_reads, find_program, ContainerExecutor, Engine, EngineKind};
-pub use process::{inside, ProcessExecutor};
+pub use process::{directory_inside, inside, ProcessExecutor};
 
 use crate::logs::{self, SharedLog};
 use paapeos_core::pool::{

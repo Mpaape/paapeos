@@ -57,15 +57,9 @@ impl Executor for ProcessExecutor {
             ));
         };
         let cwd = match &spec.workdir {
-            Some(dir) => inside(&job.scratch, dir)?,
+            Some(dir) => directory_inside(&job.scratch, dir)?,
             None => job.scratch.clone(),
         };
-        std::fs::create_dir_all(&cwd).map_err(|error| {
-            Refusal::new(
-                RefusalKind::Unsupported,
-                format!("cannot create the working directory: {error}"),
-            )
-        })?;
         let command = Path::new(&spec.command);
         let has_separator = spec.command.contains('/') || spec.command.contains('\\');
         let program = if !has_separator && !command.is_absolute() {
@@ -123,5 +117,51 @@ pub fn inside(base: &Path, relative: &str) -> Result<PathBuf, Refusal> {
             RefusalKind::Unsupported,
             format!("{relative:?} is not a path inside the scratch directory"),
         ))
+    }
+}
+
+/// The directory `relative` inside `base`, created if it is missing, and
+/// truly inside: besides the rules of [`inside`], no part of it that exists
+/// may be a symbolic link (an earlier input could have made one that points
+/// out of the scratch directory), and once created it must resolve to a
+/// place under `base`.
+///
+/// # Errors
+///
+/// A [`Refusal`] of kind `unsupported` for a path that leaves `base`, and of
+/// kind `runner_unavailable` when the directory cannot be created.
+pub fn directory_inside(base: &Path, relative: &str) -> Result<PathBuf, Refusal> {
+    let target = inside(base, relative)?;
+    let outside = || {
+        Refusal::new(
+            RefusalKind::Unsupported,
+            format!("{relative:?} goes through a symbolic link out of the scratch directory"),
+        )
+    };
+    let mut walked = base.to_path_buf();
+    for part in Path::new(relative).components() {
+        if let Component::Normal(part) = part {
+            walked.push(part);
+            match std::fs::symlink_metadata(&walked) {
+                Ok(metadata) if metadata.file_type().is_symlink() => return Err(outside()),
+                Ok(_) => {}
+                // Nothing there yet: what follows is created as plain
+                // directories.
+                Err(_) => break,
+            }
+        }
+    }
+    std::fs::create_dir_all(&target).map_err(|error| {
+        Refusal::new(
+            RefusalKind::RunnerUnavailable,
+            format!("cannot create {relative:?} in the scratch directory: {error}"),
+        )
+    })?;
+    let real_base = std::fs::canonicalize(base).map_err(|_| outside())?;
+    let real_target = std::fs::canonicalize(&target).map_err(|_| outside())?;
+    if real_target.starts_with(&real_base) {
+        Ok(target)
+    } else {
+        Err(outside())
     }
 }
