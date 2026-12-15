@@ -47,6 +47,24 @@ To add a widget or app, start with
 and [docs/explanation/widgets-and-apps.md](docs/explanation/widgets-and-apps.md).
 A design decision gets an ADR in `docs/adr/` (copy `template.md`).
 
+## Commit every step
+
+- Each step that compiles is a small commit, made right away: the types, then
+  the port, then the store, the route, the screen, the tests. Never one large
+  commit at the end.
+- Never leave work only on disk. Do not go more than about twenty minutes
+  without a commit. If you must stop while a step does not compile yet,
+  commit it anyway as `wip(<scope>): ...` and say so in the message.
+- If you find uncommitted work when you start, review it and commit it before
+  anything else.
+- At the end, tidy the history of your own commits (`git commit --fixup`, then
+  `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`) so it reads well,
+  without dropping anything. Only rewrite commits that have not been pushed:
+  check with `git fetch` and `git log origin/<branch>` first, and never rewrite
+  what is already there.
+- Stage only your own paths (`git add <paths>`), never `git add -A` or
+  `git commit -a`, when someone else may be working in the same tree.
+
 ## Before you push
 
 ```sh
