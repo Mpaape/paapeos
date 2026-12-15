@@ -1,0 +1,1122 @@
+//! Signing in on a new device without typing a token: the device asks, a
+//! person approves it from a device that is already signed in, and the new
+//! device collects a session of its own (ADR 9).
+//!
+//! The steps are those of the device authorization grant of OAuth 2.0
+//! (RFC 8628):
+//!
+//! 1. The new device asks ([`DeviceLogins::request`]). It gets a secret
+//!    *device code*, which only it holds, and a short *user code* for
+//!    people, such as `BCDF-GHJK`.
+//! 2. A signed-in person types or scans the user code, sees what asks, from
+//!    where and when ([`DeviceLogins::lookup`]), and approves it with a role
+//!    no higher than their own, or denies it ([`DeviceLogins::decide`]).
+//! 3. The new device polls with its device code ([`DeviceLogins::poll`]),
+//!    no faster than the interval, and once approved collects the grant,
+//!    once. The front end opens a session with it.
+//!
+//! The user code alone is never enough: whoever collects the grant must
+//! hold the device code. Both codes are kept only as digests, and compared
+//! in constant time. A request lasts [`REQUEST_TTL`] seconds; at most
+//! [`MAX_PENDING`] wait at once, and each place may ask a few times a
+//! minute. Requests live in memory: a restart of the server cancels them,
+//! and the device asks again. Every request, approval, denial and expiry
+//! is audited.
+
+use crate::{ActionLimit, Admission, Throttle};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::ports::AuditLog;
+use paapeos_core::session::{SecretDigest, SessionKind};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+
+/// The audit name of a device asking to sign in.
+pub const REQUEST_ACTION: &str = "device.request";
+/// The audit name of a person approving a device.
+pub const APPROVE_ACTION: &str = "device.approve";
+/// The audit name of a person denying a device.
+pub const DENY_ACTION: &str = "device.deny";
+/// The audit name of a request that expired before it was collected.
+pub const EXPIRE_ACTION: &str = "device.expire";
+/// The audit name of a person looking up user codes too often.
+pub const LOOKUP_ACTION: &str = "device.lookup";
+/// Who the audit log names for a device that is not signed in yet.
+pub const ANONYMOUS: &str = "anonymous";
+
+/// Seconds a request waits for approval.
+pub const REQUEST_TTL: u64 = 600;
+/// Seconds a device waits between two polls at first.
+pub const INTERVAL: u64 = 5;
+/// Seconds added to the interval each time a device polls too soon.
+pub const SLOW_DOWN: u64 = 5;
+/// The most requests that wait at once.
+pub const MAX_PENDING: usize = 16;
+/// The letters of a user code, as RFC 8628 suggests: consonants only, so
+/// no word is spelled, and neither `I` nor `O` is mistaken for a digit.
+pub const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
+/// How many letters a user code has: 20⁸, about 2.6 × 10¹⁰ codes.
+pub const USER_CODE_LEN: usize = 8;
+
+/// A user code made from random bytes, or `None` when they are too few.
+///
+/// Bytes from 240 up are skipped, so every letter is equally likely.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::device_login::{format_user_code, user_code};
+///
+/// let code = user_code(&[0, 1, 2, 3, 255, 4, 5, 6, 7]).unwrap();
+/// assert_eq!(code, "BCDFGHJK");
+/// assert_eq!(format_user_code(&code), "BCDF-GHJK");
+/// assert_eq!(user_code(&[0; 7]), None);
+/// ```
+#[must_use]
+pub fn user_code(random: &[u8]) -> Option<String> {
+    let letters: String = random
+        .iter()
+        .filter(|byte| **byte < 240)
+        .map(|byte| char::from(USER_CODE_ALPHABET[usize::from(*byte) % USER_CODE_ALPHABET.len()]))
+        .take(USER_CODE_LEN)
+        .collect();
+    (letters.len() == USER_CODE_LEN).then_some(letters)
+}
+
+/// A user code as people type it, in either case, with or without the dash
+/// and spaces, as its eight letters; `None` when it cannot be one.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::device_login::normalize_user_code;
+///
+/// assert_eq!(normalize_user_code(" bcdf-ghjk ").as_deref(), Some("BCDFGHJK"));
+/// assert_eq!(normalize_user_code("BCDF GHJ"), None);
+/// assert_eq!(normalize_user_code("ABCD-EFGH"), None, "no vowels");
+/// ```
+#[must_use]
+pub fn normalize_user_code(text: &str) -> Option<String> {
+    let letters: String = text
+        .chars()
+        .filter(|c| !matches!(c, '-' | ' ' | '\t'))
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let valid = letters.len() == USER_CODE_LEN
+        && letters
+            .bytes()
+            .all(|byte| USER_CODE_ALPHABET.contains(&byte));
+    valid.then_some(letters)
+}
+
+/// A user code of eight letters in two groups of four, as screens show it.
+#[must_use]
+pub fn format_user_code(code: &str) -> String {
+    if code.len() == USER_CODE_LEN && code.is_ascii() {
+        format!("{}-{}", &code[..4], &code[4..])
+    } else {
+        code.to_string()
+    }
+}
+
+/// The digest of a normalised user code, as requests keep it.
+fn code_digest(code: &str) -> SecretDigest {
+    use sha2::{Digest, Sha256};
+    SecretDigest(Sha256::digest(format!("paapeos user code {code}").as_bytes()).into())
+}
+
+/// A device asking to sign in. The front end makes up the id, the device
+/// code and the user code, and keeps nothing; the use case keeps digests.
+#[derive(Debug, Clone)]
+pub struct DeviceRequest {
+    /// A random id, the public half of the device code.
+    pub id: String,
+    /// The digest of the secret half of the device code.
+    pub secret: SecretDigest,
+    /// The user code, normalised ([`normalize_user_code`]).
+    pub user_code: String,
+    /// What will hold the session: a browser, or a program.
+    pub kind: SessionKind,
+    /// A rough name for the device; may be empty.
+    pub device: String,
+    /// Where the request came from, as the front end can tell; may be empty.
+    pub from: String,
+}
+
+/// What a request was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket {
+    /// When it expires, in unix seconds.
+    pub expires_at: u64,
+    /// Seconds between two polls.
+    pub interval: u64,
+}
+
+/// A request waiting for approval, as the approval screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// Its user code, in two groups of four.
+    pub user_code: String,
+    /// What will hold the session.
+    pub kind: SessionKind,
+    /// A rough name for the device; empty when it could not be told.
+    pub device: String,
+    /// Where it came from; empty when it could not be told.
+    pub from: String,
+    /// When it was made, in unix seconds.
+    pub requested_at: u64,
+    /// When it expires, in unix seconds.
+    pub expires_at: u64,
+}
+
+/// Who approves or denies: a signed-in session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approver {
+    /// Who, with the role their session acts with.
+    pub principal: Principal,
+    /// The credential their session was opened with.
+    pub origin: String,
+    /// That credential's role.
+    pub origin_role: Role,
+    /// A rough name for their device.
+    pub device: String,
+}
+
+/// What a person decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Let the device in, with this role.
+    Approve(Role),
+    /// Turn it away.
+    Deny,
+}
+
+/// What an approved device collects, to open its session with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    /// Who it signs in as, with the role it was granted.
+    pub principal: Principal,
+    /// The approver's credential: the new session lasts only while it does.
+    pub origin: String,
+    /// That credential's role.
+    pub origin_role: Role,
+    /// What will hold the session.
+    pub kind: SessionKind,
+    /// A rough name for the device.
+    pub device: String,
+    /// The approver's device, by its rough name.
+    pub approved_from: String,
+}
+
+/// What a poll finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Poll {
+    /// Nobody decided yet: ask again after the interval.
+    Pending {
+        /// When the request expires, in unix seconds.
+        expires_at: u64,
+    },
+    /// Asked too soon: the interval is now `interval` seconds.
+    SlowDown {
+        /// The new interval.
+        interval: u64,
+        /// When the request expires, in unix seconds.
+        expires_at: u64,
+    },
+    /// Approved: the grant, handed out once.
+    Approved(Box<Grant>),
+    /// Denied.
+    Denied,
+    /// Expired before it was collected.
+    Expired,
+    /// No request with this device code: never made, already collected, or
+    /// gone long ago.
+    Invalid,
+}
+
+/// Why a device-login use case could not finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DeviceError {
+    /// Too many requests from one place, or lookups by one person, in a
+    /// short time.
+    TooMany {
+        /// When to try again.
+        retry_after: Duration,
+    },
+    /// [`MAX_PENDING`] requests wait already.
+    Full,
+    /// No request waits with that user code.
+    NotFound,
+    /// The approver may not grant that role.
+    NotAllowed(String),
+    /// The audit log could not be written, so nothing was done.
+    NotAudited(String),
+}
+
+impl std::fmt::Display for DeviceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DeviceError::TooMany { retry_after } => write!(
+                f,
+                "too many attempts in a short time: try again in {} s",
+                retry_after.as_secs().max(1)
+            ),
+            DeviceError::Full => f.write_str(
+                "too many devices are waiting for approval: try again when one is approved or expires",
+            ),
+            DeviceError::NotFound => {
+                f.write_str("no device is waiting with this code: it may have expired")
+            }
+            DeviceError::NotAllowed(message) | DeviceError::NotAudited(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for DeviceError {}
+
+/// Where a request stands.
+#[derive(Debug, Clone)]
+enum State {
+    Waiting,
+    Approved(Box<Grant>),
+    Denied,
+}
+
+/// One request, as kept: digests, never a code.
+#[derive(Debug, Clone)]
+struct Pending {
+    id: String,
+    secret: SecretDigest,
+    user_code: SecretDigest,
+    /// The last four letters, for the audit log: not enough to approve.
+    hint: String,
+    kind: SessionKind,
+    device: String,
+    from: String,
+    requested_at: u64,
+    expires_at: u64,
+    interval: u64,
+    last_poll: Option<u64>,
+    state: State,
+    /// Whether its expiry was recorded.
+    expiry_recorded: bool,
+}
+
+impl Pending {
+    fn waiting(&self, now: u64) -> bool {
+        matches!(self.state, State::Waiting) && now < self.expires_at
+    }
+
+    fn describe(&self) -> String {
+        let kind = match self.kind {
+            SessionKind::Device => "program",
+            _ => "browser",
+        };
+        let device: String = self.device.chars().take(60).collect();
+        let from: String = self.from.chars().take(80).collect();
+        let mut text = format!("device sign-in …{} ({kind}", self.hint);
+        if !device.is_empty() {
+            text.push_str(", ");
+            text.push_str(&device);
+        }
+        if !from.is_empty() {
+            text.push_str(", from ");
+            text.push_str(&from);
+        }
+        text.push(')');
+        text
+    }
+}
+
+/// The device-login use case.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::device_login::{Approver, Decision, DeviceLogins, DeviceRequest, Poll};
+/// use paapeos_core::model::{Principal, Role};
+/// use paapeos_core::session::{SecretDigest, SessionKind};
+/// use paapeos_store::MemoryStore;
+/// use std::sync::Arc;
+///
+/// # tokio::runtime::Builder::new_current_thread().enable_time().build()?.block_on(async {
+/// let logins = DeviceLogins::new(Arc::new(MemoryStore::default()));
+/// let secret = SecretDigest([7; 32]);
+/// logins.request(DeviceRequest {
+///     id: "r1".into(),
+///     secret,
+///     user_code: "BCDFGHJK".into(),
+///     kind: SessionKind::Device,
+///     device: "Command line · linux".into(),
+///     from: "192.0.2.10".into(),
+/// }, 1_000).await.unwrap();
+/// let phone = Approver {
+///     principal: Principal { name: "phone".into(), role: Role::Operator },
+///     origin: "token:0011".into(),
+///     origin_role: Role::Operator,
+///     device: "Firefox · Android".into(),
+/// };
+/// logins.decide(&phone, "bcdf-ghjk", Decision::Approve(Role::Viewer), 1_010).await.unwrap();
+/// let kind = SessionKind::Device;
+/// let Poll::Approved(grant) = logins.poll("r1", &secret, kind, 1_020).await.unwrap() else { panic!() };
+/// assert_eq!(grant.principal.role, Role::Viewer);
+/// assert_eq!(logins.poll("r1", &secret, kind, 1_030).await.unwrap(), Poll::Invalid, "once");
+/// # });
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub struct DeviceLogins {
+    audit: Arc<dyn AuditLog>,
+    requests: Mutex<Vec<Pending>>,
+    asks: Throttle,
+    ask_limit: ActionLimit,
+    lookups: Throttle,
+    lookup_limit: ActionLimit,
+}
+
+impl DeviceLogins {
+    /// Requests recorded in `audit`. Each place may ask 5 times a minute,
+    /// and each person look up 10 codes a minute.
+    pub fn new(audit: Arc<dyn AuditLog>) -> DeviceLogins {
+        DeviceLogins {
+            audit,
+            requests: Mutex::new(Vec::new()),
+            asks: Throttle::default(),
+            ask_limit: ActionLimit {
+                burst: 5,
+                window: Duration::from_secs(60),
+            },
+            lookups: Throttle::default(),
+            lookup_limit: ActionLimit {
+                burst: 10,
+                window: Duration::from_secs(60),
+            },
+        }
+    }
+
+    /// How often one place may ask, and one person look up a code.
+    #[must_use]
+    pub fn with_limits(mut self, asks: ActionLimit, lookups: ActionLimit) -> DeviceLogins {
+        self.ask_limit = asks;
+        self.lookup_limit = lookups;
+        self
+    }
+
+    /// Records a device asking to sign in at `now` (unix seconds).
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::TooMany`] beyond the limit of requests from one place
+    /// (the first one over is recorded); [`DeviceError::Full`] when
+    /// [`MAX_PENDING`] requests wait; [`DeviceError::NotAudited`] when the
+    /// request cannot be recorded, in which case it is dropped.
+    pub async fn request(&self, new: DeviceRequest, now: u64) -> Result<Ticket, DeviceError> {
+        let place = if new.from.is_empty() {
+            "unknown place"
+        } else {
+            new.from.as_str()
+        };
+        match self.asks.admit(place, self.ask_limit, Instant::now()) {
+            Admission::Allowed => {}
+            Admission::FirstOver(retry_after) => {
+                let refused = event(
+                    ANONYMOUS,
+                    REQUEST_ACTION,
+                    format!("device sign-in from {}", place.chars().take(80).collect::<String>()),
+                    AuditOutcome::Refused(format!(
+                        "more than {} requests in {} s from one place: further ones in this window are refused without being recorded",
+                        self.ask_limit.burst,
+                        self.ask_limit.window.as_secs()
+                    )),
+                    now,
+                );
+                self.record(refused, "the refusal could not be recorded")
+                    .await?;
+                return Err(DeviceError::TooMany { retry_after });
+            }
+            Admission::Over(retry_after) => return Err(DeviceError::TooMany { retry_after }),
+        }
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        if requests.iter().filter(|pending| pending.waiting(now)).count() >= MAX_PENDING {
+            return Err(DeviceError::Full);
+        }
+        let hint = new.user_code.chars().skip(4).collect();
+        let pending = Pending {
+            id: new.id,
+            secret: new.secret,
+            user_code: code_digest(&new.user_code),
+            hint,
+            kind: new.kind,
+            device: new.device,
+            from: new.from,
+            requested_at: now,
+            expires_at: now.saturating_add(REQUEST_TTL),
+            interval: INTERVAL,
+            last_poll: None,
+            state: State::Waiting,
+            expiry_recorded: false,
+        };
+        let asked = event(
+            ANONYMOUS,
+            REQUEST_ACTION,
+            pending.describe(),
+            AuditOutcome::Requested,
+            now,
+        );
+        self.record(asked, "the request could not be recorded, so it was dropped")
+            .await?;
+        let ticket = Ticket {
+            expires_at: pending.expires_at,
+            interval: pending.interval,
+        };
+        requests.push(pending);
+        Ok(ticket)
+    }
+
+    /// The request waiting with the user code `code`, for `viewer` to
+    /// decide on; `None` when no request waits with it.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::TooMany`] beyond 10 lookups a minute by one person
+    /// (the first one over is recorded), and [`DeviceError::NotAudited`]
+    /// when that refusal cannot be recorded.
+    pub async fn lookup(
+        &self,
+        viewer: &Principal,
+        code: &str,
+        now: u64,
+    ) -> Result<Option<Waiting>, DeviceError> {
+        self.admit_lookup(viewer, now).await?;
+        let Some(code) = normalize_user_code(code) else {
+            return Ok(None);
+        };
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        Ok(find(&requests, &code, now).map(|index| {
+            let pending = &requests[index];
+            Waiting {
+                user_code: format_user_code(&code),
+                kind: pending.kind,
+                device: pending.device.clone(),
+                from: pending.from.clone(),
+                requested_at: pending.requested_at,
+                expires_at: pending.expires_at,
+            }
+        }))
+    }
+
+    /// Approves or denies the request waiting with the user code `code`,
+    /// for `by`, and records it. An approval grants at most `by`'s role.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::TooMany`] as [`DeviceLogins::lookup`];
+    /// [`DeviceError::NotFound`] when no request waits with the code;
+    /// [`DeviceError::NotAllowed`] for a role above `by`'s, or one this
+    /// build does not know; [`DeviceError::NotAudited`] when the decision
+    /// cannot be recorded, in which case nothing changes.
+    pub async fn decide(
+        &self,
+        by: &Approver,
+        code: &str,
+        decision: Decision,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        self.admit_lookup(&by.principal, now).await?;
+        if let Decision::Approve(role) = decision {
+            if role == Role::Unknown || role > by.principal.role {
+                return Err(DeviceError::NotAllowed(format!(
+                    "a {} may grant at most the role {}",
+                    by.principal.role.slug(),
+                    by.principal.role.slug()
+                )));
+            }
+        }
+        let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
+        let pending = &mut requests[index];
+        let (action, target, state) = match decision {
+            Decision::Approve(role) => (
+                APPROVE_ACTION,
+                format!("{} as {}", pending.describe(), role.slug()),
+                State::Approved(Box::new(Grant {
+                    principal: Principal {
+                        name: by.principal.name.clone(),
+                        role,
+                    },
+                    origin: by.origin.clone(),
+                    origin_role: by.origin_role,
+                    kind: pending.kind,
+                    device: pending.device.clone(),
+                    approved_from: by.device.clone(),
+                })),
+            ),
+            Decision::Deny => (DENY_ACTION, pending.describe(), State::Denied),
+        };
+        let decided = event(
+            &by.principal.name,
+            action,
+            target,
+            AuditOutcome::Succeeded,
+            now,
+        );
+        self.record(decided, "the decision could not be recorded, so nothing was done")
+            .await?;
+        pending.state = state;
+        Ok(())
+    }
+
+    /// What the request `id` holds for a device presenting the secret
+    /// whose digest is `presented`, at `now`. An approval is handed out
+    /// once; a denial or an expiry is told once too, and the request is
+    /// then forgotten. A request made for another `kind` of holder (a
+    /// browser's, asked through the API) reads as [`Poll::Invalid`] and is
+    /// left alone.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotAudited`] when an expiry cannot be recorded (the
+    /// device is told all the same).
+    pub async fn poll(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        kind: SessionKind,
+        now: u64,
+    ) -> Result<Poll, DeviceError> {
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let Some(index) = requests.iter().position(|pending| {
+            pending.id == id && pending.secret.matches(presented) && pending.kind == kind
+        }) else {
+            return Ok(Poll::Invalid);
+        };
+        let pending = &mut requests[index];
+        if now >= pending.expires_at {
+            requests.remove(index);
+            return Ok(Poll::Expired);
+        }
+        let too_soon = pending
+            .last_poll
+            .is_some_and(|last| now.saturating_sub(last) < pending.interval);
+        pending.last_poll = Some(now);
+        let decided = match pending.state {
+            State::Waiting if too_soon => {
+                pending.interval = pending.interval.saturating_add(SLOW_DOWN);
+                return Ok(Poll::SlowDown {
+                    interval: pending.interval,
+                    expires_at: pending.expires_at,
+                });
+            }
+            State::Waiting => {
+                return Ok(Poll::Pending {
+                    expires_at: pending.expires_at,
+                })
+            }
+            State::Denied | State::Approved(_) => requests.remove(index),
+        };
+        Ok(match decided.state {
+            State::Approved(grant) => Poll::Approved(grant),
+            State::Denied => Poll::Denied,
+            State::Waiting => Poll::Invalid,
+        })
+    }
+
+    /// How many requests wait for approval at `now`.
+    pub async fn waiting(&self, now: u64) -> usize {
+        let requests = self.requests.lock().await;
+        requests.iter().filter(|pending| pending.waiting(now)).count()
+    }
+
+    /// Counts one lookup by `viewer` against the limit.
+    async fn admit_lookup(&self, viewer: &Principal, now: u64) -> Result<(), DeviceError> {
+        match self
+            .lookups
+            .admit(&viewer.name, self.lookup_limit, Instant::now())
+        {
+            Admission::Allowed => Ok(()),
+            Admission::FirstOver(retry_after) => {
+                let refused = event(
+                    &viewer.name,
+                    LOOKUP_ACTION,
+                    "device sign-in codes".to_string(),
+                    AuditOutcome::Refused(format!(
+                        "more than {} codes looked up in {} s: further ones in this window are refused without being recorded",
+                        self.lookup_limit.burst,
+                        self.lookup_limit.window.as_secs()
+                    )),
+                    now,
+                );
+                self.record(refused, "the refusal could not be recorded")
+                    .await?;
+                Err(DeviceError::TooMany { retry_after })
+            }
+            Admission::Over(retry_after) => Err(DeviceError::TooMany { retry_after }),
+        }
+    }
+
+    /// Records the expiry of every request past its time that was not
+    /// collected, once, and forgets those past twice their time. An expiry
+    /// that cannot be recorded is tried again next time.
+    async fn expire(&self, requests: &mut Vec<Pending>, now: u64) {
+        for pending in requests.iter_mut() {
+            if now >= pending.expires_at && !pending.expiry_recorded {
+                let what = match pending.state {
+                    State::Approved(_) => "approved but never collected",
+                    State::Denied => "denied, and the device never asked again",
+                    State::Waiting => "nobody approved it in time",
+                };
+                let expired = event(
+                    ANONYMOUS,
+                    EXPIRE_ACTION,
+                    pending.describe(),
+                    AuditOutcome::Failed(format!("expired: {what}")),
+                    now,
+                );
+                pending.expiry_recorded = self.audit.record(expired).await.is_ok();
+            }
+        }
+        requests.retain(|pending| now < pending.expires_at.saturating_add(REQUEST_TTL));
+    }
+
+    async fn record(&self, event: AuditEvent, failure: &str) -> Result<(), DeviceError> {
+        self.audit
+            .record(event)
+            .await
+            .map_err(|error| DeviceError::NotAudited(format!("{failure}: {error}")))
+    }
+}
+
+/// The index of the request waiting with the user code `code`. Every
+/// request is compared, in constant time, whatever matches.
+fn find(requests: &[Pending], code: &str, now: u64) -> Option<usize> {
+    let digest = code_digest(code);
+    let mut found = None;
+    for (index, pending) in requests.iter().enumerate() {
+        if pending.user_code.matches(&digest) && pending.waiting(now) {
+            found = Some(index);
+        }
+    }
+    found
+}
+
+fn event(actor: &str, action: &str, target: String, outcome: AuditOutcome, now: u64) -> AuditEvent {
+    AuditEvent {
+        at: time::rfc3339(now),
+        actor: actor.to_string(),
+        action: action.to_string(),
+        target,
+        outcome,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::ports::ProviderResult;
+    use paapeos_store::MemoryStore;
+
+    fn digest(byte: u8) -> SecretDigest {
+        SecretDigest([byte; 32])
+    }
+
+    fn ask(id: &str, secret: u8, code: &str, kind: SessionKind) -> DeviceRequest {
+        DeviceRequest {
+            id: id.to_string(),
+            secret: digest(secret),
+            user_code: code.to_string(),
+            kind,
+            device: "Command line · linux".to_string(),
+            from: "192.0.2.10".to_string(),
+        }
+    }
+
+    fn approver(role: Role) -> Approver {
+        Approver {
+            principal: Principal {
+                name: "phone".to_string(),
+                role,
+            },
+            origin: "token:0011".to_string(),
+            origin_role: role,
+            device: "Firefox · Android".to_string(),
+        }
+    }
+
+    struct Lab {
+        audit: Arc<MemoryStore>,
+        logins: DeviceLogins,
+    }
+
+    fn lab() -> Lab {
+        let audit = Arc::new(MemoryStore::default());
+        let logins = DeviceLogins::new(audit.clone());
+        Lab { audit, logins }
+    }
+
+    async fn actions(store: &MemoryStore) -> Vec<(String, String, String)> {
+        AuditLog::recent(store, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .rev()
+            .map(|event| (event.actor, event.action, event.outcome.slug().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn user_codes_are_eight_unambiguous_letters() {
+        let all: Vec<u8> = (0..=255).collect();
+        let code = user_code(&all).unwrap();
+        assert_eq!(code.len(), USER_CODE_LEN);
+        for letter in "AEIOUY01".chars() {
+            assert!(!String::from_utf8_lossy(USER_CODE_ALPHABET).contains(letter));
+        }
+        assert_eq!(user_code(&[240; 64]), None, "skipped bytes are not letters");
+        assert_eq!(normalize_user_code("bcdfghjk").as_deref(), Some("BCDFGHJK"));
+        assert_eq!(normalize_user_code("BCDF-GHJKL"), None);
+        assert_eq!(normalize_user_code(""), None);
+        assert_eq!(format_user_code("BCDFGHJK"), "BCDF-GHJK");
+        assert_eq!(format_user_code("short"), "short");
+    }
+
+    #[tokio::test]
+    async fn a_device_is_approved_once_and_collects_its_grant_once() {
+        let lab = lab();
+        let ticket = lab
+            .logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        assert_eq!(ticket.expires_at, REQUEST_TTL);
+        assert_eq!(ticket.interval, INTERVAL);
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 1).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        let phone = approver(Role::Operator);
+        let waiting = lab
+            .logins
+            .lookup(&phone.principal, "bcdf ghjk", 2)
+            .await
+            .unwrap()
+            .expect("waiting");
+        assert_eq!(waiting.user_code, "BCDF-GHJK");
+        assert_eq!(waiting.kind, SessionKind::Device);
+        assert_eq!(waiting.from, "192.0.2.10");
+        assert_eq!(waiting.requested_at, 0);
+        lab.logins
+            .decide(&phone, "BCDF-GHJK", Decision::Approve(Role::Operator), 3)
+            .await
+            .unwrap();
+        assert_eq!(
+            lab.logins
+                .decide(&phone, "BCDF-GHJK", Decision::Deny, 4)
+                .await,
+            Err(DeviceError::NotFound),
+            "a code is used once"
+        );
+        assert_eq!(
+            lab.logins.lookup(&phone.principal, "BCDF-GHJK", 4).await,
+            Ok(None)
+        );
+        // Someone with the user code but not the device code gets nothing.
+        assert_eq!(lab.logins.poll("r", &digest(2), SessionKind::Device, 10).await.unwrap(), Poll::Invalid);
+        let Poll::Approved(grant) = lab.logins.poll("r", &digest(1), SessionKind::Device, 10).await.unwrap() else {
+            panic!("approved");
+        };
+        assert_eq!(grant.principal.name, "phone");
+        assert_eq!(grant.principal.role, Role::Operator);
+        assert_eq!(grant.origin, "token:0011");
+        assert_eq!(grant.kind, SessionKind::Device);
+        assert_eq!(grant.approved_from, "Firefox · Android");
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 20).await.unwrap(), Poll::Invalid);
+        assert_eq!(
+            actions(&lab.audit).await,
+            vec![
+                (ANONYMOUS.into(), REQUEST_ACTION.into(), "requested".into()),
+                ("phone".into(), APPROVE_ACTION.into(), "succeeded".into()),
+            ]
+        );
+        let log = AuditLog::recent(lab.audit.as_ref(), 10).await.unwrap();
+        assert!(log[0].target.contains("as operator"), "{}", log[0].target);
+        assert!(!log[0].target.contains("BCDF"), "the code is not recorded whole");
+    }
+
+    #[tokio::test]
+    async fn a_role_above_the_approvers_is_refused() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Browser), 0)
+            .await
+            .unwrap();
+        let viewer = approver(Role::Viewer);
+        assert!(matches!(
+            lab.logins
+                .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Operator), 1)
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            lab.logins
+                .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Unknown), 1)
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 2).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        lab.logins
+            .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Viewer), 3)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = lab.logins.poll("r", &digest(1), SessionKind::Device, 9).await.unwrap() else {
+            panic!("approved");
+        };
+        assert_eq!(grant.principal.role, Role::Viewer);
+    }
+
+    #[tokio::test]
+    async fn a_denied_device_is_told_once() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        lab.logins
+            .decide(&approver(Role::Operator), "BCDFGHJK", Decision::Deny, 1)
+            .await
+            .unwrap();
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 5).await.unwrap(), Poll::Denied);
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 10).await.unwrap(), Poll::Invalid);
+        assert_eq!(
+            actions(&lab.audit).await[1],
+            ("phone".into(), DENY_ACTION.into(), "succeeded".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn polling_too_soon_slows_the_device_down() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 0).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+        assert_eq!(
+            lab.logins.poll("r", &digest(1), SessionKind::Device, 2).await.unwrap(),
+            Poll::SlowDown { interval: 10, expires_at: REQUEST_TTL }
+        );
+        assert_eq!(
+            lab.logins.poll("r", &digest(1), SessionKind::Device, 7).await.unwrap(),
+            Poll::SlowDown { interval: 15, expires_at: REQUEST_TTL },
+            "the new interval counts from the last poll"
+        );
+        assert_eq!(lab.logins.poll("r", &digest(1), SessionKind::Device, 22).await.unwrap(), Poll::Pending { expires_at: REQUEST_TTL });
+    }
+
+    #[tokio::test]
+    async fn an_expired_request_cannot_be_approved_and_its_expiry_is_recorded() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        let phone = approver(Role::Operator);
+        assert_eq!(
+            lab.logins
+                .decide(&phone, "BCDFGHJK", Decision::Approve(Role::Viewer), REQUEST_TTL)
+                .await,
+            Err(DeviceError::NotFound)
+        );
+        assert_eq!(
+            lab.logins.poll("r", &digest(1), SessionKind::Device, REQUEST_TTL + 1).await.unwrap(),
+            Poll::Expired
+        );
+        assert_eq!(
+            lab.logins.poll("r", &digest(1), SessionKind::Device, REQUEST_TTL + 2).await.unwrap(),
+            Poll::Invalid
+        );
+        let log = actions(&lab.audit).await;
+        assert_eq!(
+            log.iter()
+                .filter(|(_, action, _)| action == EXPIRE_ACTION)
+                .count(),
+            1,
+            "{log:?}"
+        );
+        // An approved grant nobody collects expires as well.
+        lab.logins
+            .request(ask("s", 2, "CDFGHJKL", SessionKind::Device), 1_000)
+            .await
+            .unwrap();
+        lab.logins
+            .decide(&phone, "CDFGHJKL", Decision::Approve(Role::Viewer), 1_001)
+            .await
+            .unwrap();
+        assert_eq!(
+            lab.logins
+                .poll("s", &digest(2), SessionKind::Device, 1_000 + REQUEST_TTL)
+                .await
+                .unwrap(),
+            Poll::Expired
+        );
+        let last = AuditLog::recent(lab.audit.as_ref(), 1).await.unwrap();
+        assert_eq!(last[0].action, EXPIRE_ACTION);
+        assert!(matches!(&last[0].outcome, AuditOutcome::Failed(why) if why.contains("never collected")));
+    }
+
+    #[tokio::test]
+    async fn requests_are_limited_per_place_and_in_all() {
+        let lab = lab();
+        for index in 0..5u8 {
+            lab.logins
+                .request(
+                    ask(&format!("r{index}"), index, "BCDFGHJK", SessionKind::Device),
+                    0,
+                )
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            lab.logins
+                .request(ask("r5", 5, "BCDFGHJK", SessionKind::Device), 0)
+                .await,
+            Err(DeviceError::TooMany { .. })
+        ));
+        assert!(matches!(
+            lab.logins
+                .request(ask("r6", 6, "BCDFGHJK", SessionKind::Device), 0)
+                .await,
+            Err(DeviceError::TooMany { .. })
+        ));
+        let refusals = actions(&lab.audit)
+            .await
+            .into_iter()
+            .filter(|(_, _, outcome)| outcome == "refused")
+            .count();
+        assert_eq!(refusals, 1, "the first one over is recorded");
+        // Many places at once: no more than MAX_PENDING wait.
+        let lab = self::lab();
+        for index in 0..MAX_PENDING {
+            let mut new = ask(&format!("p{index}"), 1, "BCDFGHJK", SessionKind::Device);
+            new.from = format!("192.0.2.{index}");
+            lab.logins.request(new, 0).await.unwrap();
+        }
+        let mut one_more = ask("last", 1, "BCDFGHJK", SessionKind::Device);
+        one_more.from = "198.51.100.1".to_string();
+        assert_eq!(
+            lab.logins.request(one_more.clone(), 0).await,
+            Err(DeviceError::Full)
+        );
+        assert_eq!(lab.logins.waiting(0).await, MAX_PENDING);
+        // Once they expire, there is room again.
+        lab.logins.request(one_more, REQUEST_TTL).await.unwrap();
+        assert_eq!(lab.logins.waiting(REQUEST_TTL).await, 1);
+    }
+
+    #[tokio::test]
+    async fn looking_up_codes_is_limited_per_person() {
+        let lab = lab();
+        let lab = Lab {
+            logins: lab.logins.with_limits(
+                ActionLimit::default(),
+                ActionLimit {
+                    burst: 3,
+                    window: Duration::from_secs(60),
+                },
+            ),
+            audit: lab.audit,
+        };
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        let phone = approver(Role::Operator);
+        for wrong in ["CCCCCCCC", "DDDDDDDD", "not a code"] {
+            assert_eq!(lab.logins.lookup(&phone.principal, wrong, 1).await, Ok(None));
+        }
+        assert!(matches!(
+            lab.logins.lookup(&phone.principal, "BCDFGHJK", 1).await,
+            Err(DeviceError::TooMany { .. })
+        ));
+        assert!(matches!(
+            lab.logins
+                .decide(&phone, "BCDFGHJK", Decision::Approve(Role::Viewer), 1)
+                .await,
+            Err(DeviceError::TooMany { .. })
+        ));
+        let log = actions(&lab.audit).await;
+        assert_eq!(
+            log.last().unwrap(),
+            &("phone".into(), LOOKUP_ACTION.into(), "refused".into())
+        );
+        // Another person is not held back.
+        let other = Principal {
+            name: "laptop".to_string(),
+            role: Role::Viewer,
+        };
+        assert!(lab
+            .logins
+            .lookup(&other, "BCDFGHJK", 1)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    /// An audit log that cannot be written.
+    struct Broken;
+
+    #[paapeos_core::async_trait]
+    impl AuditLog for Broken {
+        async fn record(&self, _event: AuditEvent) -> ProviderResult<()> {
+            Err(paapeos_core::ports::ProviderError::Unreachable(
+                "disk full".into(),
+            ))
+        }
+        async fn recent(&self, _limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_working_audit_log_nothing_is_requested_or_approved() {
+        let logins = DeviceLogins::new(Arc::new(Broken));
+        assert!(matches!(
+            logins
+                .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+                .await,
+            Err(DeviceError::NotAudited(_))
+        ));
+        assert_eq!(logins.waiting(0).await, 0);
+        assert_eq!(logins.poll("r", &digest(1), SessionKind::Device, 1).await.unwrap(), Poll::Invalid);
+    }
+
+    #[tokio::test]
+    async fn a_browsers_request_is_not_collected_as_a_programs() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Browser), 0)
+            .await
+            .unwrap();
+        lab.logins
+            .decide(&approver(Role::Viewer), "BCDFGHJK", Decision::Approve(Role::Viewer), 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 2)
+                .await
+                .unwrap(),
+            Poll::Invalid
+        );
+        assert!(matches!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Browser, 3)
+                .await
+                .unwrap(),
+            Poll::Approved(_)
+        ));
+    }
+}

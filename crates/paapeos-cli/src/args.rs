@@ -131,6 +131,12 @@ pub enum Command {
     },
     /// Who the server thinks you are.
     Whoami,
+    /// Browsers signed in to the server: list them, or revoke one.
+    Sessions {
+        /// What to do with them.
+        #[command(subcommand)]
+        action: SessionsAction,
+    },
     /// Every route the server answers.
     Routes,
     /// The server's name and version.
@@ -186,6 +192,20 @@ pub enum Command {
     Completions {
         /// bash, zsh, fish, powershell or elvish.
         shell: Shell,
+    },
+}
+
+/// What `paapeos sessions` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum SessionsAction {
+    /// Every signed-in browser the token may see: all of them for an
+    /// operator token, the token's own otherwise. Never a secret.
+    List,
+    /// Sign one browser out at its next request; the others stay signed in.
+    /// Audited.
+    Revoke {
+        /// The session's id, as `paapeos sessions list` shows it.
+        id: String,
     },
 }
 
@@ -358,6 +378,23 @@ mod tests {
         };
         assert_eq!(tool.as_deref(), Some("restart_workload"));
         assert_eq!(arguments.as_deref(), Some("{\"a\":1}"));
+    }
+
+    #[test]
+    fn sessions_list_and_revoke_one() {
+        assert!(matches!(
+            parse(&["sessions", "list"]).command,
+            Command::Sessions {
+                action: SessionsAction::List
+            }
+        ));
+        match parse(&["sessions", "revoke", "0123abcd"]).command {
+            Command::Sessions {
+                action: SessionsAction::Revoke { id },
+            } => assert_eq!(id, "0123abcd"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["paapeos", "sessions", "revoke"]).is_err());
     }
 
     #[test]

@@ -5,14 +5,17 @@
 //! security policy can forbid both. Sizes that depend on data (a bar's
 //! length, a line's points) are SVG attributes; colours are classes.
 
-use crate::auth::Caller;
+use crate::auth::{Auth, Caller};
 use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use maud::{html, Markup, DOCTYPE};
 use paapeos_core::model::Module;
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use paapeos_core::session::SessionList;
+use paapeos_core::Section;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 /// The modules the phone's tab bar shows; the others are under "More".
 const PRIMARY: [Module; 4] = [
@@ -70,6 +73,7 @@ fn account(cx: &Ctx) -> Markup {
                             span class="role" { (cx.t(&format!("role.{}", principal.role.slug()))) }
                         }
                     }
+                    a class="chip" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } }
                     @if let Some(csrf) = csrf {
                         form method="post" action="/logout" class="inline" {
                             input type="hidden" name="csrf" value=(csrf);
@@ -290,14 +294,63 @@ pub(crate) fn page_head(title: &str, module: Option<Module>) -> Markup {
     }
 }
 
-/// The sign-in page: one password field for the API token.
-pub(crate) fn login(cx: &Ctx, next: &str, failed: bool) -> Markup {
+/// What went wrong with a sign-in, if anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoginProblem {
+    /// Nothing: the form as it first appears.
+    None,
+    /// The token is not one of the configured tokens.
+    WrongToken,
+    /// Too many sign-ins with this token in a short time.
+    TooMany,
+    /// No session could be opened (no store, the store failed, or the
+    /// sign-in could not be audited).
+    Unavailable,
+}
+
+impl LoginProblem {
+    fn text_key(self) -> Option<&'static str> {
+        match self {
+            LoginProblem::None => None,
+            LoginProblem::WrongToken => Some("auth.login_failed"),
+            LoginProblem::TooMany => Some("auth.login_too_many"),
+            LoginProblem::Unavailable => Some("auth.login_unavailable"),
+        }
+    }
+}
+
+/// A duration as whole days when it is a number of days, else hours.
+fn duration(cx: &Ctx, length: Duration) -> String {
+    let seconds = length.as_secs();
+    if seconds >= 86_400 && seconds % 86_400 == 0 {
+        cx.i18n.count(cx.lang, "duration.days", seconds / 86_400)
+    } else {
+        cx.i18n
+            .count(cx.lang, "duration.hours", seconds.div_ceil(3600))
+    }
+}
+
+/// The text `key` with this server's session lengths in it: `{hours}`
+/// for a session that is not remembered, `{idle}` and `{max}` for a
+/// remembered one.
+fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
+    let policy = auth.policy();
+    cx.t(key)
+        .replace("{hours}", &duration(cx, policy.short))
+        .replace("{idle}", &duration(cx, policy.idle))
+        .replace("{max}", &duration(cx, policy.max))
+}
+
+/// The sign-in page: one password field for the API token, and the choice
+/// to stay signed in on this device when the server can keep it.
+pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) -> Markup {
     let title = cx.t("auth.sign_in");
+    let failed = problem == LoginProblem::WrongToken;
     let body = html! {
         h1 { (title) }
         p class="lead" { (cx.t("auth.login_lead")) }
-        @if failed {
-            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("auth.login_failed")) } }
+        @if let Some(key) = problem.text_key() {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
         }
         form method="post" action="/login" class="login" {
             label for="token" { (cx.t("auth.token")) }
@@ -306,10 +359,125 @@ pub(crate) fn login(cx: &Ctx, next: &str, failed: bool) -> Markup {
                 aria-invalid=[failed.then_some("true")];
             input type="hidden" name="next" value=(next);
             p id="token-hint" class="hint" { (cx.t("auth.login_hint")) }
+            @if !auth.has_sessions() {
+                p class="hint" { (cx.t("auth.no_sessions")) }
+            } @else if auth.remembers() {
+                div class="remember" {
+                    input id="remember" name="remember" type="checkbox" value="on" aria-describedby="remember-hint";
+                    label for="remember" { (cx.t("auth.remember")) }
+                }
+                p id="remember-hint" class="hint" { (session_terms(cx, auth, "auth.remember_hint")) }
+            } @else {
+                // Sessions are in memory: say what really happens.
+                p class="hint" { (session_terms(cx, auth, "auth.memory_terms")) }
+            }
             button type="submit" class="button primary wide" { (icon("key")) span { (title) } }
         }
     };
     bare(cx, title, body)
+}
+
+/// The Devices page: the sessions the caller may see, with a button to
+/// sign out of this one and to revoke each other one.
+pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Markup {
+    let title = cx.t("sessions.title");
+    let body = html! {
+        (page_head(title, None))
+        p class="lead" { (cx.t("sessions.lead")) }
+        @if auth.remembers() {
+            p class="note" { (session_terms(cx, auth, "sessions.persistent_terms")) }
+        } @else if auth.has_sessions() {
+            p class="note" { (session_terms(cx, auth, "auth.memory_terms")) }
+        }
+        @match &list.sessions {
+            Section::NotConfigured => {
+                (state_note("state unset", "plug", cx.t("auth.no_sessions"), None))
+            },
+            Section::Failed(failure) => {
+                (state_note("state failed", "alert", cx.t("state.failed"), Some(&failure.message)))
+            },
+            Section::Ready(sessions) if sessions.is_empty() => {
+                (state_note("state empty", "inbox", cx.t("sessions.none"), None))
+            },
+            Section::Ready(sessions) => {
+                section class="shelf" {
+                    div class="table-wrap" {
+                        table class="stack" {
+                            thead { tr {
+                                th scope="col" { (cx.t("sessions.device")) }
+                                th scope="col" { (cx.t("sessions.who")) }
+                                th scope="col" { (cx.t("sessions.last_used")) }
+                                th scope="col" { (cx.t("sessions.expires")) }
+                                th scope="col" { span class="sr-only" { (cx.t("sessions.actions")) } }
+                            } }
+                            tbody {
+                                @for session in sessions {
+                                    tr {
+                                        th scope="row" {
+                                            @if session.device.is_empty() { (cx.t("sessions.unknown_device")) } @else { (session.device) }
+                                            " "
+                                            span class="tags" {
+                                                @if session.current { span class="tag" { (cx.t("sessions.this_device")) } }
+                                                @if session.remember { span class="tag" { (cx.t("sessions.remembered")) } }
+                                            }
+                                        }
+                                        td data-label=(cx.t("sessions.who")) {
+                                            (session.name) " · " (cx.t(&format!("role.{}", session.role.slug())))
+                                        }
+                                        td data-label=(cx.t("sessions.last_used")) { (format::timestamp(&session.last_used_at)) }
+                                        td data-label=(cx.t("sessions.expires")) { (format::timestamp(&session.expires_at)) }
+                                        td class="act" {
+                                            @if let Some(csrf) = cx.csrf() {
+                                                @if session.current {
+                                                    form method="post" action="/logout" class="inline" {
+                                                        input type="hidden" name="csrf" value=(csrf);
+                                                        button type="submit" class="button small" { (icon("logout")) span { (cx.t("sessions.sign_out_here")) } }
+                                                    }
+                                                } @else {
+                                                    form method="post" action="/sessions/revoke" class="inline" {
+                                                        input type="hidden" name="csrf" value=(csrf);
+                                                        input type="hidden" name="id" value=(session.id);
+                                                        button type="submit" class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    };
+    layout_with(cx, title, 0, body)
+}
+
+/// The Devices page when a revocation could not be carried out.
+pub(crate) fn sessions_problem(cx: &Ctx, problem: &str) -> Markup {
+    let title = cx.t("sessions.title");
+    let body = html! {
+        (page_head(title, None))
+        (state_note("state failed", "alert", cx.t("sessions.revoke_failed"), Some(problem)))
+        p { a class="button" href="/sessions" { (icon("devices")) span { (title) } } }
+    };
+    layout_with(cx, title, 0, body)
+}
+
+/// A state box with an icon, a line and an optional detail.
+fn state_note(class: &str, symbol: &str, text: &str, detail: Option<&str>) -> Markup {
+    html! {
+        section class="shelf" {
+            div class=(class) role=[(class == "state failed").then_some("alert")] {
+                span class="state-icon" { (icon(symbol)) }
+                div class="state-body" {
+                    p class="state-title" { (text) }
+                    @if let Some(detail) = detail { p { (detail) } }
+                }
+            }
+        }
+    }
 }
 
 /// What a page shows while its data takes longer than the request's time

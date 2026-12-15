@@ -21,7 +21,7 @@ use maud::Markup;
 use paapeos_app::screens::Texts;
 use paapeos_app::Service;
 use paapeos_core::config::Config;
-use paapeos_core::model::{Module, Principal};
+use paapeos_core::model::{time, Module, Principal};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::AdapterInfo;
 use routes::{Access, Kind};
@@ -200,41 +200,91 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
         .then(|| token.trim().to_string())
 }
 
-/// Finds out who is calling: a bearer token, else a session cookie, else
-/// nobody. A bearer token that is not valid is refused here, whatever the
-/// route, so a client with a wrong token learns it at once. An
+/// Finds out who is calling: a bearer token (an API token, or a program's
+/// credential from signing in on another device), else a session cookie,
+/// else nobody. A bearer token that is not valid is refused here, whatever
+/// the route, so a client with a wrong token learns it at once. An
 /// `Authorization` header with another scheme is ignored.
+///
+/// After the answer is made, the session's use is recorded, and when its
+/// secret was replaced the new cookie goes with the answer (ADR 9): only on
+/// an answer no cache keeps, which then says `no-store`, and never over a
+/// cookie the answer sets itself (signing in or out).
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
     let mode = state.auth.mode();
+    let arrived = time::now_unix();
     let bearer = bearer_token(request.headers());
+    let mut session = None;
     let caller = if let Some(token) = bearer {
-        let Some(principal) = state.auth.verify(&token) else {
+        if token.starts_with(auth::DEVICE_CREDENTIAL_PREFIX) {
+            session = state.auth.resume_credential(&token, arrived).await;
+        }
+        let principal = match &session {
+            Some(device) => Some(device.principal.clone()),
+            None => state.auth.verify(&token),
+        };
+        let Some(principal) = principal else {
             return unauthorized("invalid_token", "the bearer token is not valid");
         };
         Caller {
             principal: Some(principal),
             via: Via::Token,
             csrf: None,
+            session: session.as_ref().map(|device| device.id.clone()),
             mode,
         }
     } else {
-        match cookie_value(request.headers(), SESSION_COOKIE).and_then(|c| state.auth.session(c)) {
+        if let Some(cookie) = cookie_value(request.headers(), SESSION_COOKIE) {
+            session = state.auth.resume(cookie, arrived).await;
+        }
+        match &session {
             Some(session) => Caller {
-                principal: Some(session.principal),
+                principal: Some(session.principal.clone()),
                 via: Via::Session,
-                csrf: Some(session.csrf),
+                csrf: Some(session.csrf.clone()),
+                session: Some(session.id.clone()),
                 mode,
             },
             None => Caller {
                 principal: None,
                 via: Via::Nothing,
                 csrf: None,
+                session: None,
                 mode,
             },
         }
     };
     request.extensions_mut().insert(caller);
-    next.run(request).await
+    let mut response = next.run(request).await;
+    if let Some(session) = session {
+        if may_carry_a_session(&response) {
+            if let Some(cookie) = state.auth.renew(&session, arrived).await {
+                if let Ok(value) = HeaderValue::from_str(&cookie.header()) {
+                    let headers = response.headers_mut();
+                    headers.append(header::SET_COOKIE, value);
+                    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                }
+            }
+        }
+    }
+    response
+}
+
+/// Whether a session's new secret may ride on `response`: no cache may
+/// keep it (it says nothing, or `no-store`), and it sets no session cookie
+/// of its own.
+fn may_carry_a_session(response: &Response) -> bool {
+    let headers = response.headers();
+    let uncached = headers
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .is_none_or(|value| value.trim().eq_ignore_ascii_case("no-store"));
+    let sets_session = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.starts_with(&format!("{SESSION_COOKIE}=")));
+    uncached && !sets_session
 }
 
 /// Applies one route's access rule to the caller `identify` found.

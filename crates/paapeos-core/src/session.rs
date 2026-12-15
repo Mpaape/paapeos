@@ -1,0 +1,632 @@
+//! Sessions: what paapeOS keeps about a device that signed in.
+//!
+//! A session is opened when someone proves who they are (today, with an API
+//! token; later, through an identity provider), or when a device that is
+//! already signed in approves a new one ([`DeviceAuthorization`]), and lasts
+//! until it ends: sign-out, revocation, expiry, or the credential it was
+//! opened with no longer being valid. The device holds a random secret;
+//! paapeOS keeps only its digest ([`SecretDigest`]), so the stored sessions
+//! cannot be used to sign in. A browser's secret is replaced from time to
+//! time, and a secret that was replaced and comes back later means that
+//! someone else holds a copy ([`SecretMatch::Retired`]). The model is
+//! described in `docs/adr/0009-remembered-devices.md`.
+//!
+//! These types do no I/O and name no transport: how the secret travels is
+//! the business of the front end that serves it.
+
+use crate::model::{time, Principal, Role};
+use crate::Section;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// How many replaced secrets a session remembers, to recognise one that
+/// comes back. Older ones are forgotten and read as unknown.
+pub const RETIRED_KEPT: usize = 16;
+
+/// The SHA-256 digest of a session secret, written as 64 lowercase
+/// hexadecimal digits.
+///
+/// Its `Debug` form shows only the first eight digits.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::session::SecretDigest;
+///
+/// let hex = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+/// let digest = SecretDigest::from_hex(hex).unwrap();
+/// assert_eq!(digest.to_hex(), hex);
+/// assert!(digest.matches(&digest));
+/// assert!(SecretDigest::from_hex("abc").is_none());
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SecretDigest(pub [u8; 32]);
+
+impl SecretDigest {
+    /// Whether `other` is the same digest. Every byte is compared, whatever
+    /// differs, so the time taken says nothing about where they differ.
+    #[must_use]
+    pub fn matches(&self, other: &SecretDigest) -> bool {
+        self.0
+            .iter()
+            .zip(other.0.iter())
+            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
+            == 0
+    }
+
+    /// The digest as 64 lowercase hexadecimal digits.
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        use std::fmt::Write;
+        self.0.iter().fold(String::with_capacity(64), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+    }
+
+    /// Reads 64 hexadecimal digits; `None` for anything else.
+    #[must_use]
+    pub fn from_hex(text: &str) -> Option<SecretDigest> {
+        if text.len() != 64 || !text.is_ascii() {
+            return None;
+        }
+        let mut bytes = [0u8; 32];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+        }
+        Some(SecretDigest(bytes))
+    }
+}
+
+impl std::fmt::Debug for SecretDigest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SecretDigest({}…)", &self.to_hex()[..8])
+    }
+}
+
+impl Serialize for SecretDigest {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_hex())
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretDigest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        SecretDigest::from_hex(&text)
+            .ok_or_else(|| serde::de::Error::custom("expected 64 hexadecimal digits"))
+    }
+}
+
+/// A secret handed to the device that has not come back yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssuedSecret {
+    /// Its digest.
+    pub digest: SecretDigest,
+    /// When it was handed out, in unix seconds.
+    pub at: u64,
+}
+
+/// A secret that was just replaced, still accepted for a short while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraceSecret {
+    /// Its digest.
+    pub digest: SecretDigest,
+    /// Until when it is accepted, in unix seconds.
+    pub until: u64,
+}
+
+/// The digests of a session's secrets.
+///
+/// A new secret is first *pending*: handed to the device, not yet seen
+/// back. The first request that presents it makes it *current*; the secret
+/// it replaces is accepted until [`GraceSecret::until`], for requests that
+/// were already on their way (another tab, a slow network), and is then
+/// *retired*. Until the pending secret comes back, the current one keeps
+/// working, so an answer lost on the way never signs anyone out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSecrets {
+    /// The secret the device is known to hold.
+    pub current: SecretDigest,
+    /// When the device first presented it (or the session was opened), in
+    /// unix seconds.
+    pub current_since: u64,
+    /// A secret handed out and not seen back yet.
+    #[serde(default)]
+    pub pending: Option<IssuedSecret>,
+    /// The secret `current` replaced, for requests already on their way.
+    #[serde(default)]
+    pub previous: Option<GraceSecret>,
+    /// Older secrets, oldest first, at most [`RETIRED_KEPT`]. One of them
+    /// coming back means that a copy of it is in other hands.
+    #[serde(default)]
+    pub retired: Vec<SecretDigest>,
+}
+
+/// How a presented secret relates to a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretMatch {
+    /// The current secret.
+    Current,
+    /// The secret handed out last, seen for the first time.
+    Pending,
+    /// The secret just replaced, within its grace period.
+    Previous,
+    /// A replaced secret, outside its grace period: someone else holds a
+    /// copy of it, or held one.
+    Retired,
+    /// No secret this session knows.
+    Unknown,
+}
+
+impl SessionSecrets {
+    /// The secrets of a session just opened with `current`, at `now`.
+    #[must_use]
+    pub fn new(current: SecretDigest, now: u64) -> SessionSecrets {
+        SessionSecrets {
+            current,
+            current_since: now,
+            pending: None,
+            previous: None,
+            retired: Vec::new(),
+        }
+    }
+
+    /// How `presented` relates to these secrets at `now`. Every known digest
+    /// is compared, whatever matches.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::session::{SecretDigest, SecretMatch, SessionSecrets};
+    ///
+    /// let one = SecretDigest([1; 32]);
+    /// let secrets = SessionSecrets::new(one, 100);
+    /// assert_eq!(secrets.classify(&one, 100), SecretMatch::Current);
+    /// assert_eq!(secrets.classify(&SecretDigest([2; 32]), 100), SecretMatch::Unknown);
+    /// ```
+    #[must_use]
+    pub fn classify(&self, presented: &SecretDigest, now: u64) -> SecretMatch {
+        let current = self.current.matches(presented);
+        let pending = self
+            .pending
+            .is_some_and(|pending| pending.digest.matches(presented));
+        let previous = self
+            .previous
+            .is_some_and(|previous| previous.digest.matches(presented));
+        let in_grace = self.previous.is_some_and(|previous| now <= previous.until);
+        let retired = self
+            .retired
+            .iter()
+            .fold(false, |found, old| old.matches(presented) | found);
+        if current {
+            SecretMatch::Current
+        } else if pending {
+            SecretMatch::Pending
+        } else if previous && in_grace {
+            SecretMatch::Previous
+        } else if previous || retired {
+            SecretMatch::Retired
+        } else {
+            SecretMatch::Unknown
+        }
+    }
+
+    /// Adds `digest` to the retired secrets, forgetting the oldest beyond
+    /// [`RETIRED_KEPT`].
+    pub fn retire(&mut self, digest: SecretDigest) {
+        self.retired.push(digest);
+        if self.retired.len() > RETIRED_KEPT {
+            let excess = self.retired.len() - RETIRED_KEPT;
+            self.retired.drain(..excess);
+        }
+    }
+}
+
+/// What holds a session's secret.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionKind {
+    /// A browser. Its secret is replaced as the session is used.
+    #[default]
+    Browser,
+    /// A program such as the command line, which keeps its secret as a
+    /// credential of its own. Its secret is not replaced: the program could
+    /// not always store a new one.
+    Device,
+}
+
+impl SessionKind {
+    /// The kind as one word: `browser` or `device`.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            SessionKind::Browser => "browser",
+            SessionKind::Device => "device",
+        }
+    }
+}
+
+/// What paapeOS keeps about one session.
+///
+/// It holds no secret: only digests ([`SessionSecrets`]) and what a person
+/// needs to recognise the session in a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRecord {
+    /// Names the session in lists and when revoking it: random, and not a
+    /// credential by itself.
+    pub id: String,
+    /// Who signed in, with the role the session acts with: the role of the
+    /// credential, or less when another device approved this one.
+    pub principal: Principal,
+    /// What they proved it with, as the front end that opened the session
+    /// names it (for an API token, a fingerprint of its hash; for an
+    /// identity provider, the issuer and subject). When it is no longer
+    /// valid, neither is the session.
+    pub origin: String,
+    /// The role the credential had when the session was opened. When the
+    /// credential's role changes, the session ends.
+    pub origin_role: Role,
+    /// What holds the secret.
+    #[serde(default)]
+    pub kind: SessionKind,
+    /// A rough name for the device, such as `Firefox · Android`; empty
+    /// when it could not be told.
+    pub device: String,
+    /// The device that approved this one, by its rough name, when it was
+    /// opened that way.
+    #[serde(default)]
+    pub approved_from: Option<String>,
+    /// Whether the person asked to stay signed in on this device: the
+    /// session then renews itself as it is used, up to a limit.
+    pub remember: bool,
+    /// When it was opened, in unix seconds.
+    pub created_at: u64,
+    /// When it was last used, in unix seconds (written at most about once
+    /// a minute).
+    pub last_used_at: u64,
+    /// When it ends unless it is used again, in unix seconds.
+    pub expires_at: u64,
+    /// The digests of its secrets.
+    pub secrets: SessionSecrets,
+    /// Set by the store on every write; a write based on an older version
+    /// is refused, so two updates made at once cannot both win.
+    #[serde(default)]
+    pub version: u64,
+}
+
+impl SessionRecord {
+    /// The session as the JSON API shows it. `current` says whether it is
+    /// the caller's own.
+    #[must_use]
+    pub fn info(&self, current: bool) -> SessionInfo {
+        SessionInfo {
+            id: self.id.clone(),
+            name: self.principal.name.clone(),
+            role: self.principal.role,
+            kind: self.kind,
+            device: self.device.clone(),
+            approved_from: self.approved_from.clone(),
+            remember: self.remember,
+            created_at: time::rfc3339(self.created_at),
+            last_used_at: time::rfc3339(self.last_used_at),
+            expires_at: time::rfc3339(self.expires_at),
+            current,
+        }
+    }
+}
+
+/// One session, as `GET /api/v1/sessions` lists it. Never a secret nor a
+/// digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    /// What names the session when revoking it.
+    pub id: String,
+    /// Who signed in: the name of the token they used.
+    pub name: String,
+    /// What they may do.
+    pub role: Role,
+    /// What holds it: a browser, or a program such as the command line.
+    #[serde(default)]
+    pub kind: SessionKind,
+    /// A rough name for the device; empty when it could not be told.
+    pub device: String,
+    /// The device that approved this one, when it was opened that way.
+    #[serde(default)]
+    pub approved_from: Option<String>,
+    /// Whether the session renews itself as it is used.
+    pub remember: bool,
+    /// When it was opened, as an RFC 3339 timestamp in UTC.
+    pub created_at: String,
+    /// When it was last used, as an RFC 3339 timestamp in UTC.
+    pub last_used_at: String,
+    /// When it ends unless it is used again, as an RFC 3339 timestamp in UTC.
+    pub expires_at: String,
+    /// Whether it is the session of the caller who asked.
+    pub current: bool,
+}
+
+/// The sessions a caller may see: all of them for an operator, their own
+/// token's for anyone else.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionList {
+    /// Whether sessions survive a restart of the server (`[state] path` is
+    /// set). When not, every session ends when the server stops.
+    pub persistent: bool,
+    /// The sessions, most recently used first.
+    pub sessions: Section<Vec<SessionInfo>>,
+}
+
+/// What a device that asks to sign in without a token is given: a secret
+/// for itself, a short code a person approves it with on a device that is
+/// already signed in, and where to do that.
+///
+/// The names are those of the device authorization grant of OAuth 2.0
+/// (RFC 8628), so a client written for it understands the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAuthorization {
+    /// The secret only the asking device holds. It presents it to collect
+    /// its credential once a person approved the request; the short code
+    /// alone is never enough.
+    pub device_code: String,
+    /// The code a person compares and approves, such as `BCDF-GHJK`.
+    pub user_code: String,
+    /// Where a signed-in person approves the request.
+    pub verification_uri: String,
+    /// The same address with the code in it, for a link or a QR code.
+    pub verification_uri_complete: String,
+    /// Seconds until the request expires.
+    pub expires_in: u64,
+    /// Seconds to wait between two polls.
+    pub interval: u64,
+    /// `verification_uri_complete` as a QR code, an SVG image; absent when
+    /// the server did not draw one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qr_svg: Option<String>,
+}
+
+/// What an approved device collects: a credential of its own, sent as a
+/// bearer token like an API token, and revocable like any session.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceCredential {
+    /// The credential. Shown once; the server keeps only its digest.
+    pub access_token: String,
+    /// How to send it: `Bearer`.
+    pub token_type: String,
+    /// Seconds until it ends unless it is used again.
+    pub expires_in: u64,
+    /// The session it opened, as `GET /api/v1/sessions` lists it.
+    pub session: String,
+    /// Who it signs in as: the name of the approver's token.
+    pub name: String,
+    /// What it may do: at most what the approver may do.
+    pub role: Role,
+}
+
+impl std::fmt::Debug for DeviceCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCredential")
+            .field("access_token", &"<redacted>")
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("session", &self.session)
+            .field("name", &self.name)
+            .field("role", &self.role)
+            .finish()
+    }
+}
+
+/// Why a device that asked to sign in got no credential (yet).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::session::DeviceRefusal;
+///
+/// let pending: DeviceRefusal = serde_json::from_str("\"authorization_pending\"").unwrap();
+/// assert!(pending.keep_polling());
+/// assert_eq!(DeviceRefusal::AccessDenied.slug(), "access_denied");
+/// let newer: DeviceRefusal = serde_json::from_str("\"something_new\"").unwrap();
+/// assert_eq!(newer, DeviceRefusal::Unknown);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeviceRefusal {
+    /// Nobody approved or denied it yet: ask again after the interval.
+    AuthorizationPending,
+    /// Asked too soon: wait five seconds more between polls from now on.
+    SlowDown,
+    /// A person denied it.
+    AccessDenied,
+    /// It expired before it was approved, or was already collected.
+    ExpiredToken,
+    /// The device code is not one this server handed out.
+    InvalidGrant,
+    /// Something the request needs is missing or malformed.
+    InvalidRequest,
+    /// The request names a grant this endpoint does not serve.
+    UnsupportedGrantType,
+    /// Too many requests wait already, or came from one place lately.
+    TooManyRequests,
+    /// Signing in from another device is not available on this server now.
+    TemporarilyUnavailable,
+    /// An answer this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl DeviceRefusal {
+    /// The refusal as the API writes it, such as `authorization_pending`.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            DeviceRefusal::AuthorizationPending => "authorization_pending",
+            DeviceRefusal::SlowDown => "slow_down",
+            DeviceRefusal::AccessDenied => "access_denied",
+            DeviceRefusal::ExpiredToken => "expired_token",
+            DeviceRefusal::InvalidGrant => "invalid_grant",
+            DeviceRefusal::InvalidRequest => "invalid_request",
+            DeviceRefusal::UnsupportedGrantType => "unsupported_grant_type",
+            DeviceRefusal::TooManyRequests => "too_many_requests",
+            DeviceRefusal::TemporarilyUnavailable => "temporarily_unavailable",
+            DeviceRefusal::Unknown => "unknown",
+        }
+    }
+
+    /// Whether the device should ask again: the request is still waiting.
+    #[must_use]
+    pub fn keep_polling(self) -> bool {
+        matches!(
+            self,
+            DeviceRefusal::AuthorizationPending | DeviceRefusal::SlowDown
+        )
+    }
+}
+
+/// The body of a refusal: the reason and a sentence for people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRefusalBody {
+    /// The reason.
+    pub error: DeviceRefusal,
+    /// What happened, in English.
+    #[serde(default)]
+    pub error_description: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn digest(byte: u8) -> SecretDigest {
+        SecretDigest([byte; 32])
+    }
+
+    #[test]
+    fn digests_compare_and_travel_as_hex() {
+        let one = digest(0xab);
+        assert!(one.matches(&digest(0xab)));
+        assert!(!one.matches(&digest(0xac)));
+        let json = serde_json::to_string(&one).unwrap();
+        assert_eq!(json, format!("\"{}\"", "ab".repeat(32)));
+        assert_eq!(serde_json::from_str::<SecretDigest>(&json).unwrap(), one);
+        assert!(serde_json::from_str::<SecretDigest>("\"zz\"").is_err());
+        assert_eq!(format!("{one:?}"), "SecretDigest(abababab…)");
+        assert!(SecretDigest::from_hex(&"g".repeat(64)).is_none());
+        assert!(SecretDigest::from_hex(&"é".repeat(32)).is_none());
+    }
+
+    #[test]
+    fn each_secret_is_classified() {
+        let mut secrets = SessionSecrets::new(digest(1), 0);
+        secrets.pending = Some(IssuedSecret {
+            digest: digest(2),
+            at: 10,
+        });
+        secrets.previous = Some(GraceSecret {
+            digest: digest(3),
+            until: 50,
+        });
+        secrets.retire(digest(4));
+        assert_eq!(secrets.classify(&digest(1), 40), SecretMatch::Current);
+        assert_eq!(secrets.classify(&digest(2), 40), SecretMatch::Pending);
+        assert_eq!(secrets.classify(&digest(3), 50), SecretMatch::Previous);
+        assert_eq!(secrets.classify(&digest(3), 51), SecretMatch::Retired);
+        assert_eq!(secrets.classify(&digest(4), 0), SecretMatch::Retired);
+        assert_eq!(secrets.classify(&digest(5), 0), SecretMatch::Unknown);
+    }
+
+    #[test]
+    fn only_the_latest_retired_secrets_are_kept() {
+        let mut secrets = SessionSecrets::new(digest(0), 0);
+        for byte in 1..=(RETIRED_KEPT as u8 + 3) {
+            secrets.retire(digest(byte));
+        }
+        assert_eq!(secrets.retired.len(), RETIRED_KEPT);
+        assert_eq!(secrets.retired[0], digest(4), "the oldest are forgotten");
+        assert_eq!(secrets.classify(&digest(1), 0), SecretMatch::Unknown);
+        assert_eq!(
+            secrets.classify(&digest(RETIRED_KEPT as u8 + 3), 0),
+            SecretMatch::Retired
+        );
+    }
+
+    #[test]
+    fn a_record_is_listed_without_its_secrets() {
+        let record = SessionRecord {
+            id: "s1".to_string(),
+            principal: Principal {
+                name: "phone".to_string(),
+                role: Role::Operator,
+            },
+            origin: "token:0011".to_string(),
+            origin_role: Role::Operator,
+            kind: SessionKind::Browser,
+            device: "Firefox · Android".to_string(),
+            approved_from: None,
+            remember: true,
+            created_at: 0,
+            last_used_at: 60,
+            expires_at: 86_400,
+            secrets: SessionSecrets::new(digest(9), 0),
+            version: 3,
+        };
+        let info = record.info(true);
+        assert_eq!(info.last_used_at, "1970-01-01T00:01:00Z");
+        assert_eq!(info.expires_at, "1970-01-02T00:00:00Z");
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(!json.contains(&digest(9).to_hex()), "{json}");
+        assert!(!json.contains("token:"), "{json}");
+        let stored = serde_json::to_string(&record).unwrap();
+        let back: SessionRecord = serde_json::from_str(&stored).unwrap();
+        assert_eq!(back, record);
+    }
+
+    #[test]
+    fn a_device_credential_never_shows_in_debug_output() {
+        let credential = DeviceCredential {
+            access_token: "paapeos_device_secret".to_string(),
+            token_type: "Bearer".to_string(),
+            expires_in: 60,
+            session: "s1".to_string(),
+            name: "phone".to_string(),
+            role: Role::Viewer,
+        };
+        let shown = format!("{credential:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+        let json = serde_json::to_value(&credential).unwrap();
+        assert_eq!(json["token_type"], "Bearer");
+        assert_eq!(json["role"], "viewer");
+    }
+
+    #[test]
+    fn refusals_read_as_the_standard_writes_them() {
+        for refusal in [
+            DeviceRefusal::AuthorizationPending,
+            DeviceRefusal::SlowDown,
+            DeviceRefusal::AccessDenied,
+            DeviceRefusal::ExpiredToken,
+            DeviceRefusal::InvalidGrant,
+            DeviceRefusal::InvalidRequest,
+            DeviceRefusal::UnsupportedGrantType,
+            DeviceRefusal::TooManyRequests,
+            DeviceRefusal::TemporarilyUnavailable,
+        ] {
+            let json = serde_json::to_string(&refusal).unwrap();
+            assert_eq!(json, format!("\"{}\"", refusal.slug()));
+            assert_eq!(serde_json::from_str::<DeviceRefusal>(&json).unwrap(), refusal);
+        }
+        let body: DeviceRefusalBody =
+            serde_json::from_str(r#"{"error":"expired_token"}"#).unwrap();
+        assert_eq!(body.error, DeviceRefusal::ExpiredToken);
+        assert!(!body.error.keep_polling());
+        let authorization: DeviceAuthorization = serde_json::from_value(serde_json::json!({
+            "device_code": "d", "user_code": "BCDF-GHJK",
+            "verification_uri": "https://paapeos.example.org/device",
+            "verification_uri_complete": "https://paapeos.example.org/device?code=BCDF-GHJK",
+            "expires_in": 600, "interval": 5
+        }))
+        .unwrap();
+        assert_eq!(authorization.qr_svg, None);
+    }
+}

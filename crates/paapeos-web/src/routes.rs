@@ -4,7 +4,7 @@
 
 use crate::controllers::{actions, api, mcp, pages, session, system};
 use crate::Shared;
-use axum::routing::{get, post, MethodRouter};
+use axum::routing::{delete, get, post, MethodRouter};
 use paapeos_core::model::Module;
 use serde_json::{json, Value};
 
@@ -248,7 +248,7 @@ pub fn catalog() -> Vec<Route> {
             "POST",
             "/login",
             Page,
-            "Sign in form (token, next): sets an HttpOnly session cookie",
+            "Sign in form (token, next, remember): sets an HttpOnly session cookie",
             || post(session::login),
         )
         .with(Access::Public),
@@ -258,6 +258,22 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Sign out form (csrf): closes the session",
             || post(session::logout),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/sessions",
+            Page,
+            "Devices: the signed-in sessions the caller may see, to sign out or revoke",
+            || get(session::sessions_page),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/sessions/revoke",
+            Page,
+            "Revoke button of the Devices page (id, csrf); audited",
+            || post(session::form_revoke),
         )
         .with(Access::Act),
         route(
@@ -300,6 +316,22 @@ pub fn catalog() -> Vec<Route> {
             "Who the caller is: the access mode, and the token's name and role",
             || get(api::api_whoami),
         ),
+        route(
+            "GET",
+            "/api/v1/sessions",
+            Api,
+            "Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret",
+            || get(session::api_sessions),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/sessions/{id}",
+            Api,
+            "Revoke one session the caller may see; audited",
+            || delete(session::api_revoke),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/audit",

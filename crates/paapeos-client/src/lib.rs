@@ -17,6 +17,7 @@ use paapeos_core::model::{
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
+use paapeos_core::session::SessionList;
 use paapeos_core::Section;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION};
 use reqwest::{redirect, Method, StatusCode};
@@ -445,6 +446,29 @@ impl Client {
         self.get(&format!("api/v1/audit?limit={limit}")).await
     }
 
+    /// `GET /api/v1/sessions`: the browsers signed in that this token may
+    /// see (all of them for an operator). Never a secret.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Unauthorized`] without a token.
+    pub async fn sessions(&self) -> Result<SessionList, ClientError> {
+        self.get("api/v1/sessions").await
+    }
+
+    /// `DELETE /api/v1/sessions/{id}`: signs one browser out. Returns the
+    /// audit event the server recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] for a session that does not exist or that
+    /// this token may not see, and any other [`ClientError`].
+    pub async fn revoke_session(&self, id: &str) -> Result<AuditEvent, ClientError> {
+        let path = format!("api/v1/sessions/{}", escape_segment(id));
+        let text = self.text(Method::DELETE, &path, None).await?;
+        decode(&path, &text)
+    }
+
     /// `GET /api/v1/history/{service}?limit=`: one service's health samples.
     ///
     /// # Errors
@@ -591,8 +615,14 @@ impl Client {
 
 /// The path of a service's history, with the name escaped.
 fn history_path(service: &str, limit: usize) -> String {
+    format!("api/v1/history/{}?limit={limit}", escape_segment(service))
+}
+
+/// Percent-escapes everything but unreserved characters, for one path
+/// segment.
+fn escape_segment(text: &str) -> String {
     let mut escaped = String::new();
-    for byte in service.bytes() {
+    for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 escaped.push(byte as char);
@@ -600,7 +630,7 @@ fn history_path(service: &str, limit: usize) -> String {
             _ => escaped.push_str(&format!("%{byte:02X}")),
         }
     }
-    format!("api/v1/history/{escaped}?limit={limit}")
+    escaped
 }
 
 fn tool_result(result: &Value) -> ToolResult {
@@ -702,6 +732,7 @@ mod tests {
     #[test]
     fn a_service_name_is_escaped_in_the_path() {
         assert_eq!(history_path("a b/c", 5), "api/v1/history/a%20b%2Fc?limit=5");
+        assert_eq!(escape_segment("../x"), "..%2Fx");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Pages: every module as server-rendered HTML.
 
-use crate::auth::{AuthMode, Caller, Via};
+use crate::auth::{AuthMode, Caller};
 use crate::prefs::{self, Theme, REFRESH_COOKIE, THEME_COOKIE};
 use crate::{page, render, views, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
@@ -169,12 +169,7 @@ pub(crate) async fn set_refresh(Path(state): Path<String>, headers: HeaderMap) -
 /// What the installed app shows when the server cannot be reached. The
 /// service worker keeps a copy; it names nothing about the installation.
 pub(crate) async fn offline(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let nobody = Caller {
-        principal: None,
-        via: Via::Nothing,
-        csrf: None,
-        mode: AuthMode::Token,
-    };
+    let nobody = Caller::nobody(AuthMode::Token);
     let cx = state.ctx(&headers, &nobody, None);
     page(views::offline(&cx))
 }
@@ -204,12 +199,7 @@ pub(crate) async fn not_found(
     let caller = match &caller {
         Some(Extension(caller)) => caller,
         None => {
-            nobody = Caller {
-                principal: None,
-                via: Via::Nothing,
-                csrf: None,
-                mode: AuthMode::Token,
-            };
+            nobody = Caller::nobody(AuthMode::Token);
             &nobody
         }
     };

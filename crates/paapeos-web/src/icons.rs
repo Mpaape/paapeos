@@ -87,6 +87,9 @@ fn shape(name: &str) -> &'static str {
         "logout" => {
             r#"<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>"#
         }
+        "devices" => {
+            r#"<rect x="3" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h7"/><rect x="16" y="9" width="5" height="11" rx="1.2"/>"#
+        }
         _ => r#"<circle cx="12" cy="12" r="3"/>"#,
     }
 }

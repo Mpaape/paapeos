@@ -294,7 +294,7 @@ pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::{AuthMode, Caller, Via};
+    use crate::auth::{AuthMode, Caller};
     use crate::prefs::{Prefs, Theme};
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use paapeos_core::presentation::ui::{Column, Status};
@@ -302,10 +302,8 @@ mod tests {
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();
         let caller = Caller {
-            principal: None,
-            via: Via::Nothing,
             csrf: csrf.map(str::to_string),
-            mode: AuthMode::Open,
+            ..Caller::nobody(AuthMode::Open)
         };
         let cx = Ctx {
             lang: Lang::En,

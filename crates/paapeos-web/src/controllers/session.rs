@@ -1,13 +1,21 @@
-//! Signing in and out with a browser: a token is exchanged for a session
-//! cookie on the sign-in form.
+//! Signing in and out with a browser, and the devices signed in: a token is
+//! exchanged for a session cookie on the sign-in form; the Devices page and
+//! `/api/v1/sessions` list the sessions and revoke them (ADR 9).
 
-use crate::auth::{AuthMode, Caller, SESSION_COOKIE};
-use crate::{cookie_value, page, safe_local_path, same_origin, views, Shared};
-use axum::extract::{Query, State};
+use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
+use crate::controllers::actions::CSRF_HEADER;
+use crate::views::{self, LoginProblem};
+use crate::{page, safe_local_path, same_origin, Shared};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::{Extension, Form};
+use axum::{Extension, Form, Json};
+use paapeos_app::sessions::SessionError;
+use paapeos_core::section::{Failure, FailureKind};
+use paapeos_core::session::SessionList;
+use paapeos_core::Section;
 use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Deserialize)]
 pub(crate) struct NextQuery {
@@ -19,10 +27,21 @@ pub(crate) struct LoginForm {
     token: String,
     #[serde(default)]
     next: String,
+    /// Present when "Remember this device" is ticked.
+    #[serde(default)]
+    remember: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct CsrfForm {
+    #[serde(default)]
+    csrf: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RevokeForm {
+    #[serde(default)]
+    id: String,
     #[serde(default)]
     csrf: String,
 }
@@ -36,10 +55,11 @@ pub(crate) async fn login_page(
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
     let cx = state.ctx(&headers, &caller, None);
-    page(views::login(&cx, &next, false))
+    page(views::login(&cx, &state.auth, &next, LoginProblem::None))
 }
 
-/// Checks the token and opens a session.
+/// Checks the token and opens a session, remembered when asked and when
+/// sessions survive a restart.
 pub(crate) async fn login(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -50,28 +70,45 @@ pub(crate) async fn login(
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
     let next = safe_local_path(&form.next);
-    let Some(principal) = state.auth.verify(&form.token) else {
-        let cx = state.ctx(&headers, &caller, None);
-        return (
-            StatusCode::UNAUTHORIZED,
-            page(views::login(&cx, &next, true)),
-        )
-            .into_response();
-    };
-    match state.auth.start_session(principal) {
-        Ok(cookie) => {
-            let cookie = format!(
-                "{SESSION_COOKIE}={cookie}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
-                state.auth.session_ttl().as_secs()
-            );
-            ([(header::SET_COOKIE, cookie)], Redirect::to(&next)).into_response()
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let opened = state
+        .auth
+        .open_session(&form.token, user_agent, form.remember.is_some())
+        .await;
+    let problem = match opened {
+        Ok(Some((_, cookie))) => {
+            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&next)).into_response()
         }
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "no randomness available").into_response(),
-    }
+        Ok(None) => (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken),
+        Err(OpenError::Sessions(SessionError::TooMany { .. })) => {
+            (StatusCode::TOO_MANY_REQUESTS, LoginProblem::TooMany)
+        }
+        Err(OpenError::Unavailable | OpenError::NoRandomness | OpenError::Sessions(_)) => {
+            (StatusCode::SERVICE_UNAVAILABLE, LoginProblem::Unavailable)
+        }
+    };
+    let cx = state.ctx(&headers, &caller, None);
+    (
+        problem.0,
+        page(views::login(&cx, &state.auth, &next, problem.1)),
+    )
+        .into_response()
 }
 
-/// Closes the session. Needs the session's CSRF token, so another site
-/// cannot sign anyone out.
+/// Where a browser goes once its session has ended.
+fn signed_out(state: &Shared) -> Response {
+    let to = match state.auth.mode() {
+        AuthMode::Token => "/login",
+        AuthMode::Open => "/",
+    };
+    ([(header::SET_COOKIE, SessionCookie::clear())], Redirect::to(to)).into_response()
+}
+
+/// Closes the caller's session. Needs the session's CSRF token, so another
+/// site cannot sign anyone out.
 pub(crate) async fn logout(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -81,13 +118,118 @@ pub(crate) async fn logout(
     if !same_origin(&headers) || !caller.csrf_matches(&form.csrf) {
         return (StatusCode::FORBIDDEN, "this form has expired").into_response();
     }
-    if let Some(cookie) = cookie_value(&headers, SESSION_COOKIE) {
-        state.auth.end_session(cookie);
+    if let Some(id) = &caller.session {
+        state.auth.end_session(id).await;
     }
-    let clear = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict");
-    let to = match state.auth.mode() {
-        AuthMode::Token => "/login",
-        AuthMode::Open => "/",
+    signed_out(&state)
+}
+
+/// The sessions the caller may see, as `/api/v1/sessions` and the Devices
+/// page show them.
+async fn session_list(state: &Shared, caller: &Caller) -> SessionList {
+    let sessions = match &caller.principal {
+        _ if !state.auth.has_sessions() => Section::NotConfigured,
+        None => Section::Ready(Vec::new()),
+        Some(principal) => match state.auth.list(principal).await {
+            Ok(records) => Section::Ready(
+                records
+                    .iter()
+                    .map(|record| record.info(caller.session.as_deref() == Some(&record.id)))
+                    .collect(),
+            ),
+            Err(problem) => Section::Failed(Failure::new(FailureKind::Unreachable, problem)),
+        },
     };
-    ([(header::SET_COOKIE, clear)], Redirect::to(to)).into_response()
+    SessionList {
+        persistent: state.auth.remembers(),
+        sessions,
+    }
+}
+
+/// The Devices page: every session the caller may see, with sign-out for
+/// this one and revoke for the others.
+pub(crate) async fn sessions_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let list = session_list(&state, &caller).await;
+    let cx = state.ctx(&headers, &caller, None);
+    page(views::sessions(&cx, &state.auth, &list))
+}
+
+/// `POST /sessions/revoke`: the revoke button of the Devices page.
+pub(crate) async fn form_revoke(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<RevokeForm>,
+) -> Response {
+    let session_ok =
+        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
+    let Some(principal) = caller.principal.clone().filter(|_| session_ok) else {
+        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+    };
+    match state.auth.revoke(&principal, &form.id).await {
+        Ok(Some(_)) if caller.session.as_deref() == Some(form.id.as_str()) => signed_out(&state),
+        Ok(_) => Redirect::to("/sessions").into_response(),
+        Err(problem) => {
+            let cx = state.ctx(&headers, &caller, None);
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                page(views::sessions_problem(&cx, &problem.to_string())),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// `GET /api/v1/sessions`.
+pub(crate) async fn api_sessions(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Json<SessionList> {
+    Json(session_list(&state, &caller).await)
+}
+
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+/// `DELETE /api/v1/sessions/{id}`: for clients with a token, or a browser
+/// session that sends its CSRF token in `X-CSRF-Token`.
+pub(crate) async fn api_revoke(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(principal) = caller.principal.clone() else {
+        return error(StatusCode::UNAUTHORIZED, "sign in with an API token");
+    };
+    if caller.via == Via::Session {
+        let sent = headers
+            .get(CSRF_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !same_origin(&headers) || !caller.csrf_matches(sent) {
+            return error(
+                StatusCode::FORBIDDEN,
+                "a browser session must send its CSRF token in X-CSRF-Token",
+            );
+        }
+    }
+    match state.auth.revoke(&principal, &id).await {
+        Ok(Some(event)) => {
+            let mut response = Json(event).into_response();
+            if caller.session.as_deref() == Some(id.as_str()) {
+                if let Ok(clear) = SessionCookie::clear().parse() {
+                    response.headers_mut().insert(header::SET_COOKIE, clear);
+                }
+            }
+            response
+        }
+        Ok(None) => error(StatusCode::NOT_FOUND, "no such session"),
+        Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.to_string()),
+    }
 }
