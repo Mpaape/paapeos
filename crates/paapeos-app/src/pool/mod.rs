@@ -23,11 +23,18 @@
 //!   that expired makes an attempt uncertain, never failed), then places the
 //!   queue with [`plan`](paapeos_core::pool::plan) and reserves each
 //!   placement atomically.
+//! - **The server's own runner** ([`Pool::sync_runner`]), when the
+//!   composition root gives one ([`Pool::with_runner`]): the attempts placed
+//!   on the nodes of a container cluster are started, followed and
+//!   reconciled by the server, and the nodes are kept in the pool.
 //!
 //! The pool is off unless the composition root builds a [`Pool`]; it is
 //! only built for `[pool] enabled = true`, which needs sign-in by token.
 
 mod attempts;
+mod cluster;
+#[cfg(test)]
+mod cluster_tests;
 mod machines;
 mod scheduler;
 mod secret;
@@ -35,9 +42,10 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 
+pub use cluster::{RunnerOptions, RunnerReport, RUNNER_ACTOR, SERVER_INCARNATION};
 pub use scheduler::TickReport;
-pub use tasks::{LOGS_PAGE_MAX, TASKS_PAGE_MAX};
 pub use secret::{hash_secret, CREDENTIAL_PREFIX, ENROLMENT_PREFIX};
+pub use tasks::{LOGS_PAGE_MAX, TASKS_PAGE_MAX};
 
 use paapeos_core::api::pool::{AgentTiming, PoolRefusal, PoolRefusalKind};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
@@ -94,6 +102,12 @@ pub mod actions {
     /// The server started again and moved the deadlines of the attempts in
     /// progress.
     pub const RECOVER: &str = "pool.recover";
+    /// The server's runner stopped an attempt it runs: not current,
+    /// cancelled, uncertain, waiting too long, or ended.
+    pub const STOP: &str = "pool.attempt.stop";
+    /// A node of the server's runner joined the pool as a machine, or a
+    /// machine's node started or stopped running attempts for it.
+    pub const DISCOVER: &str = "pool.machine.discover";
 }
 
 /// The actor the audit log names for what the scheduler decides alone.
@@ -231,6 +245,8 @@ pub struct Pool {
     schedule_wanted: Notify,
     /// What the scheduler last thought of every machine, per task.
     why: Mutex<BTreeMap<TaskId, Vec<Verdict>>>,
+    /// The executor on the server's side, when there is one.
+    cluster: Option<cluster::Cluster>,
 }
 
 impl Pool {
@@ -254,6 +270,7 @@ impl Pool {
             work_ready: Notify::new(),
             schedule_wanted: Notify::new(),
             why: Mutex::new(BTreeMap::new()),
+            cluster: None,
         }
     }
 

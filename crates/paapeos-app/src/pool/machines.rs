@@ -1,5 +1,6 @@
 //! Machines: enrolment, sessions, heartbeats, and what operators do to them.
 
+use super::cluster::SERVER_INCARNATION;
 use super::secret::new_secret;
 use super::{
     actions, printable, provider, refused, store_error, Pool, PoolError, CREDENTIAL_PREFIX,
@@ -269,7 +270,7 @@ impl Pool {
             AuditOutcome::Requested,
         )
         .await?;
-        let removed = match self.settle(id, Contact::Removed).await {
+        let removed = match self.settle(id, Contact::Removed, true).await {
             Ok(attempts) => self
                 .store
                 .remove_machine(id)
@@ -308,13 +309,20 @@ impl Pool {
 
     /// Settles every attempt of `machine` that is not final after the
     /// server lost its agent (`contact`), and returns the ones it changed.
+    /// The attempts the server runs itself on the machine's cluster node
+    /// are settled too only with `server_run`: they do not depend on the
+    /// agent.
     async fn settle(
         &self,
         machine: MachineId,
         contact: Contact,
+        server_run: bool,
     ) -> Result<Vec<AttemptKey>, PoolError> {
         let mut settled = Vec::new();
         for (_, attempt) in self.attempts_on(machine).await? {
+            if attempt.incarnation == SERVER_INCARNATION && !server_run {
+                continue;
+            }
             let now = self.now();
             let changed = self
                 .change_attempt(attempt.key(), |task, attempt| {
@@ -459,7 +467,7 @@ impl Pool {
             // The same identity joined again: whatever the machine had is
             // settled as for a removed machine. A reservation is not carried
             // over, because the operator's labels it was placed for are gone.
-            let settled = self.settle(machine.id, Contact::Removed).await?;
+            let settled = self.settle(machine.id, Contact::Removed, false).await?;
             done.push_str(&format!(
                 ": enrolled again, incarnation {}, {} attempt(s) settled",
                 machine.incarnation,
@@ -519,6 +527,11 @@ impl Pool {
             let next = machine.restarted(registration.clone(), now);
             let mut changes = Changes::new().machine(next.clone(), machine.version);
             for (task, attempt) in self.attempts_on(caller).await? {
+                if attempt.incarnation == SERVER_INCARNATION {
+                    // The server runs it on the machine's cluster node, not
+                    // the agent: the agent's start changes nothing for it.
+                    continue;
+                }
                 let contact = Contact::Restarted(next.incarnation);
                 if let Some((next_task, next_attempt)) =
                     lifecycle::lose_contact(&task, &attempt, contact, now)

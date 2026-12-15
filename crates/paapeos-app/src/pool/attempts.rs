@@ -16,13 +16,11 @@ use paapeos_core::pool::{
 };
 use std::time::Duration;
 
-/// The runner an attempt of `task` uses on `machine`: the one the scheduler
-/// would choose (the first kind, in a stable order, that carries out the
-/// spec, is accepted by the task and, for required isolation, enforces
-/// every limit it asks for). When none does any more (the agent started
-/// again with fewer runners), the runner of the spec's own kind: the agent
-/// then refuses the attempt and it goes back to the queue.
-fn runner_for(machine: &Machine, task: &Task) -> RunnerKind {
+/// The runner the scheduler would choose for `task` on `machine`: the
+/// first kind, in a stable order, that carries out the spec, is accepted by
+/// the task and, for required isolation, enforces every limit it asks for.
+/// `None` when the machine has no such runner (any more).
+pub(super) fn fitting_runner(machine: &Machine, task: &Task) -> Option<RunnerKind> {
     let needs = &task.requirements;
     let mut fitting: Vec<_> = machine
         .runners
@@ -39,11 +37,29 @@ fn runner_for(machine: &Machine, task: &Task) -> RunnerKind {
             .iter()
             .find(|runner| runner.enforces.missing(&wanted).is_empty())
     };
-    match (chosen, &task.spec) {
-        (Some(runner), _) => runner.kind,
+    chosen.map(|runner| runner.kind)
+}
+
+/// The runner an attempt of `task` uses on `machine`: the
+/// [fitting one](fitting_runner). When none does any more (the agent
+/// started again with fewer runners), the runner of the spec's own kind:
+/// the agent then refuses the attempt and it goes back to the queue.
+fn runner_for(machine: &Machine, task: &Task) -> RunnerKind {
+    match (fitting_runner(machine, task), &task.spec) {
+        (Some(runner), _) => runner,
         (None, TaskSpec::Process(_)) => RunnerKind::Process,
         (None, _) => RunnerKind::Container,
     }
+}
+
+/// Whether the agent of `machine` may be handed an attempt of `task`: not
+/// one the server runs itself (on a cluster node that runs the agent too),
+/// and never with a runner the task did not accept, which the fallback of
+/// [`runner_for`] could pick after the machine lost a runner.
+fn for_the_agent(machine: &Machine, task: &Task) -> bool {
+    let runner = runner_for(machine, task);
+    runner != RunnerKind::Cluster
+        && (task.requirements.runners.is_empty() || task.requirements.runners.contains(&runner))
 }
 
 /// Whether a report about an attempt that already ended is the report that
@@ -117,8 +133,10 @@ impl Pool {
     /// it, if there is one.
     async fn dispatch_next(&self, machine: &Machine) -> Result<Option<Dispatch>, PoolError> {
         let timing = self.settings.timing;
-        for (_, attempt) in self.attempts_on(machine.id).await? {
-            if attempt.state != AttemptState::Reserved || attempt.incarnation != machine.incarnation
+        for (task, attempt) in self.attempts_on(machine.id).await? {
+            if attempt.state != AttemptState::Reserved
+                || attempt.incarnation != machine.incarnation
+                || !for_the_agent(machine, &task)
             {
                 continue;
             }
