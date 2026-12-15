@@ -141,6 +141,38 @@ pub(crate) fn requests(pod: &Value) -> Amounts {
         .plus(Amounts::of(pod.pointer("/spec/overhead")))
 }
 
+/// How many devices of `resource` a pod takes, as the cluster's scheduler
+/// counts an extended resource: the sum of its containers, at least its
+/// largest init container. A container that names only a limit requests
+/// that much.
+pub(crate) fn device_requests(pod: &Value, resource: &str) -> u64 {
+    let of = |pointer: &str| -> Vec<u64> {
+        pod.pointer(pointer)
+            .and_then(Value::as_array)
+            .map(|containers| {
+                containers
+                    .iter()
+                    .map(|container| {
+                        ["/resources/requests", "/resources/limits"]
+                            .iter()
+                            .find_map(|at| {
+                                container
+                                    .pointer(at)
+                                    .and_then(|amounts| amounts.get(resource))
+                                    .and_then(Value::as_str)
+                                    .and_then(|count| count.parse::<u64>().ok())
+                            })
+                            .unwrap_or(0)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let main: u64 = of("/spec/containers").into_iter().sum();
+    let init = of("/spec/initContainers").into_iter().max().unwrap_or(0);
+    main.max(init)
+}
+
 /// What a metrics object says is in use.
 fn usage(metrics: &Value) -> Amounts {
     if let Some(containers) = metrics.get("containers").and_then(Value::as_array) {
@@ -201,18 +233,22 @@ fn ready(node: &Value) -> bool {
         })
 }
 
-/// The GPUs of the node: one per device of each resource the settings name,
-/// with an id made of the resource and an index (`nvidia.com:gpu-0`). The
-/// cluster picks the device; the pool counts them.
-fn gpus(node: &Value, settings: &JobRunnerSettings) -> Vec<Gpu> {
+/// The GPUs of the node the pool may use: one per device of each resource
+/// the settings name that pods outside the pool (`taken`, by resource) do
+/// not request, with an id made of the resource and an index
+/// (`nvidia.com:gpu-0`). The cluster picks the device; the pool counts
+/// them.
+fn gpus(node: &Value, settings: &JobRunnerSettings, taken: &BTreeMap<String, u64>) -> Vec<Gpu> {
     let mut found = Vec::new();
     for resource in &settings.gpu_resources {
-        let count = node
+        let allocatable = node
             .pointer("/status/allocatable")
             .and_then(|allocatable| allocatable.get(resource))
             .and_then(Value::as_str)
-            .and_then(|count| count.parse::<u32>().ok())
+            .and_then(|count| count.parse::<u64>().ok())
             .unwrap_or(0);
+        let others = taken.get(resource).copied().unwrap_or(0);
+        let count = u32::try_from(allocatable.saturating_sub(others)).unwrap_or(u32::MAX);
         let Some((domain, name)) = resource.split_once('/') else {
             continue;
         };
@@ -291,6 +327,7 @@ pub(crate) fn usage_by_name(items: &[Value]) -> BTreeMap<String, Amounts> {
 /// machine (a name too long, an unknown architecture), are left out.
 pub(crate) fn describe(cluster: &Cluster<'_>, settings: &JobRunnerSettings) -> Vec<RunnerNode> {
     let mut others: BTreeMap<&str, Amounts> = BTreeMap::new();
+    let mut other_devices: BTreeMap<&str, BTreeMap<String, u64>> = BTreeMap::new();
     let mut ours: BTreeMap<&str, Vec<(AttemptKey, Amounts)>> = BTreeMap::new();
     for pod in cluster.pods {
         let Some(node) = text(pod, "/spec/nodeName") else {
@@ -310,6 +347,10 @@ pub(crate) fn describe(cluster: &Cluster<'_>, settings: &JobRunnerSettings) -> V
             None => {
                 let entry = others.entry(node).or_default();
                 *entry = entry.plus(requests(pod));
+                let devices = other_devices.entry(node).or_default();
+                for resource in &settings.gpu_resources {
+                    *devices.entry(resource.clone()).or_default() += device_requests(pod, resource);
+                }
             }
         }
     }
@@ -321,7 +362,9 @@ pub(crate) fn describe(cluster: &Cluster<'_>, settings: &JobRunnerSettings) -> V
         let Some(name) = text(node, "/metadata/name") else {
             continue;
         };
-        let Some(described_node) = describe_node(node, name, settings, cluster, &others, &ours)
+        let taken = other_devices.get(name).cloned().unwrap_or_default();
+        let Some(described_node) =
+            describe_node(node, name, settings, cluster, &others, &ours, &taken)
         else {
             continue;
         };
@@ -339,6 +382,7 @@ fn describe_node(
     cluster: &Cluster<'_>,
     others: &BTreeMap<&str, Amounts>,
     ours: &BTreeMap<&str, Vec<(AttemptKey, Amounts)>>,
+    taken: &BTreeMap<String, u64>,
 ) -> Option<RunnerNode> {
     let arch: Arch = label(node, "kubernetes.io/arch")
         .or_else(|| text(node, "/status/nodeInfo/architecture"))?
@@ -378,7 +422,7 @@ fn describe_node(
         cpu_cores: cores,
         memory_bytes: capacity.memory_bytes.max(1),
         disk_bytes: capacity.disk_bytes,
-        gpus: gpus(node, settings),
+        gpus: gpus(node, settings, taken),
         labels,
         runners: vec![Runner {
             kind: RunnerKind::Cluster,
@@ -671,6 +715,55 @@ mod tests {
             manifest::gpu_resource(&gpus[1].id).as_deref(),
             Some("nvidia.com/gpu")
         );
+    }
+
+    /// GPUs that pods outside the pool request are not the pool's to
+    /// offer: a reservation of one would leave its pod pending.
+    #[test]
+    fn gpus_other_pods_request_are_not_offered() {
+        let mut gpu = node("node-g");
+        gpu["status"]["allocatable"]["nvidia.com/gpu"] = json!("4");
+        let mut training = pod("ml", "training", "node-g", "1", "1Gi");
+        training["spec"]["containers"][0]["resources"]["limits"] = json!({"nvidia.com/gpu": "2"});
+        let mut warmup = pod("ml", "warmup", "node-g", "1", "1Gi");
+        warmup["spec"]["initContainers"] =
+            json!([{ "resources": { "requests": { "nvidia.com/gpu": "1" } } }]);
+        let elsewhere = {
+            let mut elsewhere = pod("ml", "elsewhere", "node-h", "1", "1Gi");
+            elsewhere["spec"]["containers"][0]["resources"]["requests"]["nvidia.com/gpu"] =
+                json!("4");
+            elsewhere
+        };
+        let nodes = [gpu];
+        let pods = [training, warmup, elsewhere];
+        let described = describe(
+            &Cluster {
+                nodes: &nodes,
+                pods: &pods,
+                ..Cluster::default()
+            },
+            &settings(),
+        );
+        let ids: Vec<&str> = described[0]
+            .registration
+            .gpus
+            .iter()
+            .map(|gpu| gpu.id.as_str())
+            .collect();
+        assert_eq!(ids, ["nvidia.com:gpu-0"]);
+
+        let mut busy = pod("ml", "busy", "node-g", "1", "1Gi");
+        busy["spec"]["containers"][0]["resources"]["requests"]["nvidia.com/gpu"] = json!("9");
+        let pods = [busy];
+        let described = describe(
+            &Cluster {
+                nodes: &nodes,
+                pods: &pods,
+                ..Cluster::default()
+            },
+            &settings(),
+        );
+        assert!(described[0].registration.gpus.is_empty());
     }
 
     #[test]

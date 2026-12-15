@@ -132,4 +132,6 @@ Each attempt is one Job, `paapeos-<task>-<attempt>`, in `paapeos-tasks`:
   and time, not the network: a task with `--no-network --isolated` is never
   placed on a node.
 - **GPU devices.** A node's GPUs are its extended resources
-  (`gpu_resources`), counted; Kubernetes picks the device.
+  (`gpu_resources`), counted; Kubernetes picks the device. The pool is
+  offered only the devices that pods outside it do not request, so a
+  reservation never waits for a GPU another workload holds.

@@ -29,9 +29,9 @@ use super::{actions, provider, store_error, Pool, PoolError, RETRIES};
 use paapeos_core::model::AuditOutcome;
 use paapeos_core::pool::lifecycle::{self, Start};
 use paapeos_core::pool::{
-    limits, redact, Attempt, AttemptKey, AttemptRef, AttemptState, Changes, LogChunk, LogCursor,
-    Machine, MachineId, Origin, Outcome, RefusalKind, Registration, RunnerKind, Sample, StoreError,
-    Task, TaskId, Write,
+    limits, redact, Attempt, AttemptKey, AttemptRef, AttemptState, Changes, Gpu, Holding, LogChunk,
+    LogCursor, Machine, MachineId, Origin, Outcome, RefusalKind, Registration, RunnerKind, Sample,
+    StoreError, Task, TaskId, Write,
 };
 use paapeos_core::ports::{ProviderError, RunnerNode, RunnerState, TaskRunner};
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,6 +106,43 @@ struct Memory {
 
 fn runner_error(error: &ProviderError) -> PoolError {
     PoolError::Unavailable(format!("the cluster runner cannot be used: {error}"))
+}
+
+/// The GPUs a node `offered` (the devices pods outside the pool leave it,
+/// numbered from 0 per resource), renumbered so that the ids its attempts
+/// hold (`held`, described in `had`) stay: per resource, the held ones,
+/// then the lowest offered ids not held, as many in all as were offered;
+/// only the held ones when other pods took the rest.
+pub(super) fn keep_held_gpus(offered: &[Gpu], had: &[Gpu], held: &BTreeSet<String>) -> Vec<Gpu> {
+    let resource = |gpu: &Gpu| {
+        gpu.id
+            .rsplit_once('-')
+            .map_or(gpu.id.clone(), |(resource, _)| resource.to_string())
+    };
+    let kept: Vec<&Gpu> = had.iter().filter(|gpu| held.contains(&gpu.id)).collect();
+    let resources: BTreeSet<String> = offered
+        .iter()
+        .chain(kept.iter().copied())
+        .map(resource)
+        .collect();
+    let mut gpus = Vec::new();
+    for of in resources {
+        let wanted = offered.iter().filter(|gpu| resource(gpu) == of).count();
+        let mine: Vec<Gpu> = kept
+            .iter()
+            .filter(|gpu| resource(gpu) == of)
+            .map(|gpu| (*gpu).clone())
+            .collect();
+        let free = offered
+            .iter()
+            .filter(|gpu| resource(gpu) == of && !held.contains(&gpu.id))
+            .take(wanted.saturating_sub(mine.len()))
+            .cloned();
+        gpus.extend(mine);
+        gpus.extend(free);
+    }
+    gpus.truncate(limits::GPUS_MAX);
+    gpus
 }
 
 /// `name`, or the first of `name-node`, `name-node-2`... that no machine
@@ -723,6 +760,16 @@ impl Pool {
         }
     }
 
+    /// The GPU ids the attempts on `machine` hold.
+    async fn held_gpus(&self, machine: MachineId) -> Result<BTreeSet<String>, PoolError> {
+        let attempts = self.store.active_attempts().await.map_err(provider)?;
+        Ok(Holding::all(&attempts)
+            .into_iter()
+            .filter(|holding| holding.machine == machine)
+            .flat_map(|holding| holding.commitment.gpus)
+            .collect())
+    }
+
     /// Adds `node` to the pool, refreshes it, or gives its runner to the
     /// machine of the same host; returns the machine.
     async fn keep_node(
@@ -777,9 +824,15 @@ impl Pool {
                     return Ok(Some(machine.id));
                 }
                 Some(machine) if cluster_only(machine) => {
+                    let mut registration = registration.clone();
+                    if !(registration.gpus.is_empty() && machine.gpus.is_empty()) {
+                        let held = self.held_gpus(machine.id).await?;
+                        registration.gpus =
+                            keep_held_gpus(&registration.gpus, &machine.gpus, &held);
+                    }
                     let mut next = Machine::new(
                         machine.id,
-                        registration.clone(),
+                        registration,
                         Origin::Cluster,
                         machine.joined_unix,
                     );

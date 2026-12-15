@@ -11,7 +11,7 @@ use paapeos_core::api::pool::{
 };
 use paapeos_core::model::Role;
 use paapeos_core::pool::{
-    Arch, AttemptRef, AttemptState, ContainerSpec, Enforcement, EnvVar, LogChunk, LogStream,
+    Arch, AttemptRef, AttemptState, ContainerSpec, Enforcement, EnvVar, Gpu, LogChunk, LogStream,
     Origin, Os, Outcome, Profile, Registration, RetryPolicy, RunnerKind, Sample, TaskRequest,
     TaskSpec, TaskState,
 };
@@ -798,6 +798,43 @@ async fn nodes_are_kept_up_to_date_with_the_operators_labels_and_drain() {
         .map(|machine| machine.id.0)
         .collect();
     assert_eq!(ids, BTreeSet::from([first.id.0, first.id.0 + 1]));
+}
+
+/// A node's GPUs that the pool's attempts hold keep their ids when other
+/// pods take devices: the pool offers what is left, never more.
+#[test]
+fn a_nodes_gpus_keep_the_ids_its_attempts_hold() {
+    let gpu = |index: u32| Gpu {
+        id: format!("nvidia.com:gpu-{index}"),
+        name: "a GPU model".into(),
+        vendor: Some("nvidia".into()),
+        memory_bytes: None,
+    };
+    let had: Vec<Gpu> = (0..4).map(gpu).collect();
+    let held: BTreeSet<String> = ["nvidia.com:gpu-1", "nvidia.com:gpu-3"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let ids = |gpus: Vec<Gpu>| -> Vec<String> { gpus.into_iter().map(|gpu| gpu.id).collect() };
+    // Four devices, one taken by another pod: three for the pool, two of
+    // them held, so one free.
+    let offered: Vec<Gpu> = (0..3).map(gpu).collect();
+    assert_eq!(
+        ids(cluster::keep_held_gpus(&offered, &had, &held)),
+        ["nvidia.com:gpu-1", "nvidia.com:gpu-3", "nvidia.com:gpu-0"]
+    );
+    // Other pods took all but one: the held ones stay, nothing is free.
+    let offered: Vec<Gpu> = (0..1).map(gpu).collect();
+    assert_eq!(
+        ids(cluster::keep_held_gpus(&offered, &had, &held)),
+        ["nvidia.com:gpu-1", "nvidia.com:gpu-3"]
+    );
+    // Nothing held: what was offered.
+    let offered: Vec<Gpu> = (0..2).map(gpu).collect();
+    assert_eq!(
+        ids(cluster::keep_held_gpus(&offered, &had, &BTreeSet::new())),
+        ["nvidia.com:gpu-0", "nvidia.com:gpu-1"]
+    );
 }
 
 #[test]
