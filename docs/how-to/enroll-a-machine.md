@@ -171,9 +171,12 @@ paapeos pool label 3 trust=builds
 - **Machines that share their scratch storage** (an NFS export, say):
   give them the same `--storage-group`, so its free space counts once.
 - **Fewer attempts at once**: `join --max-tasks 2`.
-- **Join again** (new token, same directory) after the machine was removed
-  or its credential lost: it keeps its id and its drain; its operator labels
-  must be given again.
+- **Join again** with a new token from the same directory: the credential
+  it holds proves the machine, which keeps its id and its drain; its
+  operator labels must be given again. If the directory, and so the
+  credential, was lost, make the token for the machine
+  (`paapeos pool enroll --machine <id>`), or remove the machine first: a
+  plain token never takes over a machine already in the pool.
 
 ## Take a machine out
 

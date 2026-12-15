@@ -121,7 +121,8 @@ what they have and how busy they are, and the scheduler chooses.
 - One machine per physical identity: enrolling the same identity again
   keeps the machine's id, gives it a new incarnation and a new credential,
   keeps its drain and drops the labels an operator gave it. It never makes a
-  twin.
+  twin, and it needs proof (the machine's credential, or a token made for
+  it; ADR 10).
 
 ### Limits and policy
 

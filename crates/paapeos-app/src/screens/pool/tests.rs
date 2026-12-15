@@ -96,6 +96,7 @@ async fn join(pool: &Pool, name: &str) -> (MachineId, u64) {
         .join(JoinRequest {
             token,
             registration: registration.clone(),
+            credential: None,
         })
         .await
         .unwrap();

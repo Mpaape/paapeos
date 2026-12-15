@@ -374,8 +374,24 @@ fn audited(audit: &[AuditEvent], action: &str, target: &str) -> bool {
 /// Joins `registration` with a new enrolment token and opens a session:
 /// the machine and its incarnation.
 async fn enrol(pool: &Pool, registration: &Registration) -> (MachineId, u64) {
+    enrol_for(pool, registration, None).await
+}
+
+/// Like [`enrol`], with a token made for `machine` when given (to enrol a
+/// machine already in the pool again).
+async fn enrol_for(
+    pool: &Pool,
+    registration: &Registration,
+    machine: Option<MachineId>,
+) -> (MachineId, u64) {
     let token = pool
-        .create_enrolment(&operator(), CreateEnrolment::default())
+        .create_enrolment(
+            &operator(),
+            CreateEnrolment {
+                machine,
+                ..CreateEnrolment::default()
+            },
+        )
         .await
         .unwrap()
         .token;
@@ -383,6 +399,7 @@ async fn enrol(pool: &Pool, registration: &Registration) -> (MachineId, u64) {
         .join(JoinRequest {
             token,
             registration: registration.clone(),
+            credential: None,
         })
         .await
         .unwrap();
@@ -915,7 +932,7 @@ async fn the_agent_of_a_node_never_touches_what_the_server_runs() {
         machine.labels.get("self.cluster.node").map(String::as_str),
         Some("node-b")
     );
-    enrol(&bench.pool, &registration).await;
+    enrol_for(&bench.pool, &registration, Some(id)).await;
     let attempt = bench.attempt(task, 1).await;
     assert_eq!(
         (attempt.state, attempt.incarnation),
@@ -1009,6 +1026,7 @@ async fn an_agent_cannot_say_what_only_the_cluster_says() {
         .join(JoinRequest {
             token: token().await,
             registration: runner,
+            credential: None,
         })
         .await
         .expect_err("the cluster runner is the server's");
@@ -1024,6 +1042,7 @@ async fn an_agent_cannot_say_what_only_the_cluster_says() {
         .join(JoinRequest {
             token: token().await,
             registration: steering.clone(),
+            credential: None,
         })
         .await
         .expect_err("written by the cluster runner only");

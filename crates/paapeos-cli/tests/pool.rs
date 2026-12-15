@@ -141,6 +141,7 @@ impl Agent {
             .pool_join(&JoinRequest {
                 token,
                 registration: registration(name),
+                credential: None,
             })
             .await
             .unwrap();

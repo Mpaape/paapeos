@@ -70,7 +70,9 @@ draining through a restart of its agent.
 One machine per **physical identity**: enrolling the same identity again
 keeps the machine's id and drain, gives it a new credential and a new
 incarnation, and drops the labels an operator gave it. It never makes a
-twin. A node of a cluster that also runs the agent is one machine with both
+twin. The identity is no password: a join enrols a machine already in the
+pool again only with the credential it holds, or with a token an operator
+made for that machine, and readers see only a fingerprint of it. A node of a cluster that also runs the agent is one machine with both
 runners.
 
 ## Tasks and attempts

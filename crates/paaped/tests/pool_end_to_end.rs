@@ -483,6 +483,7 @@ async fn a2_two_schedulers_over_one_free_slot_book_it_once() {
         .join(JoinRequest {
             token,
             registration: registration.clone(),
+            credential: None,
         })
         .await
         .unwrap();

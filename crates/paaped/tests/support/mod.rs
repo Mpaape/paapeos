@@ -351,10 +351,33 @@ max_disk_bytes = 1099511627776
             .create_enrolment(&CreateEnrolment {
                 ttl_seconds: None,
                 note: Some("end-to-end test".into()),
+                machine: None,
             })
             .await
             .unwrap()
             .token
+    }
+
+    /// A single-use enrolment token made to enrol `machine` again.
+    pub async fn enrolment_for(&self, machine: MachineId) -> String {
+        self.operator
+            .create_enrolment(&CreateEnrolment {
+                ttl_seconds: None,
+                note: Some("end-to-end test, again".into()),
+                machine: Some(machine),
+            })
+            .await
+            .unwrap()
+            .token
+    }
+
+    /// Runs the agent's `join` from `dir` as machine `name`, with the
+    /// physical identity `name` always gets, and a new token.
+    pub async fn agent_join(&self, dir: &Path, name: &str) -> anyhow::Result<State> {
+        let mut options = JoinOptions::new(&self.url(), &self.enrolment().await);
+        options.name = Some(name.to_string());
+        options.identity = Some(format!("end-to-end test machine {name} {}", self.port()));
+        setup::join(&AgentPaths::new(dir), options).await
     }
 
     /// Submits `request` as the operator; its id.
@@ -800,14 +823,28 @@ impl Scripted {
     /// session.
     pub async fn join(lab: &Lab, registration: Registration) -> Scripted {
         let token = lab.enrolment().await;
+        Scripted::join_with(lab, registration, token, None)
+            .await
+            .unwrap()
+    }
+
+    /// Joins `lab` as `registration` with `token`, proving a machine
+    /// already in the pool with its `credential` when given, and opens a
+    /// session; the server's refusal otherwise.
+    pub async fn join_with(
+        lab: &Lab,
+        registration: Registration,
+        token: String,
+        credential: Option<String>,
+    ) -> Result<Scripted, ClientError> {
         let anonymous = Client::new(ClientConfig::new(&lab.url()).unwrap()).unwrap();
         let joined = anonymous
             .pool_join(&JoinRequest {
                 token,
                 registration: registration.clone(),
+                credential,
             })
-            .await
-            .unwrap();
+            .await?;
         let client = Client::new(
             ClientConfig::new(&lab.url())
                 .unwrap()
@@ -830,7 +867,7 @@ impl Scripted {
             })),
         };
         scripted.session().await.unwrap();
-        scripted
+        Ok(scripted)
     }
 
     /// Opens a new session: a new incarnation.

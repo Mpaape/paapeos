@@ -104,11 +104,14 @@ the pool's store or the audit log could not be used: nothing changed.
 
 Creates a single-use enrolment token. `ttl_seconds` is 60 to 604800, the
 server's `[pool] enrolment_ttl_seconds` (3600) when not given; `note` is
-for people and goes to the audit log.
+for people and goes to the audit log. `machine`, when given, makes it to
+enrol that machine again (it lost its credential, or a cluster node gets an
+agent): only that machine's identity may use it. Without it, the token only
+adds new machines.
 
 <!-- body: CreateEnrolment -->
 ```json
-{"ttl_seconds": 1800, "note": "the attic workstation"}
+{"ttl_seconds": 1800, "note": "the attic workstation", "machine": 3}
 ```
 
 The answer shows the token once; only its hash is kept.
@@ -335,7 +338,12 @@ given to. A call whose token is not the task's current attempt is refused
 No sign-in: the body carries the enrolment token and what the machine is.
 Joining again with the same `identity` (a stable id of the hardware or the
 system, at least 16 characters) replaces the machine: same id, a new
-credential, its drain kept, its operator labels dropped.
+credential, its drain kept, its operator labels dropped. It needs proof:
+`credential`, the machine's current credential (the agent sends it when it
+joins again from its directory), or a token made for that machine;
+otherwise the join is refused (`enrolment`) and the machine is untouched.
+The machine views show a fingerprint of the identity (`sha256:` and 12 hex
+digits), not the identity.
 
 <!-- body: JoinRequest -->
 ```json

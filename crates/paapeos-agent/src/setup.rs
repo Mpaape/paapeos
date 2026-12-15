@@ -230,10 +230,18 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
     })?;
     warn_if_plain(&options.url);
     let client = client(&options.url, None, options.ca_pem.as_deref())?;
+    // Joining again from this directory proves the machine with the
+    // credential it holds, sent only to the server that gave it.
+    let base = client.base().to_string();
+    let previous = existing
+        .as_ref()
+        .filter(|existing| existing.server == base)
+        .map(|existing| existing.credential.clone());
     let joined = client
         .pool_join(&JoinRequest {
             token: options.token,
             registration,
+            credential: previous,
         })
         .await
         .map_err(|error| match error {

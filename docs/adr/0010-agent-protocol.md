@@ -74,7 +74,12 @@ refused call from a machine about an attempt that is not current.
   to a token in `[[auth.tokens]]`: machine credentials come from joining
   only.
 - Removing the machine revokes the credential. Re-enrolling the identity
-  replaces it.
+  replaces it, but only with proof: the machine's current credential (the
+  agent sends it when it joins again from its directory, and only to its
+  server), or a token the operator made for that machine. A token made for
+  no machine only adds new ones, so one token cannot evict and take over
+  every machine whose identity it learns. The read API shows a fingerprint
+  of the identity, not the identity.
 
 ### The agent only works for its server
 
@@ -143,7 +148,8 @@ below treats that network as trusted.
 - The server's view of a machine is always a little old, and work starts
   within a long poll, not instantly. Leases and fencing cost a heartbeat
   every ten seconds per machine.
-- A lost credential file means joining again with a new token.
+- A lost credential file means joining again with a token made for the
+  machine, or removing it first.
 - The web layer must refuse the `machine` role in `[[auth.tokens]]` and
   keep machine credentials out of browser sessions; this record makes that
   a rule.

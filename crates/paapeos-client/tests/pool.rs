@@ -447,6 +447,7 @@ async fn an_agent_joins_and_speaks_for_its_machine() {
         .pool_join(&JoinRequest {
             token: "pe_enrol_wrong".into(),
             registration: registration(),
+            credential: None,
         })
         .await
         .unwrap_err();
@@ -456,6 +457,7 @@ async fn an_agent_joins_and_speaks_for_its_machine() {
         .pool_join(&JoinRequest {
             token: ENROLMENT.into(),
             registration: registration(),
+            credential: None,
         })
         .await
         .unwrap();
@@ -578,6 +580,7 @@ async fn an_operator_manages_machines_and_tasks() {
         .create_enrolment(&CreateEnrolment {
             ttl_seconds: Some(600),
             note: Some("the attic desktop".into()),
+            machine: None,
         })
         .await
         .unwrap();

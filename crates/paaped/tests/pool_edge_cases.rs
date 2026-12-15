@@ -275,7 +275,14 @@ async fn a_second_enrolment_of_the_same_identity_replaces_the_first() {
 
     let mut again = support::registration("twin");
     again.name = "twin-reinstalled".into();
-    let second = Scripted::join(&lab, again).await;
+    // The identity alone takes nothing over: a token made for no machine
+    // and no credential is refused, and the machine keeps working.
+    let refused = Scripted::join_with(&lab, again.clone(), lab.enrolment().await, None).await;
+    assert_eq!(refusal(refused.map(|_| ())), PoolRefusalKind::Enrolment);
+    first.beat().await.unwrap();
+    // A token the operator made for the machine (its credential was lost).
+    let token = lab.enrolment_for(first.machine).await;
+    let second = Scripted::join_with(&lab, again, token, None).await.unwrap();
     assert_eq!(second.machine, first.machine);
     assert_ne!(second.credential, first.credential);
 
@@ -291,6 +298,37 @@ async fn a_second_enrolment_of_the_same_identity_replaces_the_first() {
         Err(paapeos_client::ClientError::Unauthorized(_))
     ));
     assert!(second.beat().await.is_ok());
+}
+
+/// The agent joining again from the directory it joined from proves its
+/// machine with the credential it holds, so a new token made for no
+/// machine is enough; from any other directory, the same identity takes
+/// nothing over.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_joins_again_from_its_directory_and_nowhere_else() {
+    let lab = Lab::start("re-join").await;
+    let home = support::TempDir::new("agent-home");
+    let first = lab.agent_join(home.path(), "rejoining").await.unwrap();
+    let again = lab.agent_join(home.path(), "rejoining").await.unwrap();
+    assert_eq!(again.machine, first.machine);
+    assert_ne!(again.credential, first.credential);
+
+    let elsewhere = support::TempDir::new("agent-elsewhere");
+    let refused = lab
+        .agent_join(elsewhere.path(), "rejoining")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("already has this physical identity"),
+        "{refused}"
+    );
+    let machines = lab.viewer.pool_machines().await.unwrap().machines;
+    assert_eq!(machines.len(), 1);
+    // Readers see a fingerprint of the identity, not the identity.
+    assert!(machines[0].machine.identity.starts_with("sha256:"));
+    let operator_reads = lab.operator.pool_machines().await.unwrap().machines;
+    assert_ne!(operator_reads[0].machine.identity, again.identity);
 }
 
 /// Cancelling a task whose attempt was handed to the machine but not

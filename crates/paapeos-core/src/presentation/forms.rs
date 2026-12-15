@@ -240,6 +240,7 @@ pub mod enrolment {
         let request = CreateEnrolment {
             ttl_seconds: ttl,
             note: text(values, NOTE).map(str::to_string),
+            machine: None,
         };
         if errors.is_empty() {
             if let Err(error) = request.validate() {

@@ -52,8 +52,8 @@ pub use tasks::{LOGS_PAGE_MAX, TASKS_PAGE_MAX};
 use paapeos_core::api::pool::{AgentTiming, PoolRefusal, PoolRefusalKind};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::pool::{
-    Attempt, AttemptKey, Changes, Machine, MachineId, PoolSettings, StoreError, Task, TaskId,
-    Verdict,
+    Attempt, AttemptKey, Changes, EnrolmentError, Machine, MachineId, PoolSettings, StoreError,
+    Task, TaskId, Verdict,
 };
 use paapeos_core::ports::{AuditLog, Clock, PoolStore, ProviderError};
 use std::collections::BTreeMap;
@@ -170,6 +170,19 @@ fn provider(error: ProviderError) -> PoolError {
 fn store_error(error: StoreError) -> PoolError {
     match error {
         StoreError::Conflict(message) => refused(PoolRefusalKind::Conflict, message),
+        // Only a usable token gets this far: saying why helps its holder.
+        StoreError::Enrolment(EnrolmentError::ForAnotherMachine) => refused(
+            PoolRefusalKind::Enrolment,
+            "the enrolment token was made to enrol another machine again",
+        ),
+        StoreError::IdentityTaken(id) => refused(
+            PoolRefusalKind::Enrolment,
+            format!(
+                "machine {id} already has this physical identity: join again from the \
+                 directory it joined from (its credential is the proof), with a token \
+                 made for it (`paapeos pool enroll --machine {id}`), or after removing it"
+            ),
+        ),
         StoreError::Enrolment(_) => refused(
             PoolRefusalKind::Enrolment,
             "the enrolment token is unknown, used or expired",

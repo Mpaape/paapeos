@@ -37,10 +37,16 @@ pub(crate) async fn pool(
     match command {
         PoolCommand::Machines => machines(client, ctx).await,
         PoolCommand::Show { id } => show_machine(client, *id, ctx).await,
-        PoolCommand::Enroll { ttl, note, server } => {
+        PoolCommand::Enroll {
+            ttl,
+            note,
+            server,
+            machine,
+        } => {
             let request = CreateEnrolment {
                 ttl_seconds: *ttl,
                 note: note.clone(),
+                machine: *machine,
             };
             enroll(client, &request, server.as_deref(), settings, ctx).await
         }

@@ -26,6 +26,17 @@ pub(super) const REFUSED_JOINS_EVERY_SECONDS: u64 = 60;
 /// The actor of what a caller who proved nothing did.
 const ANONYMOUS: &str = "anonymous";
 
+/// What the read API shows of a machine's physical identity: enough to
+/// tell two apart, not the identity itself.
+pub(super) fn identity_fingerprint(identity: &str) -> String {
+    let digest = hash_secret(identity);
+    let hex: String = digest.0[..6]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
 /// Joins refused before a token was proven, not yet in the audit log.
 #[derive(Debug, Default)]
 pub(super) struct RefusedJoins {
@@ -92,6 +103,17 @@ impl Pool {
                 .refuse(&actor.name, actions::ENROLMENT, &target, error)
                 .await);
         }
+        let target = match request.machine {
+            Some(id) => {
+                if let Err(error) = self.known_machine(id).await {
+                    return Err(self
+                        .refuse(&actor.name, actions::ENROLMENT, &target, error)
+                        .await);
+                }
+                format!("{target}, for machine {id}")
+            }
+            None => target,
+        };
         let now = self.now();
         let ttl = request
             .ttl_seconds
@@ -104,6 +126,7 @@ impl Pool {
             expires_unix: now.saturating_add(ttl),
             note: request.note,
             used: None,
+            machine: request.machine,
         };
         let expires_at = time::rfc3339(enrolment.expires_unix);
         let target = format!("{target}, expires {expires_at}");
@@ -455,8 +478,11 @@ impl Pool {
             .iter()
             .filter(|holding| holding.machine == machine.id)
             .count();
+        let mut shown = machine.clone();
+        // The identity is the machine's to prove, not a reader's to copy.
+        shown.identity = identity_fingerprint(&machine.identity);
         MachineView {
-            machine: machine.clone(),
+            machine: shown,
             connectivity: machine.connectivity(now, &self.settings.timing),
             available: availability(machine, machines, holdings),
             attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
@@ -471,6 +497,11 @@ impl Pool {
     /// a new incarnation, the operator's labels dropped) and its new
     /// credential is stored by hash. The credential is in the answer only.
     ///
+    /// A machine already in the pool (the same physical identity) is
+    /// enrolled again only when the join proves it: the machine's current
+    /// credential, or a token an operator made for that machine. Knowing
+    /// the identity is not enough.
+    ///
     /// A refusal does not say whether the token was unknown, used or
     /// expired; the audit log does. Refusals before a token was proven are
     /// counted, and written to the audit log at most once a minute.
@@ -479,11 +510,13 @@ impl Pool {
     ///
     /// [`PoolRefusalKind::Invalid`] for a registration that breaks a rule
     /// or a name another machine has, [`PoolRefusalKind::Enrolment`] for a
-    /// token that cannot be used, and [`PoolError::Unavailable`].
+    /// token that cannot be used or an identity the join does not prove,
+    /// and [`PoolError::Unavailable`].
     pub async fn join(&self, request: JoinRequest) -> Result<JoinResponse, PoolError> {
         let JoinRequest {
             token,
             registration,
+            credential: previous,
         } = request;
         // Nothing the caller says is written in the log until its token is
         // proven: refusals before that are counted (`refused_join`).
@@ -507,6 +540,7 @@ impl Pool {
             token: hash_secret(&token),
             registration,
             credential: hash_secret(&credential),
+            previous: previous.as_deref().map(hash_secret),
             now: self.now(),
         };
         let joined = match self.store.join(join).await {
@@ -515,6 +549,11 @@ impl Pool {
                 // The machine learns nothing about the token; the log does.
                 self.refused_join(&reason.to_string()).await?;
                 return Err(store_error(StoreError::Enrolment(reason)));
+            }
+            Err(StoreError::IdentityTaken(id)) => {
+                // The token was good: its holder is told, and the log says.
+                let error = store_error(StoreError::IdentityTaken(id));
+                return Err(self.refuse(ANONYMOUS, actions::JOIN, &target, error).await);
             }
             Err(error) => {
                 let error = store_error(error);

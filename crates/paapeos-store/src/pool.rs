@@ -416,6 +416,19 @@ pub(crate) fn join(tables: &mut impl TablesMut, join: Join) -> StoreResult<Joine
         }
         None => None,
     };
+    // A token made for a machine enrols that machine again, and nothing
+    // else; any other token enrols one already in the pool only with the
+    // credential it holds.
+    match (&existing, enrolment.machine) {
+        (Some(old), Some(made_for)) if old.id != made_for => {
+            return Err(EnrolmentError::ForAnotherMachine.into())
+        }
+        (None, Some(_)) => return Err(EnrolmentError::ForAnotherMachine.into()),
+        (Some(old), None) if !holds_credential(tables, old.id, join.previous.as_ref())? => {
+            return Err(StoreError::IdentityTaken(old.id))
+        }
+        _ => {}
+    }
     let (machine, replaced) = match existing {
         Some(old) => {
             let next = old.reenrolled(join.registration, join.now);
@@ -460,6 +473,21 @@ pub(crate) fn update_machine(
         &format!("machine {}", machine.id),
     )?;
     put_machine(tables, machine, old.as_ref())
+}
+
+/// Whether `credential` (a hash) is the current credential of machine `id`.
+fn holds_credential(
+    tables: &mut impl TablesMut,
+    id: MachineId,
+    credential: Option<&SecretHash>,
+) -> StoreResult<bool> {
+    let Some(credential) = credential else {
+        return Ok(false);
+    };
+    Ok(match tables.get(Table::Credentials, &credential.0)? {
+        Some(bytes) => MachineId(number(&bytes, "an index")?) == id,
+        None => false,
+    })
 }
 
 pub(crate) fn remove_machine(
@@ -783,6 +811,7 @@ pub(crate) mod contract {
             expires_unix: expires,
             note: None,
             used: None,
+            machine: None,
         }
     }
 
@@ -817,6 +846,7 @@ pub(crate) mod contract {
                 registration: registration(name, &format!("identity-of-{name}-000000")),
                 credential: hash(byte.wrapping_add(100)),
                 now,
+                previous: None,
             })
             .await
             .unwrap();
@@ -897,6 +927,7 @@ pub(crate) mod contract {
             registration: registration(name, &format!("identity-of-{name}-000000")),
             credential: hash(credential),
             now,
+            previous: None,
         };
         assert_eq!(
             store.join(join(9, "a", 50, NOW)).await,
@@ -961,15 +992,27 @@ pub(crate) mod contract {
             .create_enrolment(enrolment(2, NOW + 60))
             .await
             .unwrap();
-        let again = store
-            .join(Join {
-                token: hash(2),
-                registration: registration("lab-1-new", "identity-of-lab-1-000000"),
-                credential: hash(77),
-                now: NOW + 10,
-            })
-            .await
-            .unwrap();
+        let rejoin = |previous: Option<SecretHash>| Join {
+            token: hash(2),
+            registration: registration("lab-1-new", "identity-of-lab-1-000000"),
+            credential: hash(77),
+            now: NOW + 10,
+            previous,
+        };
+        // A token made for no machine, and no proof: the identity alone
+        // takes nothing over, and nothing is written.
+        for previous in [None, Some(hash(99))] {
+            assert_eq!(
+                store.join(rejoin(previous)).await,
+                Err(StoreError::IdentityTaken(first.id))
+            );
+        }
+        assert_eq!(
+            store.authenticate(&hash(101)).await.unwrap(),
+            Some(first.id),
+            "the machine's credential was revoked by a join that proved nothing"
+        );
+        let again = store.join(rejoin(Some(hash(101)))).await.unwrap();
         assert_eq!(again.machine.id, first.id, "the same machine, never a twin");
         assert_eq!(again.machine.incarnation, first.incarnation + 1);
         assert_eq!(again.machine.name, "lab-1-new");
@@ -986,8 +1029,36 @@ pub(crate) mod contract {
             "the old credential no longer works"
         );
         assert_eq!(store.authenticate(&hash(77)).await.unwrap(), Some(first.id));
-        // The old name is free again.
-        joined(store, 3, "lab-1", NOW + 20).await;
+        // The old name is free again, for another machine.
+        store
+            .create_enrolment(enrolment(3, NOW + 600))
+            .await
+            .unwrap();
+        let mut other = rejoin(None);
+        other.token = hash(3);
+        other.credential = hash(79);
+        other.registration = registration("lab-1", "identity-of-another-lab-1");
+        assert_ne!(store.join(other).await.unwrap().machine.id, first.id);
+
+        // A token an operator made for the machine enrols it again without
+        // its credential (it was lost), and serves no other machine.
+        let mut made_for = enrolment(4, NOW + 600);
+        made_for.machine = Some(first.id);
+        store.create_enrolment(made_for).await.unwrap();
+        let mut elsewhere = rejoin(None);
+        elsewhere.token = hash(4);
+        elsewhere.registration = registration("stranger", "identity-of-stranger-0000");
+        assert_eq!(
+            store.join(elsewhere).await,
+            Err(StoreError::Enrolment(EnrolmentError::ForAnotherMachine))
+        );
+        let mut lost = rejoin(None);
+        lost.token = hash(4);
+        lost.credential = hash(78);
+        lost.registration.name = "lab-1-again".into();
+        let third = store.join(lost).await.unwrap();
+        assert_eq!(third.machine.id, first.id);
+        assert_eq!(store.authenticate(&hash(78)).await.unwrap(), Some(first.id));
     }
 
     pub(crate) async fn machines_compare_versions(store: &dyn PoolStore) {

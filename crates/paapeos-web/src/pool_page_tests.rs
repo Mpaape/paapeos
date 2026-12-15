@@ -229,6 +229,7 @@ async fn join(pool: &Pool, name: &str) -> MachineId {
         .join(JoinRequest {
             token,
             registration: registration.clone(),
+            credential: None,
         })
         .await
         .unwrap();
@@ -377,6 +378,7 @@ async fn an_operator_creates_an_enrolment_token_and_gets_the_command_to_copy() {
         .join(JoinRequest {
             token,
             registration,
+            credential: None,
         })
         .await
         .expect("the token works");

@@ -232,6 +232,10 @@ pub enum PoolCommand {
         /// one this command uses].
         #[arg(long, value_name = "URL")]
         server: Option<String>,
+        /// Make it to enrol this machine again (it lost its credential, or a
+        /// cluster node gets an agent): only that machine may use it.
+        #[arg(long, value_name = "ID")]
+        machine: Option<MachineId>,
     },
     /// Drain a machine: it finishes what it runs and takes nothing new
     /// (operator; audited).
@@ -654,15 +658,29 @@ mod tests {
         ));
         let cli = parse(&["pool", "enroll", "--ttl", "30m", "--note", "attic"]);
         let Command::Pool {
-            command: Some(PoolCommand::Enroll { ttl, note, server }),
+            command:
+                Some(PoolCommand::Enroll {
+                    ttl,
+                    note,
+                    server,
+                    machine,
+                }),
         } = cli.command
         else {
             panic!("not enroll");
         };
         assert_eq!(
-            (ttl, note.as_deref(), server),
-            (Some(1800), Some("attic"), None)
+            (ttl, note.as_deref(), server, machine),
+            (Some(1800), Some("attic"), None, None)
         );
+        let cli = parse(&["pool", "enroll", "--machine", "3"]);
+        let Command::Pool {
+            command: Some(PoolCommand::Enroll { machine, .. }),
+        } = cli.command
+        else {
+            panic!("not enroll");
+        };
+        assert_eq!(machine, Some(MachineId(3)));
         let cli = parse(&["pool", "label", "3", "zone=attic", "old-"]);
         let Command::Pool {
             command: Some(PoolCommand::Label { id, changes }),

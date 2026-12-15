@@ -66,6 +66,12 @@ pub struct CreateEnrolment {
     /// What it is for, for the audit log.
     #[serde(default)]
     pub note: Option<String>,
+    /// The machine it enrols again, when it is for one already in the pool
+    /// (an agent that lost its credential, or a cluster node that gets an
+    /// agent): only that machine's physical identity may use it. Without
+    /// it, the token only adds new machines.
+    #[serde(default)]
+    pub machine: Option<MachineId>,
 }
 
 impl CreateEnrolment {
@@ -295,6 +301,12 @@ pub struct JoinRequest {
     pub token: String,
     /// What the machine is and offers.
     pub registration: Registration,
+    /// The machine's credential, when it joins again from where it had
+    /// joined: the proof that it is the machine of this physical identity.
+    /// A machine already in the pool is enrolled again only with it, or
+    /// with a token made for that machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
 }
 
 impl std::fmt::Debug for JoinRequest {
@@ -302,6 +314,7 @@ impl std::fmt::Debug for JoinRequest {
         f.debug_struct("JoinRequest")
             .field("token", &HIDDEN)
             .field("registration", &self.registration)
+            .field("credential", &self.credential.as_ref().map(|_| HIDDEN))
             .finish()
     }
 }
@@ -623,6 +636,7 @@ mod tests {
         let join = JoinRequest {
             token: "pe_enrol_secret".into(),
             registration: registration(),
+            credential: None,
         };
         let joined = JoinResponse {
             machine: MachineId(1),
@@ -678,11 +692,13 @@ mod tests {
         let short = CreateEnrolment {
             ttl_seconds: Some(1),
             note: None,
+            machine: None,
         };
         assert!(short.validate().is_err());
         let noisy = CreateEnrolment {
             ttl_seconds: None,
             note: Some("a\nb".into()),
+            machine: None,
         };
         assert!(noisy.validate().is_err());
         let logs = LogsRequest {

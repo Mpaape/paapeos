@@ -23,8 +23,12 @@ paapeos-agent [--dir DIR] <command>
 
 Describes the machine, trades a single-use enrolment token for the
 machine's own credential, and keeps it in `state.toml`. Joining again from
-the same directory keeps the machine's identity, so the server replaces the
-machine instead of adding a twin.
+the same directory keeps the machine's identity and sends the credential
+it holds (only to the server that gave it) as the proof that it is that
+machine, so the server enrols it again instead of adding a twin. From
+anywhere else, a machine already in the pool needs a token made for it
+(`paapeos pool enroll --machine <id>`): knowing its identity is not
+enough.
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|

@@ -96,6 +96,11 @@ pub struct Enrolment {
     pub note: Option<String>,
     /// The machine that used it, and when; a used token is refused.
     pub used: Option<(MachineId, u64)>,
+    /// The machine it was made for, when an operator made it to enrol one
+    /// machine again: only that machine's physical identity may use it.
+    /// A token made for no machine only adds new ones.
+    #[serde(default)]
+    pub machine: Option<MachineId>,
 }
 
 impl Enrolment {
@@ -130,6 +135,9 @@ pub enum EnrolmentError {
     /// It expired.
     #[error("the enrolment token expired")]
     Expired,
+    /// It was made to enrol another machine again.
+    #[error("the enrolment token was made for another machine")]
+    ForAnotherMachine,
 }
 
 /// A machine joining with an enrolment token.
@@ -141,6 +149,10 @@ pub struct Join {
     pub registration: Registration,
     /// The hash of the credential the server made for it.
     pub credential: SecretHash,
+    /// The hash of the credential it held, when it joins again: with a
+    /// token made for no machine, the proof that it is the machine of its
+    /// physical identity.
+    pub previous: Option<SecretHash>,
     /// When, in seconds since 1970 (UTC).
     pub now: u64,
 }
@@ -171,6 +183,10 @@ pub enum StoreError {
     /// Another machine already has that name.
     #[error("a machine named \"{0}\" is already in the pool")]
     NameTaken(String),
+    /// A machine of that physical identity is in the pool, and the join
+    /// proved neither its credential nor a token made for it.
+    #[error("machine {0} already has this physical identity")]
+    IdentityTaken(MachineId),
     /// What the change names does not exist.
     #[error("not found: {0}")]
     NotFound(String),
@@ -405,6 +421,7 @@ mod tests {
             expires_unix: 200,
             note: None,
             used: None,
+            machine: None,
         };
         assert_eq!(enrolment.usable(200), Ok(()));
         assert_eq!(enrolment.usable(201), Err(EnrolmentError::Expired));

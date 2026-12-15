@@ -154,8 +154,34 @@ impl Agent {
     }
 
     async fn enrol_as(pool: &Pool, registration: Registration) -> Agent {
+        Agent::join(pool, registration, None, None).await.unwrap()
+    }
+
+    /// The same machine joining again with a new token made for no machine,
+    /// proving itself with the credential it holds.
+    async fn rejoin(&self, pool: &Pool) -> Agent {
+        let credential = Some(self.credential.clone());
+        Agent::join(pool, self.registration.clone(), None, credential)
+            .await
+            .unwrap()
+    }
+
+    /// Joins with a new token (made for `machine` when given), sending
+    /// `credential` when given; the refusal otherwise.
+    async fn join(
+        pool: &Pool,
+        registration: Registration,
+        machine: Option<MachineId>,
+        credential: Option<String>,
+    ) -> Result<Agent, PoolError> {
         let token = pool
-            .create_enrolment(&operator(), CreateEnrolment::default())
+            .create_enrolment(
+                &operator(),
+                CreateEnrolment {
+                    machine,
+                    ..CreateEnrolment::default()
+                },
+            )
             .await
             .unwrap()
             .token;
@@ -163,9 +189,9 @@ impl Agent {
             .join(JoinRequest {
                 token,
                 registration: registration.clone(),
+                credential,
             })
-            .await
-            .unwrap();
+            .await?;
         let mut agent = Agent {
             id: joined.machine,
             credential: joined.credential,
@@ -174,7 +200,7 @@ impl Agent {
             seq: 0,
         };
         agent.session(pool).await;
-        agent
+        Ok(agent)
     }
 
     /// The agent starts: a new session and incarnation.
@@ -602,6 +628,7 @@ async fn an_enrolment_token_is_used_once_and_expires() {
     let join = |name: &str| JoinRequest {
         token: token.clone(),
         registration: registration(name),
+        credential: None,
     };
     let joined = pool.join(join("first")).await.unwrap();
     assert!(joined.credential.starts_with(CREDENTIAL_PREFIX));
@@ -616,6 +643,7 @@ async fn an_enrolment_token_is_used_once_and_expires() {
             CreateEnrolment {
                 ttl_seconds: Some(60),
                 note: Some("rack".into()),
+                machine: None,
             },
         )
         .await
@@ -625,6 +653,7 @@ async fn an_enrolment_token_is_used_once_and_expires() {
         .join(JoinRequest {
             token: short.token,
             registration: registration("late"),
+            credential: None,
         })
         .await;
     assert_eq!(kind(late), PoolRefusalKind::Enrolment);
@@ -634,6 +663,7 @@ async fn an_enrolment_token_is_used_once_and_expires() {
             CreateEnrolment {
                 ttl_seconds: Some(1),
                 note: None,
+                machine: None,
             },
         )
         .await;
@@ -672,6 +702,7 @@ async fn refused_joins_are_counted_not_each_written_to_the_audit_log() {
             .join(JoinRequest {
                 token: format!("{ENROLMENT_PREFIX}guessed-{round}"),
                 registration,
+                credential: None,
             })
             .await;
         assert!(refused.is_err());
@@ -714,11 +745,39 @@ async fn a_second_enrolment_of_the_same_machine_replaces_the_first() {
     pool.tick().await.unwrap();
     let attempt = first.take(pool).await;
 
-    let second = Agent::enrol(pool, "builder").await;
+    // Its identity alone takes nothing over: a token made for no machine,
+    // without the credential, or with another, is refused, and the machine
+    // keeps its credential and its attempt.
+    for credential in [None, Some(format!("{CREDENTIAL_PREFIX}not-the-one"))] {
+        let refused = Agent::join(pool, registration("builder"), None, credential).await;
+        assert_eq!(kind(refused.map(|_| ())), PoolRefusalKind::Enrolment);
+    }
+    assert!(pool
+        .authenticate(&first.credential)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(audited(
+        &lab.audit().await,
+        actions::JOIN,
+        "refused",
+        "builder"
+    ));
+    // A token made for another machine serves no other.
+    let other = Agent::enrol(pool, "other").await;
+    let refused = Agent::join(pool, registration("builder"), Some(other.id), None).await;
+    assert_eq!(kind(refused.map(|_| ())), PoolRefusalKind::Enrolment);
+
+    // Readers see a fingerprint of the identity, enough to tell two apart.
+    let shown = pool.machine(first.id).await.unwrap().machine.identity;
+    assert!(shown.starts_with("sha256:"), "{shown}");
+    assert_ne!(shown, first.registration.identity);
+
+    let second = first.rejoin(pool).await;
     assert_eq!(second.id, first.id);
     assert!(second.incarnation > first.incarnation);
     // One machine per physical identity; the old credential is gone.
-    assert_eq!(pool.machines().await.unwrap().machines.len(), 1);
+    assert_eq!(pool.machines().await.unwrap().machines.len(), 2);
     assert!(pool
         .authenticate(&first.credential)
         .await
