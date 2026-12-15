@@ -3,9 +3,11 @@
 //!
 //! [`schedule`] places one task. It **filters** every machine (online and
 //! reconciled, not drained, architecture, system, a runner that can carry
-//! out the spec and enforce what the task must have enforced: every limit
-//! it asks for with `isolation = "required"`, and no network whenever it
-//! must have none; labels, then the free processor, memory, scratch disk,
+//! out the spec (and fetch its inputs) and enforce what the task must have
+//! enforced: every limit it asks for with `isolation = "required"`, and no
+//! network whenever it must have none; not one that refused an earlier
+//! attempt of the task for want of something, a short while ago, at its
+//! agent's current start; labels, then the free processor, memory, scratch disk,
 //! attempt slots and GPU devices after every commitment), then **scores**
 //! the ones left by the slack they keep and how few attempts they run,
 //! with a small penalty for taking a machine's free GPUs with a task that
@@ -27,7 +29,7 @@
 //! it is given, and the store's compare-and-swap on the task and machine
 //! versions makes sure a placement made on an old view is not committed.
 
-use super::attempt::{AttemptKey, Commitment};
+use super::attempt::{AttemptKey, Commitment, RefusalKind};
 use super::capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, Resource};
 use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, RunnerKind};
 use super::task::{Task, TaskId, TaskState};
@@ -121,6 +123,15 @@ pub enum Reason {
         /// The task it is held for.
         task: TaskId,
     },
+    /// The machine refused an earlier attempt of the task for want of
+    /// something, at its agent's current start, a short while ago
+    /// ([`Task::refused_by`]).
+    Refused {
+        /// Why, as the machine said.
+        kind: RefusalKind,
+        /// What it said.
+        message: String,
+    },
     /// A reason this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
@@ -143,6 +154,7 @@ impl Reason {
             Reason::TooSmall { .. } => "too_small",
             Reason::Insufficient { .. } => "insufficient",
             Reason::Held { .. } => "held",
+            Reason::Refused { .. } => "refused",
             Reason::Unknown => "unknown",
         }
     }
@@ -252,6 +264,43 @@ pub enum Decision {
     Wait(Unschedulable),
 }
 
+/// The runner that carries out `task` on `machine`: among the runners that
+/// can take it (its spec and its inputs, [`RunnerKind::takes`]) and that
+/// the task accepts, the first in a stable order that enforces every limit
+/// the task must have enforced (all it asks for with required isolation,
+/// the network when it must have none).
+///
+/// # Errors
+///
+/// [`Reason::Runner`] when no runner can take it, and [`Reason::Isolation`]
+/// with what the best of them misses when none enforces enough.
+pub fn runner_for(task: &Task, machine: &Machine) -> Result<RunnerKind, Reason> {
+    let needs = &task.requirements;
+    let mut fitting: Vec<_> = machine
+        .runners
+        .iter()
+        .filter(|runner| runner.kind != RunnerKind::Unknown && runner.kind.takes(task))
+        .filter(|runner| needs.runners.is_empty() || needs.runners.contains(&runner.kind))
+        .collect();
+    if fitting.is_empty() {
+        return Err(Reason::Runner);
+    }
+    fitting.sort_by_key(|runner| runner.kind);
+    let wanted = needs.must_enforce();
+    if let Some(runner) = fitting
+        .iter()
+        .find(|runner| runner.enforces.missing(&wanted).is_empty())
+    {
+        return Ok(runner.kind);
+    }
+    let missing = fitting
+        .iter()
+        .map(|runner| runner.enforces.missing(&wanted))
+        .min_by_key(Vec::len)
+        .unwrap_or_default();
+    Err(Reason::Isolation { missing })
+}
+
 /// The rules that do not depend on what is free: whether the machine could
 /// ever take the task now. Returns the reasons and the runner it would use.
 fn static_reasons(
@@ -294,39 +343,19 @@ fn static_reasons(
         }
     }
 
-    // Runners that can carry out the spec and that the task accepts, in a
-    // stable order; only those that enforce every limit the task must have
-    // enforced (all it asks for with required isolation, the network when
-    // it must have none).
-    let mut fitting: Vec<_> = machine
-        .runners
-        .iter()
-        .filter(|runner| runner.kind != RunnerKind::Unknown && runner.kind.runs(&task.spec))
-        .filter(|runner| needs.runners.is_empty() || needs.runners.contains(&runner.kind))
-        .collect();
-    fitting.sort_by_key(|runner| runner.kind);
-    let runner = if fitting.is_empty() {
-        reasons.push(Reason::Runner);
-        None
-    } else {
-        let wanted = needs.must_enforce();
-        match fitting
-            .iter()
-            .find(|runner| runner.enforces.missing(&wanted).is_empty())
-        {
-            Some(runner) => Some(runner.kind),
-            None => {
-                // Name what the best of them still misses.
-                let missing = fitting
-                    .iter()
-                    .map(|runner| runner.enforces.missing(&wanted))
-                    .min_by_key(Vec::len)
-                    .unwrap_or_default();
-                reasons.push(Reason::Isolation { missing });
-                None
-            }
+    let runner = match runner_for(task, machine) {
+        Ok(runner) => Some(runner),
+        Err(reason) => {
+            reasons.push(reason);
+            None
         }
     };
+    if let Some(refusal) = task.refused_by(machine, view.now) {
+        reasons.push(Reason::Refused {
+            kind: refusal.kind,
+            message: refusal.message.clone(),
+        });
+    }
 
     for (key, wanted) in &needs.labels {
         let has = machine.labels.get(key);

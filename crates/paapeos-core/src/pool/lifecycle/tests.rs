@@ -896,8 +896,9 @@ fn attempts_that_never_started_use_none_of_max_attempts() {
     )
     .unwrap();
     assert_eq!((next.state, next.runs), (TaskState::Queued, 0));
-    // The one attempt it may run, it runs.
-    let (started, attempt) = running(&next, &machine, NOW);
+    // The one attempt it may run, it runs (on another machine: this one
+    // just refused it).
+    let (started, attempt) = running(&next, &online(crate::pool::testing::machine(2)), NOW);
     let failed = Outcome::Failed {
         exit_code: Some(1),
         reason: "exit 1".into(),
@@ -997,6 +998,22 @@ fn refusals_before_running_depend_on_why() {
     )
     .unwrap();
     assert_eq!(queued.state, TaskState::Queued);
+    // The machine is remembered as lacking something: not given the task
+    // again while its agent is at the same start.
+    assert_eq!(
+        queued.refusals,
+        vec![MachineRefusal {
+            machine: machine.id,
+            incarnation: machine.incarnation,
+            kind: RefusalKind::RunnerUnavailable,
+            message: "no container engine".into(),
+            at_unix: NOW + 1,
+        }]
+    );
+    assert!(queued.refused_by(&machine, NOW + 2).is_some());
+    let mut restarted = machine.clone();
+    restarted.incarnation += 1;
+    assert!(queued.refused_by(&restarted, NOW + 2).is_none());
     // Only a refusal may come before the start.
     let (reserved, attempt, _) = reserve_on(&never(3), &machine, NOW);
     let (reserved, attempt) = dispatch(&reserved, &attempt, NOW, &timing()).unwrap();

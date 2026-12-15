@@ -26,7 +26,7 @@ use super::attempt::{
 };
 use super::machine::{Machine, Sample, StaleSample};
 use super::schedule::Placement;
-use super::task::{RetryPolicy, Task, TaskId, TaskState};
+use super::task::{MachineRefusal, RetryPolicy, Task, TaskId, TaskState};
 use super::timing::Timing;
 use super::validate::{limits, truncate};
 
@@ -503,6 +503,16 @@ pub fn finish(
             if attempt.state != AttemptState::Dispatched {
                 task.runs = task.runs.saturating_sub(1);
             }
+            // The machine lacks something: the scheduler gives the task to
+            // another, or lets it wait with why, rather than to the same
+            // machine until its attempts run out.
+            task.remember(MachineRefusal {
+                machine: attempt.machine,
+                incarnation: attempt.incarnation,
+                kind: *kind,
+                message: reason.clone(),
+                at_unix: now,
+            });
             let task = &task;
             let task = if *kind == RefusalKind::InputMismatch && !task.cancel_requested {
                 // The same content would be fetched anywhere else: fail,

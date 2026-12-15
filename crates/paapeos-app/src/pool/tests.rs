@@ -1254,26 +1254,68 @@ async fn attempts_that_never_started_do_not_use_up_the_task() {
     );
 }
 
+/// A refusal for want of something (git, a bundle, a secret, a runner)
+/// uses none of the task's attempts and sends it to another machine, even
+/// one the scheduler likes less; when every machine refused it, it waits
+/// in the queue saying why (C4), and the first machine whose agent starts
+/// again (git installed) may take it.
 #[tokio::test]
-async fn a_refusal_for_another_reason_runs_the_attempt_again() {
+async fn a_refusal_for_another_reason_sends_the_task_elsewhere_or_lets_it_wait() {
     let lab = lab();
     let pool = &lab.pool;
-    let mut agent = Agent::enrol(pool, "builder").await;
-    agent.beat(pool, &[]).await;
-    let id = lab.submit("compile", RetryPolicy::Never, 1000).await;
+    let mut registration = registration("big");
+    registration.cpu_cores = 16;
+    registration.memory_bytes = 32 << 30;
+    let mut big = Agent::enrol_as(pool, registration).await;
+    big.beat(pool, &[]).await;
+    let mut request = request("compile", RetryPolicy::Never, 1000);
+    request.max_attempts = 1;
+    let id = pool.submit(&operator(), request).await.unwrap().task.id;
     pool.tick().await.unwrap();
-    let work = agent.fetch(pool).await.unwrap();
     let refused = Outcome::Refused {
         kind: RefusalKind::InputUnavailable,
-        reason: "the input could not be fetched".into(),
+        reason: "git is not installed on this machine".into(),
     };
+    let work = big.fetch(pool).await.unwrap();
     assert_eq!(
-        agent.report(pool, work.attempt, refused).await.unwrap(),
+        big.report(pool, work.attempt, refused.clone())
+            .await
+            .unwrap(),
         TaskState::Queued
     );
+    // Only the machine that refused: the task waits, and says why.
+    assert_eq!(pool.tick().await.unwrap().placed, 0);
+    let waiting = pool.task(id).await.unwrap().task;
+    assert_eq!(waiting.state, TaskState::Queued);
+    assert!(
+        waiting.waiting.as_deref().unwrap().contains("refused"),
+        "{:?}",
+        waiting.waiting
+    );
+
+    // A smaller machine joins: it gets the task.
+    let mut small = Agent::enrol(pool, "small").await;
+    small.beat(pool, &[]).await;
+    big.beat(pool, &[]).await;
     assert_eq!(pool.tick().await.unwrap().placed, 1);
-    assert_eq!(agent.fetch(pool).await.unwrap().attempt.generation, 2);
-    assert_eq!(lab.state(id).await, TaskState::Dispatched);
+    let work = small.fetch(pool).await.unwrap();
+    assert_eq!(work.attempt.generation, 2);
+    assert_eq!(
+        small.report(pool, work.attempt, refused).await.unwrap(),
+        TaskState::Queued
+    );
+    assert_eq!(pool.tick().await.unwrap().placed, 0);
+
+    // The big machine's agent starts again: it may take it at once.
+    big.session(pool).await;
+    big.beat(pool, &[]).await;
+    assert_eq!(pool.tick().await.unwrap().placed, 1);
+    let attempt = big.take(pool).await;
+    assert_eq!(attempt.generation, 3);
+    assert_eq!(
+        big.report(pool, attempt, success()).await.unwrap(),
+        TaskState::Succeeded
+    );
 }
 
 // ------------------------------------------------------------- edge cases

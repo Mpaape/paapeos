@@ -69,7 +69,13 @@ what they have and how busy they are, and the scheduler chooses.
   tried again only for an `idempotent` task with attempts left.
 - A refusal by the machine (an input that did not match its digest) fails
   the task; a refusal because the machine lacked something (a runner, a
-  limit, an input it could not fetch) sends it back to the queue.
+  limit, an input it could not fetch, a secret) sends it back to the queue,
+  and the task remembers it: the scheduler does not give it to that
+  machine again while its agent is at the same start, for ten minutes at
+  most (`Reason::Refused`). So the task goes to another machine, or waits
+  in the queue saying why, instead of returning to the same machine until
+  its attempts run out. The cluster runner fetches no inputs, so a task
+  with inputs never goes to it.
 - Task states: `queued`, `reserved`, `dispatched`, `running`, `uncertain`,
   `cancelling`, `attempt_uncertain`, and the final `succeeded`, `failed`,
   `attempts_exhausted`, `cancelled`, `cancel_uncertain`. Attempt states:

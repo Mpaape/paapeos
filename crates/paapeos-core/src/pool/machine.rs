@@ -1,7 +1,7 @@
 //! Machines of the pool: what they are, what they offer and how they are
 //! doing.
 
-use super::task::TaskSpec;
+use super::task::{Task, TaskSpec};
 use super::timing::Timing;
 use super::validate::{
     limits, validate_name, validate_operator_labels, validate_range, validate_self_labels,
@@ -340,6 +340,14 @@ impl RunnerKind {
                     TaskSpec::Container(_)
                 )
         )
+    }
+
+    /// Whether this runner can carry out `task`: its spec, and its inputs.
+    /// The cluster runner fetches no inputs (a Job only gets its image),
+    /// so it takes only a task without any.
+    #[must_use]
+    pub fn takes(self, task: &Task) -> bool {
+        self.runs(&task.spec) && (self != RunnerKind::Cluster || task.inputs.is_empty())
     }
 }
 

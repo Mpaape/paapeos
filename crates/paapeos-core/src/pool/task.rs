@@ -4,7 +4,8 @@
 //! an [`Attempt`](super::Attempt). The task's state follows its attempts
 //! through the pure functions of [`lifecycle`](super::lifecycle).
 
-use super::machine::{Arch, Enforcement, Os, RunnerKind};
+use super::attempt::RefusalKind;
+use super::machine::{Arch, Enforcement, Machine, MachineId, Os, RunnerKind};
 use super::validate::{
     limits, truncate, validate_labels, validate_name, validate_payload, validate_range,
     validate_text, ValidationError, CLUSTER_LABEL_PREFIX,
@@ -1072,6 +1073,25 @@ impl std::fmt::Display for TaskState {
     }
 }
 
+/// A machine that refused an attempt of a task for want of something (a
+/// runner, a limit, an input, a secret): the scheduler does not give it
+/// the task again while its agent is at the same start, for at most
+/// [`limits::REFUSAL_COOLDOWN_SECONDS`]. An agent that starts again (git
+/// installed, a secret added) may take it at once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineRefusal {
+    /// The machine.
+    pub machine: MachineId,
+    /// The start of its agent that refused.
+    pub incarnation: u64,
+    /// Why, as the machine said.
+    pub kind: RefusalKind,
+    /// What it said, cut to [`limits::REASON_MAX_BYTES`].
+    pub message: String,
+    /// When, in seconds since 1970 (UTC).
+    pub at_unix: u64,
+}
+
 /// A task of the pool.
 ///
 /// Its state changes only through the functions of
@@ -1113,6 +1133,11 @@ pub struct Task {
     pub runs: u32,
     /// The generation of the attempt in progress, when there is one.
     pub current: Option<u32>,
+    /// The machines that lately refused one of its attempts for want of
+    /// something, oldest first, one entry per machine, at most
+    /// [`limits::REFUSALS_KEPT`] ([`Task::refused_by`]).
+    #[serde(default)]
+    pub refusals: Vec<MachineRefusal>,
     /// Whether an operator asked to cancel it.
     pub cancel_requested: bool,
     /// Who submitted it, as the audit log names them.
@@ -1164,6 +1189,7 @@ impl Task {
             generation: 0,
             runs: 0,
             current: None,
+            refusals: Vec::new(),
             cancel_requested: false,
             submitted_by: actor.to_string(),
             submitted_unix: now,
@@ -1194,6 +1220,32 @@ impl Task {
     #[must_use]
     pub fn has_attempts_left(&self) -> bool {
         self.runs < self.max_attempts && self.generation < limits::GENERATIONS_MAX
+    }
+
+    /// The refusal that keeps `machine` from being given the task at
+    /// `now`: one it made at its agent's current start, less than
+    /// [`limits::REFUSAL_COOLDOWN_SECONDS`] ago.
+    #[must_use]
+    pub fn refused_by(&self, machine: &Machine, now: u64) -> Option<&MachineRefusal> {
+        self.refusals.iter().find(|refusal| {
+            refusal.machine == machine.id
+                && refusal.incarnation == machine.incarnation
+                && now
+                    < refusal
+                        .at_unix
+                        .saturating_add(limits::REFUSAL_COOLDOWN_SECONDS)
+        })
+    }
+
+    /// Remembers that a machine refused an attempt, in place of what it
+    /// refused before; the oldest are forgotten past
+    /// [`limits::REFUSALS_KEPT`].
+    pub(crate) fn remember(&mut self, mut refusal: MachineRefusal) {
+        refusal.message = truncate(&refusal.message, limits::REASON_MAX_BYTES);
+        self.refusals.retain(|kept| kept.machine != refusal.machine);
+        self.refusals.push(refusal);
+        let extra = self.refusals.len().saturating_sub(limits::REFUSALS_KEPT);
+        self.refusals.drain(..extra);
     }
 
     /// The task with why it waits set to `waiting` (cut to
@@ -1538,6 +1590,38 @@ mod tests {
         let same = waiting.with_waiting(Some(&"x".repeat(5000)), 12);
         assert_eq!(same.version, 2);
         assert_eq!(same.with_waiting(None, 13).version, 3);
+    }
+
+    /// A task keeps one refusal per machine, the newest, and a bounded
+    /// number of them; a task stored before they existed reads with none.
+    #[test]
+    fn refusals_are_kept_one_per_machine_and_bounded() {
+        let mut task = Task::new(TaskId(1), request(), Requirements::default(), "op", 10);
+        let refusal = |machine: u64, at_unix: u64| MachineRefusal {
+            machine: MachineId(machine),
+            incarnation: 1,
+            kind: RefusalKind::InputUnavailable,
+            message: "x".repeat(5000),
+            at_unix,
+        };
+        task.remember(refusal(1, 10));
+        task.remember(refusal(1, 20));
+        assert_eq!(task.refusals.len(), 1);
+        assert_eq!(task.refusals[0].at_unix, 20);
+        assert_eq!(task.refusals[0].message.len(), limits::REASON_MAX_BYTES);
+        for machine in 2..=(limits::REFUSALS_KEPT as u64 + 5) {
+            task.remember(refusal(machine, 30));
+        }
+        assert_eq!(task.refusals.len(), limits::REFUSALS_KEPT);
+        assert!(task.refusals.iter().all(|kept| kept.machine.0 > 5));
+
+        let mut stored = serde_json::to_value(&task).unwrap();
+        let fields = stored.as_object_mut().unwrap();
+        fields.remove("refusals");
+        fields.remove("runs");
+        let old: Task = serde_json::from_value(stored).unwrap();
+        assert!(old.refusals.is_empty());
+        assert_eq!(old.runs, 0);
     }
 
     #[test]

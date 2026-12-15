@@ -420,6 +420,14 @@ fn reasons_name_what_is_missing() {
         reason(&texts, &Reason::NotReconciled),
         "not heard from since the server started"
     );
+    let refused = Reason::Refused {
+        kind: paapeos_core::pool::RefusalKind::InputUnavailable,
+        message: "git is not installed on this machine".into(),
+    };
+    assert_eq!(
+        reason(&texts, &refused),
+        "refused an earlier attempt: git is not installed on this machine"
+    );
 }
 
 #[test]

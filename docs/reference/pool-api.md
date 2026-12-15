@@ -258,12 +258,13 @@ the values the server knows of, on a best-effort basis.
 | `not_reconciled` | | it has not reported since the server started |
 | `draining` | | an operator drains it |
 | `arch`, `os` | `wanted`, `has` | not the architecture or system the task needs |
-| `runner` | | no runner of it carries out the spec, or none the task accepts |
+| `runner` | | no runner of it carries out the spec (or fetches the task's inputs: the cluster runner fetches none), or none the task accepts |
 | `isolation` | `missing` | the task requires limits no fitting runner enforces |
 | `label` | `key`, `wanted`, `has` | a required label is missing or has another value |
 | `too_small` | `resource`, `requested`, `allocatable` | it never fits there, even empty |
 | `insufficient` | `resource`, `requested`, `available` | not enough is free now |
 | `held` | `task` | it is held for a task that has waited too long |
+| `refused` | `kind`, `message` | it refused an earlier attempt of the task for want of something, at its agent's current start, less than ten minutes ago |
 
 `resource` is `cpu`, `memory`, `disk`, `tasks` (attempts at once) or `gpus`.
 

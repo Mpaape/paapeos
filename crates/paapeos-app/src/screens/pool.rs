@@ -337,6 +337,9 @@ impl Texts<'_> {
                 ],
             ),
             Reason::Held { task } => self.fill("pool.reason.held", &[("task", &task.to_string())]),
+            Reason::Refused { message, .. } => {
+                self.fill("pool.reason.refused", &[("message", message)])
+            }
             _ => self.t("pool.reason.unknown"),
         }
     }

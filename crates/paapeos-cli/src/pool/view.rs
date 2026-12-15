@@ -723,6 +723,9 @@ pub fn reason(texts: &Texts, reason: &Reason) -> String {
             ],
         ),
         Reason::Held { task } => texts.fill("cli.pool.reason.held", &[("task", &task.to_string())]),
+        Reason::Refused { message, .. } => {
+            texts.fill("cli.pool.reason.refused", &[("message", message)])
+        }
         other => texts.t(&format!("cli.pool.reason.{}", other.slug())),
     }
 }

@@ -331,6 +331,103 @@ fn the_runner_is_chosen_to_fit_the_spec_and_the_isolation() {
     }
 }
 
+/// The cluster runner fetches no inputs: a task with inputs never goes to
+/// a node that only has it, and waits with the reason `runner` instead of
+/// being refused there again and again.
+#[test]
+fn the_cluster_runner_takes_no_task_with_inputs() {
+    let timing = timing();
+    let mut node = online(machine(1));
+    node.runners = vec![Runner {
+        kind: RunnerKind::Cluster,
+        enforces: Enforcement::all(),
+    }];
+    let mut job = task(1, 1000, GIB);
+    job.spec = TaskSpec::Container(ContainerSpec::new("registry.example.org/build:1"));
+    let machines = [node];
+    assert_eq!(
+        placed(&schedule(&job, &view(&machines, &[], &timing))),
+        MachineId(1)
+    );
+    job.inputs = vec![crate::pool::Input::Git {
+        url: "https://example.org/source.git".into(),
+        commit: "a".repeat(40),
+        path: None,
+    }];
+    let decision = schedule(&job, &view(&machines, &[], &timing));
+    waits(&decision);
+    assert_eq!(reasons_of(&decision, 1), vec![Reason::Runner]);
+}
+
+/// A machine that refused an attempt for want of something (git, a
+/// bundle, a secret, a runner) is not given the task again while its agent
+/// is at the same start, for a while at most: the task goes to another
+/// machine, or waits saying why.
+#[test]
+fn a_machine_that_refused_a_task_is_not_given_it_again() {
+    let timing = timing();
+    let mut big = machine(1);
+    big.cpu_cores = 16;
+    big.allocatable.cpu_millis = 16_000;
+    let big = online(big);
+    let small = online(machine(2));
+    let mut job = task(1, 1000, GIB);
+    let machines = [big.clone(), small.clone()];
+    assert_eq!(
+        placed(&schedule(&job, &view(&machines, &[], &timing))),
+        MachineId(1),
+        "the bigger machine first"
+    );
+    job.remember(crate::pool::MachineRefusal {
+        machine: MachineId(1),
+        incarnation: big.incarnation,
+        kind: crate::pool::RefusalKind::InputUnavailable,
+        message: "git is not installed on this machine".into(),
+        at_unix: NOW,
+    });
+    let decision = schedule(&job, &view(&machines, &[], &timing));
+    assert_eq!(placed(&decision), MachineId(2));
+    assert_eq!(
+        reasons_of(&decision, 1),
+        vec![Reason::Refused {
+            kind: crate::pool::RefusalKind::InputUnavailable,
+            message: "git is not installed on this machine".into(),
+        }]
+    );
+
+    // When every machine refused it, it waits and says why.
+    job.remember(crate::pool::MachineRefusal {
+        machine: MachineId(2),
+        incarnation: small.incarnation,
+        kind: crate::pool::RefusalKind::InputUnavailable,
+        message: "git is not installed on this machine".into(),
+        at_unix: NOW,
+    });
+    let decision = schedule(&job, &view(&machines, &[], &timing));
+    let why = waits(&decision);
+    assert_eq!(why.summary(), "no machine fits: 2 refused");
+    assert!(!why.waits_for_capacity());
+
+    // Its agent started again (git installed): it may take it at once.
+    let mut restarted = big.clone();
+    restarted.incarnation += 1;
+    let machines = [restarted, small.clone()];
+    assert_eq!(
+        placed(&schedule(&job, &view(&machines, &[], &timing))),
+        MachineId(1)
+    );
+    // Or once the cooldown passed.
+    let mut earlier = job.clone();
+    for refusal in &mut earlier.refusals {
+        refusal.at_unix = NOW - crate::pool::limits::REFUSAL_COOLDOWN_SECONDS;
+    }
+    let machines = [big, small];
+    assert_eq!(
+        placed(&schedule(&earlier, &view(&machines, &[], &timing))),
+        MachineId(1)
+    );
+}
+
 #[test]
 fn the_score_prefers_slack_then_locality_then_the_lowest_id() {
     let timing = timing();

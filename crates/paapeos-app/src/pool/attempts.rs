@@ -11,30 +11,16 @@ use paapeos_core::api::pool::{
 use paapeos_core::model::AuditOutcome;
 use paapeos_core::pool::lifecycle::{self, Start};
 use paapeos_core::pool::{
-    redact, Attempt, AttemptRef, AttemptState, LogChunk, Machine, MachineId, NotCurrent, Outcome,
-    RunnerKind, StoreError, Task, TaskSpec, TransitionError,
+    redact, runner_for as scheduled_runner, Attempt, AttemptRef, AttemptState, LogChunk, Machine,
+    MachineId, NotCurrent, Outcome, RunnerKind, StoreError, Task, TaskSpec, TransitionError,
 };
 use std::time::Duration;
 
-/// The runner the scheduler would choose for `task` on `machine`: the
-/// first kind, in a stable order, that carries out the spec, is accepted by
-/// the task and enforces every limit it must have enforced
-/// ([`must_enforce`](paapeos_core::pool::Requirements::must_enforce)).
-/// `None` when the machine has no such runner (any more).
+/// The runner the scheduler would choose for `task` on `machine`
+/// ([`paapeos_core::pool::runner_for`]). `None` when the machine has no
+/// such runner (any more).
 pub(super) fn fitting_runner(machine: &Machine, task: &Task) -> Option<RunnerKind> {
-    let needs = &task.requirements;
-    let mut fitting: Vec<_> = machine
-        .runners
-        .iter()
-        .filter(|runner| runner.kind != RunnerKind::Unknown && runner.kind.runs(&task.spec))
-        .filter(|runner| needs.runners.is_empty() || needs.runners.contains(&runner.kind))
-        .collect();
-    fitting.sort_by_key(|runner| runner.kind);
-    let wanted = needs.must_enforce();
-    fitting
-        .iter()
-        .find(|runner| runner.enforces.missing(&wanted).is_empty())
-        .map(|runner| runner.kind)
+    scheduled_runner(task, machine).ok()
 }
 
 /// The runner an attempt of `task` uses on `machine`: the

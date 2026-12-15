@@ -75,13 +75,13 @@ pub use records::{
     SecretHash, SecretHashError, StoreError, StoreResult, Submission, Submitted, TaskQuery, Write,
 };
 pub use schedule::{
-    effective_level, plan, queue_order, schedule, Decision, Placement, Plan, PoolView, Reason,
-    Score, Unschedulable, Verdict, GPU_PENALTY,
+    effective_level, plan, queue_order, runner_for, schedule, Decision, Placement, Plan, PoolView,
+    Reason, Score, Unschedulable, Verdict, GPU_PENALTY,
 };
 pub use task::{
     steers_program, ContainerSpec, Digest, EnvVar, GpuRequest, Input, InputMismatch, Isolation,
-    NetworkAccess, Priority, ProcessSpec, Requirements, RetryPolicy, Task, TaskId, TaskRequest,
-    TaskSpec, TaskState, REDACTED,
+    MachineRefusal, NetworkAccess, Priority, ProcessSpec, Requirements, RetryPolicy, Task, TaskId,
+    TaskRequest, TaskSpec, TaskState, REDACTED,
 };
 pub use timing::{Timing, TimingError};
 pub use validate::{
