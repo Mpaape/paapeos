@@ -237,10 +237,11 @@ impl Pool {
         }
     }
 
-    /// An operator removes a machine: its credential stops working, what
-    /// it had reserved or fetched goes back to the queue (it never ran),
-    /// and what it ran becomes uncertain and follows its lease. It may join
-    /// again with a new token.
+    /// An operator removes a machine: it is drained first, so nothing new
+    /// is placed on it, then what it had reserved or fetched goes back to
+    /// the queue (it never ran), what it ran becomes uncertain and follows
+    /// its lease, and its credential stops working. It may join again with
+    /// a new token.
     ///
     /// # Errors
     ///
@@ -270,13 +271,19 @@ impl Pool {
             AuditOutcome::Requested,
         )
         .await?;
-        let removed = match self.settle(id, Contact::Removed, true).await {
-            Ok(attempts) => self
-                .store
-                .remove_machine(id)
-                .await
-                .map(|_| attempts)
-                .map_err(store_error),
+        // Drained first, so that no pass places on it between the settling
+        // and the removal; a pass that decided before loses its commit on
+        // the machine's version, and what it committed before is settled.
+        let removed = match self.drain_for_removal(id).await {
+            Ok(()) => match self.settle(id, Contact::Removed, true).await {
+                Ok(attempts) => self
+                    .store
+                    .remove_machine(id)
+                    .await
+                    .map(|_| attempts)
+                    .map_err(store_error),
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         };
         match removed {
@@ -305,6 +312,27 @@ impl Pool {
                 Err(error)
             }
         }
+    }
+
+    /// Drains machine `id` before it is removed, reading again on a
+    /// conflict. A machine that stays after a failed removal stays drained.
+    async fn drain_for_removal(&self, id: MachineId) -> Result<(), PoolError> {
+        for _ in 0..RETRIES {
+            let machine = self.known_machine(id).await?;
+            if machine.drain {
+                return Ok(());
+            }
+            match self
+                .store
+                .update_machine(machine.drained(true), machine.version)
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(StoreError::Conflict(_)) => continue,
+                Err(error) => return Err(store_error(error)),
+            }
+        }
+        Err(conflict())
     }
 
     /// Settles every attempt of `machine` that is not final after the

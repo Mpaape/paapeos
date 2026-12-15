@@ -890,6 +890,11 @@ struct Gated {
     armed: AtomicUsize,
     barrier: Barrier,
     sequenced: Option<tokio::sync::watch::Sender<bool>>,
+    /// When set, a removal tells `removing` it got to the store and waits
+    /// for `removal` before it deletes the machine.
+    hold_removal: std::sync::atomic::AtomicBool,
+    removing: tokio::sync::Notify,
+    removal: tokio::sync::Notify,
 }
 
 impl Gated {
@@ -899,6 +904,9 @@ impl Gated {
             armed: AtomicUsize::new(usize::MAX / 2),
             barrier: Barrier::new(2),
             sequenced: sequenced.then(|| tokio::sync::watch::channel(false).0),
+            hold_removal: std::sync::atomic::AtomicBool::new(false),
+            removing: tokio::sync::Notify::new(),
+            removal: tokio::sync::Notify::new(),
         }
     }
 
@@ -939,6 +947,10 @@ impl MachineRegistry for Gated {
         self.inner.update_machine(machine, expected).await
     }
     async fn remove_machine(&self, id: MachineId) -> StoreResult<Option<Machine>> {
+        if self.hold_removal.load(Ordering::SeqCst) {
+            self.removing.notify_one();
+            self.removal.notified().await;
+        }
         self.inner.remove_machine(id).await
     }
     async fn prune_enrolments(&self, before: u64) -> ProviderResult<usize> {
@@ -1105,6 +1117,52 @@ async fn a2_two_passes_never_overbook_a_shared_storage_group() {
         .map(|attempt| attempt.commitment.disk_bytes)
         .sum();
     assert_eq!(committed, 60 << 30, "the shared 100 GiB overbooked");
+}
+
+/// A pass between the settling of a removed machine and its deletion
+/// does not place on it what the settling gave back.
+#[tokio::test]
+async fn a_machine_being_removed_takes_no_new_attempt() {
+    let inner = Arc::new(MemoryStore::default());
+    let gated = Arc::new(Gated::new(inner.clone(), false));
+    let clock = Arc::new(ManualClock::new(T0));
+    let pool = Arc::new(Pool::new(
+        gated.clone(),
+        inner.clone(),
+        clock.clone(),
+        settings(),
+    ));
+    let mut agent = Agent::enrol(&pool, "leaving").await;
+    agent.beat(&pool, &[]).await;
+    let task = pool
+        .submit(&operator(), request("build", RetryPolicy::Never, 1000))
+        .await
+        .unwrap()
+        .task
+        .id;
+    assert_eq!(pool.tick().await.unwrap().placed, 1);
+
+    gated.hold_removal.store(true, Ordering::SeqCst);
+    let removal = tokio::spawn({
+        let pool = pool.clone();
+        let id = agent.id;
+        async move { pool.remove_machine(&operator(), id).await }
+    });
+    gated.removing.notified().await;
+    // The reservation went back to the queue; the machine is still there.
+    let pass = pool.tick().await.unwrap();
+    assert_eq!(pass.placed, 0, "{pass:?}");
+    gated.removal.notify_one();
+    let removed = removal.await.unwrap().unwrap();
+    assert_eq!(removed.attempts.len(), 1);
+
+    let attempts = inner.active_attempts().await.unwrap();
+    assert!(
+        attempts.iter().all(|attempt| attempt.machine != agent.id),
+        "{attempts:?}"
+    );
+    let detail = pool.task(task).await.unwrap();
+    assert_eq!(detail.task.state, TaskState::Queued);
 }
 
 // ------------------------------------------------------------- A3: restarts

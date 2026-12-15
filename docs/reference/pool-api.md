@@ -212,9 +212,11 @@ work twice. Both answer `{"task"}`.
   ```
 
   Keys under `self.` are refused: only the machine says those.
-- `DELETE /api/v1/pool/machines/{id}` revokes its credential and removes
-  it. Its reservations go back to the queue; its running attempts become
-  uncertain and follow their lease. The answer is
+- `DELETE /api/v1/pool/machines/{id}` drains the machine first, so nothing
+  new is placed on it, then revokes its credential and removes it. Its
+  reservations go back to the queue; its running attempts become
+  uncertain and follow their lease. A removal that fails leaves the
+  machine drained. The answer is
   `{"machine", "attempts"}`: the attempts left uncertain.
 
 All three answer the machine's view (but `DELETE`), and are audited.
