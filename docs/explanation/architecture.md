@@ -13,6 +13,7 @@ flowchart LR
         web["paapeos-web<br/>pages · JSON API · MCP"]
         cli["paapeos-cli<br/>command line · TUI"]
         client["paapeos-client<br/>typed HTTP client"]
+        agent["paapeos-agent<br/>machine agent"]
     end
 
     subgraph kernel["Kernel"]
@@ -22,7 +23,7 @@ flowchart LR
 
     subgraph outbound["Outbound adapters"]
         providers["paapeos-providers<br/>Prometheus · Alertmanager · Gatus · Kubernetes<br/>Vaultwarden · Forgejo · Plex · *arr · models · DNS · web"]
-        store["paapeos-store<br/>audit log · health history (redb)"]
+        store["paapeos-store<br/>audit log · health history · pool (redb)"]
     end
 
     paaped(["paaped<br/>composition root"])
@@ -30,6 +31,8 @@ flowchart LR
     people["browser · phone · TV"] --> web
     agents["AI agents"] --> web
     cli --> client -- HTTP --> web
+    agent --> client
+    agent --> tasks[("a pool machine's tasks")]
     web --> app --> core
     providers -. implements ports .-> core
     store -. implements ports .-> core
@@ -46,11 +49,12 @@ the core.
 | `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the aggregates of the JSON API (`api`), the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit, reuses each module's data for a few seconds, and builds every screen as blocks (`screens`). | core |
 | `paapeos-providers` | Outbound adapters, one module per kind of service, and the registry that builds them from `[[services]]`. Reads `[http]`, and migrates the deprecated `[providers]` section. | core |
-| `paapeos-store` | paapeOS's own state: the audit log, the health history and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
+| `paapeos-store` | paapeOS's own state: the audit log, the health history, the machine pool's machines, tasks, attempts and output, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
 | `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, one renderer of screen blocks. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | The composition root: splits the configuration file between the layers, builds the configured adapters and the store, serves. | all |
 | `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types, all from `paapeos-core` (`model`, `api`, `presentation::ui`). | core |
 | `paapeos-cli` | The `paapeos` command: a command line and a terminal interface over `paapeos-client`. Draws screen blocks as text. | client, core |
+| `paapeos-agent` | The `paapeos-agent` command, run on every machine of the pool: joins it, sends heartbeats, takes the attempts the scheduler places there, runs them (a process, or a container through Podman or Docker) and reports them. Only connects out ([the pool and its scheduler](pool-and-scheduler.md)). | client, core |
 
 `paapeos-web` and `paapeos-app` never name a concrete adapter, and
 `paapeos-providers` knows nothing about HTTP serving or HTML. Inside

@@ -11,13 +11,17 @@ crate documentation.
 - [Your first paapeOS with Docker Compose](tutorials/first-deploy-compose.md)
 - [Your first paapeOS on Kubernetes](tutorials/first-deploy-kubernetes.md)
 - [Your first adapter](tutorials/first-adapter.md)
+- [Add a machine to the pool and run your first task](tutorials/add-a-machine-to-the-pool.md)
 
 ## How-to guides: get something done
 
 - [Add a service](how-to/add-a-service.md)
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Allow the restart action](how-to/allow-restart.md)
-- [Run the pool's tasks on Kubernetes](how-to/run-tasks-on-kubernetes.md)
+- [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
+- [Run a task on the pool](how-to/run-a-task.md)
+- [Build Rust code with the pool](how-to/build-with-the-pool.md), with a shared compiler cache
+- [Use Kubernetes nodes as machines of the pool](how-to/use-kubernetes-nodes-as-machines.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
@@ -35,6 +39,8 @@ crate documentation.
 - [MCP](reference/mcp.md): every tool for AI agents
 - [Command line](reference/cli.md): every command, option, variable and exit code
 - [Command line and terminal parity](reference/cli-tui-parity.md): which command reaches each route
+- [Machine pool API](reference/pool-api.md): the pool's routes, bodies, states and the agent's protocol, checked by a test
+- [The machine agent](reference/agent.md): `paapeos-agent`, its commands, files and runners
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [App and widget manifest](reference/widget-manifest.md) ([português](reference/widget-manifest.pt-BR.md)): draft for 0.10
@@ -46,6 +52,7 @@ crate documentation.
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
 - [Security model](explanation/security.md): threat model, tokens, actions and audit
+- [The pool and its scheduler](explanation/pool-and-scheduler.md): machines, tasks and attempts, how a machine is chosen, what happens when something fails
 - [Terminal interface design](explanation/tui-design.md)
 - [Use cases](explanation/use-cases.md): the question each module answers
 - [Why Rust](explanation/why-rust.md)

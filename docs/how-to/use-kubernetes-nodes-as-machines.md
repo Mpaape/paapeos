@@ -1,4 +1,4 @@
-# How to run the pool's tasks on Kubernetes
+# How to use Kubernetes nodes as machines of the pool
 
 The machine pool (ADR 9) runs tasks on machines whose agent joined it. A
 Kubernetes cluster can lend its nodes too, without an agent on them: paaped

@@ -94,6 +94,9 @@ token and run tasks; each task declares what it needs and the scheduler picks
 the machine. Off by default. Submitting a task runs a command on a machine,
 so `enabled = true` is refused unless `[auth] mode = "token"`. Keep `[state]
 path` set: without it machines, credentials and tasks are lost on restart.
+How the timings below play together:
+[the pool and its scheduler](../explanation/pool-and-scheduler.md); a first
+walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -148,7 +151,7 @@ origin `cluster` with the `cluster` runner, the scheduler still picks the
 node, and each attempt is one Job pinned to it. Off by default; `enabled =
 true` is refused unless `[pool] enabled = true`. The service account needs
 the permissions in `deploy/kubernetes/pool-jobs.yaml`; see
-[run tasks on Kubernetes](../how-to/run-tasks-on-kubernetes.md).
+[use Kubernetes nodes as machines](../how-to/use-kubernetes-nodes-as-machines.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

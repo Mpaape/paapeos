@@ -200,7 +200,7 @@ Removes `token`, `token_file` and `token_cmd` from the configuration file, and k
 
 ### `paapeos pool [machines|show|enroll|drain|resume|label|remove]`
 
-The machine pool: machines of any architecture and system that joined to run tasks. The pool is off unless the server's configuration turns it on (`[pool] enabled = true`); while it is off, the reads say so and every other command exits with code 6. Reading needs a viewer token; everything else needs an operator token, and the server audits it.
+The machine pool: machines of any architecture and system that joined to run tasks. The pool is off unless the server's configuration turns it on (`[pool] enabled = true`); while it is off, the reads say so and every other command exits with code 6. Reading needs a viewer token; everything else needs an operator token, and the server audits it. A first walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool.md); the program the machines run: [`paapeos-agent`](agent.md); the routes these commands call: [machine pool API](pool-api.md).
 
 - `paapeos pool` alone: how many machines take work, how many tasks run, wait or wait for an operator, then the machines and the newest tasks. `--json`: `{"machines": ..., "tasks": ...}`, the answers of `/api/v1/pool/machines` and `/api/v1/tasks`.
 - `paapeos pool machines` (`ls`): every machine, whether the server hears from it (online, late, offline; draining), its CPU and memory in use, what is free for tasks after the reservations, how many tasks it holds, its system and when it was last heard from. `--json`: `/api/v1/pool/machines`.
@@ -218,7 +218,7 @@ The machine pool: machines of any architecture and system that joined to run tas
 
 ### `paapeos tasks [list|run|show|logs|cancel|retry]`
 
-Tasks of the machine pool. A task says what it needs; it never names a machine. The scheduler places it on a machine that has the room, the architecture, the system, the GPUs, the labels and the runner it asks for, and that can enforce its limits when it asks for isolation.
+Tasks of the machine pool. A task says what it needs; it never names a machine. The scheduler places it on a machine that has the room, the architecture, the system, the GPUs, the labels and the runner it asks for, and that can enforce its limits when it asks for isolation. Step by step: [run a task](../how-to/run-a-task.md) and [build with the pool](../how-to/build-with-the-pool.md); how the scheduler decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
 
 - `paapeos tasks list [--active] [--limit N] [--before ID]` (`ls`): newest first (50), with the state, the current attempt and its machine, the profile, and why it waits. `--active` leaves out the ones that ended; `--before` reads the next page, and the last line says which id to give it. `--json`: `/api/v1/tasks`.
 - `paapeos tasks run --profile NAME [options] -- PROGRAM [ARGS...]`: submits a task. What follows `--` runs as it is, with no shell. The profile is the operator's (`[pool.profiles.<name>]` on the server, or `PAAPEOS_PROFILE`), and says which programs or images may run and how big. The command checks the request the way the server will, so a mistake is a usage error (code 2) before anything is sent. Options:

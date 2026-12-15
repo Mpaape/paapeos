@@ -59,8 +59,10 @@ refused call from a machine about an attempt that is not current.
 
 - The credential carries 256 random bits; the server keeps its SHA-256,
   bound to one machine. The agent keeps it, with the server's address, in a
-  file only its own user can read (mode `0600`, or an equivalent access list
-  on Windows), and never writes it to a log. Every type that holds a token or
+  file only its own user can read (mode `0600` on Unix; on Windows, the
+  user's own data directory, which only the user, the administrators and
+  the system can read, since the agent sets no access list itself), and
+  never writes it to a log. Every type that holds a token or
   a credential prints `[hidden]` in its debug output.
 - It has the role `machine`, ranked below `viewer`. A machine reaches only
   the machine routes, and only about itself: its own heartbeat, its own
@@ -95,7 +97,9 @@ below treats that network as trusted.
 - The agent counts a lease from the moment it **sent** the heartbeat that
   renewed it, so its own deadline always comes before the server's. When a
   lease runs out without renewal, the agent kills the attempt's whole
-  process group (job object on Windows) and reports `fenced`, never success.
+  process group (on Windows, which has no process group to signal, every
+  descendant process it can find; a job object, which would hold them all,
+  is still to come) and reports `fenced`, never success.
   The server waits for the lease and a margin before anything runs again
   (ADR 9).
 - Before running an attempt, the agent checks every input against its
