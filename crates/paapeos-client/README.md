@@ -6,7 +6,7 @@ the Model Context Protocol endpoint at `/mcp`.
 ## Place in the architecture
 
 `paapeos-client` is the other end of `paapeos-web`. Answers are read into the
-same types the server writes them from (`paapeos-core` and `paapeos-app`), so
+same types the server writes them from, all in `paapeos-core`, so
 a field that changes on one side breaks the build on the other. Each method
 also has a raw form, `Client::get_json`, for callers that want the JSON
 exactly as sent (the command line's `--json`).

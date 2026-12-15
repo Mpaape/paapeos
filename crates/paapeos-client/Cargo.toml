@@ -13,7 +13,6 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
-paapeos-app.workspace = true
 paapeos-core.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -22,6 +21,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+paapeos-app.workspace = true
 paapeos-store.workspace = true
 paapeos-web.workspace = true
 tokio.workspace = true

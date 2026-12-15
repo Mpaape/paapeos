@@ -7,7 +7,7 @@ pub use error::ClientError;
 pub use reqwest::Url;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
 
-use paapeos_app::{
+use paapeos_core::api::{
     Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Storage, Vault,
 };
 use paapeos_core::config::HostEntry;

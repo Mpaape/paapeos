@@ -1,0 +1,255 @@
+//! The aggregates of the JSON API: what each module of the server answers.
+//!
+//! These are the types `GET /api/v1/<module>` writes and a client reads back
+//! (`paapeos-client` does). They live in the core, not in `paapeos-app`, so a
+//! client depends on `paapeos-core` alone and the types fall under the same
+//! stability policy as the rest of the core (ADR 3,
+//! `docs/adr/0003-core-as-a-stable-api.md`): enums that may grow are
+//! `#[non_exhaustive]` and read a value they do not know as a fallback
+//! variant instead of failing the whole answer.
+//!
+//! `paapeos-app` builds them and re-exports them under their old paths.
+
+use crate::model::{
+    Agent, Alert, App, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads, Filesystem,
+    Health, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool,
+    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
+};
+use crate::service::ServiceStatus;
+use crate::Section;
+use serde::{Deserialize, Serialize};
+
+/// What kind of problem an [`Attention`] item is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    /// A firing alert.
+    Alert,
+    /// A health check that is not passing.
+    Check,
+    /// A machine that is down or short of disk, memory or processor.
+    Machine,
+    /// An app that does not answer at its address.
+    App,
+    /// An AI agent that does not answer.
+    Agent,
+    /// DNS servers that disagree, or a name that does not resolve.
+    Dns,
+    /// A provider that failed to answer.
+    Provider,
+    /// A scheduled job whose last run failed, or a failed run of a job.
+    Job,
+    /// A storage pool that is not online, or a disk whose SMART check failed.
+    Storage,
+}
+
+impl AttentionKind {
+    /// The translation key of what kind of problem this is.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            AttentionKind::Alert => "attention.alert",
+            AttentionKind::Check => "attention.check",
+            AttentionKind::Machine => "attention.machine",
+            AttentionKind::App => "attention.app",
+            AttentionKind::Agent => "attention.agent",
+            AttentionKind::Dns => "attention.dns",
+            AttentionKind::Provider => "attention.provider",
+            AttentionKind::Job => "attention.job",
+            AttentionKind::Storage => "attention.storage",
+        }
+    }
+}
+
+/// Something that needs a person, with where to look at it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attention {
+    /// What kind of problem it is.
+    pub kind: AttentionKind,
+    /// How bad it is: [`Health::Degraded`] or [`Health::Down`].
+    pub severity: Health,
+    /// What is affected, such as a machine or alert name.
+    pub title: String,
+    /// What is wrong with it, in the provider's words.
+    pub detail: String,
+    /// The module where it can be looked at.
+    pub module: Module,
+}
+
+/// How many health checks pass, out of how many.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckSummary {
+    /// Checks that pass.
+    pub healthy: usize,
+    /// Every check.
+    pub total: usize,
+}
+
+/// The overview module: the whole homelab at a glance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Overview {
+    /// The worst health of everything below.
+    pub health: Health,
+    /// What needs a person, worst first.
+    pub attention: Vec<Attention>,
+    /// How many health checks pass.
+    pub checks: Section<CheckSummary>,
+    /// Every machine with its load.
+    pub machines: Section<Vec<Machine>>,
+    /// Every app with whether it answers.
+    pub apps: Section<Vec<App>>,
+}
+
+/// What every configured DNS server answers for every name that matters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Dns {
+    /// The DNS servers asked, from `[network] resolvers`.
+    pub resolvers: Vec<DnsResolver>,
+    /// Each name with every server's answer.
+    pub names: Vec<DnsName>,
+}
+
+/// The network module: DNS, load balancer addresses and HTTP routes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Network {
+    /// What each DNS server answers; not configured without resolvers.
+    pub dns: Section<Dns>,
+    /// Cluster services with an address of their own.
+    pub load_balancers: Section<Vec<LoadBalancer>>,
+    /// HTTP routes into the cluster.
+    pub ingresses: Section<Vec<IngressRoute>>,
+}
+
+/// The infrastructure module: machines, cluster nodes, workloads and jobs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Infra {
+    /// Every machine with its load.
+    pub machines: Section<Vec<Machine>>,
+    /// The cluster's nodes.
+    pub nodes: Section<Vec<ClusterNode>>,
+    /// Deployments and stateful sets, with their replicas.
+    pub workloads: Section<Vec<Workload>>,
+    /// Scheduled jobs (backups, repairs) and failed runs.
+    pub jobs: Section<Jobs>,
+}
+
+/// The storage module: file systems, pools, disks, claims and volumes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Storage {
+    /// Mounted file systems of every machine, fullest first.
+    pub filesystems: Section<Vec<Filesystem>>,
+    /// Storage pools, such as ZFS pools; empty without pool metrics.
+    pub pools: Section<Vec<Pool>>,
+    /// Disks with a SMART report; empty without SMART metrics.
+    pub disks: Section<Vec<Disk>>,
+    /// Storage claims of the cluster, of every storage class.
+    pub claims: Section<Vec<VolumeClaim>>,
+    /// Replicated volumes, such as Longhorn's.
+    pub volumes: Section<Vec<Volume>>,
+}
+
+/// The monitoring module: firing alerts and health checks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Monitoring {
+    /// Firing alerts, most severe first.
+    pub alerts: Section<Vec<Alert>>,
+    /// Health checks, failing first.
+    pub checks: Section<Vec<Check>>,
+}
+
+/// One model server or hub and the models it lists.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelSource {
+    /// The source's name, as configured.
+    pub name: String,
+    /// Its models.
+    pub models: Section<Vec<Model>>,
+}
+
+/// The models module: every configured model source.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MachineLearning {
+    /// Empty when no model source is configured.
+    pub sources: Vec<ModelSource>,
+}
+
+/// One code host and its repositories.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeHost {
+    /// The host's name, as configured.
+    pub name: String,
+    /// Its repositories.
+    pub repositories: Section<Vec<Repository>>,
+}
+
+/// The code module: every configured code host.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Code {
+    /// Empty when no code host is configured.
+    pub hosts: Vec<CodeHost>,
+}
+
+/// One media server: its libraries and what is playing now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaServer {
+    /// The server's name, as configured.
+    pub name: String,
+    /// Its libraries with their sizes.
+    pub libraries: Section<Vec<Library>>,
+    /// What is being played now.
+    pub playing: Section<Vec<Playback>>,
+}
+
+/// One source of a media list (downloads, missing items, requests) and what
+/// it said.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaSource<T> {
+    /// The source's name, as configured.
+    pub name: String,
+    /// What it said.
+    pub data: Section<T>,
+}
+
+/// The media module: servers, downloads, missing items and requests.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Media {
+    /// Empty when no media server is configured.
+    pub servers: Vec<MediaServer>,
+    /// Download clients and media manager queues.
+    pub downloads: Vec<MediaSource<Downloads>>,
+    /// What media managers are missing.
+    pub wanted: Vec<MediaSource<Wanted>>,
+    /// Requests waiting for approval.
+    pub requests: Vec<MediaSource<Requests>>,
+}
+
+/// The vault module: whether the password vault answers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vault {
+    /// The vault's address and version.
+    pub status: Section<VaultStatus>,
+}
+
+/// Every module at one moment, for a reader that wants the whole picture.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// The overview module.
+    pub overview: Overview,
+    /// The infrastructure module.
+    pub infra: Infra,
+    /// The storage module.
+    pub storage: Storage,
+    /// The network module.
+    pub network: Network,
+    /// The monitoring module.
+    pub monitoring: Monitoring,
+    /// The AI agents and whether each answers.
+    pub agents: Section<Vec<Agent>>,
+    /// The media module.
+    pub media: Media,
+    /// The code module.
+    pub code: Code,
+    /// The vault module.
+    pub vault: Vault,
+    /// Every declared service with its health.
+    pub services: Vec<ServiceStatus>,
+}

@@ -17,7 +17,7 @@ flowchart LR
 
     subgraph kernel["Kernel"]
         app["paapeos-app<br/>use cases · screens"]
-        core["paapeos-core<br/>domain: model · ports · config<br/>presentation: ui · i18n · format"]
+        core["paapeos-core<br/>domain: model · ports · api · config<br/>presentation: ui · i18n · format"]
     end
 
     subgraph outbound["Outbound adapters"]
@@ -43,13 +43,13 @@ the core.
 
 | Crate | Role | Depends on |
 |---|---|---|
-| `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
+| `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the aggregates of the JSON API (`api`), the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit, reuses each module's data for a few seconds, and builds every screen as blocks (`screens`). | core |
 | `paapeos-providers` | Outbound adapters, one module per kind of service, and the registry that builds them from `[[services]]`. Reads `[http]`, and migrates the deprecated `[providers]` section. | core |
 | `paapeos-store` | paapeOS's own state: the audit log, the health history and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
 | `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, one renderer of screen blocks. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | The composition root: splits the configuration file between the layers, builds the configured adapters and the store, serves. | all |
-| `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types. | core, app (types only) |
+| `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types, all from `paapeos-core` (`model`, `api`, `presentation::ui`). | core |
 | `paapeos-cli` | The `paapeos` command: a command line and a terminal interface over `paapeos-client`. Draws screen blocks as text. | client, core |
 
 `paapeos-web` and `paapeos-app` never name a concrete adapter, and

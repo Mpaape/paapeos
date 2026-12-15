@@ -20,7 +20,8 @@ The crate has two halves with a one-way boundary between them
 - the **domain**: `model` (machines, workloads, alerts, health...), `ports`
   (one small trait per capability, such as `MachineProvider` or
   `WorkloadControl`), `service` (the service registry's types and
-  capabilities), `section` (ready, failed or not configured) and `config`
+  capabilities), `section` (ready, failed or not configured), `api` (what
+  each module of the JSON API answers: `Overview`, `Infra`, `Media`...) and `config`
   (the kernel's part of the configuration file). It knows nothing about
   languages, HTML or HTTP.
 - the **presentation**: `presentation::ui` (a screen is a list of generic

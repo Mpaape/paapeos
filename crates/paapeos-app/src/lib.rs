@@ -3,17 +3,14 @@
 use futures::future::join_all;
 use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
 use paapeos_core::model::{
-    time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, ClusterNode, Disk,
-    DnsAnswer, DnsName, DnsOutcome, DnsResolver, Downloads, Filesystem, Health, HealthSample,
-    IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool, Principal,
-    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
-    WorkloadRef,
+    time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, Disk, DnsAnswer, DnsName,
+    DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, Pool, Principal,
+    Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
@@ -25,240 +22,12 @@ pub mod screens;
 
 pub use paapeos_core::ports::Providers;
 
-/// What kind of problem an [`Attention`] item is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttentionKind {
-    /// A firing alert.
-    Alert,
-    /// A health check that is not passing.
-    Check,
-    /// A machine that is down or short of disk, memory or processor.
-    Machine,
-    /// An app that does not answer at its address.
-    App,
-    /// An AI agent that does not answer.
-    Agent,
-    /// DNS servers that disagree, or a name that does not resolve.
-    Dns,
-    /// A provider that failed to answer.
-    Provider,
-    /// A scheduled job whose last run failed, or a failed run of a job.
-    Job,
-    /// A storage pool that is not online, or a disk whose SMART check failed.
-    Storage,
-}
-
-impl AttentionKind {
-    /// The translation key of what kind of problem this is.
-    pub fn text_key(self) -> &'static str {
-        match self {
-            AttentionKind::Alert => "attention.alert",
-            AttentionKind::Check => "attention.check",
-            AttentionKind::Machine => "attention.machine",
-            AttentionKind::App => "attention.app",
-            AttentionKind::Agent => "attention.agent",
-            AttentionKind::Dns => "attention.dns",
-            AttentionKind::Provider => "attention.provider",
-            AttentionKind::Job => "attention.job",
-            AttentionKind::Storage => "attention.storage",
-        }
-    }
-}
-
-/// Something that needs a person, with where to look at it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Attention {
-    /// What kind of problem it is.
-    pub kind: AttentionKind,
-    /// How bad it is: [`Health::Degraded`] or [`Health::Down`].
-    pub severity: Health,
-    /// What is affected, such as a machine or alert name.
-    pub title: String,
-    /// What is wrong with it, in the provider's words.
-    pub detail: String,
-    /// The module where it can be looked at.
-    pub module: Module,
-}
-
-/// How many health checks pass, out of how many.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CheckSummary {
-    /// Checks that pass.
-    pub healthy: usize,
-    /// Every check.
-    pub total: usize,
-}
-
-/// The overview module: the whole homelab at a glance.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Overview {
-    /// The worst health of everything below.
-    pub health: Health,
-    /// What needs a person, worst first.
-    pub attention: Vec<Attention>,
-    /// How many health checks pass.
-    pub checks: Section<CheckSummary>,
-    /// Every machine with its load.
-    pub machines: Section<Vec<Machine>>,
-    /// Every app with whether it answers.
-    pub apps: Section<Vec<App>>,
-}
-
-/// What every configured DNS server answers for every name that matters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Dns {
-    /// The DNS servers asked, from `[network] resolvers`.
-    pub resolvers: Vec<DnsResolver>,
-    /// Each name with every server's answer.
-    pub names: Vec<DnsName>,
-}
-
-/// The network module: DNS, load balancer addresses and HTTP routes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Network {
-    /// What each DNS server answers; not configured without resolvers.
-    pub dns: Section<Dns>,
-    /// Cluster services with an address of their own.
-    pub load_balancers: Section<Vec<LoadBalancer>>,
-    /// HTTP routes into the cluster.
-    pub ingresses: Section<Vec<IngressRoute>>,
-}
-
-/// The infrastructure module: machines, cluster nodes, workloads and jobs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Infra {
-    /// Every machine with its load.
-    pub machines: Section<Vec<Machine>>,
-    /// The cluster's nodes.
-    pub nodes: Section<Vec<ClusterNode>>,
-    /// Deployments and stateful sets, with their replicas.
-    pub workloads: Section<Vec<Workload>>,
-    /// Scheduled jobs (backups, repairs) and failed runs.
-    pub jobs: Section<Jobs>,
-}
-
-/// The storage module: file systems, pools, disks, claims and volumes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Storage {
-    /// Mounted file systems of every machine, fullest first.
-    pub filesystems: Section<Vec<Filesystem>>,
-    /// Storage pools, such as ZFS pools; empty without pool metrics.
-    pub pools: Section<Vec<Pool>>,
-    /// Disks with a SMART report; empty without SMART metrics.
-    pub disks: Section<Vec<Disk>>,
-    /// Storage claims of the cluster, of every storage class.
-    pub claims: Section<Vec<VolumeClaim>>,
-    /// Replicated volumes, such as Longhorn's.
-    pub volumes: Section<Vec<Volume>>,
-}
-
-/// The monitoring module: firing alerts and health checks.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Monitoring {
-    /// Firing alerts, most severe first.
-    pub alerts: Section<Vec<Alert>>,
-    /// Health checks, failing first.
-    pub checks: Section<Vec<Check>>,
-}
-
-/// One model server or hub and the models it lists.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelSource {
-    /// The source's name, as configured.
-    pub name: String,
-    /// Its models.
-    pub models: Section<Vec<Model>>,
-}
-
-/// The models module: every configured model source.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MachineLearning {
-    /// Empty when no model source is configured.
-    pub sources: Vec<ModelSource>,
-}
-
-/// One code host and its repositories.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CodeHost {
-    /// The host's name, as configured.
-    pub name: String,
-    /// Its repositories.
-    pub repositories: Section<Vec<Repository>>,
-}
-
-/// The code module: every configured code host.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Code {
-    /// Empty when no code host is configured.
-    pub hosts: Vec<CodeHost>,
-}
-
-/// One media server: its libraries and what is playing now.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaServer {
-    /// The server's name, as configured.
-    pub name: String,
-    /// Its libraries with their sizes.
-    pub libraries: Section<Vec<Library>>,
-    /// What is being played now.
-    pub playing: Section<Vec<Playback>>,
-}
-
-/// One source of a media list (downloads, missing items, requests) and what
-/// it said.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaSource<T> {
-    /// The source's name, as configured.
-    pub name: String,
-    /// What it said.
-    pub data: Section<T>,
-}
-
-/// The media module: servers, downloads, missing items and requests.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Media {
-    /// Empty when no media server is configured.
-    pub servers: Vec<MediaServer>,
-    /// Download clients and media manager queues.
-    pub downloads: Vec<MediaSource<Downloads>>,
-    /// What media managers are missing.
-    pub wanted: Vec<MediaSource<Wanted>>,
-    /// Requests waiting for approval.
-    pub requests: Vec<MediaSource<Requests>>,
-}
-
-/// The vault module: whether the password vault answers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Vault {
-    /// The vault's address and version.
-    pub status: Section<VaultStatus>,
-}
-
-/// Every module at one moment, for a reader that wants the whole picture.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Snapshot {
-    /// See [`Service::overview`].
-    pub overview: Overview,
-    /// See [`Service::infra`].
-    pub infra: Infra,
-    /// See [`Service::storage`].
-    pub storage: Storage,
-    /// See [`Service::network`].
-    pub network: Network,
-    /// See [`Service::monitoring`].
-    pub monitoring: Monitoring,
-    /// See [`Service::agents`].
-    pub agents: Section<Vec<Agent>>,
-    /// See [`Service::media`].
-    pub media: Media,
-    /// See [`Service::code`].
-    pub code: Code,
-    /// See [`Service::vault`].
-    pub vault: Vault,
-    /// See [`Service::services`].
-    pub services: Vec<ServiceStatus>,
-}
+/// The aggregates each use case returns. They are defined in
+/// [`paapeos_core::api`], so a client reads them without this crate.
+pub use paapeos_core::api::{
+    Attention, AttentionKind, CheckSummary, Code, CodeHost, Dns, Infra, MachineLearning, Media,
+    MediaServer, MediaSource, ModelSource, Monitoring, Network, Overview, Snapshot, Storage, Vault,
+};
 
 /// How long the result of probing the apps and agents is reused. Probing sends
 /// one request per app, so it must not run once per page view.
@@ -1470,7 +1239,7 @@ fn attention(
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use paapeos_core::model::Role;
+    use paapeos_core::model::{ClusterNode, Filesystem, Role, VaultStatus, VolumeClaim};
     use paapeos_core::ports::{
         AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, ProviderError,
         VaultProvider, WorkloadControl,

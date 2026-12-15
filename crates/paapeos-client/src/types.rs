@@ -1,4 +1,4 @@
-//! Answers of the API that have no type in `paapeos-core` or `paapeos-app`.
+//! Answers of the API that have no type in `paapeos-core`.
 
 use paapeos_core::model::AuditEvent;
 use serde::{Deserialize, Serialize};
