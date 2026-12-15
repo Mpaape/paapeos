@@ -42,7 +42,9 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 
-pub use cluster::{RunnerOptions, RunnerReport, RUNNER_ACTOR, SERVER_INCARNATION};
+pub use cluster::{
+    RunnerOptions, RunnerReport, CLUSTER_LABEL_PREFIX, RUNNER_ACTOR, SERVER_INCARNATION,
+};
 pub use scheduler::TickReport;
 pub use secret::{hash_secret, CREDENTIAL_PREFIX, ENROLMENT_PREFIX};
 pub use tasks::{LOGS_PAGE_MAX, TASKS_PAGE_MAX};

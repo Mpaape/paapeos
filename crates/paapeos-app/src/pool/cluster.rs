@@ -30,8 +30,8 @@ use paapeos_core::model::AuditOutcome;
 use paapeos_core::pool::lifecycle::{self, Start};
 use paapeos_core::pool::{
     limits, redact, Attempt, AttemptKey, AttemptRef, AttemptState, Changes, LogChunk, LogCursor,
-    Machine, MachineId, Origin, Outcome, RefusalKind, RunnerKind, Sample, StoreError, Task, TaskId,
-    Write,
+    Machine, MachineId, Origin, Outcome, RefusalKind, Registration, RunnerKind, Sample, StoreError,
+    Task, TaskId, Write,
 };
 use paapeos_core::ports::{ProviderError, RunnerNode, RunnerState, TaskRunner};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +44,12 @@ pub const SERVER_INCARNATION: u64 = 0;
 
 /// The actor the audit log names for what the server's runner does.
 pub const RUNNER_ACTOR: &str = "runner:cluster";
+
+/// Labels under this prefix describe the cluster node a machine is (its
+/// node's name, which the runner pins attempts to) and are written by the
+/// server's runner only: an agent that announces one is refused, so they
+/// can be trusted to come from the cluster.
+pub const CLUSTER_LABEL_PREFIX: &str = "self.cluster.";
 
 /// Machines of the runner's nodes are numbered from here, far from the
 /// numbers the store gives machines that join.
@@ -109,6 +115,55 @@ fn cluster_only(machine: &Machine) -> bool {
         .runners
         .iter()
         .all(|runner| runner.kind == RunnerKind::Cluster)
+}
+
+/// The labels of `labels` only the server's runner writes.
+fn cluster_labels(labels: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    labels
+        .iter()
+        .filter(|(key, _)| key.starts_with(CLUSTER_LABEL_PREFIX))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// Refuses what only the server's runner may say of a machine: the
+/// cluster runner, and the labels under [`CLUSTER_LABEL_PREFIX`]. Without
+/// this rule an agent could steer the attempts the server runs to another
+/// node.
+pub(super) fn agent_may_announce(registration: &Registration) -> Result<(), String> {
+    if registration
+        .runners
+        .iter()
+        .any(|runner| runner.kind == RunnerKind::Cluster)
+    {
+        return Err("the cluster runner is the server's: an agent cannot announce it".into());
+    }
+    if let Some(key) = cluster_labels(&registration.labels).keys().next() {
+        return Err(format!(
+            "the label {key} is written by the server's cluster runner, not by an agent"
+        ));
+    }
+    Ok(())
+}
+
+/// `next`, the machine after its agent started again, with the cluster
+/// side of `previous` (its node's runner and labels) carried over, so the
+/// host stays one machine with both runners; neither is carried when the
+/// labels would not fit.
+pub(super) fn keep_cluster_side(previous: &Machine, mut next: Machine) -> Machine {
+    let Some(runner) = previous.runner(RunnerKind::Cluster) else {
+        return next;
+    };
+    if next.runner(RunnerKind::Cluster).is_some() {
+        return next;
+    }
+    let mut labels = next.labels.clone();
+    labels.extend(cluster_labels(&previous.labels));
+    if labels.len() <= limits::LABELS_MAX {
+        next.labels = labels;
+        next.runners.push(*runner);
+    }
+    next
 }
 
 impl Pool {
@@ -741,13 +796,11 @@ impl Pool {
                         .filter(|runner| runner.kind == RunnerKind::Cluster)
                         .copied()
                         .collect();
+                    let node_labels = cluster_labels(&registration.labels);
                     let has_runners = runners
                         .iter()
                         .all(|runner| machine.runners.contains(runner));
-                    let has_labels = registration
-                        .labels
-                        .iter()
-                        .all(|(key, value)| machine.labels.get(key) == Some(value));
+                    let has_labels = cluster_labels(&machine.labels) == node_labels;
                     if has_runners && has_labels {
                         return Ok(Some(machine.id));
                     }
@@ -755,10 +808,13 @@ impl Pool {
                     next.runners
                         .retain(|runner| runner.kind != RunnerKind::Cluster);
                     next.runners.extend(runners);
-                    let mut labels = next.labels.clone();
-                    labels.extend(registration.labels.clone());
-                    if labels.len() <= limits::LABELS_MAX {
-                        next.labels = labels;
+                    next.labels
+                        .retain(|key, _| !key.starts_with(CLUSTER_LABEL_PREFIX));
+                    next.labels.extend(node_labels);
+                    if next.labels.len() > limits::LABELS_MAX {
+                        // Without the node's name the runner cannot pin an
+                        // attempt to it: the host keeps its agent's runners.
+                        return Ok(None);
                     }
                     next.origin = Origin::Agent;
                     next.version += 1;

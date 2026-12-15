@@ -906,6 +906,15 @@ async fn the_agent_of_a_node_never_touches_what_the_server_runs() {
         .await
         .unwrap();
     assert!(!beat.fence.contains(&reference) && !beat.cancel.contains(&reference));
+    let machine = bench.machine(id).await;
+    assert!(
+        machine.runner(RunnerKind::Cluster).is_some(),
+        "the node's runner is kept across the agent's starts"
+    );
+    assert_eq!(
+        machine.labels.get("self.cluster.node").map(String::as_str),
+        Some("node-b")
+    );
     enrol(&bench.pool, &registration).await;
     let attempt = bench.attempt(task, 1).await;
     assert_eq!(
@@ -978,4 +987,83 @@ async fn a_pool_without_a_runner_does_nothing() {
     assert!(!pool.has_runner());
     assert_eq!(pool.sync_runner().await.unwrap(), RunnerReport::default());
     assert!(bench(600).pool.has_runner());
+}
+
+#[tokio::test]
+async fn an_agent_cannot_say_what_only_the_cluster_says() {
+    let bench = bench(600);
+    let token = || async {
+        bench
+            .pool
+            .create_enrolment(&operator(), CreateEnrolment::default())
+            .await
+            .unwrap()
+            .token
+    };
+
+    // The cluster runner, announced by an agent.
+    let mut runner = agent_registration("host-d");
+    runner.runners = node("host-d", &runner.identity).registration.runners;
+    let refused = bench
+        .pool
+        .join(JoinRequest {
+            token: token().await,
+            registration: runner,
+        })
+        .await
+        .expect_err("the cluster runner is the server's");
+    assert_eq!(refused.kind(), Some(PoolRefusalKind::Invalid));
+
+    // A label that would steer the server's attempts to another node.
+    let mut steering = agent_registration("host-e");
+    steering
+        .labels
+        .insert(format!("{CLUSTER_LABEL_PREFIX}node"), "node-a".into());
+    let refused = bench
+        .pool
+        .join(JoinRequest {
+            token: token().await,
+            registration: steering.clone(),
+        })
+        .await
+        .expect_err("written by the cluster runner only");
+    assert_eq!(refused.kind(), Some(PoolRefusalKind::Invalid));
+
+    // Nor when the agent starts again.
+    let honest = agent_registration("host-e");
+    let (id, _) = enrol(&bench.pool, &honest).await;
+    let refused = bench
+        .pool
+        .open_session(
+            id,
+            SessionRequest {
+                registration: steering,
+            },
+        )
+        .await
+        .expect_err("refused at every start");
+    assert_eq!(refused.kind(), Some(PoolRefusalKind::Invalid));
+}
+
+#[tokio::test]
+async fn a_host_whose_labels_leave_no_room_for_its_node_keeps_its_agents_runners() {
+    let bench = bench(600);
+    let mut crowded = agent_registration("host-f");
+    for index in 0..paapeos_core::pool::limits::LABELS_MAX {
+        crowded
+            .labels
+            .insert(format!("self.label{index:02}"), "x".into());
+    }
+    let (id, _) = enrol(&bench.pool, &crowded).await;
+    bench
+        .fake
+        .with(|fake| fake.nodes = vec![node("node-f", &crowded.identity)]);
+    let report = bench.sync().await;
+    assert_eq!((report.nodes, report.joined), (0, 0));
+    let machine = bench.machine(id).await;
+    assert!(
+        machine.runner(RunnerKind::Cluster).is_none(),
+        "never a cluster runner without the node to pin attempts to"
+    );
+    assert_eq!(bench.machines().await.len(), 1);
 }

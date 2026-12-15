@@ -1,6 +1,6 @@
 //! Machines: enrolment, sessions, heartbeats, and what operators do to them.
 
-use super::cluster::SERVER_INCARNATION;
+use super::cluster::{agent_may_announce, keep_cluster_side, SERVER_INCARNATION};
 use super::secret::new_secret;
 use super::{
     actions, printable, provider, refused, store_error, Pool, PoolError, CREDENTIAL_PREFIX,
@@ -423,8 +423,12 @@ impl Pool {
             registration.os,
             printable(&registration.identity, 24)
         );
-        if let Err(error) = registration.validate() {
-            let error = refused(PoolRefusalKind::Invalid, error.to_string());
+        let rules = registration
+            .validate()
+            .map_err(|error| error.to_string())
+            .and_then(|()| agent_may_announce(&registration));
+        if let Err(error) = rules {
+            let error = refused(PoolRefusalKind::Invalid, error);
             return Err(self.refuse(&actor, actions::JOIN, &target, error).await);
         }
         let credential = new_secret(CREDENTIAL_PREFIX)?;
@@ -510,7 +514,9 @@ impl Pool {
         let registration = request.registration;
         registration
             .validate()
-            .map_err(|error| refused(PoolRefusalKind::Invalid, error.to_string()))?;
+            .map_err(|error| error.to_string())
+            .and_then(|()| agent_may_announce(&registration))
+            .map_err(|error| refused(PoolRefusalKind::Invalid, error))?;
         for _ in 0..RETRIES {
             let now = self.now();
             let machine = self.known_machine(caller).await?;
@@ -524,7 +530,9 @@ impl Pool {
                     .refuse(&machine.actor(), actions::SESSION, &target, error)
                     .await);
             }
-            let next = machine.restarted(registration.clone(), now);
+            // A host that is a node of the server's runner too stays one
+            // machine with both runners.
+            let next = keep_cluster_side(&machine, machine.restarted(registration.clone(), now));
             let mut changes = Changes::new().machine(next.clone(), machine.version);
             for (task, attempt) in self.attempts_on(caller).await? {
                 if attempt.incarnation == SERVER_INCARNATION {
