@@ -1,14 +1,14 @@
 # paapeos-store
 
 paapeOS's own state: the audit log of every action, the health history of
-every service and small key-value state.
+every service, small key-value state, and the machine pool's records.
 
 ## Place in the architecture
 
 `paapeos-store` is an outbound adapter, like `paapeos-providers`, but for
 state that paapeOS keeps itself rather than reads from a service. It
-implements three ports of `paapeos-core` (`StateStore`, `AuditLog`,
-`HealthHistory`) with two stores:
+implements the ports `StateStore`, `AuditLog`, `HealthHistory`, and the
+pool's `MachineRegistry` and `TaskStore` (ADR 9), with two stores:
 
 - `RedbStore` keeps everything in one [redb](https://www.redb.org) file, an
   embedded, crash-safe database written in Rust. It is what `[state] path`
@@ -17,6 +17,14 @@ implements three ports of `paapeos-core` (`StateStore`, `AuditLog`,
   used when no path is configured, and in tests.
 
 `open` picks one from the `[state]` section (`StateSettings`).
+
+The pool's logic (enrolment tokens spent once, one machine per physical
+identity, reservations written with a version check on the task, the
+attempt and the machine together, bounded task output) is written once and
+run by both stores, each call all or nothing. A file written before the
+pool existed gains the pool's tables when it is opened and keeps the rest;
+a file from a newer paapeOS, whose pool records this build cannot read, is
+refused.
 
 ## Example
 

@@ -1,10 +1,18 @@
 //! Everything in memory: what runs when no `[state] path` is set.
 
+use crate::pool::{self as records, inverted, within, Entry, Table, Tables, TablesMut};
 use crate::{health_code, health_from};
 use paapeos_core::async_trait;
 use paapeos_core::model::{time, AuditEvent, Health, HealthSample};
-use paapeos_core::ports::{AuditLog, HealthHistory, ProviderResult, StateStore};
+use paapeos_core::pool::{
+    Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
+    SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
+};
+use paapeos_core::ports::{
+    AuditLog, HealthHistory, MachineRegistry, ProviderResult, StateStore, TaskStore,
+};
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Bound;
 use std::sync::{Mutex, MutexGuard};
 
 /// The most audit events kept in memory; the oldest are dropped beyond it.
@@ -17,6 +25,118 @@ struct Inner {
     audit: VecDeque<AuditEvent>,
     /// (service id, unix seconds) → health code.
     history: BTreeMap<(String, u64), u8>,
+    /// The pool's tables.
+    pool: PoolTables,
+}
+
+/// The pool's tables, each a sorted map of bytes.
+type PoolTables = BTreeMap<Table, BTreeMap<Vec<u8>, Vec<u8>>>;
+
+impl Tables for PoolTables {
+    fn get(&self, table: Table, key: &[u8]) -> ProviderResult<Option<Vec<u8>>> {
+        Ok(self.get(&table).and_then(|rows| rows.get(key)).cloned())
+    }
+
+    fn scan(
+        &self,
+        table: Table,
+        from: Bound<&[u8]>,
+        to: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Entry>> {
+        let Some(rows) = self.get(&table) else {
+            return Ok(Vec::new());
+        };
+        if inverted(from, to) {
+            return Ok(Vec::new());
+        }
+        let range = rows.range::<[u8], _>((from, to));
+        let entry = |(key, value): (&Vec<u8>, &Vec<u8>)| (key.clone(), value.clone());
+        Ok(if reverse {
+            range.rev().take(limit).map(entry).collect()
+        } else {
+            range.take(limit).map(entry).collect()
+        })
+    }
+}
+
+/// Writes waiting on top of the tables: what a call reads includes them,
+/// and they reach the tables only if the whole call succeeds.
+struct Pending<'a> {
+    tables: &'a PoolTables,
+    writes: BTreeMap<(Table, Vec<u8>), Option<Vec<u8>>>,
+}
+
+impl Pending<'_> {
+    fn apply(writes: BTreeMap<(Table, Vec<u8>), Option<Vec<u8>>>, tables: &mut PoolTables) {
+        for ((table, key), value) in writes {
+            let rows = tables.entry(table).or_default();
+            match value {
+                Some(value) => {
+                    rows.insert(key, value);
+                }
+                None => {
+                    rows.remove(&key);
+                }
+            }
+        }
+    }
+}
+
+impl Tables for Pending<'_> {
+    fn get(&self, table: Table, key: &[u8]) -> ProviderResult<Option<Vec<u8>>> {
+        match self.writes.get(&(table, key.to_vec())) {
+            Some(value) => Ok(value.clone()),
+            None => Tables::get(self.tables, table, key),
+        }
+    }
+
+    fn scan(
+        &self,
+        table: Table,
+        from: Bound<&[u8]>,
+        to: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Entry>> {
+        let mut merged: BTreeMap<Vec<u8>, Vec<u8>> = self
+            .tables
+            .scan(table, from, to, false, usize::MAX)?
+            .into_iter()
+            .collect();
+        for ((written, key), value) in &self.writes {
+            if *written != table || !within(key, from, to) {
+                continue;
+            }
+            match value {
+                Some(value) => {
+                    merged.insert(key.clone(), value.clone());
+                }
+                None => {
+                    merged.remove(key);
+                }
+            }
+        }
+        Ok(if reverse {
+            merged.into_iter().rev().take(limit).collect()
+        } else {
+            merged.into_iter().take(limit).collect()
+        })
+    }
+}
+
+impl TablesMut for Pending<'_> {
+    fn put(&mut self, table: Table, key: &[u8], value: &[u8]) -> ProviderResult<()> {
+        self.writes
+            .insert((table, key.to_vec()), Some(value.to_vec()));
+        Ok(())
+    }
+
+    fn remove(&mut self, table: Table, key: &[u8]) -> ProviderResult<()> {
+        self.writes.insert((table, key.to_vec()), None);
+        Ok(())
+    }
 }
 
 /// A store that lives as long as the process. Safe to share between tasks.
@@ -32,6 +152,32 @@ impl MemoryStore {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Reads the pool's tables.
+    fn pool<T>(&self, work: impl FnOnce(&PoolTables) -> T) -> T {
+        work(&self.lock().pool)
+    }
+
+    /// Changes the pool's tables, all or nothing: the writes of a call that
+    /// fails (or panics) are dropped.
+    fn pool_write<T, E>(
+        &self,
+        work: impl FnOnce(&mut Pending<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut inner = self.lock();
+        let (result, writes) = {
+            let mut pending = Pending {
+                tables: &inner.pool,
+                writes: BTreeMap::new(),
+            };
+            let result = work(&mut pending);
+            (result, pending.writes)
+        };
+        if result.is_ok() {
+            Pending::apply(writes, &mut inner.pool);
+        }
+        result
     }
 }
 
@@ -121,11 +267,93 @@ impl HealthHistory for MemoryStore {
     }
 }
 
+#[async_trait]
+impl MachineRegistry for MemoryStore {
+    async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+        self.pool(records::machines)
+    }
+
+    async fn machine(&self, id: MachineId) -> ProviderResult<Option<Machine>> {
+        self.pool(|tables| records::machine(tables, id))
+    }
+
+    async fn authenticate(&self, credential: &SecretHash) -> ProviderResult<Option<MachineId>> {
+        self.pool(|tables| records::authenticate(tables, credential))
+    }
+
+    async fn create_enrolment(&self, enrolment: Enrolment) -> StoreResult<()> {
+        self.pool_write(|tables| records::create_enrolment(tables, &enrolment))
+    }
+
+    async fn join(&self, join: Join) -> StoreResult<Joined> {
+        self.pool_write(|tables| records::join(tables, join))
+    }
+
+    async fn update_machine(&self, machine: Machine, expected: u64) -> StoreResult<()> {
+        self.pool_write(|tables| records::update_machine(tables, &machine, expected))
+    }
+
+    async fn remove_machine(&self, id: MachineId) -> StoreResult<Option<Machine>> {
+        self.pool_write(|tables| records::remove_machine(tables, id))
+    }
+
+    async fn prune_enrolments(&self, before: u64) -> ProviderResult<usize> {
+        self.pool_write(|tables| records::prune_enrolments(tables, before))
+    }
+}
+
+#[async_trait]
+impl TaskStore for MemoryStore {
+    async fn submit(&self, submission: Submission) -> StoreResult<Submitted> {
+        self.pool_write(|tables| records::submit(tables, submission))
+    }
+
+    async fn task(&self, id: TaskId) -> ProviderResult<Option<Task>> {
+        self.pool(|tables| records::task(tables, id))
+    }
+
+    async fn tasks(&self, query: TaskQuery) -> ProviderResult<Vec<Task>> {
+        self.pool(|tables| records::tasks(tables, query))
+    }
+
+    async fn attempts(&self, task: TaskId) -> ProviderResult<Vec<Attempt>> {
+        self.pool(|tables| records::attempts(tables, task))
+    }
+
+    async fn active_attempts(&self) -> ProviderResult<Vec<Attempt>> {
+        self.pool(records::active_attempts)
+    }
+
+    async fn commit(&self, changes: Changes) -> StoreResult<()> {
+        self.pool_write(|tables| records::commit(tables, changes))
+    }
+
+    async fn append_log(
+        &self,
+        attempt: AttemptKey,
+        chunk: LogChunk,
+        limit_bytes: u64,
+    ) -> StoreResult<bool> {
+        self.pool_write(|tables| records::append_log(tables, attempt, &chunk, limit_bytes))
+    }
+
+    async fn logs(
+        &self,
+        task: TaskId,
+        after: Option<LogCursor>,
+        limit: usize,
+    ) -> ProviderResult<Vec<(AttemptKey, LogChunk)>> {
+        self.pool(|tables| records::logs(tables, task, after, limit))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::contract;
+    use crate::pool::contract as pool;
     use paapeos_core::model::AuditOutcome;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn keeps_state() {
@@ -157,5 +385,66 @@ mod tests {
         assert_eq!(all.len(), MEMORY_AUDIT_LIMIT);
         assert_eq!(all[0].actor, MEMORY_AUDIT_LIMIT.to_string());
         assert_eq!(all.last().unwrap().actor, "1");
+    }
+
+    #[tokio::test]
+    async fn spends_enrolment_tokens_once() {
+        pool::enrolment_tokens(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn keeps_one_machine_per_physical_identity() {
+        pool::second_enrolment_of_the_same_identity(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn compares_machine_versions() {
+        pool::machines_compare_versions(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn replays_idempotency_keys() {
+        pool::idempotency_key_replay(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn commits_all_or_nothing() {
+        pool::commits_are_all_or_nothing(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn lists_tasks_and_attempts() {
+        pool::tasks_and_attempts_are_listed(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn bounds_task_logs() {
+        pool::logs_are_bounded(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn acceptance_a2_double_booking() {
+        pool::acceptance_a2_double_booking(Arc::new(MemoryStore::default())).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_leaves_the_pool_as_it_was() {
+        let store = MemoryStore::default();
+        let result: Result<(), String> = store.pool_write(|tables| {
+            tables.put(Table::Meta, b"x", b"1").unwrap();
+            assert_eq!(
+                Tables::get(tables, Table::Meta, b"x").unwrap(),
+                Some(b"1".to_vec()),
+                "a call reads its own writes"
+            );
+            Err("no".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            store
+                .pool(|tables| Tables::get(tables, Table::Meta, b"x"))
+                .unwrap(),
+            None
+        );
     }
 }
