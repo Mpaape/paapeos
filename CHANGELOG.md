@@ -104,6 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The release verification guide used one `OWNER` for the certificate identity, which keeps the repository's exact case, and for the image name, which is lower-case: it now sets `REPO` and `IMAGE` apart.
 - On phones, the restart confirmation opens inside the row's card instead of past the screen's edge, error details scroll inside their box, and the danger button keeps AA contrast in the dark theme; the footer's grey text is AA on the light background.
 - The deployment files ran the previous image with a configuration it refuses: `deploy/kubernetes/paapeos.yaml`, `deploy/compose/compose.yaml` and the image archive in the offline install guide now name 0.9.0, and a test fails when any of them names another version than the crate.
 - The Kubernetes deployment updates with `strategy: Recreate` instead of a rolling update. With `[state] path` on a volume, a surge pod waited for the old pod's lock on the state file (and for a ReadWriteOnce attachment) while the old pod waited for it, so the rollout never finished. A test keeps it that way.
