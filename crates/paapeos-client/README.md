@@ -39,5 +39,23 @@ async fn main() -> Result<(), ClientError> {
 }
 ```
 
+## The machine pool
+
+The pool's routes have methods of their own, with the contract types of
+`paapeos_core::api::pool` as bodies and answers:
+
+- operators and viewers: `pool_machines`, `create_enrolment`,
+  `drain_machine`, `set_machine_labels`, `remove_machine`, `submit_task`,
+  `tasks`, `task`, `task_logs`, `cancel_task`, `retry_task`;
+- a machine's agent, with its own credential: `pool_join` (no sign-in, an
+  enrolment token), `pool_session`, `pool_heartbeat`, `pool_work` (a long
+  poll, which may outlast the client's time limit), `pool_start`,
+  `pool_logs`, `pool_report`.
+
+A call the pool refuses is `ClientError::Refused`, and
+`ClientError::refusal()` gives its kind (`not_current`, `old_incarnation`,
+`disabled`...), whatever the HTTP status: that kind is what an agent acts
+on.
+
 Every route the client calls is listed in
 [the API reference](../../docs/reference/api.md).
