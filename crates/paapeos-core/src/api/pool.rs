@@ -582,6 +582,116 @@ pub struct PoolRefusal {
     pub message: String,
 }
 
+/// A [`PoolRefusal`] as the server sends it: its message also under
+/// `error`, the field every other refusal of the API carries, so a client
+/// that reads only that still says why. A client reads it as a
+/// [`PoolRefusal`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolRefusalBody {
+    /// The message again, for clients that read only `error`.
+    pub error: String,
+    /// The refusal.
+    #[serde(flatten)]
+    pub refusal: PoolRefusal,
+}
+
+impl From<PoolRefusal> for PoolRefusalBody {
+    fn from(refusal: PoolRefusal) -> PoolRefusalBody {
+        PoolRefusalBody {
+            error: refusal.message.clone(),
+            refusal,
+        }
+    }
+}
+
+/// What `GET /api/v1/tasks` takes, as its query string: the one definition
+/// the server reads and the clients write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TasksQuery {
+    /// Only tasks that are not final.
+    pub active: bool,
+    /// Only tasks older than this one: the `next` of the previous page.
+    pub before: Option<TaskId>,
+    /// At most this many; the server's default when not given.
+    pub limit: Option<usize>,
+}
+
+impl TasksQuery {
+    /// The query string, without `?`; empty when every field is left out.
+    #[must_use]
+    pub fn query_string(&self) -> String {
+        let mut parts = Vec::new();
+        if self.active {
+            parts.push("active=true".to_string());
+        }
+        if let Some(before) = self.before {
+            parts.push(format!("before={}", before.0));
+        }
+        if let Some(limit) = self.limit {
+            parts.push(format!("limit={limit}"));
+        }
+        parts.join("&")
+    }
+}
+
+/// What `GET /api/v1/tasks/{id}/logs` takes, as its query string: the
+/// output after a cursor (both of its parts, or neither), and how much.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogsQuery {
+    /// The generation of the cursor.
+    pub after_generation: Option<u32>,
+    /// The sequence number of the cursor.
+    pub after_seq: Option<u64>,
+    /// At most this many chunks; the server's default when not given.
+    pub limit: Option<usize>,
+}
+
+impl LogsQuery {
+    /// The output after `cursor`, from the start when `None`.
+    #[must_use]
+    pub fn after(cursor: Option<LogCursor>) -> LogsQuery {
+        LogsQuery {
+            after_generation: cursor.map(|cursor| cursor.generation),
+            after_seq: cursor.map(|cursor| cursor.seq),
+            limit: None,
+        }
+    }
+
+    /// The cursor it names, `None` for the start.
+    ///
+    /// # Errors
+    ///
+    /// A [`ValidationError`] when only one of its two parts is given.
+    pub fn cursor(&self) -> Result<Option<LogCursor>, ValidationError> {
+        match (self.after_generation, self.after_seq) {
+            (Some(generation), Some(seq)) => Ok(Some(LogCursor { generation, seq })),
+            (None, None) => Ok(None),
+            _ => Err(ValidationError::Rule {
+                field: "after_generation".into(),
+                rule: "give both after_generation and after_seq, or neither".into(),
+            }),
+        }
+    }
+
+    /// The query string, without `?`; empty when every field is left out.
+    #[must_use]
+    pub fn query_string(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(generation) = self.after_generation {
+            parts.push(format!("after_generation={generation}"));
+        }
+        if let Some(seq) = self.after_seq {
+            parts.push(format!("after_seq={seq}"));
+        }
+        if let Some(limit) = self.limit {
+            parts.push(format!("limit={limit}"));
+        }
+        parts.join("&")
+    }
+}
+
 /// Checks a machine name sent on its own (a rename), as a registration
 /// checks it.
 ///
@@ -607,6 +717,49 @@ mod tests {
             4 << 30,
             vec![RunnerKind::Process],
         )
+    }
+
+    #[test]
+    fn a_refusal_body_carries_error_and_reads_as_a_refusal() {
+        let refusal = PoolRefusal {
+            kind: PoolRefusalKind::NotCurrent,
+            message: "not the current attempt".into(),
+        };
+        let body = serde_json::to_value(PoolRefusalBody::from(refusal.clone())).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "error": "not the current attempt",
+                "kind": "not_current",
+                "message": "not the current attempt",
+            })
+        );
+        let read: PoolRefusal = serde_json::from_value(body).unwrap();
+        assert_eq!(read, refusal);
+    }
+
+    #[test]
+    fn the_queries_write_what_they_read() {
+        assert_eq!(TasksQuery::default().query_string(), "");
+        let tasks = TasksQuery {
+            active: true,
+            before: Some(TaskId(9)),
+            limit: Some(20),
+        };
+        assert_eq!(tasks.query_string(), "active=true&before=9&limit=20");
+        let cursor = LogCursor {
+            generation: 2,
+            seq: 40,
+        };
+        let logs = LogsQuery::after(Some(cursor));
+        assert_eq!(logs.query_string(), "after_generation=2&after_seq=40");
+        assert_eq!(logs.cursor(), Ok(Some(cursor)));
+        assert_eq!(LogsQuery::default().cursor(), Ok(None));
+        let half = LogsQuery {
+            after_seq: Some(1),
+            ..LogsQuery::default()
+        };
+        assert!(half.cursor().is_err());
     }
 
     #[test]

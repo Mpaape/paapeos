@@ -17,14 +17,14 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::pool::{Pool, PoolError};
 use paapeos_core::api::pool::{
-    CreateEnrolment, DrainRequest, HeartbeatRequest, JoinRequest, LabelsRequest, LogsRequest,
-    MachineList, PoolRefusalKind, ReportRequest, SessionRequest, StartRequest, TaskList,
-    WorkRequest,
+    CreateEnrolment, DrainRequest, HeartbeatRequest, JoinRequest, LabelsRequest, LogsQuery,
+    LogsRequest, MachineList, PoolRefusal, PoolRefusalBody, PoolRefusalKind, ReportRequest,
+    SessionRequest, StartRequest, TaskList, TasksQuery, WorkRequest,
 };
 use paapeos_core::model::Principal;
-use paapeos_core::pool::{LogCursor, MachineId, TaskId, TaskRequest};
+use paapeos_core::pool::{MachineId, TaskId, TaskRequest};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 
 /// How many tasks a list holds when the caller does not say.
@@ -48,7 +48,10 @@ pub(crate) fn status_of(kind: PoolRefusalKind) -> StatusCode {
 }
 
 fn refusal(kind: PoolRefusalKind, message: &str) -> Response {
-    let body = json!({ "error": message, "kind": kind, "message": message });
+    let body = PoolRefusalBody::from(PoolRefusal {
+        kind,
+        message: message.to_string(),
+    });
     (status_of(kind), Json(body)).into_response()
 }
 
@@ -231,15 +234,6 @@ pub(crate) async fn submit(
     answer(pool.submit(&principal, request).await)
 }
 
-/// What `GET /api/v1/tasks` takes.
-#[derive(Debug, Deserialize)]
-pub(crate) struct TasksQuery {
-    #[serde(default)]
-    active: bool,
-    before: Option<u64>,
-    limit: Option<usize>,
-}
-
 /// `GET /api/v1/tasks`.
 pub(crate) async fn tasks(State(state): State<Shared>, Query(query): Query<TasksQuery>) -> Answer {
     let Some(pool) = state.pool() else {
@@ -251,24 +245,13 @@ pub(crate) async fn tasks(State(state): State<Shared>, Query(query): Query<Tasks
         .into_response());
     };
     let limit = query.limit.unwrap_or(TASKS_PAGE);
-    answer(
-        pool.tasks(query.active, query.before.map(TaskId), limit)
-            .await,
-    )
+    answer(pool.tasks(query.active, query.before, limit).await)
 }
 
 /// `GET /api/v1/tasks/{id}`.
 pub(crate) async fn task(State(state): State<Shared>, Path(id): Path<String>) -> Answer {
     let pool = pool(&state)?;
     answer(pool.task(task_id(&id)?).await)
-}
-
-/// What `GET /api/v1/tasks/{id}/logs` takes.
-#[derive(Debug, Deserialize)]
-pub(crate) struct LogsQuery {
-    after_generation: Option<u32>,
-    after_seq: Option<u64>,
-    limit: Option<usize>,
 }
 
 /// `GET /api/v1/tasks/{id}/logs`.
@@ -278,16 +261,9 @@ pub(crate) async fn task_logs(
     Query(query): Query<LogsQuery>,
 ) -> Answer {
     let pool = pool(&state)?;
-    let after = match (query.after_generation, query.after_seq) {
-        (Some(generation), Some(seq)) => Some(LogCursor { generation, seq }),
-        (None, None) => None,
-        _ => {
-            return Err(refusal(
-                PoolRefusalKind::Invalid,
-                "give both after_generation and after_seq, or neither",
-            ))
-        }
-    };
+    let after = query
+        .cursor()
+        .map_err(|error| refusal(PoolRefusalKind::Invalid, &error.to_string()))?;
     let limit = query.limit.unwrap_or(LOGS_PAGE);
     answer(pool.task_logs(task_id(&id)?, after, limit).await)
 }
@@ -416,6 +392,38 @@ mod tests {
         ] {
             assert_eq!(status_of(kind), status, "{kind:?}");
         }
+    }
+
+    /// The server reads the queries the clients write with the same type,
+    /// and refuses with the contract's own body.
+    #[tokio::test]
+    async fn the_contract_types_are_what_goes_over_the_wire() {
+        let tasks = TasksQuery {
+            active: true,
+            before: Some(TaskId(9)),
+            limit: Some(20),
+        };
+        let uri: axum::http::Uri = format!("/api/v1/tasks?{}", tasks.query_string())
+            .parse()
+            .unwrap();
+        let Query(read) = Query::<TasksQuery>::try_from_uri(&uri).unwrap();
+        assert_eq!(read, tasks);
+        let logs = LogsQuery::after(Some(paapeos_core::pool::LogCursor {
+            generation: 2,
+            seq: 5,
+        }));
+        let uri: axum::http::Uri = format!("/x?{}", logs.query_string()).parse().unwrap();
+        let Query(read) = Query::<LogsQuery>::try_from_uri(&uri).unwrap();
+        assert_eq!(read, logs);
+
+        let response = refusal(PoolRefusalKind::NotCurrent, "not the current attempt");
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let body: PoolRefusalBody = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body.error, "not the current attempt");
+        assert_eq!(body.refusal.kind, PoolRefusalKind::NotCurrent);
     }
 
     #[test]

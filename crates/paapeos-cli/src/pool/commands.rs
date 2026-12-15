@@ -337,20 +337,9 @@ async fn remove(
 // -------------------------------------------------------------------- tasks
 
 fn tasks_path(query: TaskQuery) -> String {
-    let mut parts = Vec::new();
-    if query.active {
-        parts.push("active=true".to_string());
-    }
-    if let Some(before) = query.before {
-        parts.push(format!("before={before}"));
-    }
-    if let Some(limit) = query.limit {
-        parts.push(format!("limit={limit}"));
-    }
-    if parts.is_empty() {
-        "api/v1/tasks".into()
-    } else {
-        format!("api/v1/tasks?{}", parts.join("&"))
+    match query.query_string() {
+        query if query.is_empty() => "api/v1/tasks".into(),
+        query => format!("api/v1/tasks?{query}"),
     }
 }
 

@@ -11,7 +11,7 @@
 use crate::{decode, Client, ClientError};
 use paapeos_core::api::pool::{
     CreateEnrolment, DrainRequest, EnrolmentCreated, HeartbeatRequest, HeartbeatResponse,
-    JoinRequest, JoinResponse, LabelsRequest, LogsRequest, LogsResponse, MachineList,
+    JoinRequest, JoinResponse, LabelsRequest, LogsQuery, LogsRequest, LogsResponse, MachineList,
     MachineRemoved, MachineView, ReportRequest, ReportResponse, SessionRequest, SessionResponse,
     StartRequest, StartResponse, TaskChanged, TaskDetail, TaskList, TaskLogs, TaskSubmitted,
     WorkRequest, WorkResponse,
@@ -28,35 +28,15 @@ use std::time::Duration;
 /// answer still has to arrive.
 const POLL_SLACK: Duration = Duration::from_secs(15);
 
-/// Which tasks to list (`GET /api/v1/tasks`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TaskQuery {
-    /// Only tasks that are not final.
-    pub active: bool,
-    /// Only tasks older than this one: the `next` of the previous page.
-    pub before: Option<TaskId>,
-    /// At most this many; the server's default when not given.
-    pub limit: Option<usize>,
-}
+/// Which tasks to list (`GET /api/v1/tasks`): the contract's own type.
+pub use paapeos_core::api::pool::TasksQuery as TaskQuery;
 
-impl TaskQuery {
-    /// The path with its query string.
-    fn path(&self) -> String {
-        let mut query = Vec::new();
-        if self.active {
-            query.push("active=true".to_string());
-        }
-        if let Some(before) = self.before {
-            query.push(format!("before={before}"));
-        }
-        if let Some(limit) = self.limit {
-            query.push(format!("limit={limit}"));
-        }
-        if query.is_empty() {
-            "api/v1/tasks".into()
-        } else {
-            format!("api/v1/tasks?{}", query.join("&"))
-        }
+/// `path`, with `query` after a `?` when there is one.
+fn with_query(path: &str, query: &str) -> String {
+    if query.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{query}")
     }
 }
 
@@ -195,7 +175,8 @@ impl Client {
     ///
     /// Any [`ClientError`].
     pub async fn tasks(&self, query: TaskQuery) -> Result<TaskList, ClientError> {
-        self.get(&query.path()).await
+        self.get(&with_query("api/v1/tasks", &query.query_string()))
+            .await
     }
 
     /// `GET /api/v1/tasks/{id}`: one task, its attempts, and why it went
@@ -220,14 +201,9 @@ impl Client {
         task: TaskId,
         after: Option<LogCursor>,
     ) -> Result<TaskLogs, ClientError> {
-        let path = match after {
-            Some(cursor) => format!(
-                "api/v1/tasks/{task}/logs?after_generation={}&after_seq={}",
-                cursor.generation, cursor.seq
-            ),
-            None => format!("api/v1/tasks/{task}/logs"),
-        };
-        self.get(&path).await
+        let query = LogsQuery::after(after).query_string();
+        self.get(&with_query(&format!("api/v1/tasks/{task}/logs"), &query))
+            .await
     }
 
     /// `POST /api/v1/tasks/{id}/cancel` (operator).
@@ -365,12 +341,13 @@ mod tests {
 
     #[test]
     fn a_task_query_becomes_a_query_string() {
-        assert_eq!(TaskQuery::default().path(), "api/v1/tasks");
+        let path = |query: TaskQuery| with_query("api/v1/tasks", &query.query_string());
+        assert_eq!(path(TaskQuery::default()), "api/v1/tasks");
         let query = TaskQuery {
             active: true,
             before: Some(TaskId(9)),
             limit: Some(20),
         };
-        assert_eq!(query.path(), "api/v1/tasks?active=true&before=9&limit=20");
+        assert_eq!(path(query), "api/v1/tasks?active=true&before=9&limit=20");
     }
 }
