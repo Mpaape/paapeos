@@ -1,4 +1,4 @@
-//! The app manifest, version 1 (ADR 12): what an app is, where it shows,
+//! The app manifest, version 1 (ADR 13): what an app is, where it shows,
 //! how the core reaches it, what it asks for and what it offers.
 //!
 //! The file form is TOML (`paapeos-app.toml`); the wire form, served by an

@@ -1,4 +1,4 @@
-# 14. A typed event bus over a durable log
+# 15. A typed event bus over a durable log
 
 Date: 2026-12-15. Status: proposed.
 

@@ -1,4 +1,4 @@
-# 12. The app manifest is a versioned, closed contract
+# 13. The app manifest is a versioned, closed contract
 
 Date: 2026-12-15. Status: proposed.
 
@@ -38,14 +38,14 @@ input.
    (`shortcut`, `health`, `overview`, `screen`, `actions`, `notifications`,
    `search`) without what it needs is refused, and so is a declaration
    without its level, so a manifest cannot carry what it does not announce.
-4. **Three entries, narrowed.** `http` speaks the app protocol (ADR 13);
+4. **Three entries, narrowed.** `http` speaks the app protocol (ADR 14);
    `link` is a tile and a health check; `native` names an adapter of this
    build whose capabilities are exactly `permissions.provides`, and in
    version 1 only places it (`shortcut`): its data already shows in the
    built-in modules. Widgets, actions, events and search of native apps can
    come later as optional keys.
 5. **Icons are names, not drawings.** `icon` names an icon of the front
-   end's own set (as sections do, ADR 15). No markup an app writes reaches
+   end's own set (as sections do, ADR 16). No markup an app writes reaches
    a front end; this replaces the draft's sanitised SVG files.
 6. **Permissions are asked, grants are given.** The manifest asks (`reads`,
    actions, `notify`); the operator grants at install, nothing by default,
@@ -56,10 +56,10 @@ input.
    was installed or updated with is kept (`GET /api/v1/apps/installed/{id}`).
 8. **The section must exist.** `app.section` names a section of the
    installation's catalog; a new section is declared in `[[sections]]`
-   first (ADR 15).
+   first (ADR 16).
 
 The draft's `secrets` (files the owner names) is replaced by one secret per
-app that the core makes at install and shows once (ADR 13).
+app that the core makes at install and shows once (ADR 14).
 
 ## Consequences
 

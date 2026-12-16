@@ -403,7 +403,7 @@ An empty list inside `ready` means the provider answered and has nothing. It is 
 ## Apps
 
 Apps are installed things, described by a manifest
-([manifest reference](app-manifest.md), [ADR 12](../adr/0012-app-manifest.md)).
+([manifest reference](app-manifest.md), [ADR 13](../adr/0013-app-manifest.md)).
 Installing is off until `[app_platform] enabled = true`; then only an
 operator installs, updates, removes, enables or disables an app, and each of
 these is audited as `app.install`, `app.update`, `app.remove`, `app.enable`

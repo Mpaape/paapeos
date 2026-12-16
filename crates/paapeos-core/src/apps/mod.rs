@@ -1,4 +1,4 @@
-//! Apps as installed things: the manifest contract (ADR 12), what an
+//! Apps as installed things: the manifest contract (ADR 13), what an
 //! installation keeps about each app, and what an operator grants it.
 //!
 //! - [`Manifest`]: what an app declares — identity, section, icon, the

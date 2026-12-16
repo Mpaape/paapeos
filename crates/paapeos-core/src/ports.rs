@@ -1058,7 +1058,7 @@ impl Clock for ManualClock {
     }
 }
 
-/// The durable log of events (ADR 14). A **write** port, append-only,
+/// The durable log of events (ADR 15). A **write** port, append-only,
 /// bounded by a retention.
 ///
 /// Implemented by paapeOS's own store. The bus appends to it before any
@@ -1091,7 +1091,7 @@ pub trait EventLog: Send + Sync {
     async fn last(&self) -> ProviderResult<u64>;
 }
 
-/// Where use cases publish events: the in-process bus (ADR 14).
+/// Where use cases publish events: the in-process bus (ADR 15).
 ///
 /// Publishing waits while the bus is full (back-pressure) and returns once
 /// the event is in the durable log, so an event that was published is never
@@ -1127,7 +1127,7 @@ pub trait EventSink: Send + Sync {
     async fn publish(&self, kind: EventKind) -> ProviderResult<Event>;
 }
 
-/// The installed apps (ADR 12). A **write** port.
+/// The installed apps (ADR 13). A **write** port.
 ///
 /// Every write compares the stored revision first, so two operators who
 /// change the same app at once cannot both win: the second is told.
@@ -1246,7 +1246,7 @@ pub trait NotificationStore: Send + Sync {
 }
 
 /// Who a call of the core to an app is made for, and how it is told
-/// (ADR 13). How each part travels is the transport adapter's business.
+/// (ADR 14). How each part travels is the transport adapter's business.
 #[derive(Clone, Copy)]
 pub struct AppCall<'a> {
     /// Where the operator installed the app, as they gave it.
@@ -1305,7 +1305,7 @@ pub enum AppRequest<'a> {
     },
 }
 
-/// What reaches apps outside the binary (ADR 13): the transport of the app
+/// What reaches apps outside the binary (ADR 14): the transport of the app
 /// protocol, with its limits. A **read and write** port: an action changes
 /// something in the app.
 ///

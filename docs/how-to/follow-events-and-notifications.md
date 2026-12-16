@@ -4,7 +4,7 @@ paapeOS records what changes as events: a service or an app whose health
 changed, an audited action that ran (refusals included), an app installed,
 updated, removed, enabled or disabled, a task of the pool that finished,
 and an app's own declared events. The design is
-[ADR 14](../adr/0014-event-bus.md).
+[ADR 15](../adr/0015-event-bus.md).
 
 ## Read the event log
 

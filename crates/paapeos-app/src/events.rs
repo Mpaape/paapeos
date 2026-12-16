@@ -1,4 +1,4 @@
-//! The event bus and the notification centre (ADR 14).
+//! The event bus and the notification centre (ADR 15).
 //!
 //! [`Bus`] is the in-process bus: it implements the core's
 //! [`EventSink`] port. Publishing appends the event to the durable

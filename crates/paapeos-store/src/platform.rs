@@ -1,5 +1,5 @@
-//! The installed apps, the event log and the notifications (ADR 12,
-//! ADR 14), kept the same way by every store over [`Tables`].
+//! The installed apps, the event log and the notifications (ADR 13,
+//! ADR 15), kept the same way by every store over [`Tables`].
 //!
 //! | Table | Key | Value |
 //! |---|---|---|

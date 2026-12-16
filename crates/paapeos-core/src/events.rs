@@ -1,4 +1,4 @@
-//! Events: what happened, typed, in the order it happened (ADR 14).
+//! Events: what happened, typed, in the order it happened (ADR 15).
 //!
 //! Apps and built-in modules publish an [`EventKind`]; the bus appends it
 //! to the durable log ([`EventLog`](crate::ports::EventLog)), which gives

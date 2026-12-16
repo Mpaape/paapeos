@@ -193,7 +193,7 @@ the permissions in `deploy/kubernetes/pool-jobs.yaml`; see
 
 ## `[app_platform]`
 
-Installed apps ([ADR 12](../adr/0012-app-manifest.md), [ADR 13](../adr/0013-app-protocol.md)). Off by default: a server from before 0.10 behaves the same. Installing, updating, removing, enabling and disabling an app needs an operator's token and is audited.
+Installed apps ([ADR 13](../adr/0013-app-manifest.md), [ADR 14](../adr/0014-app-protocol.md)). Off by default: a server from before 0.10 behaves the same. Installing, updating, removing, enabling and disabling an app needs an operator's token and is audited.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -204,7 +204,7 @@ How to: [install your first app](../tutorials/install-an-app.md), [build an app 
 
 ## `[[sections]]`
 
-Sections of the navigation besides the built-in ones ([ADR 15](../adr/0015-sections-as-data.md)). None by default. Apps are placed in a section by their manifest (`app.section`).
+Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-sections-as-data.md)). None by default. Apps are placed in a section by their manifest (`app.section`).
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
@@ -215,7 +215,7 @@ Sections of the navigation besides the built-in ones ([ADR 15](../adr/0015-secti
 
 ## `[events]`
 
-The event log ([ADR 14](../adr/0014-event-bus.md)), kept in the `[state]` store.
+The event log ([ADR 15](../adr/0015-event-bus.md)), kept in the `[state]` store.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

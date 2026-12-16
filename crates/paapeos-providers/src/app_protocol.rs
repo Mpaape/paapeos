@@ -1,4 +1,4 @@
-//! The transport of the paapeOS app protocol, `paapeos-app/1` (ADR 13):
+//! The transport of the paapeOS app protocol, `paapeos-app/1` (ADR 14):
 //! the [`AppClient`] port over HTTP.
 //!
 //! Every call is bounded:

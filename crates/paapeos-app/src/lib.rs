@@ -376,7 +376,7 @@ impl Service {
         }
     }
 
-    /// The apps' use cases (ADR 12). Without them, the apps' routes say
+    /// The apps' use cases (ADR 13). Without them, the apps' routes say
     /// that apps are off.
     #[must_use]
     pub fn with_apps(mut self, apps: Arc<apps::Apps>) -> Service {
@@ -390,7 +390,7 @@ impl Service {
         self.apps.as_ref()
     }
 
-    /// The notification centre and the bus it reads (ADR 14). Built-in
+    /// The notification centre and the bus it reads (ADR 15). Built-in
     /// modules publish on that bus: a service's change of health and every
     /// audited restart.
     #[must_use]
@@ -426,7 +426,7 @@ impl Service {
     }
 
     /// The data of `capability`, for the app that holds `secret`, when the
-    /// app is enabled and was granted it (ADR 13). The use case decides;
+    /// app is enabled and was granted it (ADR 14). The use case decides;
     /// the web layer only passes the secret on.
     ///
     /// # Errors

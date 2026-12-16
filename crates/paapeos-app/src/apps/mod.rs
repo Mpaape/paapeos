@@ -1,4 +1,4 @@
-//! Apps as installed things (ADR 12, ADR 13): install, update, remove,
+//! Apps as installed things (ADR 13, ADR 14): install, update, remove,
 //! enable and disable, each audited; an app's screens, actions, search,
 //! health and events over the app protocol; and what each app was granted,
 //! enforced here and never in a client.

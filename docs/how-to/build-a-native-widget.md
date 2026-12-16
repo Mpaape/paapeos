@@ -1141,7 +1141,7 @@ of the steps above, expect these files:
 
 Run `cargo build --workspace` after adding the variant and follow the
 errors. Since 0.10 a section needs no code: declare it in `[[sections]]`
-([ADR 15](../adr/0015-sections-as-data.md)). A module of its own still
+([ADR 16](../adr/0016-sections-as-data.md)). A module of its own still
 does, because it has a use case and a screen.
 
 ## Next

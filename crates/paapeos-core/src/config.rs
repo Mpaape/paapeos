@@ -93,7 +93,7 @@ pub struct Config {
     pub events: Events,
 }
 
-/// `[app_platform]`: installed apps (ADR 12, ADR 13). Off by default, so an
+/// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
 /// installation from before 0.10 behaves the same.
 ///
 /// # Examples
@@ -137,7 +137,7 @@ impl AppPlatform {
     }
 }
 
-/// `[events]`: the event log (ADR 14).
+/// `[events]`: the event log (ADR 15).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Events {

@@ -31,10 +31,10 @@ pub struct Stores {
     /// The machine pool's machines, tokens, tasks, attempts and output
     /// (ADR 9). Its tables exist whether or not `[pool]` is enabled.
     pub pool: Arc<dyn PoolStore>,
-    /// The installed apps and their manifests (ADR 12). Empty until an
+    /// The installed apps and their manifests (ADR 13). Empty until an
     /// operator installs one.
     pub apps: Arc<dyn AppStore>,
-    /// The event log (ADR 14).
+    /// The event log (ADR 15).
     pub events: Arc<dyn EventLog>,
     /// Subscriptions and notifications of each person.
     pub notifications: Arc<dyn NotificationStore>,

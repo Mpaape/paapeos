@@ -1,6 +1,6 @@
 > **Esta página está desatualizada.** O rascunho virou o contrato real no
 > paapeOS 0.10: veja [App manifest and app protocol](app-manifest.md) (em
-> inglês) e o [ADR 12](../adr/0012-app-manifest.md). O esquema JSON agora é
+> inglês) e o [ADR 13](../adr/0013-app-manifest.md). O esquema JSON agora é
 > [`schema/app-manifest.schema.json`](../../schema/app-manifest.schema.json).
 
 # Manifesto de widget e protocolo de app (rascunho)

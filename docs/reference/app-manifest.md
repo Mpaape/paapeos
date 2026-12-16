@@ -3,8 +3,8 @@
 This page is the contract of an app: the manifest (`paapeos-app.toml`,
 `manifest_version = 1`) and the paapeOS app protocol (`paapeos-app/1`) that
 an app served over HTTP speaks. The decisions behind it are
-[ADR 12](../adr/0012-app-manifest.md) (the manifest) and
-[ADR 13](../adr/0013-app-protocol.md) (the protocol and its threat model).
+[ADR 13](../adr/0013-app-manifest.md) (the manifest) and
+[ADR 14](../adr/0014-app-protocol.md) (the protocol and its threat model).
 To install one, see [install your first app](../tutorials/install-an-app.md);
 to write one, [build an app served over HTTP](../how-to/build-an-http-app.md).
 

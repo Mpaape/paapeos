@@ -115,7 +115,7 @@ operating systems). Update `CHANGELOG.md` and the docs in the same change.
    (sections as data, the manifest contract, install and the app protocol,
    grants, the event bus and the notification centre). See
    [docs/reference/app-manifest.md](docs/reference/app-manifest.md) and
-   ADR 12 to 15; the hostile-app end-to-end test is
+   ADR 13 to 16; the hostile-app end-to-end test is
    `crates/paaped/tests/apps_end_to_end.rs`.
 4. Communications: one outbound port with channel adapters (SMTP e-mail,
    push, webhook, the in-app notification centre). A message has a kind

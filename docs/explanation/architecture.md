@@ -175,8 +175,8 @@ untrusted data. Built-in modules and apps publish typed events on a bus
 (`paapeos_app::events::Bus`, the `EventSink` port) over a durable log in the
 store; the notification centre and the event stream follow that log from
 their own cursors. Sections are data: the built-in modules plus
-`[[sections]]`. See [widgets and apps](widgets-and-apps.md) and ADR 12 to
-ADR 15.
+`[[sections]]`. See [widgets and apps](widgets-and-apps.md) and ADR 13 to
+ADR 16.
 
 ## Decisions
 

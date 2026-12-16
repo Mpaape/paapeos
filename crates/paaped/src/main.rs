@@ -184,7 +184,7 @@ async fn main() -> anyhow::Result<()> {
         .with_history(stores.history.clone(), state_settings.retention());
     // The event bus and the notification centre are always there; nobody is
     // subscribed to anything until they choose to be, so a server from
-    // before 0.10 notifies nobody (ADR 14).
+    // before 0.10 notifies nobody (ADR 15).
     let sections = SectionCatalog::new(config.sections.clone())
         .map_err(|error| anyhow::anyhow!("[[sections]]: {error}"))?;
     let bus = Arc::new(

@@ -1,4 +1,4 @@
-//! Apps, sections, events and notifications (ADR 12 to 14). Each route
+//! Apps, sections, events and notifications (ADR 13 to 15). Each route
 //! asks a use case and turns its answer, or its refusal, into a response:
 //! the use cases check roles and grants, decide and audit.
 //!

@@ -48,7 +48,7 @@ pub enum Access {
     /// only ever concerns that machine.
     Machine,
     /// An installed app, with the secret it shares with the server
-    /// (ADR 13). The use case decides what the app may read.
+    /// (ADR 14). The use case decides what the app may read.
     App,
 }
 

@@ -1,4 +1,4 @@
-# 15. Sections are declared values
+# 16. Sections are declared values
 
 Date: 2026-12-15. Status: proposed.
 
@@ -6,7 +6,7 @@ Date: 2026-12-15. Status: proposed.
 
 The navigation was `Module::ALL`, a fixed enum: a new group of the
 navigation needed code in the core, the web layer and every front end.
-Installed apps (ADR 12) need a place, and an owner may want groups paapeOS
+Installed apps (ADR 13) need a place, and an owner may want groups paapeOS
 does not ship (finance, games, study).
 
 ## Decision

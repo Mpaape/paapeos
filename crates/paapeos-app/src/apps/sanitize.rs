@@ -1,4 +1,4 @@
-//! Reading what an app sends as untrusted data (ADR 13).
+//! Reading what an app sends as untrusted data (ADR 14).
 //!
 //! An app's answer is parsed here, never trusted: each block is read on
 //! its own (one broken block becomes a notice, not a broken screen), only

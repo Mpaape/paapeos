@@ -2,7 +2,7 @@
 
 The draft that was on this page became the real contract in paapeOS 0.10:
 [App manifest and app protocol](app-manifest.md), with its decisions in
-[ADR 12](../adr/0012-app-manifest.md) and [ADR 13](../adr/0013-app-protocol.md).
+[ADR 13](../adr/0013-app-manifest.md) and [ADR 14](../adr/0014-app-protocol.md).
 The JSON Schema moved to
 [`schema/app-manifest.schema.json`](../../schema/app-manifest.schema.json).
 

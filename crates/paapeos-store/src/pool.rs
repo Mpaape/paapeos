@@ -1,5 +1,5 @@
 //! The machine pool's records (ADR 9), kept the same way by every store.
-//! The installed apps, the event log and the notifications (ADR 12, ADR 14)
+//! The installed apps, the event log and the notifications (ADR 13, ADR 15)
 //! use the same tables; their logic is in the `platform` module.
 //!
 //! Every table maps bytes to bytes, and the logic here is written once over

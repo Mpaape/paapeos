@@ -4,7 +4,7 @@
 //! The store notes which commit moves a task into a final state; the audit
 //! log publishes what was noted once the pool's next record is written, so
 //! the event never comes before the audit record of what ended the task
-//! (ADR 14, "audit first").
+//! (ADR 15, "audit first").
 
 use paapeos_core::async_trait;
 use paapeos_core::events::EventKind;

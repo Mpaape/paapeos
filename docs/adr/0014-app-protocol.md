@@ -1,4 +1,4 @@
-# 13. The app protocol over HTTP, and its threat model
+# 14. The app protocol over HTTP, and its threat model
 
 Date: 2026-12-15. Status: proposed.
 
@@ -37,13 +37,13 @@ The app reads back a capability with the same secret at
 |---|---|
 | An operator, or a manifest, points the server at an arbitrary host (SSRF) | The server contacts an app only at a host in `[app_platform] allowed_hosts`, checked at install **and on every call**; nothing is contacted while the list is empty or the platform is off. |
 | A redirect sends the secret elsewhere | Redirects are followed only on the same scheme, host and port, at most three; any other is an error. No cookies are kept. |
-| A slow or endless answer ties the server up | A time limit per call and per connection; answers are read in pieces and dropped past 256 KiB whatever `Content-Length` says; only `application/json`. At most 64 event streams; the bus is bounded (ADR 14). |
+| A slow or endless answer ties the server up | A time limit per call and per connection; answers are read in pieces and dropped past 256 KiB whatever `Content-Length` says; only `application/json`. At most 64 event streams; the bus is bounded (ADR 15). |
 | An app injects markup or script into a front end | An app sends blocks, never HTML. The core parses each block on its own, keeps only the types the widget declares, drops forms, logs, commands, internal targets and module links, keeps an address only when `http` or `https`, removes control characters and cuts every list and text. A front end escapes what it draws, as for every screen. |
 | An app runs a core action, or another app's | No command of any kind survives sanitising. An app's own actions run only through `POST /api/v1/apps/installed/{id}/actions/{action}`, by an operator, when granted, with parameters checked against their declaration, audited `requested` before the app is called and then with the outcome. |
 | An app acts as a person | The app never receives a person's token or session; it gets a name and a role for its records. |
 | An app reads more than it was granted | Its secret reaches only the `app` route, and the use case checks the grant on every read; a disabled app reads nothing. A person's token reaches no app route. |
 | An app floods events or notifications | At most 100 events a call, once a minute; undeclared ids are dropped; an event notifies only when the app is enabled, granted `notify`, and declares it `opt_in`, and only people who subscribed. |
-| A hostile manifest | Bounded and closed (ADR 12), parsed as data. |
+| A hostile manifest | Bounded and closed (ADR 13), parsed as data. |
 | The secret leaks from the store | It is kept in the state file, which holds the audit log too: protect it as the configuration. Removing an app forgets it; re-installing makes a new one. |
 
 | A name in the allowed list is pointed elsewhere by its DNS (rebinding) | The adapter resolves names itself and refuses loopback, unspecified, link-local (cloud metadata), multicast and broadcast addresses; an address written as an IP is not resolved, so an owner may allow one on purpose. |

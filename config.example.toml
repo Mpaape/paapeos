@@ -262,13 +262,13 @@ machine_labels = { trust = "builds" }
 # operator = "Exists"
 # effect = "NoSchedule"
 
-# Installed apps (ADR 12, ADR 13): off by default. Only an operator installs
+# Installed apps (ADR 13, ADR 14): off by default. Only an operator installs
 # an app, and paapeOS contacts an app only at a host listed here.
 # [app_platform]
 # enabled = true
 # allowed_hosts = ["192.0.2.40:8080", "wiki.example.com"]
 
-# Sections of the navigation besides the built-in ones (ADR 15). Apps name
+# Sections of the navigation besides the built-in ones (ADR 16). Apps name
 # the section they show in.
 # [[sections]]
 # id = "finance"
@@ -276,7 +276,7 @@ machine_labels = { trust = "builds" }
 # order = 35                      # built-in sections are 10, 20, 30...
 # names = { en = "Finance", es = "Finanzas", pt = "Finanças" }
 
-# The event log (ADR 14): how many events it keeps.
+# The event log (ADR 15): how many events it keeps.
 # [events]
 # retention = 10000
 

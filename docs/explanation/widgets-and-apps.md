@@ -107,9 +107,9 @@ release. Installed apps remove that cost for what lives outside the binary.
 
 - **Sections are data.** A section is an id, names in three languages, an
   icon name and an order; the built-in ones are the modules, and
-  `[[sections]]` adds more ([ADR 15](../adr/0015-sections-as-data.md)).
+  `[[sections]]` adds more ([ADR 16](../adr/0016-sections-as-data.md)).
 - **A manifest is a contract.** Versioned, closed and bounded, refused with
-  the field at fault ([ADR 12](../adr/0012-app-manifest.md)).
+  the field at fault ([ADR 13](../adr/0013-app-manifest.md)).
 - **Three entry kinds.** `http` (a program that speaks the app protocol),
   `link` (a tile and a health check) and `native` (an adapter of this
   build, placed in a section).
@@ -119,10 +119,10 @@ release. Installed apps remove that cost for what lives outside the binary.
 - **Life cycle.** Install, update, remove, enable and disable, each audited,
   from the API, the command line and MCP.
 - **The app protocol.** The core asks; the app answers, with blocks it
-  never controls the drawing of ([ADR 13](../adr/0013-app-protocol.md), with
+  never controls the drawing of ([ADR 14](../adr/0014-app-protocol.md), with
   its threat model).
 - **The event bus.** A typed, durable, bounded feed; the notification
-  centre and the event stream follow it ([ADR 14](../adr/0014-event-bus.md)).
+  centre and the event stream follow it ([ADR 15](../adr/0015-event-bus.md)).
 
 The screen contract does not change: a screen an app returns is the same
 `Screen` the core builds, described in the [blocks reference](../reference/blocks.md).
