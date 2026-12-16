@@ -5,12 +5,14 @@ mod settings;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use paapeos_app::pool::{Pool, RunnerOptions};
+use paapeos_app::sso::Sso;
 use paapeos_app::Service;
 use paapeos_core::config::{AppEntry, Config};
 use paapeos_core::model::{time, Role};
 use paapeos_core::ports::SystemClock;
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_providers::kubernetes_jobs::KubernetesJobs;
+use paapeos_providers::oidc::OidcHttp;
 use paapeos_providers::{legacy, registry};
 use paapeos_web::auth::{self, Auth, AuthMode};
 use paapeos_web::AppState;
@@ -133,7 +135,18 @@ async fn main() -> anyhow::Result<()> {
     let (providers, services) =
         registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
-    server.public_base().map_err(anyhow::Error::msg)?;
+    let public_base = server.public_base().map_err(anyhow::Error::msg)?;
+    // Single sign-on: checked here, secret file included, so `--check`
+    // catches a mistake; the provider itself is only reached when someone
+    // signs in.
+    let sso = match &auth_settings.oidc {
+        Some(oidc) => Some((
+            oidc.config(public_base.as_deref())
+                .map_err(anyhow::Error::msg)?,
+            OidcHttp::new(&http).map_err(|error| anyhow::anyhow!("[auth.oidc]: {error}"))?,
+        )),
+        None => None,
+    };
     let cluster_runner = if pool_kubernetes.enabled {
         let runner = KubernetesJobs::new(&pool_kubernetes, &http, config.pool.timing.lease_seconds)
             .map_err(|error| anyhow::anyhow!("[pool.kubernetes]: {error}"))?;
@@ -155,17 +168,22 @@ async fn main() -> anyhow::Result<()> {
             "[state] has no path: the audit log, the health history and the browser sessions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    let auth = auth.with_sessions(
+    let mut auth = auth.with_sessions(
         stores.sessions.clone(),
         stores.audit.clone(),
         stores.persistent,
     );
+    if let Some((config, provider)) = sso {
+        tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
+        auth = auth.with_sso(Sso::new(config, Arc::new(provider), stores.audit.clone()));
+    }
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
             "[auth] mode is open: anyone who reaches this server reads every page, the inventory and the context for agents; actions still need an operator token"
         ),
         AuthMode::Token => tracing::info!(tokens = auth.token_count(), "[auth] mode is token"),
+        AuthMode::Oidc => tracing::info!(tokens = auth.token_count(), "[auth] mode is oidc"),
     }
     if !config.actions.restart_namespaces.is_empty() {
         tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");

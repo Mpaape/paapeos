@@ -4,6 +4,7 @@
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
+use crate::controllers::sso;
 use crate::views::{self, LoginProblem};
 use crate::{page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
@@ -55,7 +56,8 @@ pub(crate) async fn login_page(
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
     let cx = state.ctx(&headers, &caller, None);
-    page(views::login(&cx, &state.auth, &next, LoginProblem::None))
+    let markup = views::login(&cx, &state.auth, &next, LoginProblem::None);
+    sso::login_page_response(&state, StatusCode::OK, markup).await
 }
 
 /// Checks the token and opens a session, remembered when asked and when
@@ -97,17 +99,14 @@ pub(crate) async fn login(
         }
     };
     let cx = state.ctx(&headers, &caller, None);
-    (
-        problem.0,
-        page(views::login(&cx, &state.auth, &next, problem.1)),
-    )
-        .into_response()
+    let markup = views::login(&cx, &state.auth, &next, problem.1);
+    sso::login_page_response(&state, problem.0, markup).await
 }
 
 /// Where a browser goes once its session has ended.
 fn signed_out(state: &Shared) -> Response {
     let to = match state.auth.mode() {
-        AuthMode::Token => "/login",
+        AuthMode::Token | AuthMode::Oidc => "/login",
         AuthMode::Open => "/",
     };
     (
@@ -129,7 +128,12 @@ pub(crate) async fn logout(
         return (StatusCode::FORBIDDEN, "this form has expired").into_response();
     }
     if let Some(id) = &caller.session {
-        state.auth.end_session(id).await;
+        if state.auth.end_session(id).await {
+            // Signed in with the provider: offer signing out there too.
+            if let Some(response) = sso::signed_out_page(&state, &caller, &headers).await {
+                return response;
+            }
+        }
     }
     signed_out(&state)
 }

@@ -39,6 +39,7 @@ use paapeos_app::device_login::{
     self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, Poll, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
+use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
 use paapeos_core::model::{time, AuditEvent, Principal, Role};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore};
@@ -50,6 +51,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 
+/// What the origin of a session opened through single sign-on starts with.
+const SSO_ORIGIN: &str = "oidc:";
 /// The cookie that holds a sign-in session.
 pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
 /// The cookie that holds a browser's device code while it waits for
@@ -83,6 +86,10 @@ pub enum AuthMode {
     /// Everything but the liveness probe, the stylesheet and the sign-in
     /// page needs a token or a session.
     Token,
+    /// As `token`, and people also sign in with an OpenID Connect provider
+    /// (`[auth.oidc]`, ADR 17). API tokens keep working for machines,
+    /// agents and the owner.
+    Oidc,
 }
 
 impl AuthMode {
@@ -92,6 +99,7 @@ impl AuthMode {
         match self {
             AuthMode::Open => "open",
             AuthMode::Token => "token",
+            AuthMode::Oidc => "oidc",
         }
     }
 }
@@ -131,6 +139,9 @@ pub struct AuthSettings {
     pub remember_max_days: u64,
     /// The API tokens.
     pub tokens: Vec<TokenEntry>,
+    /// Single sign-on with an OpenID Connect provider; only with
+    /// `mode = "oidc"`.
+    pub oidc: Option<crate::sso::OidcSettings>,
 }
 
 impl Default for AuthSettings {
@@ -141,6 +152,7 @@ impl Default for AuthSettings {
             remember_idle_days: 30,
             remember_max_days: 90,
             tokens: Vec::new(),
+            oidc: None,
         }
     }
 }
@@ -425,6 +437,10 @@ pub struct Auth {
     /// session id, so a form from before a restart is refused, and nothing
     /// secret is stored for them.
     csrf_key: OnceLock<Option<[u8; 32]>>,
+    /// Single sign-on, once the composition root adds it.
+    sso: Option<Arc<Sso>>,
+    /// The provider's name on the sign-in button.
+    sso_name: Option<String>,
 }
 
 impl Default for Auth {
@@ -438,6 +454,8 @@ impl Default for Auth {
             sessions: None,
             devices: None,
             csrf_key: OnceLock::new(),
+            sso: None,
+            sso_name: None,
         }
     }
 }
@@ -540,6 +558,20 @@ impl Auth {
                     .to_string(),
             );
         }
+        match (settings.mode, &settings.oidc) {
+            (AuthMode::Oidc, None) => {
+                return Err(
+                    "auth.mode is \"oidc\" but [auth.oidc] is missing: nobody could sign in with a provider"
+                        .to_string(),
+                )
+            }
+            (AuthMode::Open | AuthMode::Token, Some(_)) => {
+                return Err(
+                    "[auth.oidc] is set but auth.mode is not \"oidc\": set mode = \"oidc\" to turn single sign-on on, or remove the section".to_string(),
+                )
+            }
+            _ => {}
+        }
         Ok(Auth {
             mode: settings.mode,
             policy,
@@ -547,6 +579,11 @@ impl Auth {
             sessions: None,
             devices: None,
             csrf_key: OnceLock::new(),
+            sso: None,
+            sso_name: settings
+                .oidc
+                .as_ref()
+                .map(|oidc| oidc.provider_name.trim().to_string()),
         })
     }
 
@@ -730,6 +767,21 @@ impl Auth {
     /// Whether the token `record` was opened with is still configured, with
     /// the same role: the principal it gives now, or why not.
     fn still_valid(&self, record: &SessionRecord) -> Result<Principal, String> {
+        if record.origin.starts_with(SSO_ORIGIN) {
+            // Signed in with the provider: valid while single sign-on is on,
+            // with the same provider and client id. The role was the one the
+            // provider's groups gave at sign-in, and never grows.
+            return match &self.sso {
+                Some(sso) if sso.owns(&record.origin) => Ok(Principal {
+                    name: record.principal.name.clone(),
+                    role: record.principal.role.min(record.origin_role),
+                }),
+                _ => Err(format!(
+                    "single sign-on is off or uses another provider now: the sessions \"{}\" opened with it are ended",
+                    record.principal.name
+                )),
+            };
+        }
         let name = &record.principal.name;
         let Some(token) = self
             .tokens
@@ -788,11 +840,98 @@ impl Auth {
         }
     }
 
-    /// Ends the session `id`: its holder signed out.
-    pub(crate) async fn end_session(&self, id: &str) {
-        if let Some(sessions) = &self.sessions {
-            if let Err(error) = sessions.end(id, time::now_unix()).await {
+    /// Ends the session `id`: its holder signed out. Returns whether it was
+    /// opened through single sign-on.
+    pub(crate) async fn end_session(&self, id: &str) -> bool {
+        let Some(sessions) = &self.sessions else {
+            return false;
+        };
+        let by_sso = match sessions.session(id).await {
+            Ok(Some(record)) => record.origin.starts_with(SSO_ORIGIN),
+            _ => false,
+        };
+        if let Err(error) = sessions.end(id, time::now_unix()).await {
+            report(&error);
+        }
+        by_sso
+    }
+
+    /// Adds single sign-on: people may then sign in with the provider.
+    #[must_use]
+    pub fn with_sso(mut self, sso: Sso) -> Auth {
+        self.sso = Some(Arc::new(sso));
+        self
+    }
+
+    /// The single sign-on use case, when it is on.
+    #[must_use]
+    pub fn sso(&self) -> Option<&Sso> {
+        self.sso.as_deref()
+    }
+
+    /// The provider's name for the sign-in button, when single sign-on is
+    /// on.
+    #[must_use]
+    pub fn sso_name(&self) -> Option<&str> {
+        self.sso.as_ref().and(self.sso_name.as_deref())
+    }
+
+    /// Whether `name` is the name of a configured API token: a person signed
+    /// in with the provider may not take it.
+    #[must_use]
+    pub fn is_token_name(&self, name: &str) -> bool {
+        self.tokens.iter().any(|token| token.principal.name == name)
+    }
+
+    /// Opens a browser session for someone the provider signed in, on the
+    /// device a `User-Agent` describes.
+    pub(crate) async fn open_sso_session(
+        &self,
+        signed_in: &SignedIn,
+        user_agent: &str,
+    ) -> Result<SessionCookie, OpenError> {
+        let now = time::now_unix();
+        let (record, secret) = self
+            .open(
+                |id, secret| {
+                    NewSession::browser(
+                        id,
+                        secret,
+                        signed_in.principal.clone(),
+                        signed_in.origin.clone(),
+                        device_label(user_agent),
+                        signed_in.remember,
+                    )
+                },
+                now,
+            )
+            .await?;
+        Ok(SessionCookie {
+            value: format!("{}.{secret}", record.id),
+            max_age: record.expires_at.saturating_sub(now),
+            persistent: record.remember,
+        })
+    }
+
+    /// Ends the sessions a provider's back-channel logout names, recorded as
+    /// ended by the provider. Returns how many.
+    pub(crate) async fn end_by_provider(&self, target: &LogoutTarget) -> usize {
+        let Some(sessions) = &self.sessions else {
+            return 0;
+        };
+        match sessions
+            .end_where(
+                |record| target.matches(&record.origin),
+                "identity provider",
+                "signed out at the identity provider",
+                time::now_unix(),
+            )
+            .await
+        {
+            Ok(count) => count,
+            Err(error) => {
                 report(&error);
+                0
             }
         }
     }
@@ -1172,6 +1311,13 @@ pub fn hash_token(token: &str) -> String {
 
 fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
+}
+
+/// A fresh random value of 256 bits as 64 hexadecimal digits, for the
+/// `state`, `nonce` and PKCE verifier of a single sign-on; `None` when the
+/// system has no randomness to give.
+pub(crate) fn fresh_secret() -> Option<String> {
+    random_hex::<32>().ok()
 }
 
 /// `N` random bytes as `2 * N` hexadecimal digits.
