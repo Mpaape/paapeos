@@ -176,7 +176,7 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 | 401 | no token or session where one is needed, or a bearer token that is not valid (`WWW-Authenticate: Bearer`) |
 | 403 | the action was refused (body: the audit event), or a browser form without its CSRF token |
 
-People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), or on `/login/device` by approving the browser from a device that is already signed in. A page asked for without a session in token mode redirects to `/login`.
+People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)). A page asked for without a session in token mode redirects to `/login`.
 
 A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 

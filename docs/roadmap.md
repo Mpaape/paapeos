@@ -38,11 +38,12 @@ Not promises; the order the work makes sense in. What has shipped is in
 
 The order of 0.10 is kept in [AGENTS.md](../AGENTS.md#next-010-in-this-order).
 
-1. **Single sign-on.** paapeOS signs people in through any OpenID Connect
-   provider, with roles from the provider's groups, and keeps tokens for
-   machines and agents; the apps it lists sign in through the same
-   provider, so nobody signs in again per app. Then reading logs and more
-   actions.
+1. **Single sign-on**, in progress ([ADR 17](adr/0017-single-sign-on.md)):
+   paapeOS signs people in through any OpenID Connect provider, with roles
+   from the provider's groups, and keeps tokens for machines and agents;
+   the apps it lists sign in through the same provider
+   ([how-to](how-to/put-apps-behind-the-same-provider.md)). Then reading
+   logs and more actions.
 2. **App and section manifests**, per-app permissions and an event bus
    ([draft](reference/widget-manifest.md)).
 3. **Communications.** One outbound port with channel adapters (SMTP

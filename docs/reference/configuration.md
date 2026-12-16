@@ -24,7 +24,7 @@ comments, and a test parses it, so it always matches this page.
 |---|---|---|
 | [`[server]`](#server) | `paapeos-web` | Listen address, title, language, refresh |
 | [`[http]`](#http) | `paapeos-providers` | Time limit and certificate authorities for the adapters |
-| [`[auth]`](#auth) | `paapeos-web` | Open or token mode, API tokens, sessions |
+| [`[auth]`](#auth) | `paapeos-web` | Open, token or oidc mode, API tokens, sessions, single sign-on |
 | [`[actions]`](#actions) | `paapeos-core` | Which actions are allowed, and where |
 | [`[state]`](#state) | `paapeos-store` | The audit log and health history file |
 | [`[[services]]`](#services) | `paapeos-core`, `paapeos-providers` | The service registry |
@@ -58,7 +58,7 @@ comments, and a test parses it, so it always matches this page.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `mode` | `"open"`, `"token"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. |
+| `mode` | `"open"`, `"token"`, `"oidc"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. `oidc`: as `token`, and people may also sign in with an OpenID Connect provider, configured in `[auth.oidc]`. |
 | `session_hours` | integer | `12` | How long a browser stays signed in when the device is not remembered, from 1 to 9600. |
 | `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. |
 | `remember_max_days` | integer | `90` | The longest a remembered device stays signed in, used or not, from 1 to 400 (browsers keep a cookie 400 days at most). Also how long a program signed in with `paapeos login` keeps its credential at most. |
@@ -84,6 +84,35 @@ devices](../how-to/stay-signed-in.md) and [ADR
 | `token_file` | path | one of the two | A file whose content is the token itself (at least 24 characters), read once at start. |
 
 See [token sign-in](../how-to/enable-token-login.md).
+
+### `[auth.oidc]`
+
+Single sign-on with an OpenID Connect provider ([ADR
+17](../adr/0017-single-sign-on.md)). Only with `mode = "oidc"`, and required
+by it. `paaped --check` checks it and reads the secret file; the provider
+itself is first reached when someone signs in.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `provider_name` | string | required | The provider's name on the button, "Sign in with …". 1 to 40 characters. |
+| `issuer` | URL | required | The issuer identifier, exactly as the provider's metadata writes it. `https://`; plain `http://` only for `localhost`, `127.0.0.1` or `[::1]`. |
+| `client_id` | string | required | paapeOS's client id at the provider. |
+| `client_secret_file` | path | none | A file holding the client secret, read at start and sent only to the token endpoint (HTTP Basic). Leave it out for a public client. A secret is never written in this file. |
+| `redirect_url` | URL | `server.public_url` + `/login/sso/callback` | Where the provider sends browsers back; register it at the provider. Must end in `/login/sso/callback`. Required when `server.public_url` is unset. |
+| `scopes` | list of strings | `["profile", "email"]` | Scopes asked for besides `openid`, which is always asked for. Many providers need `groups` for the role claim. |
+| `role_claim` | string | `"groups"` | The claim that gives the role: a name, or a dotted path into nested claims (`realm_access.roles`). A name that exists as it is wins over a path. |
+| `operator_groups` | list of strings | `[]` | Values of the role claim that make someone an operator. |
+| `viewer_groups` | list of strings | `[]` | Values of the role claim that make someone a viewer. Anyone in neither list is refused. At least one of the two lists must name a group. |
+| `name_claim` | string | `"preferred_username"` | The claim that names the person in paapeOS and its audit log. When it is missing, the subject is used; when it is not a plain name (letters, digits, `- _ . @`, at most 64), `sso-` and a fingerprint of the subject. A name that is also an API token's is refused. |
+| `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
+| `logout` | boolean | `true` | After signing out of paapeOS, offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
+
+Sessions opened with the provider are the sessions above: remembered or
+not, listed on the Devices page, revoked there or with `paapeos sessions`.
+They end when single sign-on is turned off or pointed at another issuer or
+client id, and when the provider sends a back-channel logout to
+`/login/sso/logout`. See [sign in with an identity
+provider](../tutorials/sign-in-with-an-identity-provider.md).
 
 ## `[actions]`
 
@@ -114,7 +143,7 @@ of an action that was requested, succeeded or failed.
 The machine pool (ADR 9, ADR 10): machines join with a single-use enrolment
 token and run tasks; each task declares what it needs and the scheduler picks
 the machine. Off by default. Submitting a task runs a command on a machine,
-so `enabled = true` is refused unless `[auth] mode = "token"`. Keep `[state]
+so `enabled = true` is refused unless `[auth] mode = "token"` (or `"oidc"`). Keep `[state]
 path` set: without it machines, credentials and tasks are lost on restart.
 How the timings below play together:
 [the pool and its scheduler](../explanation/pool-and-scheduler.md); a first

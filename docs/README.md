@@ -12,6 +12,7 @@ crate documentation.
 - [Your first paapeOS on Kubernetes](tutorials/first-deploy-kubernetes.md)
 - [Your first adapter](tutorials/first-adapter.md)
 - [Add a machine to the pool and run your first task](tutorials/add-a-machine-to-the-pool.md)
+- [Sign in with an identity provider](tutorials/sign-in-with-an-identity-provider.md) (OpenID Connect single sign-on)
 
 ## How-to guides: get something done
 
@@ -19,6 +20,7 @@ crate documentation.
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
+- [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
 - [Run a task on the pool](how-to/run-a-task.md)
@@ -53,7 +55,7 @@ crate documentation.
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
-- [Security model](explanation/security.md): threat model, tokens, actions and audit
+- [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
 - [The pool and its scheduler](explanation/pool-and-scheduler.md): machines, tasks and attempts, how a machine is chosen, what happens when something fails
 - [Terminal interface design](explanation/tui-design.md)
 - [Use cases](explanation/use-cases.md): the question each module answers
