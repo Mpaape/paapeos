@@ -65,7 +65,9 @@ fn base64_lines(text: &str) -> String {
 }
 
 fn crlf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n")
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n")
 }
 
 /// The whole mail for `envelope`, from `from` (with an optional display
@@ -106,7 +108,9 @@ fn crlf(text: &str) -> String {
 /// ```
 #[must_use]
 pub fn mail(envelope: &Envelope, from: &str, from_name: Option<&str>, now: u64) -> String {
-    let domain = from.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
+    let domain = from
+        .rsplit_once('@')
+        .map_or("localhost", |(_, domain)| domain);
     let message = &envelope.message;
     let from_header = match from_name {
         Some(name) => format!("{} <{from}>", quoted_name(name)),
@@ -166,10 +170,7 @@ fn quoted_name(name: &str) -> String {
     if encoded.starts_with("=?") {
         encoded
     } else {
-        format!(
-            "\"{}\"",
-            encoded.replace('\\', "\\\\").replace('"', "\\\"")
-        )
+        format!("\"{}\"", encoded.replace('\\', "\\\\").replace('"', "\\\""))
     }
 }
 
@@ -200,7 +201,12 @@ mod tests {
 
     #[test]
     fn a_plain_mail_has_its_headers_and_a_safe_body() {
-        let text = mail(&envelope("Disk full", None), "lab@example.com", Some("Home \"lab\""), 0);
+        let text = mail(
+            &envelope("Disk full", None),
+            "lab@example.com",
+            Some("Home \"lab\""),
+            0,
+        );
         let (head, body) = text.split_once("\r\n\r\n").unwrap();
         assert!(head.contains("From: \"Home \\\"lab\\\"\" <lab@example.com>"));
         assert!(head.contains("Subject: Disk full"));
@@ -215,7 +221,12 @@ mod tests {
 
     #[test]
     fn html_makes_two_alternatives() {
-        let text = mail(&envelope("Disk", Some("<p>x</p>")), "lab@example.com", None, 0);
+        let text = mail(
+            &envelope("Disk", Some("<p>x</p>")),
+            "lab@example.com",
+            None,
+            0,
+        );
         assert!(text.contains("multipart/alternative; boundary=\"=_paapeos_42\""));
         assert_eq!(text.matches("--=_paapeos_42\r\n").count(), 2);
         assert!(text.ends_with("--=_paapeos_42--\r\n"));
@@ -225,7 +236,10 @@ mod tests {
     fn non_ascii_headers_are_encoded_on_short_lines() {
         let subject = "Atenção: o disco está quase cheio no nó principal do laboratório";
         let encoded = encode_header_text(subject);
-        assert!(encoded.split("\r\n ").all(|word| word.len() <= 75), "{encoded}");
+        assert!(
+            encoded.split("\r\n ").all(|word| word.len() <= 75),
+            "{encoded}"
+        );
         let back: String = encoded
             .split("\r\n ")
             .map(|word| {

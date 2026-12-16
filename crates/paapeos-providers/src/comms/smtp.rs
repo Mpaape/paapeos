@@ -118,12 +118,20 @@ impl SmtpChannel {
     ) -> Result<SmtpChannel, String> {
         let at = |text: String| format!("[comms.channels.{name}] {text}");
         if !plain_name(&options.host) {
-            return Err(at(format!("host \"{}\" is not a host name or an address", options.host.escape_default())));
+            return Err(at(format!(
+                "host \"{}\" is not a host name or an address",
+                options.host.escape_default()
+            )));
         }
         validate_address(&options.from).map_err(|error| at(format!("from: {error}")))?;
         if let Some(display) = &options.from_name {
-            if display.is_empty() || display.chars().count() > 100 || display.chars().any(char::is_control) {
-                return Err(at("from_name must be one line of at most 100 characters".to_string()));
+            if display.is_empty()
+                || display.chars().count() > 100
+                || display.chars().any(char::is_control)
+            {
+                return Err(at(
+                    "from_name must be one line of at most 100 characters".to_string()
+                ));
             }
         }
         let auth = match (&options.username, &options.password_file) {
@@ -131,7 +139,8 @@ impl SmtpChannel {
                 if user.is_empty() || user.chars().any(char::is_control) {
                     return Err(at("username must be one line".to_string()));
                 }
-                let secret = Secret::from_file(file).map_err(|error| at(format!("password_file: {error}")))?;
+                let secret = Secret::from_file(file)
+                    .map_err(|error| at(format!("password_file: {error}")))?;
                 Some((user.clone(), secret))
             }
             (None, None) => None,
@@ -144,7 +153,12 @@ impl SmtpChannel {
         }
         let helo = match &options.helo_name {
             Some(helo) if plain_name(helo) => helo.clone(),
-            Some(helo) => return Err(at(format!("helo_name \"{}\" is not a host name", helo.escape_default()))),
+            Some(helo) => {
+                return Err(at(format!(
+                    "helo_name \"{}\" is not a host name",
+                    helo.escape_default()
+                )))
+            }
             None => options
                 .from
                 .rsplit_once('@')
@@ -260,16 +274,22 @@ impl Conversation {
                 .filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|digits| digits.parse::<u16>().ok())
                 .filter(|number| (200..600).contains(number))
-                .ok_or_else(|| Stop::Protocol(format!("the server sent \"{line}\", not a reply")))?;
+                .ok_or_else(|| {
+                    Stop::Protocol(format!("the server sent \"{line}\", not a reply"))
+                })?;
             if code.is_some_and(|code| code != number) {
-                return Err(Stop::Protocol("the lines of one reply had different codes".to_string()));
+                return Err(Stop::Protocol(
+                    "the lines of one reply had different codes".to_string(),
+                ));
             }
             code = Some(number);
             let last = match bytes.get(3) {
                 None | Some(b' ') => true,
                 Some(b'-') => false,
                 Some(_) => {
-                    return Err(Stop::Protocol(format!("the server sent \"{line}\", not a reply")))
+                    return Err(Stop::Protocol(format!(
+                        "the server sent \"{line}\", not a reply"
+                    )))
                 }
             };
             lines.push(line.get(4..).unwrap_or_default().to_string());
@@ -402,9 +422,17 @@ impl SmtpChannel {
         )
         .await
         .map_err(|_| (Step::Greeting, Stop::Timeout))?
-        .map_err(|error| (Step::Greeting, Stop::Io(format!("{}:{}: {error}", self.host, self.port))))?;
+        .map_err(|error| {
+            (
+                Step::Greeting,
+                Stop::Io(format!("{}:{}: {error}", self.host, self.port)),
+            )
+        })?;
         if self.tls == TlsMode::Implicit {
-            return self.wrap(Box::new(tcp)).await.map_err(|stop| (Step::Tls, stop));
+            return self
+                .wrap(Box::new(tcp))
+                .await
+                .map_err(|stop| (Step::Tls, stop));
         }
         Ok(Box::new(tcp))
     }
@@ -431,22 +459,33 @@ impl SmtpChannel {
         let step = |step| move |stop| (step, stop);
         talk.expect(&[220]).await.map_err(step(Step::Greeting))?;
         let hello = format!("EHLO {}", self.helo);
-        let mut offered = offers(&talk.command(&hello, &[250]).await.map_err(step(Step::Hello))?);
+        let mut offered = offers(
+            &talk
+                .command(&hello, &[250])
+                .await
+                .map_err(step(Step::Hello))?,
+        );
         if self.tls == TlsMode::Starttls {
             if !offered.starttls {
                 return Err((
                     Step::Tls,
                     Stop::Refused(
                         Reason::Tls,
-                        "the server does not offer STARTTLS, and this channel never sends in clear".to_string(),
+                        "the server does not offer STARTTLS, and this channel never sends in clear"
+                            .to_string(),
                     ),
                 ));
             }
-            talk.command("STARTTLS", &[220]).await.map_err(step(Step::Tls))?;
+            talk.command("STARTTLS", &[220])
+                .await
+                .map_err(step(Step::Tls))?;
             if !talk.buffer.is_empty() {
                 return Err((
                     Step::Tls,
-                    Stop::Protocol("the server sent data after agreeing to STARTTLS (an injection)".to_string()),
+                    Stop::Protocol(
+                        "the server sent data after agreeing to STARTTLS (an injection)"
+                            .to_string(),
+                    ),
                 ));
             }
             let Conversation { io, timeout, .. } = talk;
@@ -456,7 +495,12 @@ impl SmtpChannel {
                 buffer: Vec::new(),
                 timeout,
             };
-            offered = offers(&talk.command(&hello, &[250]).await.map_err(step(Step::Hello))?);
+            offered = offers(
+                &talk
+                    .command(&hello, &[250])
+                    .await
+                    .map_err(step(Step::Hello))?,
+            );
         }
         if let Some((user, secret)) = &self.auth {
             if offered.plain {
@@ -465,7 +509,9 @@ impl SmtpChannel {
                     .await
                     .map_err(step(Step::Auth))?;
             } else if offered.login {
-                talk.command("AUTH LOGIN", &[334]).await.map_err(step(Step::Auth))?;
+                talk.command("AUTH LOGIN", &[334])
+                    .await
+                    .map_err(step(Step::Auth))?;
                 talk.command(&STANDARD.encode(user), &[334])
                     .await
                     .map_err(step(Step::Auth))?;
@@ -475,7 +521,10 @@ impl SmtpChannel {
             } else {
                 return Err((
                     Step::Auth,
-                    Stop::Refused(Reason::Auth, "the server offers neither AUTH PLAIN nor AUTH LOGIN".to_string()),
+                    Stop::Refused(
+                        Reason::Auth,
+                        "the server offers neither AUTH PLAIN nor AUTH LOGIN".to_string(),
+                    ),
                 ));
             }
         }
@@ -485,9 +534,18 @@ impl SmtpChannel {
         talk.command(&format!("RCPT TO:<{}>", envelope.address), &[250, 251])
             .await
             .map_err(step(Step::Recipient))?;
-        talk.command("DATA", &[354]).await.map_err(step(Step::Data))?;
-        let mail = super::mail(envelope, &self.from, self.from_name.as_deref(), time::now_unix());
-        talk.send(stuffed(&mail).as_bytes()).await.map_err(step(Step::Data))?;
+        talk.command("DATA", &[354])
+            .await
+            .map_err(step(Step::Data))?;
+        let mail = super::mail(
+            envelope,
+            &self.from,
+            self.from_name.as_deref(),
+            time::now_unix(),
+        );
+        talk.send(stuffed(&mail).as_bytes())
+            .await
+            .map_err(step(Step::Data))?;
         Ok(talk)
     }
 }
@@ -512,8 +570,12 @@ impl PreparedDelivery for ReadyMail {
         let outcome = match self.talk.reply().await {
             Ok(reply) if reply.code == 250 => Outcome::delivered(reply.text),
             Ok(reply) => outcome(Step::Data, Stop::Reply(reply.code, reply.text)),
-            Err(Stop::Timeout) => maybe("the server did not answer the end of the data".to_string()),
-            Err(stop) => maybe(format!("the answer to the end of the data was lost ({stop:?})")),
+            Err(Stop::Timeout) => {
+                maybe("the server did not answer the end of the data".to_string())
+            }
+            Err(stop) => maybe(format!(
+                "the answer to the end of the data was lost ({stop:?})"
+            )),
         };
         let _ = tokio::time::timeout(QUIT_WAIT, async {
             if self.talk.send(b"QUIT\r\n").await.is_ok() {
@@ -552,7 +614,10 @@ impl Channel for SmtpChannel {
         // just in time, byte by byte, cannot hold a delivery forever.
         let deadline = self.timeout.saturating_mul(4);
         match tokio::time::timeout(deadline, self.converse(envelope)).await {
-            Err(_) => Err(Outcome::deferred(Reason::Timeout, "the conversation took too long")),
+            Err(_) => Err(Outcome::deferred(
+                Reason::Timeout,
+                "the conversation took too long",
+            )),
             Ok(Err((step, stop))) => Err(outcome(step, stop)),
             Ok(Ok(talk)) => Ok(Box::new(ReadyMail { talk })),
         }

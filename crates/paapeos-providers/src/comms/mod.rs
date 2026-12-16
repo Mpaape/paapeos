@@ -27,7 +27,10 @@ use std::sync::Arc;
 
 /// The adapters a channel may name, with one line on each.
 pub const ADAPTERS: [(&str, &str); 4] = [
-    ("smtp", "E-mail through an SMTP server, with STARTTLS or implicit TLS"),
+    (
+        "smtp",
+        "E-mail through an SMTP server, with STARTTLS or implicit TLS",
+    ),
     ("push", "Push to phones through an ntfy-style HTTP server"),
     ("webhook", "A JSON POST to any URL, signed with HMAC-SHA256"),
     ("centre", "The notification centre of paapeOS itself"),
@@ -55,8 +58,8 @@ impl Secret {
         if metadata.len() > SECRET_MAX {
             return Err(format!("{shown} is longer than {SECRET_MAX} bytes"));
         }
-        let text =
-            std::fs::read_to_string(path).map_err(|error| format!("cannot read {shown}: {error}"))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {shown}: {error}"))?;
         let text = text.strip_suffix('\n').unwrap_or(&text);
         let text = text.strip_suffix('\r').unwrap_or(text);
         if text.is_empty() {
@@ -121,9 +124,21 @@ pub fn build(
     http: &HttpSettings,
 ) -> Result<Arc<dyn Channel>, String> {
     match entry.adapter.as_str() {
-        "smtp" => Ok(Arc::new(SmtpChannel::new(name, options(name, entry)?, http)?)),
-        "push" => Ok(Arc::new(PushChannel::new(name, options(name, entry)?, http)?)),
-        "webhook" => Ok(Arc::new(WebhookChannel::new(name, options(name, entry)?, http)?)),
+        "smtp" => Ok(Arc::new(SmtpChannel::new(
+            name,
+            options(name, entry)?,
+            http,
+        )?)),
+        "push" => Ok(Arc::new(PushChannel::new(
+            name,
+            options(name, entry)?,
+            http,
+        )?)),
+        "webhook" => Ok(Arc::new(WebhookChannel::new(
+            name,
+            options(name, entry)?,
+            http,
+        )?)),
         other => Err(format!(
             "[comms.channels.{name}] adapter \"{}\" is not one of smtp, push, webhook or centre",
             other.escape_default()
@@ -133,10 +148,7 @@ pub fn build(
 
 /// Reads the extra certificate authorities of `[http]` and a channel's own
 /// `ca_file`, as rustls roots.
-fn roots(
-    http: &HttpSettings,
-    extra: Option<&Path>,
-) -> Result<rustls::RootCertStore, String> {
+fn roots(http: &HttpSettings, extra: Option<&Path>) -> Result<rustls::RootCertStore, String> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::CertificateDer;
     let mut roots = rustls::RootCertStore::empty();
@@ -196,7 +208,9 @@ mod tests {
             let error = build("c", &entry(raw), &http).err().expect(raw);
             assert!(error.contains("_file"), "{error}");
         }
-        let error = build("c", &entry("adapter = \"fax\""), &http).err().unwrap();
+        let error = build("c", &entry("adapter = \"fax\""), &http)
+            .err()
+            .unwrap();
         assert!(error.contains("fax"), "{error}");
     }
 }

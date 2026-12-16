@@ -89,7 +89,12 @@ fn client(
         .no_proxy()
         .dns_resolver(Arc::new(GuardedResolver(rules)))
         .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
-    for path in http.extra_ca_files.iter().map(|p| p.as_path()).chain(ca_file) {
+    for path in http
+        .extra_ca_files
+        .iter()
+        .map(|p| p.as_path())
+        .chain(ca_file)
+    {
         let pem = std::fs::read(path)
             .map_err(|error| format!("cannot read CA file {}: {error}", path.display()))?;
         for certificate in reqwest::Certificate::from_pem_bundle(&pem)
@@ -102,8 +107,7 @@ fn client(
 }
 
 fn url(name: &str, text: &str, rules: TargetRules) -> Result<Url, String> {
-    let url = Url::parse(text)
-        .map_err(|error| format!("[comms.channels.{name}] url: {error}"))?;
+    let url = Url::parse(text).map_err(|error| format!("[comms.channels.{name}] url: {error}"))?;
     rules
         .check_url(&url)
         .map_err(|error| format!("[comms.channels.{name}] url: {error}"))?;
@@ -154,12 +158,17 @@ fn judge(status: StatusCode, headers: &HeaderMap, body: &str) -> Outcome {
         return Outcome::delivered(format!("HTTP {}", status.as_u16()));
     }
     if status.is_redirection() {
-        return Outcome::failed(Reason::Policy, format!("{detail} (redirects are not followed)"));
+        return Outcome::failed(
+            Reason::Policy,
+            format!("{detail} (redirects are not followed)"),
+        );
     }
     match status.as_u16() {
         429 | 503 => Outcome::Deferred {
             reason: Reason::Throttled,
-            detail: Outcome::deferred(Reason::Throttled, detail).detail().to_string(),
+            detail: Outcome::deferred(Reason::Throttled, detail)
+                .detail()
+                .to_string(),
             retry_after: retry_after(headers),
         },
         401 | 403 => Outcome::failed(Reason::Auth, detail),
@@ -272,7 +281,8 @@ impl PushChannel {
         };
         let url = url(name, &options.url, rules)?;
         if let Some(topic) = &options.topic {
-            validate_topic(topic).map_err(|error| format!("[comms.channels.{name}] topic: {error}"))?;
+            validate_topic(topic)
+                .map_err(|error| format!("[comms.channels.{name}] topic: {error}"))?;
         }
         let token = options
             .token_file
@@ -281,7 +291,9 @@ impl PushChannel {
             .transpose()
             .map_err(|error| format!("[comms.channels.{name}] token_file: {error}"))?;
         if options.timeout_seconds == 0 || options.timeout_seconds > 300 {
-            return Err(format!("[comms.channels.{name}] timeout_seconds must be between 1 and 300"));
+            return Err(format!(
+                "[comms.channels.{name}] timeout_seconds must be between 1 and 300"
+            ));
         }
         let client = client(
             rules,
@@ -327,7 +339,8 @@ impl Channel for PushChannel {
     }
 
     async fn prepare(&self, envelope: &Envelope) -> Result<Box<dyn PreparedDelivery>, Outcome> {
-        validate_topic(&envelope.address).map_err(|error| Outcome::failed(Reason::Policy, error))?;
+        validate_topic(&envelope.address)
+            .map_err(|error| Outcome::failed(Reason::Policy, error))?;
         let message = &envelope.message;
         let body = json!({
             "topic": envelope.address,
@@ -407,7 +420,9 @@ impl WebhookChannel {
             ));
         }
         if options.timeout_seconds == 0 || options.timeout_seconds > 300 {
-            return Err(format!("[comms.channels.{name}] timeout_seconds must be between 1 and 300"));
+            return Err(format!(
+                "[comms.channels.{name}] timeout_seconds must be between 1 and 300"
+            ));
         }
         let client = client(
             rules,
@@ -432,7 +447,10 @@ impl WebhookChannel {
 
 fn signature(secret: &str, timestamp: u64, body: &str) -> String {
     let signed = format!("{timestamp}.{body}");
-    format!("v1={}", hex(&hmac_sha256(secret.as_bytes(), signed.as_bytes())))
+    format!(
+        "v1={}",
+        hex(&hmac_sha256(secret.as_bytes(), signed.as_bytes()))
+    )
 }
 
 #[async_trait]

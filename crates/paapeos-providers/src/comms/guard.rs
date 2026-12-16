@@ -98,9 +98,7 @@ impl TargetRules {
             other => return Err(format!("the URL's scheme \"{other}\" is not http or https")),
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(
-                "the URL holds a user or a password; credentials go in a file".to_string(),
-            );
+            return Err("the URL holds a user or a password; credentials go in a file".to_string());
         }
         match url.host() {
             None => Err("the URL has no host".to_string()),
@@ -124,9 +122,8 @@ impl reqwest::dns::Resolve for GuardedResolver {
         let host = name.as_str().to_string();
         Box::pin(async move {
             let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
-            let allowed: Vec<SocketAddr> = found
-                .filter(|address| rules.allows(address.ip()))
-                .collect();
+            let allowed: Vec<SocketAddr> =
+                found.filter(|address| rules.allows(address.ip())).collect();
             if allowed.is_empty() {
                 return Err(format!(
                     "{host} resolves only to private or reserved addresses, which this channel may not reach"
@@ -167,7 +164,11 @@ mod tests {
         ] {
             let ip: IpAddr = text.parse().unwrap();
             assert!(refused_address(ip), "{text}");
-            assert!(TargetRules { allow_private: true, allow_http: false }.allows(ip));
+            assert!(TargetRules {
+                allow_private: true,
+                allow_http: false
+            }
+            .allows(ip));
         }
         for text in ["9.9.9.9", "2606:4700::1111", "100.128.0.1"] {
             assert!(!refused_address(text.parse().unwrap()), "{text}");
@@ -189,6 +190,8 @@ mod tests {
             allow_private: true,
             allow_http: true,
         };
-        assert!(open.check_url(&reqwest::Url::parse("http://192.0.2.7:8080/x").unwrap()).is_ok());
+        assert!(open
+            .check_url(&reqwest::Url::parse("http://192.0.2.7:8080/x").unwrap())
+            .is_ok());
     }
 }
