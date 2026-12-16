@@ -23,7 +23,7 @@ paapeOS is still one binary with its own embedded database (redb, `[state] path`
 
 Every write names the version it read, and the store refuses a stale one. A state file without the table gains it on open.
 
-**Remembering is the person's choice, and only offered when it is true.** `/login` offers "Remember this device" only when the store survives a restart. Unticked, a session lasts `session_hours` from sign-in, as before. Ticked, it renews itself as it is used, and ends after `[auth] remember_idle_days` without use (30 by default) and after `remember_max_days` in any case (90 by default, at most 400, the longest a browser keeps a cookie). The cookie's `Max-Age` follows the session's end. With sessions in memory the page says that a session lasts `session_hours` or until the server restarts, and offers nothing more.
+**Remembering is the person's choice, and only offered when it is true.** `/login` offers "Remember this device" only when the store survives a restart. Unticked, a session lasts `session_hours` from sign-in, as before. Ticked, it renews itself as it is used, and ends after `[auth] remember_idle_days` without use (30 by default) and after `remember_max_days` in any case (90 by default, at most 400, the longest a browser keeps a cookie). A remembered session's cookie has a `Max-Age` that follows the session's end. Any other session's cookie has none, so it goes when the browser closes; the server still ends the session after `session_hours`. With sessions in memory the page says that a session lasts `session_hours` or until the server restarts, and offers nothing more.
 
 **A browser's secret rotates, tolerating tabs.** After 15 minutes of use, the next response carries a new secret. Until that secret comes back, the old one keeps working, so an answer lost on the way signs nobody out. Once the new one has been used, the old one is still accepted for 60 seconds, for requests already on their way from another tab or a slow network. A secret replaced earlier than that (up to 16 are remembered) means a copy is in other hands. The session is ended and the event audited as `session.use`, so whoever holds the copy, thief or owner, has to sign in again.
 
@@ -32,20 +32,27 @@ Every write names the version it read, and the store refuses a stale one. A stat
 **A device signs in by being approved, not by typing a token.** The steps follow RFC 8628:
 
 1. The device asks for a code (`POST /api/v1/device/code`, or "Sign in from another device" on `/login`). It gets a secret *device code*, a *user code* of eight consonants in two groups (`BCDF-GHJK`), the address to approve it, and a QR code of that address drawn as SVG on the server.
-2. A person signed in with a browser enters or scans the code on `/device`. The page shows what asks, from which address, when, and the role it will get. Approving is a `POST` with a CSRF token, never a link. The role granted is at most the approver's own: an operator grants viewer or operator, a viewer only viewer.
+2. A person signed in with a browser enters or scans the code on `/device`. The page shows what asks, from which address, when, and the role it will get. Approving is a `POST` with a CSRF token, never a link. The role granted is at most the approver's own: an operator grants viewer or operator, a viewer only viewer. Granting operator needs the approver's token typed again in the form, so a copy of a browser's cookie alone grants viewer at most. For a browser, the approver chooses whether it is remembered; by default it is not, for a shared or borrowed computer.
 3. The device polls `POST /api/v1/device/token` (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`). It collects the grant once:
-   - a browser gets a remembered session;
+   - a browser gets a session, remembered when the approver chose so;
    - a program such as `paapeos login` gets a credential of its own (`paapeos_device_…`), sent as a bearer token. It does not rotate, lasts like a remembered session (or `session_hours` when sessions are in memory), and is listed and revoked with the others.
+
+   If the session cannot be opened yet (the table is full, the store or the audit log fails), the grant is kept and the device is told to slow down.
+
+A session opened this way records the session that approved it. When that session is found copied (a replaced secret came back) or is revoked, the sessions it approved end with it, and those they approved, each audited as `session.use`. Signing out is not a revocation: what a phone approved stays when the phone signs out.
 
 The rules of the grant:
 
 - A request lasts 10 minutes and works once. The user code alone is never enough: collecting the grant needs the device code.
-- At most 16 requests wait at once. Each address may ask 5 times a minute, and each person may look up 10 codes a minute.
+- At most 16 requests wait at once, and at most 3 from one address. Each address may ask 5 times a minute, and each person may look up 10 codes a minute.
+- The address is the peer's, the one that opened the connection. `X-Forwarded-For` is read only when the peer is listed in `[server] trusted_proxies`, from the right, skipping those proxies: a client cannot choose where it is said to come from.
 - Both codes are kept as digests and compared in constant time.
 - Requests, approvals, denials and expiries are audited.
 - Requests live in memory: a restart cancels them, and the device asks again.
 
-**Devices page and API.** `/sessions` lists every session for an operator, and those signed in with the caller's own token otherwise. It marks this device, and offers "Sign out here" and "Revoke" for each other one. The same list is `GET /api/v1/sessions` and `DELETE /api/v1/sessions/{id}`, and on the command line `paapeos sessions list|revoke`. Opening, ending and revoking a session are audited.
+**Devices page and API.** `/sessions` lists every session for an operator, and otherwise those signed in with the caller's own token that act with no more than the caller's role, so a device approved as viewer cannot revoke the operator sessions of the token that approved it. It marks this device, and offers "Sign out here" and "Revoke" for each other one. The same list is `GET /api/v1/sessions` and `DELETE /api/v1/sessions/{id}`, and on the command line `paapeos sessions list|revoke`. Opening, ending and revoking a session are audited. `paapeos logout`, and a new `paapeos login` on the same device, revoke the device credential the configuration file held, so a copy of the file stops working.
+
+**Limits.** One token keeps at most 32 sessions: beyond it, its own least recently used one ends, audited as `session.evict`. With 1024 sessions open, a new one is refused rather than ending another token's. Signing in again in a browser that has a session ends that session, so no forgotten copy stays valid.
 
 **Cookies and caches stay as ADR 4 and ADR 5 set them.** The session cookie is still `HttpOnly; Secure; SameSite=Strict`, and forms still carry the CSRF token. A response that replaces a secret is `no-store`. Renewal never happens on what the service worker keeps (`/offline`, `/sw.js`, the manifest, `/assets/`). No secret goes in a URL or in the log: the user code is in the approval link, but it is not a credential.
 
@@ -53,11 +60,12 @@ The rules of the grant:
 
 ## Threats
 
-- **A stolen cookie** (malware on the device, a copied profile). It works until it is used from two places: the rotation then ends the session, at the latest about 15 minutes of use later. Until then, `/sessions` shows the device with its last use, and revoking it ends it at once. `HttpOnly` keeps it from scripts, `Secure` from plain HTTP, and `SameSite=Strict` from other sites' requests. Only digests are stored, so a copy of the state file opens no session.
+- **A stolen cookie** (malware on the device, a copied profile). It works until it is used from two places: the rotation then ends the session, at the latest about 15 minutes of use later. Until then, `/sessions` shows the device with its last use, and revoking it ends it at once. It cannot become a lasting credential: approving a new device as operator needs the token, and whatever the copy approved ends with the session it was copied from. `HttpOnly` keeps it from scripts, `Secure` from plain HTTP, and `SameSite=Strict` from other sites' requests. Only digests are stored, so a copy of the state file opens no session.
 - **A replayed secret.** It is accepted only as the secret just replaced, within 60 seconds. After that it ends the session and is audited.
 - **Concurrent tabs.** Several requests with the same secret are expected. Renewals are compare-and-swap writes, so only one new secret is handed out at a time, and the old secret stays valid for the grace window. A tab that misses the new cookie picks it up from the next answer.
 - **A lost device.** Revoke it from any other device, or with `paapeos sessions revoke`. Removing or replacing the token it signed in with ends every session opened with that token. A remembered session also ends on its own after `remember_idle_days` without use.
 - **Phishing the approval.** Someone may send the owner a code and hope they approve it. The approval page says plainly to approve only a sign-in started on a device in front of you that shows the same code. It shows where the request came from and the role it grants, needs an explicit `POST` with a CSRF token, and caps the role at the approver's.
+- **Filling the tables.** A client that asks for codes again and again holds at most 3 of the 16 places, from its own address. A token that signs in again and again ends only its own oldest sessions, never another token's.
 - **Guessing a user code.** There are 20⁸ codes (about 2.6 × 10¹⁰), at most 16 are valid at a time for 10 minutes, and lookups are limited per person and audited. Even a correct guess only shows the request: collecting it still needs the device code.
 
 ## Consequences

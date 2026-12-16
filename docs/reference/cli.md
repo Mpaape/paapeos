@@ -219,7 +219,7 @@ paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homel
 
 ### `paapeos logout`
 
-Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else.
+Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_…`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos sessions revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
 
 ### `paapeos ui <module>`
 

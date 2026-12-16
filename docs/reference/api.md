@@ -58,7 +58,7 @@ by the action itself, which records the refusal.
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
-| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf); audited |
+| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
 
 ### JSON API (clients, scripts and agents)
@@ -143,9 +143,9 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 
 People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), or on `/login/device` by approving the browser from a device that is already signed in. A page asked for without a session in token mode redirects to `/login`.
 
-A session ends after `[auth] session_hours`; with "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, and survives a restart when `[state] path` is set. Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 9](../adr/0009-remembered-devices.md).
+A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 9](../adr/0009-remembered-devices.md).
 
-A program that signed in from another device (`paapeos login`) sends its own credential, `paapeos_device_<id>_<secret>`, as a bearer token, exactly like an API token. It acts with the role it was granted and ends when it is revoked, when it goes unused for `remember_idle_days`, after `remember_max_days`, or when the token of the person who approved it leaves the configuration or changes role.
+A program that signed in from another device (`paapeos login`) sends its own credential, `paapeos_device_<id>_<secret>`, as a bearer token, exactly like an API token. It acts with the role it was granted and ends when it is revoked, when it goes unused for `remember_idle_days`, after `remember_max_days`, when the token of the person who approved it leaves the configuration or changes role, or when the session that approved it is found copied or is revoked.
 
 
 How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
@@ -203,7 +203,7 @@ How to allow it: [Allow the restart action](../how-to/allow-restart.md).
 
 ### `GET /api/v1/sessions`
 
-The sessions the caller may see: every one for an operator, those opened with the caller's own token for a viewer. Never a secret nor a digest. `persistent` says whether sessions survive a restart (`[state] path` is set).
+The sessions the caller may see: every one for an operator; for a viewer, those opened with the caller's own token that act with no more than viewer (a device approved as viewer does not see the operator sessions of the token that approved it). Never a secret nor a digest. `persistent` says whether sessions survive a restart (`[state] path` is set).
 
 ```json
 { "persistent": true,
@@ -218,7 +218,7 @@ The sessions the caller may see: every one for an operator, those opened with th
 
 ### `DELETE /api/v1/sessions/{id}`
 
-Revokes one session the caller may see: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
+Revokes one session the caller may see, and the sessions it approved: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
 
 ### `POST /api/v1/device/code`
 
@@ -235,11 +235,11 @@ curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/dev
   "expires_in": 600, "interval": 5, "qr_svg": "<svg …>" }
 ```
 
-`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once and each place may ask 5 times a minute (`429 too_many_requests` with `Retry-After`).
+`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once, at most 3 from one address, and each address may ask 5 times a minute (`429 too_many_requests`, with `Retry-After` for the rate). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
 
 ### `POST /api/v1/device/token`
 
-The device polls, no faster than `interval`, with `grant_type=urn:ietf:params:oauth:grant-type:device_code` and its `device_code` in the form body. Once approved it gets, once, a credential of its own:
+The device polls, no faster than `interval`, with `grant_type=urn:ietf:params:oauth:grant-type:device_code` and its `device_code` in the form body. Once approved it gets, once, a credential of its own (when its session cannot be opened yet, the approval is kept and the answer is `slow_down`):
 
 ```json
 { "access_token": "paapeos_device_….", "token_type": "Bearer", "expires_in": 2592000,
@@ -256,6 +256,8 @@ Until then the answer is `400` with `{"error": …, "error_description": …}` a
 | `expired_token` | it expired before it was approved |
 | `invalid_grant` | not a device code this server handed out, or already collected |
 | `unsupported_grant_type`, `invalid_request` | the form is wrong |
+
+On `/device`, granting `operator` needs the approver's token typed again in the `token` field (a copy of the browser's cookie alone grants `viewer` at most), and a browser is remembered only when the approver ticks `remember`.
 
 `temporarily_unavailable` (503) means the server has no session store or cannot write its audit log. Requests, approvals, denials and expiries are audited (`device.request`, `device.approve`, `device.deny`, `device.expire`).
 

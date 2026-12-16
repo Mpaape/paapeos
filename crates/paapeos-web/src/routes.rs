@@ -304,7 +304,7 @@ pub fn catalog() -> Vec<Route> {
             "POST",
             "/device",
             Page,
-            "Approve or deny a device (code, role, decision, csrf); audited",
+            "Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited",
             || post(device::decide),
         )
         .with(Access::Act),

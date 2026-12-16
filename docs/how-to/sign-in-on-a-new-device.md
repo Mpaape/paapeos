@@ -20,7 +20,12 @@ the one your phone uses, set it:
 ```toml
 [server]
 public_url = "https://paapeos.homelab.example"
+# The reverse proxy's own address: only it may say where a client is.
+trusted_proxies = ["192.0.2.1"]
 ```
+
+Without `trusted_proxies`, the approval page shows the proxy's address for
+every request, and the limits count all requests through it as one place.
 
 ## A browser or a television
 
@@ -36,10 +41,15 @@ public_url = "https://paapeos.homelab.example"
    this sign-in yourself, on a device in front of you that shows this same
    code.
 5. Choose the role to grant, at most your own: an operator grants viewer or
-   operator, a viewer only viewer. Press **Approve**.
-6. Within a few seconds the new device is signed in and appears under
-   **Devices**. It is remembered when the server keeps sessions in its
-   state file.
+   operator, a viewer only viewer. To grant operator, type the token you
+   signed in with on the phone again: a copy of the phone's cookie alone
+   cannot grant it.
+6. For a browser, tick **Remember that device** to keep it signed in after
+   its browser closes, and across restarts when the server keeps sessions
+   in its state file. Leave it off on a shared or borrowed computer. Press
+   **Approve**.
+7. Within a few seconds the new device is signed in and appears under
+   **Devices**.
 
 ## The command line
 
@@ -75,14 +85,14 @@ seconds until it gets its credential.
 |---|---|
 | The code expired or was already used | A code lasts 10 minutes and works once. Get a new one. |
 | The request was denied | Someone pressed **Deny**. Get a new code if that was a mistake. |
-| Too many codes were asked for from here | Each address may ask 5 times a minute, and at most 16 devices wait at once. Wait a minute. |
+| Too many codes were asked for from here | Each address may ask 5 times a minute, at most 3 devices wait from one address, and at most 16 in all. Wait a minute, or for one to be approved or expire. |
 | Not available on this server now | The server has no session store or cannot write its audit log; its log says why. |
 
 | The approving phone says | Why, and what to do |
 |---|---|
 | No device is waiting with this code | It was mistyped, has expired, or was used. Check the code on the new device. |
 | To approve, use a browser where you signed in | Approving needs a browser session, not a token sent by a program. Sign in on the phone first. |
-| You cannot grant a role above your own | A viewer can only grant viewer. |
+| You cannot grant a role above your own | A viewer can only grant viewer, and granting operator needs your token typed again in the form. |
 | Too many codes were looked up | More than 10 codes in a minute. Wait a minute. |
 
 A restart of the server cancels the codes that are waiting: ask again.
@@ -93,6 +103,9 @@ Every device signed in this way is listed under **Devices** and by
 `paapeos sessions list`, with the device that approved it. Revoke it there
 or with `paapeos sessions revoke <id>`. It also ends when it goes unused
 for `remember_idle_days`, after `remember_max_days`, or when the token of
-the person who approved it leaves the configuration or changes role.
+the person who approved it leaves the configuration or changes role, and
+when the device that approved it is revoked or found copied. `paapeos
+logout` revokes the command line's credential on the server before it
+removes it from the file.
 Requests, approvals, denials and expiries are in the audit log as
 `device.request`, `device.approve`, `device.deny` and `device.expire`.
