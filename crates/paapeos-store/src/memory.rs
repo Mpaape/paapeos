@@ -518,7 +518,7 @@ impl OutboxStore for MemoryStore {
     }
 
     async fn in_flight(&self) -> ProviderResult<Vec<Delivery>> {
-        self.pool(|tables| outbox::in_flight(tables))
+        self.pool(outbox::in_flight)
     }
 
     async fn update(&self, delivery: Delivery, expected: u64) -> ProviderResult<bool> {
