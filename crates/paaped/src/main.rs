@@ -3,7 +3,7 @@
 mod settings;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use paapeos_app::apps::{Apps, AppsSettings};
 use paapeos_app::events::{publishing_pool, Bus, Notifier};
 use paapeos_app::pool::{Pool, RunnerOptions};
@@ -51,6 +51,12 @@ enum Command {
     Token {
         #[command(subcommand)]
         action: TokenAction,
+    },
+    /// Write the manual pages, one per command, into a directory.
+    Man {
+        /// The directory; made when it does not exist.
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
     },
 }
 
@@ -112,8 +118,13 @@ fn token_command(action: TokenAction) -> anyhow::Result<()> {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let cli = Cli::parse();
-    if let Some(Command::Token { action }) = cli.command {
-        return token_command(action);
+    match cli.command {
+        Some(Command::Token { action }) => return token_command(action),
+        Some(Command::Man { dir }) => {
+            std::fs::create_dir_all(&dir)?;
+            return Ok(clap_mangen::generate_to(Cli::command(), &dir)?);
+        }
+        None => {}
     }
     if cli.adapters {
         for adapter in registry::adapters() {

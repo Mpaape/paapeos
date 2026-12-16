@@ -16,6 +16,7 @@ workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+clap_mangen.workspace = true
 paapeos-app.workspace = true
 paapeos-core.workspace = true
 paapeos-providers.workspace = true

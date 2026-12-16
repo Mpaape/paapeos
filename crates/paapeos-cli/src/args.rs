@@ -252,6 +252,12 @@ pub enum Command {
         /// bash, zsh, fish, powershell or elvish.
         shell: Shell,
     },
+    /// Write the manual pages, one per command, into a directory.
+    Man {
+        /// The directory; made when it does not exist.
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+    },
 }
 
 /// What `paapeos sessions` does.
