@@ -590,6 +590,8 @@ mod pool_page_tests;
 
 #[cfg(test)]
 mod apps_tests;
+#[cfg(test)]
+mod comms_tests;
 
 #[cfg(test)]
 mod tests {
