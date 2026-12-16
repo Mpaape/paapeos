@@ -156,7 +156,7 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
     if !stores.persistent {
         tracing::warn!(
-            "[state] has no path: the audit log and the health history are kept in memory and lost on restart"
+            "[state] has no path: the audit log, the health history, the event log, notifications and their subscriptions are kept in memory and lost on restart"
         );
     }
     match auth.mode() {
@@ -221,6 +221,11 @@ async fn main() -> anyhow::Result<()> {
         .with_events(bus.clone()),
     );
     if config.app_platform.enabled {
+        if !stores.persistent {
+            tracing::warn!(
+                "[app_platform] is on but [state] has no path: installed apps, their secrets, grants and manifest revisions are lost on restart, and every app must be installed again"
+            );
+        }
         tracing::info!(
             hosts = ?config.app_platform.allowed_hosts,
             "operators may install apps"

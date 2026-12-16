@@ -41,8 +41,10 @@ session_hours = 12         # how long a browser stays signed in
 restart_namespaces = []    # e.g. ["apps", "media"]
 
 # ---- State --------------------------------------------------------------------
-# paapeOS's own database: the audit log and the health history of every
-# service. Without `path` they are kept in memory and lost on restart.
+# paapeOS's own database: the audit log, the health history, events,
+# notifications and, when they are on, the machine pool and installed apps
+# with their secrets. Without `path` all of it is kept in memory and lost on
+# restart.
 [state]
 # path = "/var/lib/paapeos/state.redb"
 history_days = 7           # 0 keeps no history

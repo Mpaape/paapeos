@@ -83,7 +83,7 @@ See [allow the restart action](../how-to/allow-restart.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `path` | path | none | The redb file for the audit log and the health history. Without it they are kept in memory and lost on restart. One process at a time may open it. |
+| `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. Back it up and keep it private: it holds credentials. |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
 may ask for at most 10 actions a minute, refusals included, and only the
