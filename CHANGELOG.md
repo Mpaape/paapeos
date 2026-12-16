@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 0.9.1's remembered devices and device sign-in, and 0.10's machine pool, meet in one release. The record of remembered devices, published in 0.9.1 as ADR 9, is now [ADR 12](docs/adr/0012-remembered-devices.md), since the machine pool's records took 9 to 11; its text is unchanged. A state file of 0.9.0 gains the sessions table and the pool's tables when opened, one of 0.9.1 the pool's.
+- A machine of the pool never holds a browser session or a device credential, sees or revokes one, or looks up, approves or denies a device asking to sign in: the routes refuse its credential, and the session and device sign-in use cases refuse the role `machine` too, which ranks below viewer and so passed "no higher than the approver's role". A person grants a new device only viewer or operator. A bearer token that starts with `paapeos_device_` is never tried as a machine's credential.
 - The agent's `join` and `run` live in its library (`paapeos_agent::setup`), so the end-to-end tests run the same agent the binary runs.
 - ADR 10 says what the agent does on Windows: it stops a task's descendants one by one (there is no job object yet), and keeps its credential in the user's own data directory without setting an access list itself.
 

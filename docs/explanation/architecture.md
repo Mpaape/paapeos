@@ -136,14 +136,19 @@ misses a route or a tool, or when a text key is missing in a language.
 
 ## Access and actions
 
-The `identify` middleware of `paapeos-web` finds the caller (a bearer token,
-else a session cookie), and each route's guard applies its rule from the
-catalog: `public`, `read` (anyone in open mode, a signed-in caller in token
-mode) or `act` (a signed-in caller). Whether the caller may carry out an
-action is decided by the use case in `paapeos-app`, which also writes the
-audit log; the web layer never calls a write port itself. See
-[the security model](security.md) and
-[ADR 4](../adr/0004-actions-with-tokens-and-audit.md).
+The `identify` middleware of `paapeos-web` finds the caller (a bearer token:
+a configured token, a device credential, or a machine's credential when the
+pool is on; else a session cookie), and each route's guard applies its rule
+from the catalog: `public`, `read` (anyone in open mode, a person signed in
+in token mode), `act` (a person signed in) or `machine` (a machine of the
+pool, about itself). Sessions are records in the state store, behind the
+`SessionStore` port, and only a person (viewer or operator) ever holds one.
+Whether the caller may carry out an action is decided by the use case in
+`paapeos-app`, which also writes the audit log; the web layer never calls a
+write port itself. See [the security model](security.md),
+[ADR 4](../adr/0004-actions-with-tokens-and-audit.md),
+[ADR 10](../adr/0010-agent-protocol.md) and
+[ADR 12](../adr/0012-remembered-devices.md).
 
 ## Interface
 

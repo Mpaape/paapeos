@@ -60,6 +60,8 @@ The rules of the grant:
 
 **Program clients are unchanged.** The command line, the terminal interface and MCP still send a bearer token. A device credential is only another kind of bearer token.
 
+**Machines of the pool hold no session.** The pool's role `machine` ([ADR 10](0010-agent-protocol.md)) is a credential a machine gets by joining, and it ranks below viewer. "No higher than the approver's role" alone would let a person grant it, so the rule is stated outright: a session, a device credential and an approval are only ever for a person's role (viewer or operator), a machine opens no session, sees and revokes none, and neither looks up nor decides on a waiting device. The routes refuse it first (`/sessions`, `/device` and `/api/v1/sessions` need a person), and the use cases refuse it again. A bearer token that starts with `paapeos_device_` is only ever read as a device credential, never as a machine's.
+
 ## Threats
 
 - **A stolen cookie** (malware on the device, a copied profile). It works until it is used from two places: the rotation then ends the session, at the latest about 15 minutes of use later. Until then, `/sessions` shows the device with its last use, and revoking it ends it at once. It cannot become a lasting credential: approving a new device as operator needs the token, and whatever the copy approved ends with the session it was copied from. `HttpOnly` keeps it from scripts, `Secure` from plain HTTP, and `SameSite=Strict` from other sites' requests. Only digests are stored, so a copy of the state file opens no session.
