@@ -760,6 +760,7 @@
 "action.confirm_resume_yes" = "Sim, deixar"
 "apps.installed" = "Aplicativos instalados"
 "apps.section_empty" = "Nenhum aplicativo está instalado nesta seção."
+"apps.section_failed" = "Não foi possível ler os aplicativos desta seção."
 "apps.widget_failed" = "Não foi possível carregar o widget deste aplicativo."
 "apps.block_broken" = "O aplicativo enviou um bloco que não pôde ser lido."
 "cli.app.title" = "Aplicativos instalados"

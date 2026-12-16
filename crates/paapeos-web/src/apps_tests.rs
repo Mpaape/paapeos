@@ -9,8 +9,9 @@ use futures::StreamExt;
 use paapeos_app::apps::{Apps, AppsSettings};
 use paapeos_app::events::{Bus, Notifier};
 use paapeos_app::{ActionLimit, Providers};
+use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::config::AppPlatform;
-use paapeos_core::ports::ManualClock;
+use paapeos_core::ports::{AppStore, ManualClock, ProviderError, ProviderResult};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -31,6 +32,12 @@ async fn lab() -> Lab {
 
 /// A lab whose sign-in mode is `mode` and whose app platform is on or off.
 async fn lab_with(mode: &str, platform: bool) -> Lab {
+    lab_on(mode, platform, None).await
+}
+
+/// A lab whose apps are kept in `apps_store` (the lab's own store when
+/// `None`).
+async fn lab_on(mode: &str, platform: bool, apps_store: Option<Arc<dyn AppStore>>) -> Lab {
     let raw = format!(
         "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -57,7 +64,7 @@ async fn lab_with(mode: &str, platform: bool) -> Lab {
         Some(store.clone()),
     ));
     let apps = Apps::new(
-        store.clone(),
+        apps_store.unwrap_or_else(|| store.clone()),
         store.clone(),
         clock,
         AppsSettings {
@@ -603,4 +610,40 @@ async fn an_app_prefixed_token_is_no_way_around_sign_in() {
         let (status, _) = lab.call("GET", path, Some("paapeos_app_guess"), None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
+}
+
+/// A store of apps that cannot be read.
+struct Unreadable;
+
+#[paapeos_core::async_trait]
+impl AppStore for Unreadable {
+    async fn apps(&self) -> ProviderResult<Vec<AppRecord>> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
+    async fn app(&self, _: &AppId) -> ProviderResult<Option<AppRecord>> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
+    async fn put_app(&self, _: AppRecord, _: Option<u64>) -> ProviderResult<bool> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
+    async fn remove_app(&self, _: &AppId, _: u64) -> ProviderResult<bool> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
+    async fn manifests(&self, _: &AppId) -> ProviderResult<Vec<ManifestRevision>> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_section_whose_apps_cannot_be_read_says_so() {
+    let lab = lab_on("open", true, Some(Arc::new(Unreadable))).await;
+    let (status, html) = lab.page("/sections/finance").await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "not a 404: the section exists"
+    );
+    assert!(html.contains("could not be read") && html.contains("Finance"));
+    let (status, _) = lab.page("/sections/nowhere").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

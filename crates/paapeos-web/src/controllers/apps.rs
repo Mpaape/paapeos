@@ -21,7 +21,9 @@ use paapeos_core::api::apps::{
     NotificationList, Sections, Subscriptions, UpdateRequest,
 };
 use paapeos_core::events::EventPage;
+use paapeos_core::model::Module;
 use paapeos_core::model::Principal;
+use paapeos_core::presentation::ui::{Block, Screen, Tone};
 use paapeos_core::service::Capability;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -141,22 +143,44 @@ pub(crate) async fn section_page(
     let module = state.sections.get(&id).and_then(|section| section.module);
     let cx = state.ctx(&headers, &caller, module);
     let texts = state.texts(cx.lang, caller.principal.as_ref());
-    let screen = match state.service.installed_apps() {
-        Some(apps) => apps.section_screen(&id, &texts).await.ok(),
-        None => None,
+    let Some(section) = state.sections.get(&id) else {
+        return crate::controllers::pages::not_found(
+            State(state.clone()),
+            Some(Extension(caller)),
+            headers,
+            uri,
+        )
+        .await;
     };
-    match screen {
-        Some(screen) => crate::page(render::screen(&cx, &screen)),
-        None => {
-            crate::controllers::pages::not_found(
-                State(state.clone()),
-                Some(Extension(caller)),
-                headers,
-                uri,
-            )
-            .await
-        }
-    }
+    let failed = |detail: Option<String>| Screen {
+        module: module.unwrap_or(Module::Apps),
+        title: section.names.get(cx.lang.code()).to_string(),
+        blocks: vec![Block::Notice {
+            title: String::new(),
+            tone: Tone::Failed,
+            text: texts.t("apps.section_failed"),
+            detail,
+            code: None,
+        }],
+    };
+    let (status, screen) = match state.service.installed_apps() {
+        Some(apps) => match apps.section_screen(&id, &texts).await {
+            Ok(screen) => (StatusCode::OK, screen),
+            // The section exists: what failed is reading the apps, which
+            // is not "no such page".
+            Err(AppError::Unavailable(error)) => {
+                (StatusCode::SERVICE_UNAVAILABLE, failed(Some(error)))
+            }
+            Err(AppError::Refused(refusal)) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                failed(Some(refusal.message)),
+            ),
+        },
+        None => (StatusCode::SERVICE_UNAVAILABLE, failed(None)),
+    };
+    let mut response = crate::page(render::screen(&cx, &screen));
+    *response.status_mut() = status;
+    response
 }
 
 // -------------------------------------------------------------------- apps
