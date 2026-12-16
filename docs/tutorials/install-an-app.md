@@ -110,7 +110,7 @@ paapeos app enable wiki
 paapeos notifications
 ```
 
-Two notifications are waiting. The event log has them too, with the
+At least two notifications are waiting (and one more if the wiki's health changed meanwhile). The event log has them too, with the
 actions that changed the app:
 
 ```sh
