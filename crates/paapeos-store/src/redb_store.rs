@@ -1054,6 +1054,69 @@ mod tests {
         assert_eq!(store.get("prefs/lang").await.unwrap(), Some(b"pt".to_vec()));
     }
 
+    /// A file paapeOS 0.9.1 wrote has the `sessions` table and no pool
+    /// tables: opening it keeps the sessions, adds the pool's tables, and
+    /// both work side by side.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_file_from_0_9_1_keeps_its_sessions_and_gains_the_pool() {
+        let file = TempFile::new("v091");
+        {
+            let db = Database::create(&file.0).unwrap();
+            let write = db.begin_write().unwrap();
+            {
+                write.open_table(STATE).unwrap();
+                write.open_table(AUDIT).unwrap();
+                write.open_table(HEALTH).unwrap();
+                let session = serde_json::to_vec(&contract::session("phone", u64::MAX)).unwrap();
+                write
+                    .open_table(SESSIONS)
+                    .unwrap()
+                    .insert("phone", session.as_slice())
+                    .unwrap();
+            }
+            write.commit().unwrap();
+            let read = db.begin_read().unwrap();
+            assert!(read.open_table(definition(Table::Meta)).is_err());
+        }
+        let store = RedbStore::open(&file.0).unwrap();
+        let kept = store.session("phone").await.unwrap().expect("kept");
+        assert_eq!(kept.principal.name, "phone");
+        assert!(store.machines().await.unwrap().is_empty());
+        let machine = pool::joined(&store, 1, "first", NOW).await;
+        assert_eq!(machine.id, MachineId(1));
+        assert!(store.save(&kept, Some(kept.version)).await.unwrap());
+        drop(store);
+        let store = RedbStore::open(&file.0).unwrap();
+        assert_eq!(store.sessions().await.unwrap().len(), 1);
+        assert_eq!(store.machines().await.unwrap().len(), 1);
+    }
+
+    /// A file of 0.9.0 has neither: it gains both, and both work.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_file_from_0_9_0_gains_the_sessions_and_the_pool() {
+        let file = TempFile::new("v090-both");
+        {
+            let db = Database::create(&file.0).unwrap();
+            let write = db.begin_write().unwrap();
+            {
+                write.open_table(STATE).unwrap();
+                write.open_table(AUDIT).unwrap();
+                write.open_table(HEALTH).unwrap();
+            }
+            write.commit().unwrap();
+        }
+        let store = RedbStore::open(&file.0).unwrap();
+        assert!(store
+            .save(&contract::session("a", u64::MAX), None)
+            .await
+            .unwrap());
+        pool::joined(&store, 1, "first", NOW).await;
+        drop(store);
+        let store = RedbStore::open(&file.0).unwrap();
+        assert!(store.session("a").await.unwrap().is_some());
+        assert_eq!(store.machines().await.unwrap().len(), 1);
+    }
+
     #[test]
     fn a_file_from_a_newer_paapeos_is_refused() {
         let file = TempFile::new("newer");
