@@ -53,6 +53,9 @@ use subtle::ConstantTimeEq;
 
 /// What the origin of a session opened through single sign-on starts with.
 const SSO_ORIGIN: &str = "oidc:";
+/// How long after signing in with the provider a session may grant a role
+/// that may act to a new device without a token typed again, in seconds.
+const SSO_FRESH_FOR: u64 = 300;
 /// The cookie that holds a sign-in session.
 pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
 /// The cookie that holds a browser's device code while it waits for
@@ -1047,18 +1050,30 @@ impl Auth {
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
         if let Decision::Approve { role, .. } = decision {
+            // Either the token this session was opened with, typed again,
+            // or a sign-in at the identity provider just now: a copy of the
+            // cookie alone is not enough to hand out a role that may act.
+            let now = time::now_unix();
             let confirmed = self
                 .token(confirm)
-                .is_some_and(|token| token.origin == record.origin);
+                .is_some_and(|token| token.origin == record.origin)
+                || (record.origin.starts_with(SSO_ORIGIN)
+                    && record.kind == SessionKind::Browser
+                    && record.approved_from.is_none()
+                    && now.saturating_sub(record.created_at) <= SSO_FRESH_FOR);
             if role.may_act() && !confirmed {
                 // Counted as a lookup, so the token cannot be guessed here.
                 devices
                     .lookup(principal, code, time::now_unix())
                     .await
                     .map_err(DeviceLoginError::Refused)?;
-                return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                let why = if record.origin.starts_with(SSO_ORIGIN) {
+                    "to grant a role that may act, sign in with the identity provider again, then approve within five minutes"
+                } else {
                     "to grant a role that may act, type the token this device signed in with"
-                        .to_string(),
+                };
+                return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                    why.to_string(),
                 )));
             }
         }

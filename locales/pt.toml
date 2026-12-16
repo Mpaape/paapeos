@@ -353,7 +353,7 @@
 "device.role" = "Papel concedido"
 "device.role_hint" = "No máximo o seu próprio papel. Um leitor lê; um operador lê e age."
 "device.confirm_token" = "Seu token de API, para conceder operador"
-"device.confirm_token_hint" = "Digite o token com que você entrou neste dispositivo. Ele é necessário para conceder operador: uma cópia do cookie deste navegador não basta."
+"device.confirm_token_hint" = "Digite o token com que você entrou neste dispositivo. Ele é necessário para conceder operador: uma cópia do cookie deste navegador não basta. Se você entrou com um provedor de identidade, entre com ele de novo: nos cinco minutos seguintes nenhum token é pedido."
 "device.remember" = "Lembrar aquele dispositivo"
 "device.remember_hint" = "Assim ele continua conectado até ficar tempo demais sem uso ou você revogá-lo. Deixe desmarcado num computador compartilhado ou emprestado: ele sai quando o navegador fecha."
 "device.approve" = "Aprovar"

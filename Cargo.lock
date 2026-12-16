@@ -1582,6 +1582,8 @@ name = "paapeos-web"
 version = "0.10.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
+ "ed25519-dalek",
  "getrandom 0.4.4",
  "maud",
  "paapeos-app",
