@@ -42,7 +42,7 @@ paapeos notifications subscribe       # subscribe to nothing again
 
 | Topic | What it brings |
 |---|---|
-| `health` | a service or an app changed health |
+| `health` | a service or an app changed health (services are sampled only while `[state] history_days` is above `0` or the app platform is on) |
 | `actions` | an audited action ended: succeeded, failed or refused |
 | `apps` | an app was installed, updated, removed, enabled or disabled |
 | `tasks` | a task of the pool finished |

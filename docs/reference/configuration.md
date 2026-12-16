@@ -92,7 +92,7 @@ minute (a few hundred bytes each). To start a new log, stop paaped and move
 the file away; the health history starts again with it. In memory the log
 keeps the latest 10 000 events, and a refusal is dropped before any event
 of an action that was requested, succeeded or failed.
-| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. |
+| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health is sampled in the background only while this is above `0` or `[app_platform] enabled` is on (for the `health` events). |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 ## `[pool]`

@@ -274,11 +274,15 @@ async fn main() -> anyhow::Result<()> {
         service = service.with_pool(pool);
     }
     let service = Arc::new(service);
-    // Health is sampled for the history and to publish what changed.
-    tokio::spawn(sample_health(
-        service.clone(),
-        state_settings.sample_every(),
-    ));
+    // Health is sampled for the history and to publish what changed, only
+    // when one of them is on: with neither, the server asks the services
+    // nothing between pages, as in 0.9.
+    if samples_health(state_settings.retention().is_some(), &config) {
+        tokio::spawn(sample_health(
+            service.clone(),
+            state_settings.sample_every(),
+        ));
+    }
     let state = AppState {
         service,
         adapters: registry::adapters(),
@@ -297,6 +301,13 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
+}
+
+/// Whether health is sampled in the background: for the history
+/// (`[state] history_days` above 0) or for the health events of installed
+/// apps (`[app_platform] enabled`).
+fn samples_health(keeps_history: bool, config: &Config) -> bool {
+    keeps_history || config.app_platform.enabled
 }
 
 /// Samples the health of every service once per cycle, for the history and
@@ -390,5 +401,22 @@ async fn shutdown() {
     tokio::select! {
         _ = interrupt => {},
         _ = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_is_sampled_only_for_the_history_or_the_apps() {
+        let mut config = Config::default();
+        assert!(
+            !samples_health(false, &config),
+            "with no history and no apps the server asks nothing in the background, as in 0.9"
+        );
+        assert!(samples_health(true, &config));
+        config.app_platform.enabled = true;
+        assert!(samples_health(false, &config));
     }
 }
