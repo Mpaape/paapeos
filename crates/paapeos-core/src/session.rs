@@ -279,6 +279,11 @@ pub struct SessionRecord {
     /// opened that way.
     #[serde(default)]
     pub approved_from: Option<String>,
+    /// The id of the session that approved this one, when another device
+    /// did. When that session is found copied or is revoked, this one ends
+    /// with it.
+    #[serde(default)]
+    pub approved_by: Option<String>,
     /// Whether the person asked to stay signed in on this device: the
     /// session then renews itself as it is used, up to a limit.
     pub remember: bool,
@@ -566,6 +571,7 @@ mod tests {
             kind: SessionKind::Browser,
             device: "Firefox · Android".to_string(),
             approved_from: None,
+            approved_by: None,
             remember: true,
             created_at: 0,
             last_used_at: 60,

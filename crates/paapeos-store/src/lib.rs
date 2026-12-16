@@ -175,6 +175,7 @@ pub(crate) mod contract {
             kind: SessionKind::Browser,
             device: "Firefox · Android".to_string(),
             approved_from: None,
+            approved_by: None,
             remember: true,
             created_at: 100,
             last_used_at: 100,

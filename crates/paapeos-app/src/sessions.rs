@@ -21,6 +21,13 @@
 //! - Every write names the version it read, and the store refuses a stale
 //!   one, so two requests renewing at once cannot both win; the loser reads
 //!   again and finds the other's work.
+//! - A session approved from another device ends with the session that
+//!   approved it when that one is found copied or is revoked, so a copied
+//!   cookie cannot leave a credential of its own behind.
+//! - One holder (one token's name) keeps at most [`MAX_PER_HOLDER`]
+//!   sessions; beyond it, its own least recently used one is ended and
+//!   recorded. When [`MAX_SESSIONS`] are open, a new session is refused:
+//!   nobody's session is ended to make room for another holder's.
 
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
@@ -53,10 +60,10 @@ pub const GRACE: u64 = 60;
 /// The audit name of a session ended to make room for a newer one of the
 /// same holder.
 pub const EVICT_ACTION: &str = "session.evict";
-/// The most sessions kept at once; beyond it the one used least recently
-/// is ended.
+/// The most sessions kept at once; beyond it no session is opened.
 pub const MAX_SESSIONS: usize = 1024;
-/// The most sessions one holder (one token's name) keeps at once.
+/// The most sessions one holder (one token's name) keeps at once; beyond
+/// it, the holder's own least recently used session is ended.
 pub const MAX_PER_HOLDER: usize = 32;
 /// How many times a renewal reads again after losing a race.
 const ATTEMPTS: usize = 3;
@@ -125,6 +132,9 @@ pub struct NewSession {
     pub device: String,
     /// The device that approved this one, when another device did.
     pub approved_from: Option<String>,
+    /// The id of the session that approved this one, when another device
+    /// did (see [`SessionRecord::approved_by`]).
+    pub approved_by: Option<String>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -152,6 +162,7 @@ impl NewSession {
             kind: SessionKind::Browser,
             device,
             approved_from: None,
+            approved_by: None,
             remember,
         }
     }
@@ -171,6 +182,10 @@ pub enum SessionError {
         /// When the caller may try again.
         retry_after: Duration,
     },
+    /// [`MAX_SESSIONS`] sessions are open; nothing was done.
+    Full,
+    /// The session would act with more than its credential's role.
+    NotAllowed,
 }
 
 impl std::fmt::Display for SessionError {
@@ -184,6 +199,13 @@ impl std::fmt::Display for SessionError {
                 "too many sign-ins in a short time: try again in {} s",
                 retry_after.as_secs().max(1)
             ),
+            SessionError::Full => write!(
+                f,
+                "sessions: {MAX_SESSIONS} sessions are open, the most this server keeps: revoke some on the Devices page"
+            ),
+            SessionError::NotAllowed => {
+                f.write_str("sessions: a session may not act with more than its credential's role")
+            }
         }
     }
 }
@@ -311,17 +333,24 @@ impl Sessions {
 
     /// Opens a session at `now` (unix seconds) and records the sign-in.
     ///
-    /// Expired sessions are dropped first, and beyond [`MAX_SESSIONS`] the
-    /// one used least recently is ended.
+    /// Expired sessions are dropped first. When the holder already has
+    /// [`MAX_PER_HOLDER`] sessions, its own least recently used one is ended,
+    /// and recorded as [`EVICT_ACTION`].
     ///
     /// # Errors
     ///
+    /// [`SessionError::NotAllowed`] for a role above the credential's;
     /// [`SessionError::TooMany`] beyond [`ActionLimit::burst`] sign-ins a
     /// window with one token (the first one over is recorded);
+    /// [`SessionError::Full`] when [`MAX_SESSIONS`] sessions are open;
     /// [`SessionError::Store`] when the store fails; and
-    /// [`SessionError::NotAudited`] when the sign-in cannot be recorded, in
-    /// which case the session is closed again.
+    /// [`SessionError::NotAudited`] when the sign-in, or a session ended
+    /// to make room, cannot be recorded; the new session is then closed
+    /// again.
     pub async fn open(&self, new: NewSession, now: u64) -> Result<SessionRecord, SessionError> {
+        if new.principal.role > new.origin_role || new.principal.role == Role::Unknown {
+            return Err(SessionError::NotAllowed);
+        }
         match self
             .throttle
             .admit(&new.principal.name, self.limit, Instant::now())
@@ -347,17 +376,38 @@ impl Sessions {
             Admission::Over(retry_after) => return Err(SessionError::TooMany { retry_after }),
         }
         self.store.prune(now).await.map_err(store_error)?;
-        let mut all = self.store.sessions().await.map_err(store_error)?;
-        if all.len() >= MAX_SESSIONS {
-            all.sort_by_key(|record| record.last_used_at);
-            for record in all.iter().take(all.len() + 1 - MAX_SESSIONS) {
-                self.store.remove(&record.id).await.map_err(store_error)?;
+        let all = self.store.sessions().await.map_err(store_error)?;
+        let mut own: Vec<&SessionRecord> = all
+            .iter()
+            .filter(|record| record.principal.name == new.principal.name)
+            .collect();
+        let mut open = all.len();
+        if own.len() >= MAX_PER_HOLDER {
+            own.sort_by(|a, b| {
+                a.last_used_at
+                    .cmp(&b.last_used_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            for record in own.iter().take(own.len() + 1 - MAX_PER_HOLDER) {
+                if self.store.remove(&record.id).await.map_err(store_error)? {
+                    open -= 1;
+                    let evicted = self.event(
+                        &record.principal.name,
+                        EVICT_ACTION,
+                        describe(record),
+                        AuditOutcome::Succeeded,
+                        now,
+                    );
+                    self.audit.record(evicted).await.map_err(|error| {
+                        SessionError::NotAudited(format!(
+                            "a session was ended to make room for a new one, but this could not be recorded, so no session was opened: {error}"
+                        ))
+                    })?;
+                }
             }
         }
-        if new.principal.role > new.origin_role || new.principal.role == Role::Unknown {
-            return Err(SessionError::Store(
-                "sessions: a session may not act with more than its credential's role".to_string(),
-            ));
+        if open >= MAX_SESSIONS {
+            return Err(SessionError::Full);
         }
         let mut record = SessionRecord {
             id: new.id,
@@ -367,6 +417,7 @@ impl Sessions {
             kind: new.kind,
             device: new.device,
             approved_from: new.approved_from,
+            approved_by: new.approved_by,
             remember: (new.remember || new.kind == SessionKind::Device) && self.persistent,
             created_at: now,
             last_used_at: now,
@@ -544,12 +595,55 @@ impl Sessions {
             SessionError::NotAudited(format!(
                 "the session was ended, but this could not be recorded: {error}"
             ))
-        })
+        })?;
+        self.end_approved_by(&record.id, now).await
+    }
+
+    /// Ends every session that `id` approved, and those they approved in
+    /// turn, each recorded as a refusal of its holder.
+    async fn end_approved_by(&self, id: &str, now: u64) -> Result<(), SessionError> {
+        let mut ended = vec![id.to_string()];
+        let mut unrecorded = None;
+        while let Some(approver) = ended.pop() {
+            let approved: Vec<SessionRecord> = self
+                .store
+                .sessions()
+                .await
+                .map_err(store_error)?
+                .into_iter()
+                .filter(|record| record.approved_by.as_deref() == Some(approver.as_str()))
+                .collect();
+            for record in approved {
+                if !self.store.remove(&record.id).await.map_err(store_error)? {
+                    continue;
+                }
+                let refused = self.event(
+                    &record.principal.name,
+                    USE_ACTION,
+                    describe(&record),
+                    AuditOutcome::Refused(format!(
+                        "the session that approved it ({approver}) was ended because it was copied or revoked: the sessions it approved end with it"
+                    )),
+                    now,
+                );
+                if let Err(error) = self.audit.record(refused).await {
+                    unrecorded = Some(error);
+                }
+                ended.push(record.id);
+            }
+        }
+        match unrecorded {
+            None => Ok(()),
+            Some(error) => Err(SessionError::NotAudited(format!(
+                "the sessions it approved were ended, but this could not be recorded: {error}"
+            ))),
+        }
     }
 
     /// The live sessions `viewer` may see at `now`, most recently used
-    /// first: every session for an operator, the sessions opened with the
-    /// viewer's own token for anyone else.
+    /// first: every session for an operator; for anyone else, the sessions
+    /// opened with the viewer's own token that act with no more than the
+    /// viewer's role.
     ///
     /// # Errors
     ///
@@ -576,9 +670,10 @@ impl Sessions {
     }
 
     /// Revokes the session `id` for `by`, who must be allowed to see it
-    /// ([`Sessions::list`]). The request is recorded before the session is
-    /// removed, then the result. Returns the last event, or `None` when
-    /// `by` sees no live session with that id (nothing is recorded then).
+    /// ([`Sessions::list`]), and the sessions it approved. The request is
+    /// recorded before the session is removed, then the result. Returns the
+    /// last event, or `None` when `by` sees no live session with that id
+    /// (nothing is recorded then).
     ///
     /// # Errors
     ///
@@ -611,6 +706,7 @@ impl Sessions {
             Ok(_) => AuditOutcome::Succeeded,
             Err(error) => AuditOutcome::Failed(error.to_string()),
         };
+        let removed = outcome == AuditOutcome::Succeeded;
         let done = event(outcome);
         self.audit.record(done.clone()).await.map_err(|error| {
             SessionError::NotAudited(format!(
@@ -618,6 +714,9 @@ impl Sessions {
                 done.outcome.slug()
             ))
         })?;
+        if removed {
+            self.end_approved_by(id, now).await?;
+        }
         Ok(Some(done))
     }
 
@@ -639,9 +738,15 @@ impl Sessions {
     }
 }
 
-/// Whether `viewer` may see and revoke `record`.
+/// Whether `viewer` may see and revoke `record`: an operator any session,
+/// anyone else the sessions of their own token that act with no more than
+/// their role (a device approved as a viewer does not reach the operator
+/// sessions of the token that approved it).
 fn may_see(viewer: &Principal, record: &SessionRecord) -> bool {
-    viewer.role.may_act() || viewer.name == record.principal.name
+    viewer.role.may_act()
+        || (viewer.name == record.principal.name
+            && record.principal.role != Role::Unknown
+            && record.principal.role <= viewer.role)
 }
 
 /// The session as the audit log names it: its kind, id and device.
@@ -765,6 +870,7 @@ mod tests {
             kind: SessionKind::Browser,
             device: String::new(),
             approved_from: None,
+            approved_by: None,
             remember: false,
             created_at: 0,
             last_used_at,
@@ -1300,6 +1406,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copied_session_takes_down_the_devices_it_approved() {
+        let lab = lab(true);
+        lab.sessions
+            .open(new("phone", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        // Someone with a copy of the phone's cookie approves a laptop, which
+        // approves a program in turn; a television signed in on its own.
+        let approved = |id: &str, secret: u8, by: &str| {
+            let mut session = new(id, secret, tv(), true);
+            session.origin_role = Role::Operator;
+            session.principal.name = "phone".to_string();
+            session.approved_by = Some(by.to_string());
+            session
+        };
+        lab.sessions
+            .open(approved("laptop", 2, "phone"), 0)
+            .await
+            .unwrap();
+        lab.sessions
+            .open(approved("program", 3, "laptop"), 0)
+            .await
+            .unwrap();
+        lab.sessions
+            .open(new("tv", 4, tv(), true), 0)
+            .await
+            .unwrap();
+        // The phone's secret is replaced, and the old one comes back.
+        let t = ROTATE_EVERY;
+        lab.sessions
+            .renew("phone", &digest(1), &digest(9), t)
+            .await
+            .unwrap();
+        lab.sessions
+            .renew("phone", &digest(9), &digest(10), t + 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            lab.sessions
+                .check("phone", &digest(1), t + 2 + GRACE)
+                .await
+                .unwrap(),
+            Checked::Invalid
+        );
+        for gone in ["phone", "laptop", "program"] {
+            assert!(
+                lab.store.session(gone).await.unwrap().is_none(),
+                "{gone} ended"
+            );
+        }
+        assert!(lab.store.session("tv").await.unwrap().is_some());
+        let refused = actions(&lab.store)
+            .await
+            .into_iter()
+            .filter(|(action, outcome)| action == USE_ACTION && outcome == "refused")
+            .count();
+        assert_eq!(refused, 3, "each one is recorded");
+    }
+
+    #[tokio::test]
+    async fn revoking_a_session_revokes_what_it_approved() {
+        let lab = lab(true);
+        lab.sessions
+            .open(new("phone", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        let mut program = new("program", 2, tv(), true);
+        program.approved_by = Some("phone".to_string());
+        lab.sessions.open(program, 0).await.unwrap();
+        assert!(lab
+            .sessions
+            .revoke(&phone(), "phone", 1)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(lab.store.session("program").await.unwrap().is_none());
+        // Signing out is not a revocation: what it approved stays.
+        lab.sessions
+            .open(new("phone2", 3, phone(), true), 2)
+            .await
+            .unwrap();
+        let mut kept = new("kept", 4, tv(), true);
+        kept.approved_by = Some("phone2".to_string());
+        lab.sessions.open(kept, 2).await.unwrap();
+        assert!(lab.sessions.end("phone2", 3).await.unwrap());
+        assert!(lab.store.session("kept").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
     async fn a_session_whose_credential_changed_is_ended_and_audited() {
         let lab = lab(true);
         let record = lab
@@ -1345,7 +1540,10 @@ mod tests {
         let total = MAX_PER_HOLDER + 5;
         for index in 0..total {
             sessions
-                .open(new(&format!("tv{index}"), 2, tv(), false), 10 + index as u64)
+                .open(
+                    new(&format!("tv{index}"), 2, tv(), false),
+                    10 + index as u64,
+                )
                 .await
                 .unwrap();
         }
@@ -1388,7 +1586,10 @@ mod tests {
             .is_err());
         let all = lab.store.sessions().await.unwrap();
         assert_eq!(all.len(), MAX_SESSIONS);
-        assert!(all.iter().any(|record| record.id == "old0"), "nobody evicted");
+        assert!(
+            all.iter().any(|record| record.id == "old0"),
+            "nobody evicted"
+        );
         assert!(!all.iter().any(|record| record.id == "new"));
     }
 
@@ -1477,10 +1678,10 @@ mod tests {
         let lab = lab(true);
         let mut new = new("s", 1, phone(), false);
         new.origin_role = Role::Viewer;
-        assert!(matches!(
+        assert_eq!(
             lab.sessions.open(new, 0).await,
-            Err(SessionError::Store(_))
-        ));
+            Err(SessionError::NotAllowed)
+        );
         let mut lesser = self::new("v", 2, tv(), false);
         lesser.origin_role = Role::Operator;
         lesser.approved_from = Some("Firefox · Android".to_string());
