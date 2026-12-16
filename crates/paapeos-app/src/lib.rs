@@ -1,16 +1,18 @@
 #![doc = include_str!("../README.md")]
 
 use futures::future::join_all;
+use paapeos_core::api::apps::{AppRefusal, AppRefusalKind};
 use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
+use paapeos_core::events::EventKind;
 use paapeos_core::model::{
     time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, Disk, DnsAnswer, DnsName,
     DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, Pool, Principal,
     Workload, WorkloadKind, WorkloadRef,
 };
-use paapeos_core::ports::{AuditLog, HealthHistory, ProviderError, ProviderResult};
+use paapeos_core::ports::{AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::section::{Failure, FailureKind};
-use paapeos_core::service::{ServiceInfo, ServiceStatus};
+use paapeos_core::service::{Capability, ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 use std::future::Future;
@@ -316,6 +318,11 @@ pub struct Service {
     pool: Option<Arc<pool::Pool>>,
     action_limit: ActionLimit,
     throttle: Throttle,
+    apps: Option<Arc<apps::Apps>>,
+    notifier: Option<Arc<events::Notifier>>,
+    events: Option<Arc<dyn EventSink>>,
+    /// Each service's health at the last sample, to publish changes.
+    last_health: std::sync::Mutex<HashMap<String, Health>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -360,6 +367,123 @@ impl Service {
             pool: None,
             action_limit: ActionLimit::default(),
             throttle: Throttle::default(),
+            apps: None,
+            notifier: None,
+            events: None,
+            last_health: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The apps' use cases (ADR 12). Without them, the apps' routes say
+    /// that apps are off.
+    #[must_use]
+    pub fn with_apps(mut self, apps: Arc<apps::Apps>) -> Service {
+        self.apps = Some(apps);
+        self
+    }
+
+    /// The installed apps' use cases, when built.
+    #[must_use]
+    pub fn installed_apps(&self) -> Option<&Arc<apps::Apps>> {
+        self.apps.as_ref()
+    }
+
+    /// The notification centre and the bus it reads (ADR 14). Built-in
+    /// modules publish on that bus: a service's change of health and every
+    /// audited restart.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<events::Notifier>) -> Service {
+        self.events = Some(notifier.bus().clone());
+        self.notifier = Some(notifier);
+        self
+    }
+
+    /// The notification centre, when built.
+    #[must_use]
+    pub fn notifier(&self) -> Option<&Arc<events::Notifier>> {
+        self.notifier.as_ref()
+    }
+
+    async fn publish(&self, kind: EventKind) {
+        if let Some(events) = &self.events {
+            // A publish that fails is counted by the bus; what it reports
+            // is already recorded where it belongs.
+            let _ = events.publish(kind).await;
+        }
+    }
+
+    /// Publishes that an audited action ended.
+    async fn ran(&self, event: &AuditEvent) {
+        self.publish(EventKind::ActionRan {
+            action: event.action.clone(),
+            target: event.target.clone(),
+            actor: event.actor.clone(),
+            outcome: event.outcome.clone(),
+        })
+        .await;
+    }
+
+    /// The data of `capability`, for the app that holds `secret`, when the
+    /// app is enabled and was granted it (ADR 13). The use case decides;
+    /// the web layer only passes the secret on.
+    ///
+    /// # Errors
+    ///
+    /// [`apps::AppError`]: apps are off, the secret is no app's, the app is
+    /// disabled, or it was not granted the capability.
+    pub async fn read_for_app(
+        &self,
+        secret: &str,
+        capability: Capability,
+    ) -> Result<serde_json::Value, apps::AppError> {
+        let Some(apps) = &self.apps else {
+            return Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::Off,
+                "apps are off: set [app_platform] enabled = true",
+            )));
+        };
+        apps.authorize_read(secret, capability).await?;
+        let json = |value: Result<serde_json::Value, serde_json::Error>| {
+            value.map_err(|error| apps::AppError::Unavailable(error.to_string()))
+        };
+        match capability {
+            Capability::Machines => {
+                let (infra, storage) = tokio::join!(self.infra(), self.storage());
+                json(Ok(serde_json::json!({
+                    "machines": infra.machines,
+                    "filesystems": storage.filesystems,
+                    "pools": storage.pools,
+                    "disks": storage.disks,
+                })))
+            }
+            Capability::Alerts => json(serde_json::to_value(self.monitoring().await.alerts)),
+            Capability::Checks => json(serde_json::to_value(self.monitoring().await.checks)),
+            Capability::Cluster => {
+                let infra = self.infra().await;
+                json(Ok(serde_json::json!({
+                    "nodes": infra.nodes,
+                    "workloads": infra.workloads,
+                    "jobs": infra.jobs,
+                })))
+            }
+            Capability::Volumes => {
+                let storage = self.storage().await;
+                json(Ok(serde_json::json!({
+                    "claims": storage.claims,
+                    "volumes": storage.volumes,
+                })))
+            }
+            Capability::Models => json(serde_json::to_value(self.machine_learning().await.sources)),
+            Capability::Vault => json(serde_json::to_value(self.vault().await.status)),
+            Capability::Code => json(serde_json::to_value(self.code().await.hosts)),
+            Capability::Media => json(serde_json::to_value(self.media().await.servers)),
+            Capability::Downloads => json(serde_json::to_value(self.media().await.downloads)),
+            Capability::Wanted => json(serde_json::to_value(self.media().await.wanted)),
+            Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
+            _ => Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::NotFound,
+                "this build has no such capability",
+            ))),
         }
     }
 
@@ -494,9 +618,10 @@ impl Service {
                     self.action_limit.burst,
                     self.action_limit.window.as_secs()
                 )));
-                audit.record(refused).await.map_err(|error| {
+                audit.record(refused.clone()).await.map_err(|error| {
                     ActionError::NotAudited(format!("the refusal could not be recorded: {error}"))
                 })?;
+                self.ran(&refused).await;
                 return Err(ActionError::TooMany { retry_after });
             }
             Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
@@ -526,6 +651,7 @@ impl Service {
                 audit.record(refused.clone()).await.map_err(|error| {
                     ActionError::NotAudited(format!("the refusal could not be recorded: {error}"))
                 })?;
+                self.ran(&refused).await;
                 return Ok(refused);
             }
         };
@@ -557,6 +683,7 @@ impl Service {
                 done.outcome.slug()
             ))
         })?;
+        self.ran(&done).await;
         Ok(done)
     }
 
@@ -591,27 +718,60 @@ impl Service {
     /// Takes one health sample of every service at `unix` seconds and drops
     /// the samples older than the retention. Returns how many were taken.
     ///
-    /// Without a history or a retention it does nothing and returns 0.
+    /// Without a history or a retention it keeps nothing and returns 0.
+    /// With an event bus ([`Service::with_notifier`]) it also publishes every
+    /// service whose health changed since the last sample.
     ///
     /// # Errors
     ///
     /// The [`ProviderError`] of the history store when the samples cannot be
     /// written or the old ones cannot be dropped.
     pub async fn sample_health(&self, unix: u64) -> ProviderResult<usize> {
-        let (Some(history), Some(retention)) = (&self.health_history, self.retention) else {
+        let history = self.health_history.as_ref().zip(self.retention);
+        if history.is_none() && self.events.is_none() {
             return Ok(0);
-        };
+        }
         let samples: Vec<(String, Health)> = self
             .services()
             .await
             .into_iter()
             .map(|status| (status.service.id, status.health))
             .collect();
+        self.publish_changes(&samples).await;
+        let Some((history, retention)) = history else {
+            return Ok(0);
+        };
         history.record(unix, &samples).await?;
         history
             .prune(unix.saturating_sub(retention.as_secs()))
             .await?;
         Ok(samples.len())
+    }
+
+    /// Publishes every service whose health differs from the last sample.
+    /// The first sample of a service only sets where it starts.
+    async fn publish_changes(&self, samples: &[(String, Health)]) {
+        let changes: Vec<EventKind> = {
+            let mut last = self
+                .last_health
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            last.retain(|id, _| samples.iter().any(|(sampled, _)| sampled == id));
+            samples
+                .iter()
+                .filter_map(|(id, health)| match last.insert(id.clone(), *health) {
+                    Some(from) if from != *health => Some(EventKind::HealthChanged {
+                        subject: id.clone(),
+                        from,
+                        to: *health,
+                    }),
+                    _ => None,
+                })
+                .collect()
+        };
+        for change in changes {
+            self.publish(change).await;
+        }
     }
 
     /// The overview module, reused for a few seconds so that every reader shares one load.
@@ -1959,6 +2119,97 @@ mod tests {
         assert!(service.history("nothing", 10).await.is_none());
         let without = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200));
         assert_eq!(without.sample_health(1).await.unwrap(), 0);
+    }
+
+    async fn with_bus(service: Service, store: &Arc<MemoryStore>) -> Service {
+        let bus = Arc::new(
+            events::Bus::new(
+                store.clone(),
+                Arc::new(paapeos_core::ports::SystemClock),
+                100,
+                4,
+            )
+            .await
+            .unwrap(),
+        );
+        service.with_notifier(Arc::new(events::Notifier::new(bus, store.clone(), None)))
+    }
+
+    async fn published(store: &MemoryStore) -> Vec<EventKind> {
+        use paapeos_core::ports::EventLog;
+        store
+            .read(0, 100)
+            .await
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|event| event.kind)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_change_of_health_is_published_and_the_first_sample_is_not() {
+        let store = Arc::new(MemoryStore::default());
+        let service = with_bus(
+            Service::new(Providers::default(), Vec::new(), Duration::from_millis(200)),
+            &store,
+        )
+        .await;
+        let sample = |health| vec![("wiki".to_string(), health)];
+        service.publish_changes(&sample(Health::Up)).await;
+        service.publish_changes(&sample(Health::Up)).await;
+        service.publish_changes(&sample(Health::Down)).await;
+        assert_eq!(
+            published(&store).await,
+            [EventKind::HealthChanged {
+                subject: "wiki".into(),
+                from: Health::Up,
+                to: Health::Down
+            }]
+        );
+        // A service that disappeared and comes back starts afresh.
+        service.publish_changes(&[]).await;
+        service.publish_changes(&sample(Health::Up)).await;
+        assert_eq!(published(&store).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn every_audited_restart_is_published() {
+        let control = FakeControl::answering(Ok(()));
+        let store = Arc::new(MemoryStore::default());
+        let service = with_bus(acting_service(&control, store.clone(), Vec::new()), &store).await;
+        service
+            .restart(
+                &principal("phone", Role::Operator),
+                WorkloadKind::Deployment,
+                site(),
+            )
+            .await
+            .unwrap();
+        service
+            .restart(
+                &principal("tv", Role::Viewer),
+                WorkloadKind::Deployment,
+                site(),
+            )
+            .await
+            .unwrap();
+        let outcomes: Vec<String> = published(&store)
+            .await
+            .iter()
+            .map(|kind| match kind {
+                EventKind::ActionRan {
+                    action, outcome, ..
+                } => {
+                    format!("{action} {}", outcome.slug())
+                }
+                other => other.slug().to_string(),
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            ["workload.restart succeeded", "workload.restart refused"]
+        );
     }
 
     fn agent_entry(name: &str, workload: &str) -> AgentEntry {

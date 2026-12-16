@@ -400,5 +400,8 @@ impl Notifier {
     }
 }
 
+mod pool;
 #[cfg(test)]
 mod tests;
+
+pub use pool::PublishingPoolStore;
