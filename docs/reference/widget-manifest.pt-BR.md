@@ -1,3 +1,8 @@
+> **Esta página está desatualizada.** O rascunho virou o contrato real no
+> paapeOS 0.10: veja [App manifest and app protocol](app-manifest.md) (em
+> inglês) e o [ADR 12](../adr/0012-app-manifest.md). O esquema JSON agora é
+> [`schema/app-manifest.schema.json`](../../schema/app-manifest.schema.json).
+
 # Manifesto de widget e protocolo de app (rascunho)
 
 > Tradução da referência em inglês, [widget-manifest.md](widget-manifest.md).
@@ -22,7 +27,7 @@ Esta página especifica duas coisas:
    app serve quando roda como programa próprio.
 
 A forma legível por máquina do manifesto é o JSON Schema
-[`schema/widget-manifest.schema.json`](../../schema/widget-manifest.schema.json)
+[`schema/app-manifest.schema.json`](../../schema/app-manifest.schema.json)
 (JSON Schema 2020-12). Três manifestos completos estão em
 [`examples/widgets/`](../../examples/widgets/).
 

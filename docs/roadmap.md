@@ -40,23 +40,21 @@ The order of 0.10 is kept in [AGENTS.md](../AGENTS.md#next-010-in-this-order).
    machines and agents; the apps it lists sign in through the same
    provider, so nobody signs in again per app. Then reading logs and more
    actions.
-2. **App and section manifests**, per-app permissions and an event bus
-   ([draft](reference/widget-manifest.md)).
-3. **Communications.** One outbound port with channel adapters (SMTP
+2. **Communications.** One outbound port with channel adapters (SMTP
    e-mail, push, webhook, the in-app notification centre); a message has a
    kind (alert, notice, transactional, digest) and policy routes kinds to
    channels. Apps publish events and never talk to a mail server
    themselves. Delivery is recorded and retried.
-4. **The pool, further.** Sending input bundles from the server, files a
+3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
-5. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
+4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-6. **The visual shell** (desktop and phone), drawn from the API, then
+5. **The visual shell** (desktop and phone), drawn from the API, then
    **modules as apps**: library, news, finance, health, study, games, and
    playback control in Media.
-7. **Native clients** (desktop, Android, Android TV) in Rust, on top of
+6. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
 8. **Update notice.** An opt-in check for a newer release. Off by default:
    paapeOS makes no outbound call you did not configure.
