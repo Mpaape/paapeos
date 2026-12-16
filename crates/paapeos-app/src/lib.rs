@@ -23,6 +23,7 @@ pub mod device_login;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
+pub mod sso;
 
 pub use paapeos_core::ports::Providers;
 

@@ -1,0 +1,2 @@
+# Names clippy may leave without backticks in doc comments; ".." keeps the defaults.
+doc-valid-idents = ["OpenID", "PKCE", ".."]

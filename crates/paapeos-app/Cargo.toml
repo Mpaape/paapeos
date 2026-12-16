@@ -19,8 +19,18 @@ paapeos-core.workspace = true
 serde.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+# OpenID Connect: ID token signatures, all RustCrypto (pure Rust).
+base64 = "0.22"
+ed25519-dalek = { version = "3", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
+serde_json.workspace = true
 
 [dev-dependencies]
+# Signing keys for the fake identity provider in the tests.
+p256 = { version = "0.14", default-features = false, features = ["getrandom"] }
+rsa = { version = "0.10", default-features = false, features = ["getrandom"] }
 async-trait.workspace = true
 paapeos-store.workspace = true
 serde_json.workspace = true

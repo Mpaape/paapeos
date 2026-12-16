@@ -1,0 +1,952 @@
+//! Single sign-on: paapeOS as an OpenID Connect relying party (ADR 10).
+//!
+//! A person who chooses "Sign in with …" is sent to the provider with the
+//! authorization code flow and PKCE ([`Sso::begin`]). The provider sends
+//! the browser back with a code, which paapeOS exchanges for an ID token
+//! and checks ([`Sso::finish`]):
+//!
+//! - the `state` is one paapeOS handed out, to this browser, less than ten
+//!   minutes ago, and it is used once;
+//! - the provider that answers is the configured one: its metadata names
+//!   the configured issuer exactly, and an `iss` in the answer
+//!   ([RFC 9207]) names it too (mix-up attacks);
+//! - the ID token is signed with an asymmetric algorithm by a key the
+//!   provider publishes (`none` and HMAC are refused; unknown key ids
+//!   refresh the key set at most once a minute);
+//! - its issuer, audience, authorized party, expiry, issue time and nonce
+//!   are right, and `at_hash` matches when present.
+//!
+//! What the person may do comes from one claim (`groups` by default):
+//! a value listed as an operator group gives `operator`, one listed as a
+//! viewer group gives `viewer`, and anything else gives nothing. The default
+//! is to refuse.
+//!
+//! The result is a [`SignedIn`], from which the front end opens the same
+//! kind of session a token opens (see [`crate::sessions`]). The session's
+//! origin names the provider and the subject, so a session ends when single
+//! sign-on is turned off or pointed at another provider, and the provider can
+//! end it with a back-channel logout ([`Sso::logout_target`]).
+//!
+//! [RFC 9207]: https://www.rfc-editor.org/rfc/rfc9207
+
+mod jws;
+#[cfg(test)]
+mod tests;
+
+use jws::{JwsError, Verified};
+use paapeos_core::identity::{
+    ClaimValue, Claims, CodeExchange, IdentityProvider, JwkSet, ProviderMetadata,
+};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::ports::{AuditLog, ProviderError};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// The audit action of a refused single sign-on.
+pub const SIGN_IN_ACTION: &str = "sso.sign_in";
+/// The audit action of a provider's back-channel logout that was refused.
+pub const LOGOUT_ACTION: &str = "sso.logout";
+/// How long a browser has to come back from the provider, in seconds.
+pub const PENDING_FOR: u64 = 600;
+/// The most sign-ins in progress at once; beyond it, the oldest is dropped.
+pub const MAX_PENDING: usize = 64;
+/// How far clocks may disagree, in seconds.
+pub const LEEWAY: u64 = 60;
+/// How long the provider's metadata and keys are reused, in seconds.
+pub const CACHE_FOR: u64 = 3600;
+/// The least time between two key fetches caused by an unknown key id,
+/// in seconds.
+pub const KEYS_REFRESH_EVERY: u64 = 60;
+/// The event a back-channel logout token carries.
+pub const BACKCHANNEL_EVENT: &str = "http://schemas.openid.net/event/backchannel-logout";
+
+/// Who gets which role, from one claim of the ID token (or of the userinfo
+/// answer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleMapping {
+    /// The claim: a name (`groups`), or a dotted path into nested objects
+    /// (`realm_access.roles`). A name that exists as it is wins over a path.
+    pub claim: String,
+    /// Values that make someone an operator.
+    pub operator: Vec<String>,
+    /// Values that make someone a viewer.
+    pub viewer: Vec<String>,
+}
+
+impl RoleMapping {
+    /// The role `claims` give: operator first, then viewer, else none.
+    ///
+    /// ```
+    /// use paapeos_app::sso::RoleMapping;
+    /// use paapeos_core::identity::Claims;
+    /// use paapeos_core::model::Role;
+    ///
+    /// let mapping = RoleMapping {
+    ///     claim: "groups".into(),
+    ///     operator: vec!["lab-admins".into()],
+    ///     viewer: vec!["family".into()],
+    /// };
+    /// let claims: Claims = serde_json::from_str(r#"{"groups": ["family", "lab-admins"]}"#)?;
+    /// assert_eq!(mapping.role(&claims), Some(Role::Operator));
+    /// let claims: Claims = serde_json::from_str(r#"{"groups": ["guests"]}"#)?;
+    /// assert_eq!(mapping.role(&claims), None);
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    #[must_use]
+    pub fn role(&self, claims: &Claims) -> Option<Role> {
+        let values = claim_texts(claims, &self.claim);
+        let any = |listed: &[String]| values.iter().any(|value| listed.iter().any(|l| l == value));
+        if any(&self.operator) {
+            Some(Role::Operator)
+        } else if any(&self.viewer) {
+            Some(Role::Viewer)
+        } else {
+            None
+        }
+    }
+}
+
+/// How paapeOS signs people in with a provider: the `[auth.oidc]` section,
+/// checked.
+#[derive(Clone)]
+pub struct SsoConfig {
+    /// The issuer identifier, exactly as the provider writes it.
+    pub issuer: String,
+    /// paapeOS's client id at the provider.
+    pub client_id: String,
+    /// The client secret, for a confidential client.
+    pub client_secret: Option<String>,
+    /// Where the provider sends the browser back.
+    pub redirect_uri: String,
+    /// Where the provider sends the browser after signing out there.
+    pub post_logout_redirect_uri: String,
+    /// The scopes asked for; `openid` is always among them.
+    pub scopes: Vec<String>,
+    /// The claim that names the person; `sub` when it is missing.
+    pub name_claim: String,
+    /// Who gets which role.
+    pub roles: RoleMapping,
+    /// Whether to read the userinfo endpoint too.
+    pub userinfo: bool,
+    /// Whether signing out of paapeOS also signs out at the provider, when
+    /// it offers that.
+    pub logout: bool,
+}
+
+impl std::fmt::Debug for SsoConfig {
+    /// Never shows the client secret.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SsoConfig")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "…"))
+            .field("redirect_uri", &self.redirect_uri)
+            .field("scopes", &self.scopes)
+            .field("name_claim", &self.name_claim)
+            .field("roles", &self.roles)
+            .field("userinfo", &self.userinfo)
+            .field("logout", &self.logout)
+            .finish()
+    }
+}
+
+/// Fresh random values for one sign-in, made by the front end: each at
+/// least 43 characters of `A-Z a-z 0-9 - . _ ~` (hexadecimal is fine).
+#[derive(Clone)]
+pub struct Secrets {
+    /// The `state`: also kept by the browser, in a cookie.
+    pub state: String,
+    /// The `nonce` the ID token must carry.
+    pub nonce: String,
+    /// The PKCE code verifier.
+    pub verifier: String,
+}
+
+/// A sign-in that was started.
+#[derive(Debug, Clone)]
+pub struct Started {
+    /// Where to send the browser.
+    pub authorization_url: String,
+}
+
+/// What the provider sent back, as query parameters of the redirect URI.
+#[derive(Debug, Clone, Default)]
+pub struct Callback {
+    /// `state`.
+    pub state: Option<String>,
+    /// `code`.
+    pub code: Option<String>,
+    /// `error`, when the provider did not sign the person in.
+    pub error: Option<String>,
+    /// `iss` (RFC 9207), when the provider sends it.
+    pub iss: Option<String>,
+}
+
+/// Someone the provider signed in, and what to do next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    /// Who, with the role the mapping gave.
+    pub principal: Principal,
+    /// What their session carries: `oidc:<provider>:<subject>[:<session>]`,
+    /// fingerprints only.
+    pub origin: String,
+    /// The local page to go to.
+    pub next: String,
+    /// Whether the person asked to stay signed in on this device.
+    pub remember: bool,
+}
+
+/// Which sessions a back-channel logout ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogoutTarget {
+    provider: String,
+    subject: Option<String>,
+    session: Option<String>,
+}
+
+impl LogoutTarget {
+    /// Whether a session with `origin` is one of them.
+    #[must_use]
+    pub fn matches(&self, origin: &str) -> bool {
+        let Some(rest) = origin.strip_prefix(&self.provider) else {
+            return false;
+        };
+        let (subject, session) = match rest.split_once(':') {
+            Some((subject, session)) => (subject, Some(session)),
+            None => (rest, None),
+        };
+        self.subject
+            .as_deref()
+            .is_none_or(|wanted| wanted == subject)
+            && self
+                .session
+                .as_deref()
+                .is_none_or(|wanted| Some(wanted) == session)
+    }
+}
+
+/// Why single sign-on failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SsoError {
+    /// The provider could not be reached, or answered something unreadable.
+    Provider(ProviderError),
+    /// The provider is not what the configuration says (its metadata names
+    /// another issuer, an endpoint is not `https`, it does not take S256).
+    Config(String),
+    /// The answer does not belong to a sign-in this browser started:
+    /// missing, unknown, used, expired or another browser's `state`.
+    State(String),
+    /// The provider said no (`error=…`), or named another issuer.
+    Refused(String),
+    /// A token did not pass the checks.
+    Token(String),
+    /// Signed in at the provider, but given no role here.
+    NotAllowed(String),
+}
+
+impl std::fmt::Display for SsoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SsoError::Provider(error) => write!(f, "the identity provider: {error}"),
+            SsoError::Config(why) => write!(f, "single sign-on is misconfigured: {why}"),
+            SsoError::State(why) => write!(f, "this sign-in cannot be completed: {why}"),
+            SsoError::Refused(why) => write!(f, "the identity provider refused: {why}"),
+            SsoError::Token(why) => write!(f, "the identity provider's token was refused: {why}"),
+            SsoError::NotAllowed(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+impl std::error::Error for SsoError {}
+
+struct Pending {
+    nonce: String,
+    verifier: String,
+    next: String,
+    remember: bool,
+    started_at: u64,
+}
+
+#[derive(Default)]
+struct Keys {
+    set: Option<JwkSet>,
+    fetched_at: u64,
+    forced_at: Option<u64>,
+}
+
+/// The single sign-on use case: one provider, its cached metadata and keys,
+/// and the sign-ins in progress (in memory: a restart cancels them).
+pub struct Sso {
+    config: SsoConfig,
+    provider: Arc<dyn IdentityProvider>,
+    audit: Arc<dyn AuditLog>,
+    /// `oidc:<fingerprint of issuer and client id>:`.
+    prefix: String,
+    metadata: Mutex<Option<(ProviderMetadata, u64)>>,
+    keys: Mutex<Keys>,
+    pending: Mutex<HashMap<String, Pending>>,
+    seen_logouts: Mutex<HashMap<String, u64>>,
+}
+
+impl Sso {
+    /// Single sign-on with the provider `config` names, reached through
+    /// `provider`, recording refusals in `audit`.
+    #[must_use]
+    pub fn new(
+        config: SsoConfig,
+        provider: Arc<dyn IdentityProvider>,
+        audit: Arc<dyn AuditLog>,
+    ) -> Sso {
+        let prefix = format!(
+            "oidc:{}:",
+            fingerprint(&format!("{}\n{}", config.issuer, config.client_id))
+        );
+        Sso {
+            config,
+            provider,
+            audit,
+            prefix,
+            metadata: Mutex::new(None),
+            keys: Mutex::new(Keys::default()),
+            pending: Mutex::new(HashMap::new()),
+            seen_logouts: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The configuration.
+    #[must_use]
+    pub fn config(&self) -> &SsoConfig {
+        &self.config
+    }
+
+    /// Whether a session with `origin` was opened through this provider,
+    /// with this client id.
+    #[must_use]
+    pub fn owns(&self, origin: &str) -> bool {
+        origin.starts_with(&self.prefix)
+    }
+
+    /// The provider's metadata, fetched at most once an hour.
+    ///
+    /// # Errors
+    ///
+    /// [`SsoError::Provider`] when it cannot be fetched, and
+    /// [`SsoError::Config`] when it names another issuer or an endpoint that
+    /// is not `https` (unless the issuer itself is a local `http` address).
+    pub async fn metadata(&self, now: u64) -> Result<ProviderMetadata, SsoError> {
+        if let Some((metadata, at)) = lock(&self.metadata).clone() {
+            if now < at + CACHE_FOR {
+                return Ok(metadata);
+            }
+        }
+        let metadata = self
+            .provider
+            .metadata(&self.config.issuer)
+            .await
+            .map_err(SsoError::Provider)?;
+        if metadata.issuer != self.config.issuer {
+            return Err(SsoError::Config(format!(
+                "the provider at {} calls itself {:?}; the issuer must match exactly",
+                self.config.issuer, metadata.issuer
+            )));
+        }
+        let endpoints = [
+            Some(&metadata.authorization_endpoint),
+            Some(&metadata.token_endpoint),
+            Some(&metadata.jwks_uri),
+            metadata.userinfo_endpoint.as_ref(),
+            metadata.end_session_endpoint.as_ref(),
+        ];
+        for endpoint in endpoints.into_iter().flatten() {
+            if !secure(endpoint, &self.config.issuer) {
+                return Err(SsoError::Config(format!(
+                    "the provider's endpoint {endpoint:?} is not an https address"
+                )));
+            }
+        }
+        if let Some(methods) = &metadata.code_challenge_methods_supported {
+            if !methods.iter().any(|method| method == "S256") {
+                return Err(SsoError::Config(
+                    "the provider does not accept PKCE with S256".to_string(),
+                ));
+            }
+        }
+        *lock(&self.metadata) = Some((metadata.clone(), now));
+        Ok(metadata)
+    }
+
+    /// Starts a sign-in that comes back to `next` (a local path the front
+    /// end checked), remembered on this device when `remember`. Returns
+    /// where to send the browser; the browser keeps `secrets.state`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sso::metadata`].
+    pub async fn begin(
+        &self,
+        secrets: &Secrets,
+        next: String,
+        remember: bool,
+        now: u64,
+    ) -> Result<Started, SsoError> {
+        let metadata = self.metadata(now).await?;
+        let challenge = jws::b64url(&Sha256::digest(secrets.verifier.as_bytes()));
+        let mut scopes = vec!["openid".to_string()];
+        for scope in &self.config.scopes {
+            if !scopes.contains(scope) {
+                scopes.push(scope.clone());
+            }
+        }
+        let query = [
+            ("response_type", "code"),
+            ("client_id", &self.config.client_id),
+            ("redirect_uri", &self.config.redirect_uri),
+            ("scope", &scopes.join(" ")),
+            ("state", &secrets.state),
+            ("nonce", &secrets.nonce),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ];
+        let authorization_url = with_query(&metadata.authorization_endpoint, &query);
+        let mut pending = lock(&self.pending);
+        pending.retain(|_, waiting| now < waiting.started_at + PENDING_FOR);
+        while pending.len() >= MAX_PENDING {
+            let oldest = pending
+                .iter()
+                .min_by_key(|(_, waiting)| waiting.started_at)
+                .map(|(key, _)| key.clone());
+            match oldest {
+                Some(key) => pending.remove(&key),
+                None => break,
+            };
+        }
+        pending.insert(
+            fingerprint(&secrets.state),
+            Pending {
+                nonce: secrets.nonce.clone(),
+                verifier: secrets.verifier.clone(),
+                next,
+                remember,
+                started_at: now,
+            },
+        );
+        Ok(Started { authorization_url })
+    }
+
+    /// Completes the sign-in the provider's answer `callback` belongs to.
+    /// `browser_state` is the `state` the browser kept. A refusal after the
+    /// sign-in was found is recorded in the audit log.
+    ///
+    /// # Errors
+    ///
+    /// [`SsoError::State`] when the answer belongs to no sign-in this browser
+    /// started (or it was already used, or is too old);
+    /// [`SsoError::Refused`] when the provider said no or names another
+    /// issuer; [`SsoError::Provider`] and [`SsoError::Config`] as
+    /// [`Sso::metadata`]; [`SsoError::Token`] when a token fails a check;
+    /// [`SsoError::NotAllowed`] when the person gets no role.
+    pub async fn finish(
+        &self,
+        callback: &Callback,
+        browser_state: Option<&str>,
+        now: u64,
+    ) -> Result<SignedIn, SsoError> {
+        let Some(state) = callback.state.as_deref().filter(|state| !state.is_empty()) else {
+            return Err(SsoError::State("the answer has no state".into()));
+        };
+        // The sign-in is used up whatever happens next.
+        let pending = lock(&self.pending).remove(&fingerprint(state));
+        let Some(pending) = pending else {
+            return Err(SsoError::State(
+                "it is unknown, was already used, or the server restarted".into(),
+            ));
+        };
+        let same_browser = browser_state.is_some_and(|kept| {
+            use subtle_eq::ConstantTimeEq;
+            kept.as_bytes().ct_eq(state.as_bytes())
+        });
+        if !same_browser {
+            return Err(self
+                .refuse(
+                    "unknown",
+                    SsoError::State("it was started in another browser".into()),
+                    now,
+                )
+                .await);
+        }
+        if now >= pending.started_at + PENDING_FOR {
+            return Err(self
+                .refuse(
+                    "unknown",
+                    SsoError::State("it took more than ten minutes".into()),
+                    now,
+                )
+                .await);
+        }
+        match self.complete(callback, &pending, now).await {
+            Ok(signed_in) => Ok(signed_in),
+            Err((who, error)) => Err(self.refuse(&who, error, now).await),
+        }
+    }
+
+    async fn complete(
+        &self,
+        callback: &Callback,
+        pending: &Pending,
+        now: u64,
+    ) -> Result<SignedIn, (String, SsoError)> {
+        let unknown = |error| ("unknown".to_string(), error);
+        let metadata = self.metadata(now).await.map_err(unknown)?;
+        // Mix-up: an answer must come from this provider.
+        match &callback.iss {
+            Some(iss) if iss != &self.config.issuer => {
+                return Err(unknown(SsoError::Refused(format!(
+                    "the answer comes from the issuer {iss:?}, not the configured one"
+                ))))
+            }
+            None if metadata.authorization_response_iss_parameter_supported == Some(true) => {
+                return Err(unknown(SsoError::Refused(
+                    "the answer does not name its issuer, though the provider says it always does"
+                        .into(),
+                )))
+            }
+            _ => {}
+        }
+        if let Some(error) = &callback.error {
+            return Err(unknown(SsoError::Refused(plain(error))));
+        }
+        let Some(code) = callback.code.as_deref().filter(|code| !code.is_empty()) else {
+            return Err(unknown(SsoError::Refused("the answer has no code".into())));
+        };
+        let tokens = self
+            .provider
+            .exchange(&CodeExchange {
+                token_endpoint: metadata.token_endpoint.clone(),
+                code: code.to_string(),
+                redirect_uri: self.config.redirect_uri.clone(),
+                client_id: self.config.client_id.clone(),
+                client_secret: self.config.client_secret.clone(),
+                code_verifier: pending.verifier.clone(),
+            })
+            .await
+            .map_err(|error| unknown(SsoError::Provider(error)))?;
+        let Some(id_token) = tokens.id_token.as_deref() else {
+            return Err(unknown(SsoError::Token(
+                "the provider sent no ID token (is the openid scope allowed?)".into(),
+            )));
+        };
+        let verified = self
+            .verify(id_token, &metadata, now)
+            .await
+            .map_err(unknown)?;
+        let subject = self
+            .check_id_token(&verified.claims, &pending.nonce, now)
+            .map_err(|why| unknown(SsoError::Token(why)))?;
+        if let (Some(ClaimValue::Text(at_hash)), Some(access_token)) = (
+            verified.claims.get("at_hash"),
+            tokens.access_token.as_deref(),
+        ) {
+            if at_hash != &jws::left_half_hash(verified.alg, access_token) {
+                return Err(unknown(SsoError::Token(
+                    "at_hash does not match the access token".into(),
+                )));
+            }
+        }
+        let mut claims = verified.claims;
+        if self.config.userinfo {
+            if let (Some(endpoint), Some(access_token)) =
+                (&metadata.userinfo_endpoint, tokens.access_token.as_deref())
+            {
+                let extra = self
+                    .provider
+                    .userinfo(endpoint, access_token)
+                    .await
+                    .map_err(|error| unknown(SsoError::Provider(error)))?;
+                if extra.get("sub").and_then(ClaimValue::as_text) != Some(subject.as_str()) {
+                    return Err(unknown(SsoError::Token(
+                        "the userinfo answer is about another subject".into(),
+                    )));
+                }
+                for (name, value) in extra {
+                    // The signed token's claims win over the userinfo answer.
+                    claims.entry(name).or_insert(value);
+                }
+            }
+        }
+        let name = self.name_for(&claims, &subject);
+        let Some(role) = self.config.roles.role(&claims) else {
+            return Err((
+                name.clone(),
+                SsoError::NotAllowed(format!(
+                    "{name} signed in at the provider, but no value of the claim {:?} is listed as an operator or viewer group",
+                    self.config.roles.claim
+                )),
+            ));
+        };
+        let mut origin = format!("{}{}", self.prefix, fingerprint(&subject));
+        if let Some(sid) = claims.get("sid").and_then(ClaimValue::as_text) {
+            origin.push(':');
+            origin.push_str(&fingerprint(sid));
+        }
+        Ok(SignedIn {
+            principal: Principal { name, role },
+            origin,
+            next: pending.next.clone(),
+            remember: pending.remember,
+        })
+    }
+
+    /// Records a refused sign-in, and returns the error.
+    async fn refuse(&self, who: &str, error: SsoError, now: u64) -> SsoError {
+        self.record(who, SIGN_IN_ACTION, &error, now).await;
+        error
+    }
+
+    async fn record(&self, who: &str, action: &str, error: &SsoError, now: u64) {
+        let event = AuditEvent {
+            at: time::rfc3339(now),
+            actor: who.to_string(),
+            action: action.to_string(),
+            target: self.config.issuer.clone(),
+            outcome: AuditOutcome::Refused(error.to_string()),
+        };
+        // A refusal changes nothing, so it goes ahead even unrecorded.
+        let _ = self.audit.record(event).await;
+    }
+
+    /// Checks `token`'s signature with the provider's keys, fetching them
+    /// again when the token names a key that is not known yet.
+    async fn verify(
+        &self,
+        token: &str,
+        metadata: &ProviderMetadata,
+        now: u64,
+    ) -> Result<Verified, SsoError> {
+        let parsed = jws::parse(token).map_err(token_error)?;
+        let set = self.key_set(metadata, now, false).await?;
+        match parsed.verify(&set) {
+            Err(JwsError::UnknownKey) if self.may_refresh(now) => {
+                let set = self.key_set(metadata, now, true).await?;
+                parsed.verify(&set).map_err(token_error)
+            }
+            other => other.map_err(token_error),
+        }
+    }
+
+    fn may_refresh(&self, now: u64) -> bool {
+        let mut keys = lock(&self.keys);
+        let allowed = keys
+            .forced_at
+            .is_none_or(|at| now >= at + KEYS_REFRESH_EVERY);
+        if allowed {
+            keys.forced_at = Some(now);
+        }
+        allowed
+    }
+
+    async fn key_set(
+        &self,
+        metadata: &ProviderMetadata,
+        now: u64,
+        force: bool,
+    ) -> Result<JwkSet, SsoError> {
+        if !force {
+            let keys = lock(&self.keys);
+            if let Some(set) = &keys.set {
+                if now < keys.fetched_at + CACHE_FOR {
+                    return Ok(set.clone());
+                }
+            }
+        }
+        let set = self
+            .provider
+            .keys(&metadata.jwks_uri)
+            .await
+            .map_err(SsoError::Provider)?;
+        let mut keys = lock(&self.keys);
+        keys.set = Some(set.clone());
+        keys.fetched_at = now;
+        Ok(set)
+    }
+
+    /// Checks the claims every token from the provider must have right:
+    /// issuer, audience and authorized party.
+    fn check_common(&self, claims: &Claims) -> Result<(), String> {
+        match claims.get("iss").and_then(ClaimValue::as_text) {
+            Some(iss) if iss == self.config.issuer => {}
+            Some(iss) => return Err(format!("it was issued by {iss:?}")),
+            None => return Err("it names no issuer".into()),
+        }
+        let client = self.config.client_id.as_str();
+        let audiences: Vec<&str> = match claims.get("aud") {
+            Some(ClaimValue::Text(aud)) => vec![aud.as_str()],
+            Some(ClaimValue::List(list)) => list.iter().filter_map(ClaimValue::as_text).collect(),
+            _ => Vec::new(),
+        };
+        if !audiences.contains(&client) {
+            return Err("it is meant for another client (aud)".into());
+        }
+        match claims.get("azp").and_then(ClaimValue::as_text) {
+            Some(azp) if azp != client => {
+                return Err("it was obtained by another client (azp)".into())
+            }
+            None if audiences.len() > 1 => {
+                return Err("it has several audiences and no authorized party (azp)".into())
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Checks an ID token's claims at `now`; returns its subject.
+    fn check_id_token(&self, claims: &Claims, nonce: &str, now: u64) -> Result<String, String> {
+        self.check_common(claims)?;
+        let exp = number(claims, "exp").ok_or("it has no expiry (exp)")?;
+        if now >= exp.saturating_add(LEEWAY) {
+            return Err("it has expired".into());
+        }
+        let iat = number(claims, "iat").ok_or("it has no issue time (iat)")?;
+        if iat > now + LEEWAY {
+            return Err("it was issued in the future".into());
+        }
+        match claims.get("nonce").and_then(ClaimValue::as_text) {
+            Some(sent) if sent == nonce => {}
+            Some(_) => return Err("its nonce belongs to another sign-in".into()),
+            None => return Err("it has no nonce".into()),
+        }
+        subject(claims)
+    }
+
+    /// The name of the person in `claims`: the configured claim when it is
+    /// a plain name (letters, digits, `- _ . @`, at most 64), else
+    /// `sso-` and a fingerprint of the subject.
+    fn name_for(&self, claims: &Claims, subject: &str) -> String {
+        let named = claim_texts(claims, &self.config.name_claim)
+            .first()
+            .map(|name| (*name).to_string())
+            .unwrap_or_else(|| subject.to_string());
+        let plain = !named.is_empty()
+            && named.len() <= 64
+            && named
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
+        if plain {
+            named
+        } else {
+            format!("sso-{}", &fingerprint(subject)[..12])
+        }
+    }
+
+    /// Reads a back-channel logout token the provider posted, at `now`, and
+    /// says which sessions it ends. A refused token is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`SsoError::Token`] when the token fails a check (signature, issuer,
+    /// audience, age, the logout event, a nonce, no subject or session, a
+    /// `jti` seen before), and [`SsoError::Provider`] or
+    /// [`SsoError::Config`] when the provider's keys cannot be read.
+    pub async fn logout_target(&self, token: &str, now: u64) -> Result<LogoutTarget, SsoError> {
+        match self.read_logout(token, now).await {
+            Ok(target) => Ok(target),
+            Err(error) => {
+                self.record("provider", LOGOUT_ACTION, &error, now).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn read_logout(&self, token: &str, now: u64) -> Result<LogoutTarget, SsoError> {
+        let metadata = self.metadata(now).await?;
+        let verified = self.verify(token, &metadata, now).await?;
+        if let Some(typ) = &verified.typ {
+            let typ = typ.to_ascii_lowercase();
+            if typ != "logout+jwt" && typ != "application/logout+jwt" {
+                return Err(SsoError::Token(format!("its type is {typ:?}")));
+            }
+        }
+        let claims = &verified.claims;
+        self.check_common(claims).map_err(SsoError::Token)?;
+        let iat = number(claims, "iat").ok_or(SsoError::Token("it has no issue time".into()))?;
+        if iat > now + LEEWAY || now > iat + PENDING_FOR {
+            return Err(SsoError::Token("it is too old or from the future".into()));
+        }
+        if number(claims, "exp").is_some_and(|exp| now >= exp.saturating_add(LEEWAY)) {
+            return Err(SsoError::Token("it has expired".into()));
+        }
+        let is_logout = matches!(
+            claims.get("events"),
+            Some(ClaimValue::Map(events)) if matches!(events.get(BACKCHANNEL_EVENT), Some(ClaimValue::Map(_)))
+        );
+        if !is_logout {
+            return Err(SsoError::Token("it is not a logout token".into()));
+        }
+        if claims.contains_key("nonce") {
+            return Err(SsoError::Token("a logout token has no nonce".into()));
+        }
+        let subject = claims.get("sub").and_then(ClaimValue::as_text);
+        let session = claims.get("sid").and_then(ClaimValue::as_text);
+        if subject.is_none() && session.is_none() {
+            return Err(SsoError::Token(
+                "it names neither a subject nor a session".into(),
+            ));
+        }
+        let jti = claims
+            .get("jti")
+            .and_then(ClaimValue::as_text)
+            .ok_or(SsoError::Token("it has no jti".into()))?;
+        {
+            let mut seen = lock(&self.seen_logouts);
+            seen.retain(|_, until| now < *until);
+            let key = fingerprint(jti);
+            if seen.contains_key(&key) {
+                return Err(SsoError::Token("it was already used (jti)".into()));
+            }
+            seen.insert(key, iat + PENDING_FOR + LEEWAY);
+        }
+        Ok(LogoutTarget {
+            provider: self.prefix.clone(),
+            subject: subject.map(fingerprint),
+            session: session.map(fingerprint),
+        })
+    }
+
+    /// Where to send a browser to sign out at the provider too, when the
+    /// configuration asks for it and the provider offers it.
+    pub async fn end_session_url(&self, now: u64) -> Option<String> {
+        if !self.config.logout {
+            return None;
+        }
+        let metadata = self.metadata(now).await.ok()?;
+        let endpoint = metadata.end_session_endpoint?;
+        Some(with_query(
+            &endpoint,
+            &[
+                ("client_id", &self.config.client_id),
+                (
+                    "post_logout_redirect_uri",
+                    &self.config.post_logout_redirect_uri,
+                ),
+            ],
+        ))
+    }
+}
+
+/// A tiny constant-time comparison, so the app crate needs no other crate
+/// for it.
+mod subtle_eq {
+    pub(super) trait ConstantTimeEq {
+        fn ct_eq(&self, other: &Self) -> bool;
+    }
+
+    impl ConstantTimeEq for [u8] {
+        fn ct_eq(&self, other: &[u8]) -> bool {
+            if self.len() != other.len() {
+                return false;
+            }
+            let mut diff = 0u8;
+            for (a, b) in self.iter().zip(other) {
+                diff |= a ^ b;
+            }
+            std::hint::black_box(diff) == 0
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn token_error(error: JwsError) -> SsoError {
+    SsoError::Token(error.to_string())
+}
+
+/// The first 16 hexadecimal digits of the SHA-256 of `text`.
+fn fingerprint(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A whole number of seconds a claim holds.
+fn number(claims: &Claims, name: &str) -> Option<u64> {
+    let value = claims.get(name)?.as_number()?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let whole = value as u64;
+    (value.is_finite() && value >= 0.0).then_some(whole)
+}
+
+fn subject(claims: &Claims) -> Result<String, String> {
+    match claims.get("sub").and_then(ClaimValue::as_text) {
+        Some(sub) if !sub.is_empty() && sub.len() <= 255 => Ok(sub.to_string()),
+        _ => Err("it has no valid subject (sub)".into()),
+    }
+}
+
+/// The strings a claim holds: itself, or the strings of its list. `path`
+/// is a claim name, or a dotted path into nested objects.
+fn claim_texts<'a>(claims: &'a Claims, path: &str) -> Vec<&'a str> {
+    let value = claims.get(path).or_else(|| {
+        let mut parts = path.split('.');
+        let mut value = claims.get(parts.next()?)?;
+        for part in parts {
+            match value {
+                ClaimValue::Map(map) => value = map.get(part)?,
+                _ => return None,
+            }
+        }
+        Some(value)
+    });
+    match value {
+        Some(ClaimValue::Text(text)) => vec![text.as_str()],
+        Some(ClaimValue::List(list)) => list.iter().filter_map(ClaimValue::as_text).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `endpoint` may be used with the provider `issuer`: `https`, or
+/// `http` when the issuer itself is a local `http` address.
+fn secure(endpoint: &str, issuer: &str) -> bool {
+    endpoint.starts_with("https://")
+        || (issuer.starts_with("http://") && endpoint.starts_with("http://"))
+}
+
+/// The provider's error code, kept to plain characters and 100 of them.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
+        .take(100)
+        .collect()
+}
+
+/// `base` with `pairs` added to its query, percent-encoded.
+fn with_query(base: &str, pairs: &[(&str, &str)]) -> String {
+    let mut url = base.to_string();
+    let mut separator = if base.contains('?') { '&' } else { '?' };
+    for (name, value) in pairs {
+        url.push(separator);
+        url.push_str(&encode(name));
+        url.push('=');
+        url.push_str(&encode(value));
+        separator = '&';
+    }
+    url
+}
+
+/// Percent-encodes everything but the unreserved characters (RFC 3986).
+pub(crate) fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
