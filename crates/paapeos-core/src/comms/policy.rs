@@ -50,6 +50,50 @@ pub struct CommsSettings {
     /// How long a deduplication key holds: a second message with the same
     /// key for the same recipient within this many seconds is not sent.
     pub dedup_seconds: u64,
+    /// Which events of the bus become messages, and for whom:
+    /// `[[comms.events]]`.
+    pub events: Vec<EventRule>,
+}
+
+/// One rule turning events of the bus into messages: every event of these
+/// topics becomes a message of this kind and priority to each recipient.
+/// An app's topic (`app:<id>`) only gives messages while the app is
+/// enabled, granted `notify`, and declares the event `notify = "opt_in"`:
+/// the same rule as the notification centre's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventRule {
+    /// The topics: `health`, `actions`, `apps`, `tasks` or `app:<id>`.
+    pub topics: Vec<crate::events::Topic>,
+    /// The kind of the messages.
+    #[serde(default = "notice")]
+    pub kind: MessageKind,
+    /// Their priority.
+    #[serde(default)]
+    pub priority: Priority,
+    /// Who gets them: user names, or e-mail addresses.
+    pub to: Vec<String>,
+}
+
+fn notice() -> MessageKind {
+    MessageKind::Notice
+}
+
+impl EventRule {
+    /// The recipients, each a user (a name) or an address (with `@`).
+    #[must_use]
+    pub fn recipients(&self) -> Vec<Recipient> {
+        self.to
+            .iter()
+            .map(|to| {
+                if to.contains('@') {
+                    Recipient::Address(to.clone())
+                } else {
+                    Recipient::User(to.clone())
+                }
+            })
+            .collect()
+    }
 }
 
 impl Default for CommsSettings {
@@ -64,6 +108,7 @@ impl Default for CommsSettings {
             digest: DigestSettings::default(),
             retry: RetrySettings::default(),
             dedup_seconds: 86_400,
+            events: Vec::new(),
         }
     }
 }
@@ -524,6 +569,31 @@ impl CommsSettings {
         if let Some(quiet) = &self.quiet_hours {
             quiet.validate()?;
         }
+        for (index, rule) in self.events.iter().enumerate() {
+            let at = format!("[[comms.events]] number {}", index + 1);
+            if rule.topics.is_empty() || rule.to.is_empty() {
+                return Err(format!("{at}: topics and to may not be empty"));
+            }
+            if rule
+                .topics
+                .iter()
+                .any(|topic| matches!(topic, crate::events::Topic::Unknown(_)))
+            {
+                return Err(format!(
+                    "{at}: topics are health, actions, apps, tasks or app:<id>"
+                ));
+            }
+            if rule.kind == MessageKind::Unknown {
+                return Err(format!(
+                    "{at}: kind is alert, notice, transactional or digest"
+                ));
+            }
+            for recipient in rule.recipients() {
+                recipient
+                    .validate()
+                    .map_err(|error| format!("{at} to: {error}"))?;
+            }
+        }
         if self.rate_limit.per_recipient > 0 && self.rate_limit.window_seconds == 0 {
             return Err("[comms.rate_limit] window_seconds must be above 0".to_string());
         }
@@ -578,6 +648,19 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_event_topic_is_refused() {
+        assert!(
+            toml::from_str::<CommsSettings>(
+                "[[events]]\ntopics = [\"everything\"]\nto = [\"ana\"]"
+            )
+            .is_err()
+                || parse("[[events]]\ntopics = [\"everything\"]\nto = [\"ana\"]")
+                    .validate()
+                    .is_err()
+        );
+    }
+
+    #[test]
     fn off_by_default_and_valid_empty() {
         let settings = parse("");
         assert!(!settings.enabled);
@@ -620,7 +703,19 @@ mod tests {
             attempts = 3
             base_seconds = 5
             max_seconds = 60
+            [[events]]
+            topics = ["health", "app:finance"]
+            kind = "alert"
+            priority = "high"
+            to = ["ana", "ops@example.com"]
             "#,
+        );
+        assert_eq!(
+            settings.events[0].recipients(),
+            vec![
+                Recipient::User("ana".into()),
+                Recipient::Address("ops@example.com".into())
+            ]
         );
         assert_eq!(settings.validate(), Ok(()));
         assert_eq!(settings.channels["mail"].adapter, "smtp");
@@ -649,6 +744,8 @@ mod tests {
             "[retry]\nbase_seconds = 10\nmax_seconds = 5",
             "[rate_limit]\nper_recipient = 1\nwindow_seconds = 0",
             "[channels.\"bad name\"]\nadapter = \"smtp\"",
+            "[[events]]\ntopics = []\nto = [\"ana\"]",
+            "[[events]]\ntopics = [\"health\"]\nto = [\"not valid@\"]",
         ] {
             assert!(parse(raw).validate().is_err(), "{raw}");
         }

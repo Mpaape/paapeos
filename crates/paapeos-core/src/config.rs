@@ -91,6 +91,10 @@ pub struct Config {
     /// `[events]`: how many events the event log keeps.
     #[serde(default)]
     pub events: Events,
+    /// `[comms]`: the communications layer (ADR 18). Off by default, so an
+    /// installation without it sends nothing and behaves as before.
+    #[serde(default)]
+    pub comms: crate::comms::CommsSettings,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -517,6 +521,7 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         SectionCatalog::new(self.sections.clone())
             .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        self.comms.validate().map_err(ConfigError::Invalid)?;
         if !(100..=1_000_000).contains(&self.events.retention) {
             return Err(ConfigError::Invalid(
                 "events.retention must be from 100 to 1000000".to_string(),

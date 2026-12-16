@@ -36,6 +36,6 @@ pub use outbox::{
     OutboxQuery, Outcome, Reason, StoredMessage, DETAIL_MAX,
 };
 pub use policy::{
-    jitter_seed, validate_topic, ChannelEntry, CommsSettings, DigestSettings, QuietHours,
-    RateLimit, RetrySettings, Route, Routed, UserAddresses,
+    jitter_seed, validate_topic, ChannelEntry, CommsSettings, DigestSettings, EventRule,
+    QuietHours, RateLimit, RetrySettings, Route, Routed, UserAddresses,
 };
