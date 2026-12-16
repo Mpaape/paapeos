@@ -1,4 +1,4 @@
-//! Single sign-on: paapeOS as an OpenID Connect relying party (ADR 10).
+//! Single sign-on: paapeOS as an OpenID Connect relying party (ADR 17).
 //!
 //! A person who chooses "Sign in with …" is sent to the provider with the
 //! authorization code flow and PKCE ([`Sso::begin`]). The provider sends
