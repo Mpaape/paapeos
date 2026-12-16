@@ -31,9 +31,9 @@ pub use message::{
     USER_MAX,
 };
 pub use outbox::{
-    digest_text, fixed_address, AddressKind, ChannelStats, Delivery, DeliveryId, DeliveryState,
-    DigestMerge, Enqueued, Envelope, MessageId, NewDelivery, NewMessage, Notification, OutboxQuery,
-    Outcome, Reason, StoredMessage, DETAIL_MAX,
+    digest_text, fixed_address, AddressKind, CentreNotice, ChannelStats, Delivery, DeliveryId,
+    DeliveryState, DigestMerge, Enqueued, Envelope, MessageId, NewDelivery, NewMessage,
+    OutboxQuery, Outcome, Reason, StoredMessage, DETAIL_MAX,
 };
 pub use policy::{
     jitter_seed, validate_topic, ChannelEntry, CommsSettings, DigestSettings, QuietHours,

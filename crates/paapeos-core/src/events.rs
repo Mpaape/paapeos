@@ -108,6 +108,23 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
+    /// A message of the communications layer, in one person's notification
+    /// centre (ADR 18). It is never appended to the event log nor given to
+    /// subscribers: the in-product channel writes it for its one recipient.
+    Message {
+        /// The message's kind.
+        message_kind: crate::comms::MessageKind,
+        /// Its priority.
+        priority: crate::comms::Priority,
+        /// Its subject.
+        subject: String,
+        /// Its plain text.
+        text: String,
+        /// Who handed it over: an operator's name, or an app.
+        source: String,
+        /// The outbox delivery that listed it.
+        delivery: u64,
+    },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
     #[serde(other)]
@@ -128,7 +145,7 @@ impl EventKind {
             | EventKind::AppStateChanged { .. } => Topic::Apps,
             EventKind::TaskFinished { .. } => Topic::Tasks,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
-            EventKind::Unknown => return None,
+            EventKind::Message { .. } | EventKind::Unknown => return None,
         })
     }
 
@@ -145,6 +162,7 @@ impl EventKind {
             EventKind::AppStateChanged { .. } => "app_state_changed",
             EventKind::TaskFinished { .. } => "task_finished",
             EventKind::AppEvent { .. } => "app_event",
+            EventKind::Message { .. } => "message",
             EventKind::Unknown => "unknown",
         }
     }

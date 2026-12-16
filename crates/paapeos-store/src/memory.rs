@@ -1,16 +1,22 @@
 //! Everything in memory: what runs when no `[state] path` is set.
 
+use crate::comms as outbox;
 use crate::platform;
 use crate::pool::{self as records, inverted, within, Entry, Table, Tables, TablesMut};
 use crate::{health_code, health_from};
 use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::async_trait;
+use paapeos_core::comms::{
+    CentreNotice, ChannelStats, Delivery, DeliveryId, DigestMerge, Enqueued, MessageId, NewMessage,
+    OutboxQuery, StoredMessage,
+};
 use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, HealthSample};
 use paapeos_core::pool::{
     Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
     SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
 };
+use paapeos_core::ports::OutboxStore;
 use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
     AuditLog, HealthHistory, MachineRegistry, ProviderResult, SessionStore, StateStore, TaskStore,
@@ -489,6 +495,67 @@ impl TaskStore for MemoryStore {
     }
 }
 
+#[async_trait]
+impl OutboxStore for MemoryStore {
+    async fn enqueue(&self, new: NewMessage) -> ProviderResult<Enqueued> {
+        self.pool_write(move |tables| outbox::enqueue(tables, &new))
+    }
+
+    async fn message(&self, id: MessageId) -> ProviderResult<Option<StoredMessage>> {
+        self.pool(move |tables| outbox::message(tables, id))
+    }
+
+    async fn delivery(&self, id: DeliveryId) -> ProviderResult<Option<Delivery>> {
+        self.pool(move |tables| outbox::delivery(tables, id))
+    }
+
+    async fn deliveries(&self, query: OutboxQuery) -> ProviderResult<Vec<Delivery>> {
+        self.pool(move |tables| outbox::deliveries(tables, &query))
+    }
+
+    async fn due(&self, now: u64, limit: usize) -> ProviderResult<Vec<Delivery>> {
+        self.pool(move |tables| outbox::due(tables, now, limit))
+    }
+
+    async fn in_flight(&self) -> ProviderResult<Vec<Delivery>> {
+        self.pool(|tables| outbox::in_flight(tables))
+    }
+
+    async fn update(&self, delivery: Delivery, expected: u64) -> ProviderResult<bool> {
+        self.pool_write(move |tables| outbox::update(tables, delivery, expected))
+    }
+
+    async fn deliver_to_centre(
+        &self,
+        delivery: Delivery,
+        expected: u64,
+        notice: CentreNotice,
+    ) -> ProviderResult<bool> {
+        self.pool_write(move |tables| {
+            outbox::deliver_to_centre(tables, delivery, expected, &notice)
+        })
+    }
+
+    async fn merge_digest(&self, merge: DigestMerge) -> ProviderResult<Option<Enqueued>> {
+        self.pool_write(move |tables| outbox::merge_digest(tables, &merge))
+    }
+
+    async fn sent_since(
+        &self,
+        channel: &str,
+        address: &str,
+        since: u64,
+    ) -> ProviderResult<Vec<u64>> {
+        let (channel, address) = (channel.to_string(), address.to_string());
+        self.pool(move |tables| outbox::sent_since(tables, &channel, &address, since))
+    }
+
+    async fn channel_stats(&self, channel: &str) -> ProviderResult<ChannelStats> {
+        let channel = channel.to_string();
+        self.pool(move |tables| outbox::stats(tables, &channel))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,6 +563,12 @@ mod tests {
     use crate::pool::contract as pool;
     use paapeos_core::model::AuditOutcome;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn keeps_an_outbox() {
+        let store = MemoryStore::default();
+        crate::comms::contract::outbox(&store, &store).await;
+    }
 
     #[tokio::test]
     async fn keeps_state() {

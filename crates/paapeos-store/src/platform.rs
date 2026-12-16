@@ -339,6 +339,45 @@ pub(crate) fn deliver(
     tables.put(Table::NotifyMeta, DELIVERED, &number_key(event.seq))
 }
 
+/// Gives one person a notification of `kind` without writing an event:
+/// it takes the next number of the event log's sequence, so it is unique
+/// and sorts with the person's other notifications, and the log itself
+/// only shows a gap. Used by the in-product channel of the
+/// communications layer (ADR 18), inside the transaction that marks its
+/// delivery delivered.
+pub(crate) fn notify_one(
+    tables: &mut impl TablesMut,
+    user: &str,
+    kind: EventKind,
+    unix: u64,
+    keep: usize,
+) -> ProviderResult<u64> {
+    let seq = next_event(tables)?;
+    let after = seq
+        .checked_add(1)
+        .ok_or_else(|| ProviderError::Invalid("state store: the event counter is full".into()))?;
+    tables.put(Table::EventMeta, NEXT_EVENT, &number_key(after))?;
+    let notification = Notification {
+        id: seq,
+        read: false,
+        event: Event {
+            seq,
+            at: time::rfc3339(unix),
+            kind,
+        },
+    };
+    tables.put(
+        Table::Notifications,
+        &notification_key(user, seq)?,
+        &encode(&notification)?,
+    )?;
+    let kept = user_notifications(tables, user, usize::MAX)?;
+    for (key, _) in kept.iter().skip(keep.max(1)) {
+        tables.remove(Table::Notifications, key)?;
+    }
+    Ok(seq)
+}
+
 pub(crate) fn notifications(
     tables: &impl Tables,
     user: &str,

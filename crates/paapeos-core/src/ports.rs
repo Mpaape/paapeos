@@ -1548,17 +1548,21 @@ pub trait OutboxStore: Send + Sync {
     async fn update(&self, delivery: crate::comms::Delivery, expected: u64)
         -> ProviderResult<bool>;
 
-    /// Marks a delivery delivered and lists `notification`, in one
-    /// transaction, if the delivery is still at version `expected`.
+    /// Marks a delivery delivered and gives `notice` to its person in the
+    /// notification centre, in one transaction, if the delivery is still at
+    /// version `expected`. The notification takes the next number of the
+    /// event log's sequence, so it is unique for the person and sorts with
+    /// the centre's other notifications, but no event is written: a message
+    /// for one person never reaches the event log or its streams.
     ///
     /// # Errors
     ///
     /// When the store cannot be used.
-    async fn deliver_to_list(
+    async fn deliver_to_centre(
         &self,
         delivery: crate::comms::Delivery,
         expected: u64,
-        notification: crate::comms::Notification,
+        notice: crate::comms::CentreNotice,
     ) -> ProviderResult<bool>;
 
     /// Writes a digest and marks the deliveries it collects merged into
@@ -1591,23 +1595,4 @@ pub trait OutboxStore: Send + Sync {
     ///
     /// When the store cannot be read.
     async fn channel_stats(&self, channel: &str) -> ProviderResult<crate::comms::ChannelStats>;
-
-    /// A user's notifications, newest first.
-    ///
-    /// # Errors
-    ///
-    /// When the store cannot be read.
-    async fn notifications(
-        &self,
-        user: &str,
-        limit: usize,
-    ) -> ProviderResult<Vec<crate::comms::Notification>>;
-
-    /// Marks one of a user's notifications read; `false` when they have no
-    /// such notification.
-    ///
-    /// # Errors
-    ///
-    /// When the store cannot be used.
-    async fn mark_read(&self, user: &str, id: crate::comms::DeliveryId) -> ProviderResult<bool>;
 }

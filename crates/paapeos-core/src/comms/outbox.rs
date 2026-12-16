@@ -368,14 +368,14 @@ pub enum AddressKind {
     Fixed,
 }
 
-/// A notification of the in-product list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Notification {
-    /// The delivery that put it there (one per delivery, so delivering
-    /// twice cannot list it twice).
-    pub id: DeliveryId,
-    /// Whose list.
+/// What the in-product channel gives a person in the notification centre
+/// (ADR 15) for one delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CentreNotice {
+    /// Whose centre.
     pub user: String,
+    /// The delivery that lists it; one notification per delivery.
+    pub delivery: DeliveryId,
     /// The message's kind.
     pub kind: MessageKind,
     /// The message's priority.
@@ -386,10 +386,10 @@ pub struct Notification {
     pub text: String,
     /// Who handed the message over.
     pub source: String,
-    /// When it was listed, as unix seconds.
+    /// When it is listed, as unix seconds.
     pub at: u64,
-    /// Whether the user has read it.
-    pub read: bool,
+    /// How many notifications the person keeps; older ones are dropped.
+    pub keep: usize,
 }
 
 /// A new delivery of a new message.

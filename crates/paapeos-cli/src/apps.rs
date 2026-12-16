@@ -489,6 +489,20 @@ fn event_line(event: &Event) -> Line {
             ),
             if *resolved { Role::Good } else { Role::Warn },
         ),
+        EventKind::Message {
+            subject,
+            source,
+            priority,
+            ..
+        } => (
+            format!("{} · {source} · {}", clean(subject), priority.slug()),
+            match priority {
+                paapeos_core::comms::Priority::Urgent | paapeos_core::comms::Priority::High => {
+                    Role::Warn
+                }
+                _ => Role::Plain,
+            },
+        ),
         EventKind::Unknown => (String::new(), Role::Muted),
     };
     Line::of(
