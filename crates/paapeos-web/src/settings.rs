@@ -26,6 +26,11 @@ pub struct ServerSettings {
     /// request gives it: its `Host` header, and `X-Forwarded-Proto` when a
     /// reverse proxy sets it (else `http`).
     pub public_url: Option<String>,
+    /// The addresses of the reverse proxies in front of this server. Only
+    /// a request from one of them may say, in `X-Forwarded-For`, where its
+    /// client is; any other request is taken to come from the address that
+    /// opened the connection. Empty by default: nothing is trusted.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 impl ServerSettings {
@@ -68,6 +73,7 @@ impl Default for ServerSettings {
             refresh_seconds: 30,
             deadline_seconds: 3,
             public_url: None,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -91,6 +97,14 @@ mod tests {
             parse("deadline_seconds = 0\n").unwrap().deadline(),
             std::time::Duration::from_secs(1)
         );
+    }
+
+    #[test]
+    fn trusted_proxies_are_addresses() {
+        assert!(parse("").unwrap().trusted_proxies.is_empty());
+        let settings = parse("trusted_proxies = [\"192.0.2.1\", \"2001:db8::1\"]\n").unwrap();
+        assert_eq!(settings.trusted_proxies.len(), 2);
+        assert!(parse("trusted_proxies = [\"proxy.example.org\"]\n").is_err());
     }
 
     #[test]

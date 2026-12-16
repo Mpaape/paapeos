@@ -80,10 +80,16 @@ pub(crate) async fn login(
         .await;
     let problem = match opened {
         Ok(Some((_, cookie))) => {
-            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&next)).into_response()
+            // The session this browser had, if any, ends: left open, a copy
+            // of its cookie would work on, and its owner would never present
+            // it again for the copy to be found out.
+            if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+                state.auth.end_session(old).await;
+            }
+            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&next)).into_response();
         }
         Ok(None) => (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken),
-        Err(OpenError::Sessions(SessionError::TooMany { .. })) => {
+        Err(OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full)) => {
             (StatusCode::TOO_MANY_REQUESTS, LoginProblem::TooMany)
         }
         Err(OpenError::Unavailable | OpenError::NoRandomness | OpenError::Sessions(_)) => {

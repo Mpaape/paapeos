@@ -592,6 +592,9 @@ pub(crate) enum ApproveView<'a> {
         approver: Principal,
         /// Whether the caller can send the form: a browser session.
         may_decide: bool,
+        /// Whether a browser it approves can be remembered: sessions
+        /// survive a restart.
+        remembers: bool,
     },
     /// The decision was recorded.
     Done {
@@ -647,7 +650,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                 }
                 p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
             },
-            ApproveView::Confirm { waiting, approver, may_decide } => {
+            ApproveView::Confirm { waiting, approver, may_decide, remembers } => {
                 p class="lead" { (cx.t("device.confirm_lead")) }
                 section class="shelf" {
                     dl class="approve-facts" {
@@ -679,6 +682,18 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                                 }
                             }
                             p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
+                            @if approver.role.may_act() {
+                                label for="token" { (cx.t("device.confirm_token")) }
+                                input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
+                                p id="token-hint" class="hint" { (cx.t("device.confirm_token_hint")) }
+                            }
+                            @if *remembers && waiting.kind == SessionKind::Browser {
+                                div class="remember" {
+                                    input id="remember" name="remember" type="checkbox" value="on" aria-describedby="remember-hint";
+                                    label for="remember" { (cx.t("device.remember")) }
+                                }
+                                p id="remember-hint" class="hint" { (cx.t("device.remember_hint")) }
+                            }
                             div class="decide" {
                                 button type="submit" name="decision" value="approve" class="button primary" { (icon("check")) span { (cx.t("device.approve")) } }
                                 button type="submit" name="decision" value="deny" class="button danger" { (icon("close")) span { (cx.t("device.deny")) } }

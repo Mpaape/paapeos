@@ -261,23 +261,36 @@ pub(crate) struct Resumed {
     pub(crate) csrf: String,
     /// What holds the session.
     pub(crate) kind: SessionKind,
+    /// Whether the device is remembered: its cookie then outlives the
+    /// browser.
+    pub(crate) remember: bool,
     /// The digest of the secret the request presented.
     presented: SecretDigest,
 }
 
-/// A cookie to send: its value and how many seconds the browser keeps it.
+/// A cookie to send: its value, how many seconds the session lasts, and
+/// whether the browser keeps the cookie once it is closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionCookie {
     pub(crate) value: String,
     pub(crate) max_age: u64,
+    /// Whether the device is remembered. When it is not, the cookie has no
+    /// `Max-Age` and goes when the browser closes; the server still ends
+    /// the session after `max_age`.
+    pub(crate) persistent: bool,
 }
 
 impl SessionCookie {
     /// The `Set-Cookie` header value.
     pub(crate) fn header(&self) -> String {
+        let lifetime = if self.persistent {
+            format!("Max-Age={}; ", self.max_age)
+        } else {
+            String::new()
+        };
         format!(
-            "{SESSION_COOKIE}={}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
-            self.value, self.max_age
+            "{SESSION_COOKIE}={}; Path=/; {lifetime}HttpOnly; Secure; SameSite=Strict",
+            self.value
         )
     }
 
@@ -611,6 +624,7 @@ impl Auth {
             SessionCookie {
                 value: format!("{}.{secret}", record.id),
                 max_age: record.expires_at.saturating_sub(now),
+                persistent: record.remember,
             },
         )))
     }
@@ -685,6 +699,7 @@ impl Auth {
             id: record.id,
             csrf,
             kind,
+            remember: record.remember,
             presented,
         })
     }
@@ -739,6 +754,7 @@ impl Auth {
                 Some(SessionCookie {
                     value: format!("{}.{fresh}", session.id),
                     max_age: expires_at.saturating_sub(now),
+                    persistent: session.remember,
                 })
             }
             Ok(Renewal::Issued { .. } | Renewal::Recorded | Renewal::Unchanged) => None,
@@ -790,12 +806,14 @@ impl Auth {
 
     /// Records a device asking to sign in, at `now`: a browser waiting on
     /// the sign-in page, or a program. `device` is its rough name, `from`
-    /// where the request came from.
+    /// where the request came from as the approval screen shows it, and
+    /// `place` as the limits count it.
     pub(crate) async fn request_device(
         &self,
         kind: SessionKind,
         device: String,
         from: String,
+        place: String,
         now: u64,
     ) -> Result<DeviceCode, DeviceLoginError> {
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
@@ -815,8 +833,8 @@ impl Auth {
                     user_code: user_code.clone(),
                     kind,
                     device,
-                    place: from.clone(),
                     from,
+                    place,
                 },
                 now,
             )
@@ -845,13 +863,16 @@ impl Auth {
     }
 
     /// Approves or denies the request waiting with `code`, for the browser
-    /// session `session` of `principal`.
+    /// session `session` of `principal`. Granting a role that may act
+    /// (operator) needs `confirm`, the token the session was opened with,
+    /// typed again: a copy of the session's cookie alone is not enough.
     pub(crate) async fn decide_device(
         &self,
         principal: &Principal,
         session: &str,
         code: &str,
         decision: Decision,
+        confirm: &str,
     ) -> Result<(), DeviceLoginError> {
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let sessions = self
@@ -863,7 +884,24 @@ impl Auth {
             .await
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
+        if let Decision::Approve { role, .. } = decision {
+            let confirmed = self
+                .token(confirm)
+                .is_some_and(|token| token.origin == record.origin);
+            if role.may_act() && !confirmed {
+                // Counted as a lookup, so the token cannot be guessed here.
+                devices
+                    .lookup(principal, code, time::now_unix())
+                    .await
+                    .map_err(DeviceLoginError::Refused)?;
+                return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                    "to grant a role that may act, type the token this device signed in with"
+                        .to_string(),
+                )));
+            }
+        }
         let approver = Approver {
+            session: record.id.clone(),
             principal: principal.clone(),
             origin: record.origin,
             origin_role: record.origin_role,
@@ -891,6 +929,7 @@ impl Auth {
             .poll(id, &SecretDigest(digest(secret)), kind, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
+        let collecting = id.to_string();
         let grant = match polled {
             Poll::Pending { expires_at } => return Ok(Collected::Waiting { expires_at }),
             Poll::SlowDown {
@@ -907,7 +946,7 @@ impl Auth {
             Poll::Invalid => return Ok(Collected::Invalid),
             Poll::Approved(grant) => grant,
         };
-        let (record, secret) = self
+        let opened = self
             .open(
                 |id, secret| NewSession {
                     id,
@@ -918,16 +957,37 @@ impl Auth {
                     kind: grant.kind,
                     device: grant.device.clone(),
                     approved_from: Some(grant.approved_from.clone()),
-                    remember: true,
+                    approved_by: Some(grant.approved_by.clone()),
+                    remember: grant.remember,
                 },
                 now,
             )
-            .await
-            .map_err(|error| match error {
-                OpenError::Unavailable => DeviceLoginError::Unavailable,
-                OpenError::NoRandomness => DeviceLoginError::NoRandomness,
-                OpenError::Sessions(error) => DeviceLoginError::Sessions(error),
-            })?;
+            .await;
+        let (record, secret) = match opened {
+            Ok(opened) => {
+                devices.collected(&collecting).await;
+                opened
+            }
+            Err(error) => {
+                // The approval is kept: the device collects it at its next
+                // poll, once the cause (a full table, a store or audit log
+                // that failed) is gone, or the request expires.
+                if let OpenError::Sessions(error) = &error {
+                    report(error);
+                }
+                return Ok(match devices.give_back(&collecting, now).await {
+                    Poll::SlowDown {
+                        interval,
+                        expires_at,
+                    } => Collected::SlowDown {
+                        interval,
+                        expires_at,
+                    },
+                    Poll::Expired => Collected::Expired,
+                    _ => Collected::Invalid,
+                });
+            }
+        };
         let max_age = record.expires_at.saturating_sub(now);
         Ok(match kind {
             SessionKind::Device => Collected::Credential(DeviceCredential {
@@ -941,6 +1001,7 @@ impl Auth {
             _ => Collected::Cookie(SessionCookie {
                 value: format!("{}.{secret}", record.id),
                 max_age,
+                persistent: record.remember,
             }),
         })
     }
@@ -1298,6 +1359,7 @@ mod tests {
         let cookie = SessionCookie {
             value: format!("{id}.{secret}"),
             max_age: 60,
+            persistent: true,
         };
         let header = cookie.header();
         for attribute in [
@@ -1366,11 +1428,7 @@ mod tests {
     async fn a_session_not_remembered_ends_when_the_browser_closes() {
         let store = Arc::new(MemoryStore::default());
         let auth = with_store(&entry("phone", "operator", PHONE), &store);
-        let (_, cookie) = auth
-            .open_session(PHONE, "", false)
-            .await
-            .unwrap()
-            .unwrap();
+        let (_, cookie) = auth.open_session(PHONE, "", false).await.unwrap().unwrap();
         let header = cookie.header();
         assert!(!header.contains("Max-Age"), "{header}");
         assert!(!header.contains("Expires"), "{header}");
@@ -1379,9 +1437,16 @@ mod tests {
         let session = auth.resume(&cookie.value, start).await.unwrap();
         let later = start + paapeos_app::sessions::ROTATE_EVERY;
         let renewed = auth.renew(&session, later).await.expect("a new secret");
-        assert!(!renewed.header().contains("Max-Age"), "{}", renewed.header());
+        assert!(
+            !renewed.header().contains("Max-Age"),
+            "{}",
+            renewed.header()
+        );
         // The server still ends it after session_hours.
-        assert!(auth.resume(&renewed.value, start + 12 * 3600).await.is_none());
+        assert!(auth
+            .resume(&renewed.value, start + 12 * 3600)
+            .await
+            .is_none());
     }
 
     #[tokio::test]
@@ -1406,6 +1471,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(cookie.max_age, 12 * 3600, "nothing is remembered in memory");
+        assert!(!cookie.persistent, "{}", cookie.header());
     }
 
     #[tokio::test]

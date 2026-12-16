@@ -214,7 +214,10 @@ async fn a_remembered_device_stays_signed_in_when_the_server_restarts() {
             assert!(header.contains(attribute), "{header}");
         }
         let (short, header) = sign_in(&server, OPERATOR, TV, false).await;
-        assert_eq!(max_age(&header), 12 * 3600, "not remembered: session_hours");
+        assert!(
+            !header.contains("Max-Age"),
+            "not remembered: gone when the browser closes: {header}"
+        );
         (cookie, short)
         // The server stops: the router, the store and the file are closed.
     };
@@ -251,7 +254,7 @@ async fn sessions_in_memory_promise_nothing_they_cannot_keep() {
     // A form sent with the box ticked anyway gets a session that is not
     // remembered.
     let (cookie, header) = sign_in(&server, OPERATOR, PHONE, true).await;
-    assert_eq!(max_age(&header), 12 * 3600);
+    assert!(!header.contains("Max-Age"), "{header}");
     let list = call(
         &server,
         "GET",
@@ -1009,7 +1012,10 @@ async fn signing_in_again_ends_the_session_the_browser_had() {
         StatusCode::UNAUTHORIZED,
         "the old session is over, not left behind"
     );
-    assert_eq!(whoami(&server, ("cookie", &second)).await.json()["name"], "tv");
+    assert_eq!(
+        whoami(&server, ("cookie", &second)).await.json()["name"],
+        "tv"
+    );
 
     // The same when the browser signs in from another device.
     let asked = call(
@@ -1068,7 +1074,14 @@ async fn a_browser_approved_without_remembering_keeps_its_cookie_only_while_open
     let done = call(&server, "GET", "/login/device", &[("cookie", &waiting)], "").await;
     let (session, header) = done.cookie(auth::SESSION_COOKIE).expect("signed in");
     assert!(!header.contains("Max-Age"), "{header}");
-    let list = call(&server, "GET", "/api/v1/sessions", &[("cookie", &session)], "").await;
+    let list = call(
+        &server,
+        "GET",
+        "/api/v1/sessions",
+        &[("cookie", &session)],
+        "",
+    )
+    .await;
     let mine = list.json()["sessions"]["data"]
         .as_array()
         .unwrap()

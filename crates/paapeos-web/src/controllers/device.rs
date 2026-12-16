@@ -28,7 +28,7 @@ use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Role};
 use paapeos_core::session::{DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind};
 use serde::Deserialize;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 /// The grant type a device sends to collect its credential (RFC 8628 §3.4).
 pub(crate) const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -61,34 +61,45 @@ pub(crate) fn base_url(state: &Shared, headers: &HeaderMap) -> String {
     format!("{scheme}://{host}")
 }
 
-/// Where a request came from, as the approval screen shows it: the peer's
-/// address, and the first address of `X-Forwarded-For` when a reverse
-/// proxy set one (which the request itself could have written, so it is
-/// shown as what the proxy said).
-fn origin_of(request: &Request) -> String {
-    let peer = request
+/// Where a request came from: what the approval screen shows, and the
+/// place the limits count. Both are the address of the peer, the program
+/// that opened the connection. Only when the peer is one of
+/// `[server] trusted_proxies` is `X-Forwarded-For` read, from the right,
+/// up to the first address that is not one of them: what a client writes
+/// in that header itself is never taken for where it is.
+fn origin_of(state: &Shared, request: &Request) -> (String, String) {
+    let Some(peer) = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip().to_string());
-    let forwarded = request
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|address| {
-            !address.is_empty()
-                && address.len() <= 45
-                && address
-                    .chars()
-                    .all(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':'))
-        })
-        .map(str::to_string);
-    match (forwarded, peer) {
-        (Some(forwarded), Some(peer)) if forwarded != peer => format!("{forwarded} (via {peer})"),
-        (Some(address), _) | (None, Some(address)) => address,
-        (None, None) => String::new(),
+        .map(|info| info.0.ip().to_canonical())
+    else {
+        return (String::new(), String::new());
+    };
+    let proxies = &state.server.trusted_proxies;
+    if !proxies.contains(&peer) {
+        return (peer.to_string(), peer.to_string());
     }
+    match forwarded_client(request.headers(), proxies) {
+        Some(client) => (format!("{client} (via {peer})"), client.to_string()),
+        None => (peer.to_string(), peer.to_string()),
+    }
+}
+
+/// The client a chain of trusted reverse proxies names in
+/// `X-Forwarded-For`: the rightmost address that is not one of `proxies`.
+/// `None` when there is none, or when an entry is not an address.
+fn forwarded_client(headers: &HeaderMap, proxies: &[IpAddr]) -> Option<IpAddr> {
+    let mut chain = Vec::new();
+    for value in headers.get_all("x-forwarded-for") {
+        let value = value.to_str().ok()?;
+        for entry in value.split(',') {
+            chain.push(entry.trim().parse::<IpAddr>().ok()?.to_canonical());
+        }
+    }
+    chain
+        .into_iter()
+        .rev()
+        .find(|address| !proxies.contains(address))
 }
 
 fn user_agent(headers: &HeaderMap) -> &str {
@@ -166,7 +177,7 @@ fn refusal_of(error: &DeviceLoginError) -> Response {
 
 /// `POST /api/v1/device/code`: a program asks to sign in.
 pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> Response {
-    let from = origin_of(&request);
+    let (from, place) = origin_of(&state, &request);
     let headers = request.headers().clone();
     let form = match Form::<CodeForm>::from_request(request, &state).await {
         Ok(Form(form)) => form,
@@ -185,7 +196,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
     let now = time::now_unix();
     let code = match state
         .auth
-        .request_device(SessionKind::Device, device, from, now)
+        .request_device(SessionKind::Device, device, from, place, now)
         .await
     {
         Ok(code) => code,
@@ -305,6 +316,11 @@ pub(crate) async fn waiting_page(
     };
     match collected {
         Ok(Collected::Cookie(session)) => {
+            // The session this browser had before, if any, ends: it would
+            // stay valid, out of the owner's sight, for whoever copied it.
+            if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+                state.auth.end_session(old).await;
+            }
             let response = with_cookie(Redirect::to("/").into_response(), &session.header());
             with_cookie(response, &SessionCookie::clear_device_login())
         }
@@ -367,12 +383,12 @@ pub(crate) async fn start(
     if !same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
-    let from = origin_of(&request);
+    let (from, place) = origin_of(&state, &request);
     let device = device_label(user_agent(&headers));
     let now = time::now_unix();
     match state
         .auth
-        .request_device(SessionKind::Browser, device, from, now)
+        .request_device(SessionKind::Browser, device, from, place, now)
         .await
     {
         Ok(code) => {
@@ -413,6 +429,12 @@ pub(crate) struct DecideForm {
     decision: String,
     #[serde(default)]
     csrf: String,
+    /// The approver's token, typed again: needed to grant operator.
+    #[serde(default)]
+    token: String,
+    /// Present when "Remember that device" is ticked (browsers only).
+    #[serde(default)]
+    remember: Option<String>,
 }
 
 /// `GET /device`: the approval page. Shows what asks with the code given,
@@ -438,6 +460,7 @@ pub(crate) async fn approve_page(
                 waiting,
                 approver: principal,
                 may_decide: caller.via == Via::Session,
+                remembers: state.auth.remembers(),
             },
         ),
         Ok(None) => (StatusCode::NOT_FOUND, ApproveView::NotFound { code: &code }),
@@ -470,10 +493,17 @@ pub(crate) async fn decide(
     if !session_ok {
         return (StatusCode::FORBIDDEN, "this form has expired").into_response();
     }
+    let remember = form.remember.is_some();
     let decision = match (form.decision.as_str(), form.role.as_str()) {
         ("deny", _) => Decision::Deny,
-        ("approve", "viewer") => Decision::Approve(Role::Viewer),
-        ("approve", "operator") => Decision::Approve(Role::Operator),
+        ("approve", "viewer") => Decision::Approve {
+            role: Role::Viewer,
+            remember,
+        },
+        ("approve", "operator") => Decision::Approve {
+            role: Role::Operator,
+            remember,
+        },
         _ => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -484,13 +514,13 @@ pub(crate) async fn decide(
     };
     let decided = state
         .auth
-        .decide_device(&principal, &session, &form.code, decision)
+        .decide_device(&principal, &session, &form.code, decision, &form.token)
         .await;
     let (status, view) = match decided {
         Ok(()) => (
             StatusCode::OK,
             ApproveView::Done {
-                approved: matches!(decision, Decision::Approve(_)),
+                approved: matches!(decision, Decision::Approve { .. }),
             },
         ),
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) => (
@@ -533,6 +563,36 @@ mod tests {
         assert_eq!(user_code, "BCDF-GHJK");
         assert!(read_waiting_cookie("nothing").is_none());
         assert!(read_waiting_cookie("a.b.AEIOUAEI").is_none());
+    }
+
+    #[test]
+    fn only_trusted_proxies_say_where_a_client_is() {
+        let proxy: IpAddr = "192.0.2.1".parse().unwrap();
+        let headers = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append("x-forwarded-for", value.parse().unwrap());
+            }
+            headers
+        };
+        // The client wrote an address of its own; the proxy appended the
+        // one it saw: the rightmost that is not a proxy is the client.
+        assert_eq!(
+            forwarded_client(&headers(&["192.0.2.50, 198.51.100.7"]), &[proxy]),
+            "198.51.100.7".parse().ok()
+        );
+        assert_eq!(
+            forwarded_client(&headers(&["198.51.100.7", "192.0.2.1"]), &[proxy]),
+            "198.51.100.7".parse().ok(),
+            "proxies in the chain are skipped"
+        );
+        assert_eq!(forwarded_client(&headers(&["192.0.2.1"]), &[proxy]), None);
+        assert_eq!(
+            forwarded_client(&headers(&["unknown, 198.51.100.7"]), &[proxy]),
+            None,
+            "a chain that is not all addresses is not trusted"
+        );
+        assert_eq!(forwarded_client(&headers(&[]), &[proxy]), None);
     }
 
     #[test]
