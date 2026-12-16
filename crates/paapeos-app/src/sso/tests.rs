@@ -524,6 +524,20 @@ async fn an_expired_or_future_token_is_refused_within_a_minute_of_leeway() {
     })
     .await;
     token_refused(&no_exp, "no expiry");
+    // nbf (RFC 7519, 4.1.5): not valid before, with the same leeway.
+    token_refused(&round_trip(&lab, 5, with("nbf", NOW + 3600)).await, "nbf");
+    token_refused(&round_trip(&lab, 6, with("nbf", NOW + 70)).await, "nbf");
+    assert!(
+        round_trip(&lab, 7, with("nbf", NOW + 60)).await.is_ok(),
+        "nbf within the leeway"
+    );
+    let text_nbf = round_trip(&lab, 8, |nonce| {
+        let mut claims = good_claims(nonce);
+        claims["nbf"] = json!("soon");
+        key.sign(&claims)
+    })
+    .await;
+    token_refused(&text_nbf, "nbf");
 }
 
 #[tokio::test]
@@ -1032,6 +1046,7 @@ async fn a_forged_or_wrong_logout_token_is_refused_and_audited() {
             Box::new(|c| c["iss"] = json!("https://evil.example.com")),
         ),
         ("another client", Box::new(|c| c["aud"] = json!("x"))),
+        ("not valid yet", Box::new(|c| c["nbf"] = json!(NOW + 3600))),
     ];
     for (n, (part, change)) in cases.into_iter().enumerate() {
         let mut claims = logout_claims();
@@ -1053,7 +1068,7 @@ async fn a_forged_or_wrong_logout_token_is_refused_and_audited() {
     assert!(lab.sso.logout_target(&id_token_typed, NOW).await.is_err());
     let forged = Signer::ed("k1", 66).sign_with_header(&header, &logout_claims());
     assert!(lab.sso.logout_target(&forged, NOW).await.is_err());
-    assert_eq!(refused_with(&lab).await.len(), 9);
+    assert_eq!(refused_with(&lab).await.len(), 10);
 }
 
 #[tokio::test]

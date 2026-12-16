@@ -710,6 +710,7 @@ impl Sso {
         if iat > now + LEEWAY {
             return Err("it was issued in the future".into());
         }
+        not_before(claims, now)?;
         match claims.get("nonce").and_then(ClaimValue::as_text) {
             Some(sent) if sent == nonce => {}
             Some(_) => return Err("its nonce belongs to another sign-in".into()),
@@ -775,6 +776,7 @@ impl Sso {
         if number(claims, "exp").is_some_and(|exp| now >= exp.saturating_add(LEEWAY)) {
             return Err(SsoError::Token("it has expired".into()));
         }
+        not_before(claims, now).map_err(SsoError::Token)?;
         let is_logout = matches!(
             claims.get("events"),
             Some(ClaimValue::Map(events)) if matches!(events.get(BACKCHANNEL_EVENT), Some(ClaimValue::Map(_)))
@@ -879,6 +881,20 @@ fn number(claims: &Claims, name: &str) -> Option<u64> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let whole = value as u64;
     (value.is_finite() && value >= 0.0).then_some(whole)
+}
+
+/// Refuses a token not valid yet at `now`: `nbf` (RFC 7519, 4.1.5), when
+/// present, must not be more than [`LEEWAY`] ahead. An `nbf` that is not a
+/// number is refused too.
+fn not_before(claims: &Claims, now: u64) -> Result<(), String> {
+    match claims.get("nbf") {
+        None => Ok(()),
+        Some(_) => match number(claims, "nbf") {
+            Some(nbf) if nbf <= now + LEEWAY => Ok(()),
+            Some(_) => Err("it is not valid yet (nbf)".into()),
+            None => Err("its nbf is not a time".into()),
+        },
+    }
 }
 
 fn subject(claims: &Claims) -> Result<String, String> {
