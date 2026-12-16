@@ -339,7 +339,8 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// [`SessionError::NotAllowed`] for a role above the credential's;
+    /// [`SessionError::NotAllowed`] for a role above the credential's, or
+    /// one no person may hold (a machine of the pool never has a session);
     /// [`SessionError::TooMany`] beyond [`ActionLimit::burst`] sign-ins a
     /// window with one token (the first one over is recorded);
     /// [`SessionError::Full`] when [`MAX_SESSIONS`] sessions are open;
@@ -348,7 +349,10 @@ impl Sessions {
     /// to make room, cannot be recorded; the new session is then closed
     /// again.
     pub async fn open(&self, new: NewSession, now: u64) -> Result<SessionRecord, SessionError> {
-        if new.principal.role > new.origin_role || new.principal.role == Role::Unknown {
+        if new.principal.role > new.origin_role
+            || !new.principal.role.for_people()
+            || !new.origin_role.for_people()
+        {
             return Err(SessionError::NotAllowed);
         }
         match self
@@ -739,13 +743,15 @@ impl Sessions {
 }
 
 /// Whether `viewer` may see and revoke `record`: an operator any session,
-/// anyone else the sessions of their own token that act with no more than
+/// a viewer the sessions of their own token that act with no more than
 /// their role (a device approved as a viewer does not reach the operator
-/// sessions of the token that approved it).
+/// sessions of the token that approved it), and nobody else: a machine of
+/// the pool sees no session, not even one that bears its name.
 fn may_see(viewer: &Principal, record: &SessionRecord) -> bool {
     viewer.role.may_act()
-        || (viewer.name == record.principal.name
-            && record.principal.role != Role::Unknown
+        || (viewer.role.for_people()
+            && viewer.name == record.principal.name
+            && record.principal.role.for_people()
             && record.principal.role <= viewer.role)
 }
 
@@ -1608,6 +1614,68 @@ mod tests {
         above.origin_role = Role::Viewer;
         assert!(sessions.open(above, 5_000).await.is_err());
         assert_eq!(lab.store.sessions().await.unwrap().len(), MAX_SESSIONS);
+    }
+
+    /// The pool's role `machine` ranks below viewer, so "no more than the
+    /// credential's role" alone would let a session hold it: no session is
+    /// opened for a machine, whatever its credential says.
+    #[tokio::test]
+    async fn a_machine_never_holds_a_session() {
+        let lab = lab(true);
+        let machine = Principal {
+            name: "machine:builder".to_string(),
+            role: Role::Machine,
+        };
+        let mut granted = new("m1", 1, machine.clone(), true);
+        granted.origin_role = Role::Operator;
+        let mut own = new("m2", 2, machine.clone(), true);
+        own.origin_role = Role::Machine;
+        let mut from_a_machine = new("m3", 3, tv(), true);
+        from_a_machine.origin_role = Role::Machine;
+        for attempt in [granted, own, from_a_machine] {
+            assert!(matches!(
+                lab.sessions.open(attempt, 0).await,
+                Err(SessionError::NotAllowed)
+            ));
+        }
+        assert!(lab.store.sessions().await.unwrap().is_empty());
+    }
+
+    /// Who sees which session with the extra role: an operator every one, a
+    /// viewer its own token's of no more than its role, a machine none, not
+    /// even one that bears its name.
+    #[tokio::test]
+    async fn a_machine_sees_and_revokes_no_session() {
+        let lab = lab(true);
+        lab.sessions
+            .open(new("op", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        lab.sessions
+            .open(new("tv", 2, tv(), true), 0)
+            .await
+            .unwrap();
+        let ids = |list: Vec<SessionRecord>| -> Vec<String> {
+            let mut ids: Vec<String> = list.into_iter().map(|record| record.id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(
+            ids(lab.sessions.list(&phone(), 1).await.unwrap()),
+            ["op", "tv"]
+        );
+        assert_eq!(ids(lab.sessions.list(&tv(), 1).await.unwrap()), ["tv"]);
+        for name in ["phone", "tv"] {
+            let machine = Principal {
+                name: name.to_string(),
+                role: Role::Machine,
+            };
+            assert!(lab.sessions.list(&machine, 1).await.unwrap().is_empty());
+            for id in ["op", "tv"] {
+                assert_eq!(lab.sessions.revoke(&machine, id, 1).await.unwrap(), None);
+            }
+        }
+        assert_eq!(lab.store.sessions().await.unwrap().len(), 2);
     }
 
     /// An audit log that cannot be written.

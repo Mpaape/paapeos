@@ -526,15 +526,22 @@ impl DeviceLogins {
     ///
     /// # Errors
     ///
-    /// [`DeviceError::TooMany`] beyond 10 lookups a minute by one person
-    /// (the first one over is recorded), and [`DeviceError::NotAudited`]
-    /// when that refusal cannot be recorded.
+    /// [`DeviceError::NotAllowed`] when `viewer` is not a person (a
+    /// machine of the pool); [`DeviceError::TooMany`] beyond 10 lookups a
+    /// minute by one person (the first one over is recorded), and
+    /// [`DeviceError::NotAudited`] when that refusal cannot be recorded.
     pub async fn lookup(
         &self,
         viewer: &Principal,
         code: &str,
         now: u64,
     ) -> Result<Option<Waiting>, DeviceError> {
+        if !viewer.role.for_people() {
+            return Err(DeviceError::NotAllowed(format!(
+                "a {} may not approve a device",
+                viewer.role.slug()
+            )));
+        }
         self.admit_lookup(viewer, now).await?;
         let Some(code) = normalize_user_code(code) else {
             return Ok(None);
@@ -561,8 +568,9 @@ impl DeviceLogins {
     ///
     /// [`DeviceError::TooMany`] as [`DeviceLogins::lookup`];
     /// [`DeviceError::NotFound`] when no request waits with the code;
-    /// [`DeviceError::NotAllowed`] for a role above `by`'s, or one this
-    /// build does not know; [`DeviceError::NotAudited`] when the decision
+    /// [`DeviceError::NotAllowed`] when `by` is not a person (a machine of
+    /// the pool), or for a role above `by`'s or one no person may hold (a
+    /// machine's, or one this build does not know); [`DeviceError::NotAudited`] when the decision
     /// cannot be recorded, in which case nothing changes.
     ///
     /// Asking the approver to prove again who they are before granting a
@@ -574,9 +582,15 @@ impl DeviceLogins {
         decision: Decision,
         now: u64,
     ) -> Result<(), DeviceError> {
+        if !by.principal.role.for_people() {
+            return Err(DeviceError::NotAllowed(format!(
+                "a {} may not approve or deny a device",
+                by.principal.role.slug()
+            )));
+        }
         self.admit_lookup(&by.principal, now).await?;
         if let Decision::Approve { role, .. } = decision {
-            if role == Role::Unknown || role > by.principal.role {
+            if !role.for_people() || role > by.principal.role {
                 return Err(DeviceError::NotAllowed(format!(
                     "a {} may grant at most the role {}",
                     by.principal.role.slug(),
@@ -1053,6 +1067,72 @@ mod tests {
             panic!("approved");
         };
         assert_eq!(grant.principal.role, Role::Viewer);
+    }
+
+    /// The pool's role `machine` (ADR 10) is below viewer, so "no higher
+    /// than the approver's" alone would let a viewer grant it: a person
+    /// grants only a person's role, and a machine approves, denies and looks
+    /// up nothing.
+    #[tokio::test]
+    async fn a_machine_neither_approves_nor_is_granted() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        for by in [approver(Role::Viewer), approver(Role::Operator)] {
+            assert!(matches!(
+                lab.logins
+                    .decide(
+                        &by,
+                        "BCDFGHJK",
+                        Decision::Approve {
+                            role: Role::Machine,
+                            remember: false
+                        },
+                        1
+                    )
+                    .await,
+                Err(DeviceError::NotAllowed(_))
+            ));
+        }
+        let machine = approver(Role::Machine);
+        assert!(matches!(
+            lab.logins.lookup(&machine.principal, "BCDFGHJK", 1).await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        for decision in [
+            Decision::Approve {
+                role: Role::Machine,
+                remember: false,
+            },
+            Decision::Deny,
+        ] {
+            assert!(matches!(
+                lab.logins.decide(&machine, "BCDFGHJK", decision, 1).await,
+                Err(DeviceError::NotAllowed(_))
+            ));
+        }
+        assert_eq!(
+            lab.logins
+                .poll("r", &digest(1), SessionKind::Device, 2)
+                .await
+                .unwrap(),
+            Poll::Pending {
+                expires_at: REQUEST_TTL
+            },
+            "the request still waits for a person"
+        );
+        let log = actions(&lab.audit).await;
+        assert_eq!(
+            log,
+            [(
+                "anonymous".to_string(),
+                REQUEST_ACTION.to_string(),
+                "requested".to_string()
+            )],
+            "only the request is recorded: no decision, by anyone"
+        );
     }
 
     #[tokio::test]
