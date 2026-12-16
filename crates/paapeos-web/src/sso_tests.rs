@@ -2,7 +2,9 @@
 //! that signs real tokens: the button, the redirect, the callback and the
 //! session it opens, the attempts to send the browser elsewhere or to replay
 //! an answer, approving a device from a session opened this way, and the
-//! provider ending sessions.
+//! provider ending sessions, event streams included. With the app platform
+//! on, every credential is one kind of caller, and the provider's groups
+//! decide who manages apps.
 
 use super::*;
 use axum::body::Body;
@@ -10,13 +12,17 @@ use axum::http::Request;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ed25519_dalek::Signer as _;
+use paapeos_app::apps::{Apps, AppsSettings};
+use paapeos_app::events::{Bus, Notifier};
 use paapeos_app::sso::{Sso, BACKCHANNEL_EVENT};
-use paapeos_app::Providers;
+use paapeos_app::{ActionLimit, Providers};
 use paapeos_core::async_trait;
+use paapeos_core::config::AppPlatform;
+use paapeos_core::events::EventKind;
 use paapeos_core::identity::{
     Claims, CodeExchange, IdentityProvider, Jwk, JwkSet, ProviderMetadata, TokenResponse,
 };
-use paapeos_core::ports::{AuditLog, ProviderError, ProviderResult};
+use paapeos_core::ports::{AuditLog, EventSink, ManualClock, ProviderError, ProviderResult};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -736,4 +742,255 @@ fn the_mode_and_the_section_go_together() {
         auth.sso_name().is_none(),
         "nothing to show until the provider is wired"
     );
+}
+
+// ------------------------------------------------- with the app platform
+
+/// A server with single sign-on, the app platform on (one link app
+/// installed by the owner, whose secret is returned) and the event bus.
+async fn with_apps(store: &Arc<MemoryStore>, fake: &Arc<Fake>) -> (Router, Arc<Bus>, String) {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let bus = Arc::new(
+        Bus::new(store.clone(), clock.clone(), 1000, 8)
+            .await
+            .unwrap(),
+    );
+    let notifier = Arc::new(Notifier::new(
+        bus.clone(),
+        store.clone(),
+        Some(store.clone()),
+    ));
+    let apps = Apps::new(
+        store.clone(),
+        store.clone(),
+        clock,
+        AppsSettings {
+            platform: AppPlatform {
+                enabled: true,
+                allowed_hosts: vec!["wiki.example.com".into()],
+            },
+            sections: paapeos_core::sections::SectionCatalog::default(),
+            adapters: Vec::new(),
+            services: Vec::new(),
+            core: "0.10.0".parse().unwrap(),
+            limit: Duration::from_secs(1),
+            action_limit: ActionLimit::default(),
+        },
+    )
+    .with_events(bus.clone());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_apps(Arc::new(apps))
+        .with_notifier(notifier);
+    let server = router(state(store, fake, true, service));
+    let manifest = include_str!("../../paapeos-core/src/apps/manifest/fixtures/link.toml");
+    let installed = call(
+        &server,
+        "POST",
+        "/api/v1/apps/installed",
+        &[
+            ("authorization", &format!("Bearer {OPERATOR}")),
+            ("content-type", "application/json"),
+        ],
+        &json!({ "manifest": manifest }).to_string(),
+    )
+    .await;
+    assert_eq!(installed.status, StatusCode::CREATED, "{}", installed.body);
+    let secret = installed.json()["secret"].as_str().unwrap().to_string();
+    (server, bus, secret)
+}
+
+/// Opens the event stream with `credential` (a header) and returns its
+/// body.
+async fn stream(server: &Router, credential: (&str, &str)) -> axum::body::BodyDataStream {
+    let request = Request::builder()
+        .uri("/api/v1/events/stream")
+        .header(credential.0, credential.1)
+        .body(Body::empty())
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.into_body().into_data_stream()
+}
+
+/// The next piece the stream sends, or `None` once it ended; waiting more
+/// than five seconds fails the test.
+async fn next_of(body: &mut axum::body::BodyDataStream) -> Option<String> {
+    use futures::StreamExt;
+    tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .expect("the stream answers or ends rather than waiting")
+        .map(|piece| String::from_utf8_lossy(&piece.unwrap()).to_string())
+}
+
+#[tokio::test]
+async fn a_back_channel_logout_ends_the_event_streams_of_that_session() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let (server, bus, _) = with_apps(&store, &fake).await;
+    let browser = sign_in(&server, &fake, json!(["lab-admins"])).await;
+    let device = approve_device(&server, &browser).await;
+    assert_eq!(device.status, StatusCode::OK, "{}", device.body);
+    let device = format!("Bearer {}", device.json()["access_token"].as_str().unwrap());
+    let owner = format!("Bearer {OPERATOR}");
+    let mut from_browser = stream(&server, ("cookie", &browser)).await;
+    let mut from_device = stream(&server, ("authorization", &device)).await;
+    let mut from_owner = stream(&server, ("authorization", &owner)).await;
+    // While signed in, each of them is sent what happens.
+    let finished = EventKind::TaskFinished {
+        task: 1,
+        state: "succeeded".into(),
+    };
+    let first = bus.publish(finished.clone()).await.unwrap().seq;
+    for body in [&mut from_browser, &mut from_device, &mut from_owner] {
+        let piece = next_of(body).await.expect("an event");
+        assert!(piece.contains(&format!("id: {first}\n")), "{piece}");
+    }
+
+    // The provider ends its session: the browser's and the device it
+    // approved.
+    let logout = fake.sign(
+        &json!({"alg": "EdDSA", "kid": "k1", "typ": "logout+jwt"}),
+        &json!({
+            "iss": ISSUER, "aud": "paapeos", "iat": time::now_unix(), "jti": "j-streams",
+            "sid": "idp-session-1", "events": { BACKCHANNEL_EVENT: {} },
+        }),
+    );
+    let done = call(
+        &server,
+        "POST",
+        "/login/sso/logout",
+        &[FORM],
+        &format!("logout_token={logout}"),
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.json()["ended"], 2);
+
+    // What happens next reaches neither, and both streams end; the owner's
+    // token is not that session and still hears it.
+    let second = bus.publish(finished).await.unwrap().seq;
+    assert_eq!(
+        next_of(&mut from_browser).await,
+        None,
+        "the browser's stream"
+    );
+    assert_eq!(next_of(&mut from_device).await, None, "the device's stream");
+    let piece = next_of(&mut from_owner).await.expect("the owner's event");
+    assert!(piece.contains(&format!("id: {second}\n")), "{piece}");
+}
+
+#[tokio::test]
+async fn every_credential_is_one_kind_of_caller_under_single_sign_on() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let (server, _, secret) = with_apps(&store, &fake).await;
+    let browser = sign_in(&server, &fake, json!(["lab-admins"])).await;
+    let device = approve_device(&server, &browser).await;
+    let device = format!("Bearer {}", device.json()["access_token"].as_str().unwrap());
+    let app = format!("Bearer {secret}");
+    let kiosk = format!("Bearer {KIOSK}");
+    let own_route = "/api/v1/apps/self/capabilities/machines";
+
+    // The app's secret is the app, and only on its route, even with a
+    // session's cookie beside it: the bearer token decides who calls, and
+    // the cookie is not a way back in.
+    let answer = call(
+        &server,
+        "GET",
+        own_route,
+        &[("authorization", &app), ("cookie", &browser)],
+        "",
+    )
+    .await;
+    assert_eq!(
+        (answer.status, answer.json()["kind"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("not_offered")),
+        "a link app reads nothing back, but it was heard as the app"
+    );
+    for path in [
+        "/api/v1/whoami",
+        "/api/v1/overview",
+        "/api/v1/notifications",
+    ] {
+        let answer = call(
+            &server,
+            "GET",
+            path,
+            &[("authorization", &app), ("cookie", &browser)],
+            "",
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+
+    // A person, however they signed in, is known and is not an app.
+    for credential in [
+        ("cookie", browser.as_str()),
+        ("authorization", &device),
+        ("authorization", &kiosk),
+    ] {
+        let answer = call(&server, "GET", own_route, &[credential], "").await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", credential.1);
+    }
+
+    // Each is the person it was given to: the provider's, the device it
+    // approved, and a configured token, even one that starts as an app's
+    // secret does.
+    for (credential, name, via) in [
+        (("cookie", browser.as_str()), "alex", "session"),
+        (("authorization", device.as_str()), "alex", "token"),
+        (("authorization", kiosk.as_str()), "kiosk", "token"),
+    ] {
+        let me = call(&server, "GET", "/api/v1/whoami", &[credential], "").await;
+        assert_eq!(me.status, StatusCode::OK, "{name}: {}", me.body);
+        assert_eq!(me.json()["name"], name, "{}", me.body);
+        assert_eq!(me.json()["via"], via, "{}", me.body);
+    }
+}
+
+#[tokio::test]
+async fn the_groups_of_the_provider_decide_who_manages_apps() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let (server, _, _) = with_apps(&store, &fake).await;
+    let manifest = include_str!("../../paapeos-core/src/apps/manifest/fixtures/link.toml");
+    for (groups, expected) in [
+        (json!(["family"]), StatusCode::FORBIDDEN),
+        (json!(["lab-admins"]), StatusCode::CONFLICT),
+    ] {
+        let browser = sign_in(&server, &fake, groups.clone()).await;
+        let page = call(&server, "GET", "/sessions", &[("cookie", &browser)], "").await;
+        let start = page.body.find("name=\"csrf\" value=\"").unwrap() + 19;
+        let csrf = page.body[start..start + 64].to_string();
+        let listed = call(
+            &server,
+            "GET",
+            "/api/v1/apps/installed",
+            &[("cookie", &browser)],
+            "",
+        )
+        .await;
+        assert_eq!(
+            listed.status,
+            StatusCode::OK,
+            "{groups}: anyone signed in reads"
+        );
+        // The owner installed it already: an operator is told so (409),
+        // a viewer is refused before that (403).
+        let again = call(
+            &server,
+            "POST",
+            "/api/v1/apps/installed",
+            &[
+                ("cookie", &browser),
+                ("x-csrf-token", &csrf),
+                ("content-type", "application/json"),
+            ],
+            &json!({ "manifest": manifest }).to_string(),
+        )
+        .await;
+        assert_eq!(again.status, expected, "{groups}: {}", again.body);
+        assert!(!again.body.contains("CSRF"), "{groups}: {}", again.body);
+    }
 }
