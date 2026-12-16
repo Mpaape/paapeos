@@ -9,6 +9,9 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/paaped --config /etc/paapeos/config.toml
 Restart=on-failure
 DynamicUser=yes
+# /var/lib/paapeos, where `[state] path` may point.
+StateDirectory=paapeos
+StateDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
