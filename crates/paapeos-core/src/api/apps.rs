@@ -147,6 +147,24 @@ pub struct Installed {
     pub secret: String,
 }
 
+/// `GET /api/v1/apps/installed`: every installed app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppList {
+    /// Whether operators may install apps (`[app_platform] enabled`).
+    pub enabled: bool,
+    /// The installed apps, by id; empty until an operator installs one.
+    pub apps: Vec<InstalledApp>,
+}
+
+/// `POST /api/v1/notifications/read`: which notification to mark read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarkRead {
+    /// The notification's id; every one when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
 /// `GET /api/v1/apps/installed/{id}`: one app and every manifest it was
 /// installed with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

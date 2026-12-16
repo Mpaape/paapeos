@@ -1,0 +1,549 @@
+//! Apps, sections, events and notifications (ADR 12 to 14). Each route
+//! asks a use case and turns its answer, or its refusal, into a response:
+//! the use cases check roles and grants, decide and audit.
+//!
+//! A refusal is `{"error", "kind", "message", "field"}` with a status that
+//! matches its kind.
+
+use crate::auth::Caller;
+use crate::controllers::pool::person;
+use crate::{lang_from, render, Shared};
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use paapeos_app::apps::{AppError, Apps};
+use paapeos_app::events::Notifier;
+use paapeos_core::api::apps::{
+    ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
+    NotificationList, Sections, Subscriptions, UpdateRequest,
+};
+use paapeos_core::events::EventPage;
+use paapeos_core::model::Principal;
+use paapeos_core::service::Capability;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::json;
+use std::convert::Infallible;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+type Answer = Result<Response, Response>;
+
+/// The secret an app sent, found by the `identify` middleware: a bearer
+/// token that starts with the apps' prefix. Only the routes for apps read
+/// it, and the use case decides what it may do.
+#[derive(Clone)]
+pub(crate) struct AppSecret(pub(crate) String);
+
+/// The HTTP status of a refusal of `kind`.
+pub(crate) fn status_of(kind: AppRefusalKind) -> StatusCode {
+    match kind {
+        AppRefusalKind::Forbidden | AppRefusalKind::NotGranted => StatusCode::FORBIDDEN,
+        AppRefusalKind::Off | AppRefusalKind::NotFound => StatusCode::NOT_FOUND,
+        AppRefusalKind::Conflict | AppRefusalKind::Disabled => StatusCode::CONFLICT,
+        AppRefusalKind::Unreachable => StatusCode::BAD_GATEWAY,
+        AppRefusalKind::TooMany => StatusCode::TOO_MANY_REQUESTS,
+        _ => StatusCode::BAD_REQUEST,
+    }
+}
+
+fn refusal(refusal: AppRefusal) -> Response {
+    let mut body = serde_json::to_value(&refusal).unwrap_or_default();
+    body["error"] = json!(refusal.message);
+    (status_of(refusal.kind), Json(body)).into_response()
+}
+
+fn failure(error: AppError) -> Response {
+    match error {
+        AppError::Refused(refused) => refusal(refused),
+        AppError::Unavailable(message) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": message })),
+        )
+            .into_response(),
+    }
+}
+
+fn off(what: &str) -> Response {
+    refusal(AppRefusal::new(
+        AppRefusalKind::Off,
+        format!("{what} are off on this server"),
+    ))
+}
+
+fn apps(state: &Shared) -> Result<&Apps, Response> {
+    state
+        .service
+        .installed_apps()
+        .map(|apps| &**apps)
+        .ok_or_else(|| off("apps"))
+}
+
+fn notifier(state: &Shared) -> Result<&Notifier, Response> {
+    state
+        .service
+        .notifier()
+        .map(|notifier| &**notifier)
+        .ok_or_else(|| off("events and notifications"))
+}
+
+fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Response> {
+    let bytes: &[u8] = if bytes.is_empty() { b"{}" } else { bytes };
+    serde_json::from_slice(bytes).map_err(|error| {
+        refusal(AppRefusal::new(
+            AppRefusalKind::Invalid,
+            format!("the body is not what this route takes: {error}"),
+        ))
+    })
+}
+
+fn ok<T: serde::Serialize>(value: T) -> Response {
+    Json(value).into_response()
+}
+
+// ---------------------------------------------------------------- sections
+
+/// `GET /api/v1/sections`.
+pub(crate) async fn sections(State(state): State<Shared>) -> Json<Sections> {
+    Json(Sections {
+        sections: state.sections.all().to_vec(),
+    })
+}
+
+/// `GET /api/v1/sections/{id}/apps`: the apps of a section, as blocks.
+pub(crate) async fn section_apps(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Answer {
+    let apps = apps(&state)?;
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    apps.section_screen(&id, &texts)
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+/// `GET /sections/{id}`: the page of a section.
+pub(crate) async fn section_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Response {
+    let module = state.sections.get(&id).and_then(|section| section.module);
+    let cx = state.ctx(&headers, &caller, module);
+    let texts = state.texts(cx.lang, caller.principal.as_ref());
+    let screen = match state.service.installed_apps() {
+        Some(apps) => apps.section_screen(&id, &texts).await.ok(),
+        None => None,
+    };
+    match screen {
+        Some(screen) => crate::page(render::screen(&cx, &screen)),
+        None => {
+            crate::controllers::pages::not_found(
+                State(state.clone()),
+                Some(Extension(caller)),
+                headers,
+                uri,
+            )
+            .await
+        }
+    }
+}
+
+// -------------------------------------------------------------------- apps
+
+/// `GET /api/v1/apps/installed`.
+pub(crate) async fn list(State(state): State<Shared>) -> Answer {
+    let Some(apps) = state.service.installed_apps() else {
+        return Ok(ok(AppList {
+            enabled: false,
+            apps: Vec::new(),
+        }));
+    };
+    let list = apps.list().await.map_err(failure)?;
+    Ok(ok(AppList {
+        enabled: apps.enabled(),
+        apps: list,
+    }))
+}
+
+/// `GET /api/v1/apps/installed/{id}`.
+pub(crate) async fn detail(State(state): State<Shared>, Path(id): Path<String>) -> Answer {
+    apps(&state)?.detail(&id).await.map(ok).map_err(failure)
+}
+
+/// `POST /api/v1/apps/installed`.
+pub(crate) async fn install(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Answer {
+    let actor = person(&caller, &headers)?;
+    let request: InstallRequest = body(&bytes)?;
+    let installed = apps(&state)?
+        .install(&actor, request)
+        .await
+        .map_err(failure)?;
+    Ok((StatusCode::CREATED, Json(installed)).into_response())
+}
+
+/// `PUT /api/v1/apps/installed/{id}`.
+pub(crate) async fn update(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Answer {
+    let actor = person(&caller, &headers)?;
+    let request: UpdateRequest = body(&bytes)?;
+    apps(&state)?
+        .update(&actor, &id, request)
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+/// `DELETE /api/v1/apps/installed/{id}`.
+pub(crate) async fn remove(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Answer {
+    let actor = person(&caller, &headers)?;
+    apps(&state)?.remove(&actor, &id).await.map_err(failure)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn set_enabled(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    id: &str,
+    enabled: bool,
+) -> Answer {
+    let actor = person(caller, headers)?;
+    apps(state)?
+        .set_enabled(&actor, id, enabled)
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+/// `POST /api/v1/apps/installed/{id}/enable`.
+pub(crate) async fn enable(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Answer {
+    set_enabled(&state, &caller, &headers, &id, true).await
+}
+
+/// `POST /api/v1/apps/installed/{id}/disable`.
+pub(crate) async fn disable(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Answer {
+    set_enabled(&state, &caller, &headers, &id, false).await
+}
+
+/// `GET /api/v1/apps/installed/{id}/screens/{widget}`.
+pub(crate) async fn screen(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((id, widget)): Path<(String, String)>,
+) -> Answer {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    apps(&state)?
+        .screen(&id, &widget, &texts)
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+/// `POST /api/v1/apps/installed/{id}/actions/{action}`.
+pub(crate) async fn action(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+    bytes: Bytes,
+) -> Answer {
+    let actor = person(&caller, &headers)?;
+    let request: ActionRequest = body(&bytes)?;
+    let lang = lang_from(&headers, state.server.default_lang);
+    apps(&state)?
+        .run_action(&actor, &id, &action, request.params, lang.code())
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// `GET /api/v1/apps/search?q=`.
+pub(crate) async fn search(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(query): Query<SearchQuery>,
+) -> Answer {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    apps(&state)?
+        .search(&query.q, &texts)
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+/// `GET /api/v1/apps/self/capabilities/{capability}`: an app reads back a
+/// capability it was granted, with its own secret.
+pub(crate) async fn read_capability(
+    State(state): State<Shared>,
+    secret: Option<Extension<AppSecret>>,
+    Path(capability): Path<String>,
+) -> Answer {
+    let Some(Extension(AppSecret(secret))) = secret else {
+        return Err(refusal(AppRefusal::new(
+            AppRefusalKind::Forbidden,
+            "send the app's secret as Authorization: Bearer",
+        )));
+    };
+    let capability: Capability = serde_json::from_value(json!(capability))
+        .ok()
+        .filter(|capability| *capability != Capability::Unknown)
+        .ok_or_else(|| {
+            refusal(AppRefusal::new(
+                AppRefusalKind::NotFound,
+                "this build has no such capability",
+            ))
+        })?;
+    state
+        .service
+        .read_for_app(&secret, capability)
+        .await
+        .map(ok)
+        .map_err(failure)
+}
+
+// ------------------------------------------------------------------ events
+
+#[derive(Deserialize)]
+pub(crate) struct EventsQuery {
+    #[serde(default)]
+    after: Option<u64>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// `GET /api/v1/events?after=&limit=`: a page of the event log.
+pub(crate) async fn events(
+    State(state): State<Shared>,
+    Query(query): Query<EventsQuery>,
+) -> Answer {
+    let notifier = notifier(&state)?;
+    let after = query.after.unwrap_or(0);
+    notifier
+        .bus()
+        .read(after, query.limit.unwrap_or(100))
+        .await
+        .map(ok)
+        .map_err(|error| failure(AppError::Unavailable(error.to_string())))
+}
+
+/// The most event streams open at once.
+const STREAMS_MAX: usize = 64;
+static STREAMS: AtomicUsize = AtomicUsize::new(0);
+
+/// One open stream, counted while it lives.
+struct StreamSlot;
+
+impl StreamSlot {
+    fn take() -> Option<StreamSlot> {
+        if STREAMS.fetch_add(1, Ordering::SeqCst) < STREAMS_MAX {
+            Some(StreamSlot)
+        } else {
+            STREAMS.fetch_sub(1, Ordering::SeqCst);
+            None
+        }
+    }
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        STREAMS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn sse_events(page: &EventPage) -> Vec<Result<SseEvent, Infallible>> {
+    let mut out = Vec::new();
+    if page.missed > 0 {
+        out.push(Ok(SseEvent::default()
+            .event("missed")
+            .data(json!({ "missed": page.missed }).to_string())));
+    }
+    for event in &page.events {
+        out.push(Ok(SseEvent::default()
+            .id(event.seq.to_string())
+            .event(event.kind.slug())
+            .data(serde_json::to_string(event).unwrap_or_default())));
+    }
+    out
+}
+
+/// `GET /api/v1/events/stream`: the events as they are published, as
+/// server-sent events. It starts after `Last-Event-ID`, or `?after=`, or
+/// at the newest event; a client that comes back with its last id misses
+/// nothing the log still keeps, and is told with a `missed` event what the
+/// retention dropped.
+pub(crate) async fn stream(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Query(query): Query<EventsQuery>,
+) -> Answer {
+    let bus = notifier(&state)?.bus().clone();
+    let Some(slot) = StreamSlot::take() else {
+        return Err(refusal(AppRefusal::new(
+            AppRefusalKind::TooMany,
+            format!("at most {STREAMS_MAX} event streams are open at once"),
+        )));
+    };
+    let after = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .or(query.after)
+        .unwrap_or_else(|| bus.last());
+    let subscription = bus.subscribe(after);
+    let stream = futures::stream::unfold(
+        (subscription, slot),
+        |(mut subscription, slot)| async move {
+            loop {
+                match subscription.next(50).await {
+                    None => return None,
+                    Some(Ok(page)) => {
+                        let events = sse_events(&page);
+                        return Some((futures::stream::iter(events), (subscription, slot)));
+                    }
+                    // The log could not be read: try again shortly; the
+                    // cursor did not move, so nothing is skipped.
+                    Some(Err(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+        },
+    );
+    use futures::StreamExt;
+    Ok(Sse::new(stream.flatten())
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response())
+}
+
+// ----------------------------------------------------------- notifications
+
+fn principal(caller: &Caller, headers: &HeaderMap) -> Result<Principal, Response> {
+    person(caller, headers)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NotificationsQuery {
+    #[serde(default)]
+    unread: bool,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// `GET /api/v1/notifications`: the caller's own.
+pub(crate) async fn notifications(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(query): Query<NotificationsQuery>,
+) -> Answer {
+    let who = principal(&caller, &headers)?;
+    let (notifications, unread) = notifier(&state)?
+        .list(&who.name, query.unread, query.limit.unwrap_or(50))
+        .await
+        .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
+    Ok(ok(NotificationList {
+        notifications,
+        unread,
+    }))
+}
+
+/// `POST /api/v1/notifications/read`.
+pub(crate) async fn mark_read(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Answer {
+    let who = principal(&caller, &headers)?;
+    let request: MarkRead = body(&bytes)?;
+    let marked = notifier(&state)?
+        .mark_read(&who.name, request.id)
+        .await
+        .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
+    Ok(ok(Marked { marked }))
+}
+
+/// `GET /api/v1/notifications/subscriptions`.
+pub(crate) async fn subscriptions(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Answer {
+    let who = principal(&caller, &headers)?;
+    let topics = notifier(&state)?
+        .subscriptions(&who.name)
+        .await
+        .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
+    Ok(ok(Subscriptions { topics }))
+}
+
+/// `PUT /api/v1/notifications/subscriptions`.
+pub(crate) async fn subscribe(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Answer {
+    let who = principal(&caller, &headers)?;
+    let request: Subscriptions = body(&bytes)?;
+    let notifier = notifier(&state)?;
+    notifier
+        .subscribe(&who.name, request.topics)
+        .await
+        .map_err(|error| match error {
+            paapeos_app::events::SubscriptionError::Invalid(message) => {
+                refusal(AppRefusal::new(AppRefusalKind::Invalid, message))
+            }
+            paapeos_app::events::SubscriptionError::Unavailable(message) => {
+                failure(AppError::Unavailable(message))
+            }
+        })?;
+    let topics = notifier
+        .subscriptions(&who.name)
+        .await
+        .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
+    Ok(ok(Subscriptions { topics }))
+}

@@ -12,6 +12,7 @@ use maud::{html, Markup, DOCTYPE};
 use paapeos_core::model::Module;
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use std::fmt::Write as _;
 
 /// The modules the phone's tab bar shows; the others are under "More".
@@ -38,6 +39,8 @@ pub struct Ctx<'a> {
     pub active: Option<Module>,
     /// Who is looking at the page.
     pub caller: &'a Caller,
+    /// The sections of the navigation, in order.
+    pub sections: &'a SectionCatalog,
 }
 
 impl Ctx<'_> {
@@ -142,6 +145,19 @@ fn nav_link(cx: &Ctx, module: Module) -> Markup {
     }
 }
 
+/// The link of a section: a built-in module's page, or `/sections/{id}`.
+fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Markup {
+    match section.module {
+        Some(module) => nav_link(cx, module),
+        None => html! {
+            a class="nav-link" href=(format!("/sections/{}", section.id)) {
+                (icon(section.icon.as_str()))
+                span { (section.names.get(cx.lang.code())) }
+            }
+        },
+    }
+}
+
 fn brand(cx: &Ctx) -> Markup {
     html! {
         a class="brand" href="/" {
@@ -211,7 +227,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
             nav class="rail" aria-label=(cx.t("nav.label")) {
                 (brand(cx))
                 ul class="nav-list" {
-                    @for module in Module::ALL { li { (nav_link(cx, module)) } }
+                    @for section in cx.sections.all() { li { (section_link(cx, section)) } }
                 }
                 div class="rail-foot" {
                     (preferences(cx, true))
@@ -255,8 +271,10 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
                         }
                         div class="sheet" {
                             ul class="sheet-grid" aria-label=(cx.t("nav.label")) {
-                                @for module in Module::ALL {
-                                    @if !PRIMARY.contains(&module) { li { (nav_link(cx, module)) } }
+                                @for section in cx.sections.all() {
+                                    @if !section.module.is_some_and(|module| PRIMARY.contains(&module)) {
+                                        li { (section_link(cx, section)) }
+                                    }
                                 }
                             }
                             (preferences(cx, true))

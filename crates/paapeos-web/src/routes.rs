@@ -2,7 +2,7 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{actions, api, mcp, pages, pool, session, system};
+use crate::controllers::{actions, api, apps, mcp, pages, pool, session, system};
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
@@ -47,17 +47,21 @@ pub enum Access {
     /// A machine of the pool, with its own credential (ADR 10). The route
     /// only ever concerns that machine.
     Machine,
+    /// An installed app, with the secret it shares with the server
+    /// (ADR 13). The use case decides what the app may read.
+    App,
 }
 
 impl Access {
-    /// The name `/api/v1/routes` uses for it: `public`, `read`, `act` or
-    /// `machine`.
+    /// The name `/api/v1/routes` uses for it: `public`, `read`, `act`,
+    /// `machine` or `app`.
     pub fn slug(self) -> &'static str {
         match self {
             Access::Public => "public",
             Access::Read => "read",
             Access::Act => "act",
             Access::Machine => "machine",
+            Access::App => "app",
         }
     }
 }
@@ -270,6 +274,13 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "One task of the pool: its attempts, how the scheduler saw each machine, its output",
             || get(pages::pool_task),
+        ),
+        route(
+            "GET",
+            "/sections/{id}",
+            Page,
+            "A section: the apps installed in it and the widgets they place there",
+            || get(apps::section_page),
         ),
         route(
             "GET",
@@ -494,6 +505,150 @@ pub fn catalog() -> Vec<Route> {
             "One module's screen as generic blocks, translated (Accept-Language): for any front end",
             || get(api::api_ui),
         ),
+        route(
+            "GET",
+            "/api/v1/sections",
+            Api,
+            "Every section of the navigation, built-in and declared, in order",
+            || get(apps::sections),
+        ),
+        route(
+            "GET",
+            "/api/v1/sections/{id}/apps",
+            Api,
+            "The apps of a section and the widgets they place there, as blocks",
+            || get(apps::section_apps),
+        ),
+        route(
+            "GET",
+            "/api/v1/apps/installed",
+            Api,
+            "Every installed app: its manifest, state, grants and health",
+            || get(apps::list),
+        ),
+        route(
+            "POST",
+            "/api/v1/apps/installed",
+            Api,
+            "Install an app (endpoint or manifest, grants); operators; audited; answers its secret once",
+            || post(apps::install),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/apps/installed/{id}",
+            Api,
+            "One installed app and every manifest it was installed with",
+            || get(apps::detail),
+        ),
+        route(
+            "PUT",
+            "/api/v1/apps/installed/{id}",
+            Api,
+            "Update an app to a newer manifest, or change its grants; operators; audited",
+            || put(apps::update),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/apps/installed/{id}",
+            Api,
+            "Remove an app; operators; audited",
+            || delete(apps::remove),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/apps/installed/{id}/enable",
+            Api,
+            "Enable an app; operators; audited",
+            || post(apps::enable),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/apps/installed/{id}/disable",
+            Api,
+            "Disable an app: kept, but never contacted nor shown; operators; audited",
+            || post(apps::disable),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/apps/installed/{id}/screens/{widget}",
+            Api,
+            "One widget of an app as blocks, read from the app as untrusted data",
+            || get(apps::screen),
+        ),
+        route(
+            "POST",
+            "/api/v1/apps/installed/{id}/actions/{action}",
+            Api,
+            "Run an app's action it was granted (params); operators; audited",
+            || post(apps::action),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/apps/search",
+            Api,
+            "Ask every app that offers search (q)",
+            || get(apps::search),
+        ),
+        route(
+            "GET",
+            "/api/v1/apps/self/capabilities/{capability}",
+            Api,
+            "An app reads back a capability it was granted, with its own secret",
+            || get(apps::read_capability),
+        )
+        .with(Access::App),
+        route(
+            "GET",
+            "/api/v1/events",
+            Api,
+            "A page of the event log (after, limit)",
+            || get(apps::events),
+        ),
+        route(
+            "GET",
+            "/api/v1/events/stream",
+            Api,
+            "The events as they happen, as server-sent events (Last-Event-ID or after)",
+            || get(apps::stream),
+        ),
+        route(
+            "GET",
+            "/api/v1/notifications",
+            Api,
+            "The caller's notifications, newest first, and how many are unread (unread, limit)",
+            || get(apps::notifications),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/notifications/read",
+            Api,
+            "Mark one of the caller's notifications read (id), or all of them",
+            || post(apps::mark_read),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/notifications/subscriptions",
+            Api,
+            "The topics the caller subscribed to",
+            || get(apps::subscriptions),
+        )
+        .with(Access::Act),
+        route(
+            "PUT",
+            "/api/v1/notifications/subscriptions",
+            Api,
+            "Replace the topics the caller subscribed to (topics); nothing by default",
+            || put(apps::subscribe),
+        )
+        .with(Access::Act),
         route(
             "POST",
             "/api/v1/pool/enrolments",

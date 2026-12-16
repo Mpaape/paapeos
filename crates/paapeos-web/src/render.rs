@@ -607,6 +607,7 @@ mod tests {
 
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();
+        let sections = paapeos_core::sections::SectionCatalog::default();
         let caller = Caller {
             principal: None,
             via: Via::Nothing,
@@ -627,6 +628,7 @@ mod tests {
             },
             active: None,
             caller: &caller,
+            sections: &sections,
         };
         run(&cx)
     }

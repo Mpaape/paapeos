@@ -6,6 +6,7 @@
 use crate::auth::{Caller, Via};
 use crate::controllers::actions::RestartRequest;
 use crate::{routes, AppState};
+use paapeos_core::api::apps::{AppList, InstallRequest, MarkRead, NotificationList, UpdateRequest};
 use paapeos_core::api::pool::{MachineList, TaskList};
 use paapeos_core::model::AuditOutcome;
 use serde_json::{json, Value};
@@ -27,7 +28,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
     }
 }
 
-pub const TOOLS: [Tool; 18] = [
+pub const TOOLS: [Tool; 21] = [
     tool(
         "lab_context",
         "Lab context",
@@ -110,14 +111,141 @@ pub const TOOLS: [Tool; 18] = [
         "Machines that joined the pool to run tasks: architecture, OS, connectivity, live load and free capacity. {\"enabled\": false} when the pool is off.",
     ),
     tool(
+        "sections",
+        "Sections",
+        "Every section of the navigation, built-in and declared, with its names in English, Spanish and Portuguese, its icon and its order.",
+    ),
+    tool(
+        "installed_apps",
+        "Installed apps",
+        "Every installed app: its manifest, whether it is enabled, what an operator granted it and its health. {\"enabled\": false} when installing apps is off.",
+    ),
+    tool(
+        "events",
+        "Events",
+        "The newest events of the log (at most 100): health changes, actions that ran, apps installed or changed, tasks finished, apps' own events.",
+    ),
+    tool(
         "tasks",
         "Tasks",
         "Tasks of the machine pool, newest first (at most 100): state, machine, why one waits. Sensitive values are never shown. {\"enabled\": false} when the pool is off.",
     ),
 ];
 
-/// The one tool that changes something.
+/// The one tool that changes something in the lab's workloads.
 pub const RESTART_TOOL: &str = "restart_workload";
+
+/// The tools that need the caller to be someone, with what they take.
+pub struct PersonTool {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// The JSON Schema of the arguments.
+    pub schema: fn() -> Value,
+    /// Whether it changes something.
+    pub changes: bool,
+}
+
+fn id_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "id": { "type": "string", "description": "The app's id" } },
+        "required": ["id"],
+        "additionalProperties": false,
+    })
+}
+
+fn grants_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "What the operator grants: nothing when absent",
+        "properties": {
+            "reads": { "type": "array", "items": { "type": "string" } },
+            "actions": { "type": "array", "items": { "type": "string" } },
+            "notify": { "type": "boolean" },
+        },
+        "additionalProperties": false,
+    })
+}
+
+pub const PERSON_TOOLS: [PersonTool; 7] = [
+    PersonTool {
+        name: "app_install",
+        title: "Install an app",
+        description: "Install an app: an http app from its address (endpoint), a link or native app from its manifest (TOML). Grants nothing that is not in grants. Operators only; audited. Answers the app's secret once.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "endpoint": { "type": "string", "description": "The address of an http app" },
+                "manifest": { "type": "string", "description": "The manifest of a link or native app, as TOML" },
+                "grants": grants_schema(),
+                "service": { "type": "string", "description": "For a native app: the [[services]] id it talks to" },
+                "disabled": { "type": "boolean" },
+            },
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "app_update",
+        title: "Update an app",
+        description: "Update an app to a newer manifest (read again from an http app; given as TOML for the others), or change its grants. Operators only; audited.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string" },
+                "manifest": { "type": "string" },
+                "grants": grants_schema(),
+            },
+            "required": ["id"],
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "app_remove",
+        title: "Remove an app",
+        description: "Remove an installed app and its manifests. Operators only; audited.",
+        schema: id_schema,
+        changes: true,
+    },
+    PersonTool {
+        name: "app_enable",
+        title: "Enable an app",
+        description: "Enable an installed app. Operators only; audited.",
+        schema: id_schema,
+        changes: true,
+    },
+    PersonTool {
+        name: "app_disable",
+        title: "Disable an app",
+        description: "Disable an installed app: kept, but never contacted nor shown. Operators only; audited.",
+        schema: id_schema,
+        changes: true,
+    },
+    PersonTool {
+        name: "notifications",
+        title: "My notifications",
+        description: "The caller's notifications, newest first, and how many are unread. Only what the caller subscribed to.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "unread": { "type": "boolean" } },
+            "additionalProperties": false,
+        }),
+        changes: false,
+    },
+    PersonTool {
+        name: "notifications_read",
+        title: "Mark notifications read",
+        description: "Mark one of the caller's notifications read (id), or every one.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "id": { "type": "integer", "minimum": 1 } },
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+];
 
 fn restart_tool() -> Value {
     json!({
@@ -209,6 +337,20 @@ fn list_tools() -> Value {
         })
         .collect();
     tools.push(restart_tool());
+    for tool in &PERSON_TOOLS {
+        tools.push(json!({
+            "name": tool.name,
+            "title": tool.title,
+            "description": tool.description,
+            "inputSchema": (tool.schema)(),
+            "annotations": {
+                "readOnlyHint": !tool.changes,
+                "destructiveHint": tool.changes,
+                "idempotentHint": false,
+                "openWorldHint": false,
+            },
+        }));
+    }
     json!({ "tools": tools })
 }
 
@@ -225,6 +367,9 @@ async fn call_tool(
     };
     if name == RESTART_TOOL {
         return restart(state, caller, params).await;
+    }
+    if PERSON_TOOLS.iter().any(|tool| tool.name == name) {
+        return person_tool(state, caller, name, params).await;
     }
     let service = &state.service;
     let data = match name {
@@ -261,6 +406,31 @@ async fn call_tool(
                 machines: Vec::new(),
             }),
         },
+        "sections" => Ok(json!({ "sections": state.sections.all() })),
+        "installed_apps" => match service.installed_apps() {
+            Some(apps) => match apps.list().await {
+                Ok(list) => serde_json::to_value(AppList {
+                    enabled: apps.enabled(),
+                    apps: list,
+                }),
+                Err(error) => return Ok(tool_error(&error.to_string())),
+            },
+            None => serde_json::to_value(AppList {
+                enabled: false,
+                apps: Vec::new(),
+            }),
+        },
+        "events" => match service.notifier() {
+            Some(notifier) => {
+                let bus = notifier.bus();
+                let after = bus.last().saturating_sub(100);
+                match bus.read(after, 100).await {
+                    Ok(page) => serde_json::to_value(page),
+                    Err(error) => return Ok(tool_error(&error.to_string())),
+                }
+            }
+            None => Ok(json!({ "events": [], "next": 0, "missed": 0 })),
+        },
         "tasks" => match state.pool() {
             Some(pool) => match pool.tasks(false, None, 100).await {
                 Ok(tasks) => serde_json::to_value(tasks),
@@ -281,6 +451,140 @@ async fn call_tool(
         "structuredContent": data,
         "isError": false,
     }))
+}
+
+fn structured(data: &Value, is_error: bool) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": serde_json::to_string_pretty(data).unwrap_or_default() }],
+        "structuredContent": data,
+        "isError": is_error,
+    })
+}
+
+fn arguments<T: serde::de::DeserializeOwned>(
+    name: &str,
+    params: Option<&Value>,
+) -> Result<T, (i64, String)> {
+    let arguments = params
+        .and_then(|params| params.get("arguments"))
+        .cloned()
+        .filter(|value| !value.is_null())
+        .unwrap_or_else(|| json!({}));
+    serde_json::from_value(arguments).map_err(|error| {
+        (
+            -32602,
+            format!("{name}: the arguments are not valid: {error}"),
+        )
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdArgument {
+    id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateArguments {
+    id: String,
+    #[serde(default)]
+    manifest: Option<String>,
+    #[serde(default)]
+    grants: Option<paapeos_core::apps::Grants>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct UnreadArgument {
+    #[serde(default)]
+    unread: bool,
+}
+
+/// The tools that act for the caller: only with a bearer token, as
+/// `restart_workload`; the use cases check the role and audit.
+async fn person_tool(
+    state: &AppState,
+    caller: &Caller,
+    name: &str,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    let Some(principal) = caller
+        .principal
+        .as_ref()
+        .filter(|_| caller.via == Via::Token && caller.is_person())
+    else {
+        return Ok(tool_error(
+            "Not signed in: send a person's API token as Authorization: Bearer.",
+        ));
+    };
+    let service = &state.service;
+    if name.starts_with("notifications") {
+        let Some(notifier) = service.notifier() else {
+            return Ok(tool_error(
+                "events and notifications are off on this server",
+            ));
+        };
+        let result = if name == "notifications" {
+            let unread: UnreadArgument = arguments(name, params)?;
+            notifier.list(&principal.name, unread.unread, 50).await.map(
+                |(notifications, unread)| {
+                    serde_json::to_value(NotificationList {
+                        notifications,
+                        unread,
+                    })
+                    .unwrap_or_default()
+                },
+            )
+        } else {
+            let mark: MarkRead = arguments(name, params)?;
+            notifier
+                .mark_read(&principal.name, mark.id)
+                .await
+                .map(|marked| json!({ "marked": marked }))
+        };
+        return Ok(match result {
+            Ok(data) => structured(&data, false),
+            Err(error) => tool_error(&error.to_string()),
+        });
+    }
+    let Some(apps) = service.installed_apps() else {
+        return Ok(tool_error("apps are off on this server"));
+    };
+    let result = match name {
+        "app_install" => {
+            let request: InstallRequest = arguments(name, params)?;
+            apps.install(principal, request)
+                .await
+                .map(|installed| serde_json::to_value(installed).unwrap_or_default())
+        }
+        "app_update" => {
+            let update: UpdateArguments = arguments(name, params)?;
+            let request = UpdateRequest {
+                manifest: update.manifest,
+                grants: update.grants,
+            };
+            apps.update(principal, &update.id, request)
+                .await
+                .map(|app| serde_json::to_value(app).unwrap_or_default())
+        }
+        "app_remove" => {
+            let id: IdArgument = arguments(name, params)?;
+            apps.remove(principal, &id.id)
+                .await
+                .map(|()| json!({ "removed": id.id }))
+        }
+        enable => {
+            let id: IdArgument = arguments(name, params)?;
+            apps.set_enabled(principal, &id.id, enable == "app_enable")
+                .await
+                .map(|app| serde_json::to_value(app).unwrap_or_default())
+        }
+    };
+    Ok(match result {
+        Ok(data) => structured(&data, false),
+        Err(error) => tool_error(&error.to_string()),
+    })
 }
 
 /// `restart_workload`: only with a bearer token (a browser session cannot
@@ -331,7 +635,12 @@ mod tests {
 
     #[test]
     fn the_mcp_reference_lists_every_tool() {
-        for name in TOOLS.iter().map(|tool| tool.name).chain([RESTART_TOOL]) {
+        for name in TOOLS
+            .iter()
+            .map(|tool| tool.name)
+            .chain([RESTART_TOOL])
+            .chain(PERSON_TOOLS.iter().map(|tool| tool.name))
+        {
             let row = format!("| `{name}` |");
             assert!(
                 REFERENCE.contains(&row),

@@ -56,12 +56,36 @@ every read tool, and another checks that this table lists each of them.
 | `routes` | Route catalog | Every HTTP route this server answers, with what it returns. |
 | `pool_machines` | Machine pool | Machines that joined the pool to run tasks: architecture, OS, connectivity, live load and free capacity. `{"enabled": false}` when the pool is off. |
 | `tasks` | Tasks | Tasks of the machine pool, newest first (at most 100): state, machine, why one waits. Sensitive values are never shown. `{"enabled": false}` when the pool is off. |
+| `sections` | Sections | Every section of the navigation, built-in and declared, with its names in English, Spanish and Portuguese, its icon and its order. |
+| `installed_apps` | Installed apps | Every installed app: its manifest, whether it is enabled, what an operator granted it and its health. `{"enabled": false}` when installing apps is off. |
+| `events` | Events | The newest events of the log (at most 100): health changes, actions that ran, apps installed or changed, tasks finished, apps' own events. |
 
 The two pool tools only read. Submitting, cancelling or retrying a task,
 and enrolling, draining or removing a machine, are not MCP tools: they run
 commands on machines, so they stay with an operator's token on the
 [machine pool API](pool-api.md) or the `paapeos` command. How the pool
 decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
+
+## Tools for a person
+
+These need a person's bearer token (a browser session cannot prove the call
+is not forged). The apps' tools are operators' and audited, as the
+[apps routes](api.md#apps) are; the notification tools act on the caller's
+own notifications.
+
+| Tool | Title | Does |
+|---|---|---|
+| `app_install` | Install an app | `POST /api/v1/apps/installed`: `endpoint` or `manifest`, `grants`, `service`, `disabled`. Answers the app's secret once. |
+| `app_update` | Update an app | `PUT /api/v1/apps/installed/{id}`: `id`, and `manifest` or `grants`. |
+| `app_remove` | Remove an app | `DELETE /api/v1/apps/installed/{id}`: `id`. |
+| `app_enable` | Enable an app | `POST /api/v1/apps/installed/{id}/enable`: `id`. |
+| `app_disable` | Disable an app | `POST /api/v1/apps/installed/{id}/disable`: `id`. |
+| `notifications` | My notifications | `GET /api/v1/notifications`: `unread`. |
+| `notifications_read` | Mark notifications read | `POST /api/v1/notifications/read`: `id`, or every one. |
+
+Running an app's own action is not an MCP tool: an action changes something
+in another program, so it stays with an operator on the API or the
+`paapeos` command.
 
 ## Action tool
 

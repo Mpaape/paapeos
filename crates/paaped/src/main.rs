@@ -4,12 +4,17 @@ mod settings;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use paapeos_app::apps::{Apps, AppsSettings};
+use paapeos_app::events::{Bus, Notifier, PublishingPoolStore};
 use paapeos_app::pool::{Pool, RunnerOptions};
+use paapeos_app::ActionLimit;
 use paapeos_app::Service;
 use paapeos_core::config::{AppEntry, Config};
 use paapeos_core::model::{time, Role};
 use paapeos_core::ports::SystemClock;
 use paapeos_core::presentation::i18n::I18n;
+use paapeos_core::sections::SectionCatalog;
+use paapeos_providers::app_protocol::HttpAppClient;
 use paapeos_providers::kubernetes_jobs::KubernetesJobs;
 use paapeos_providers::{legacy, registry};
 use paapeos_web::auth::{self, Auth, AuthMode};
@@ -171,6 +176,58 @@ async fn main() -> anyhow::Result<()> {
         .with_actions(config.actions.clone())
         .with_audit(stores.audit.clone())
         .with_history(stores.history.clone(), state_settings.retention());
+    // The event bus and the notification centre are always there; nobody is
+    // subscribed to anything until they choose to be, so a server from
+    // before 0.10 notifies nobody (ADR 14).
+    let sections = SectionCatalog::new(config.sections.clone())
+        .map_err(|error| anyhow::anyhow!("[[sections]]: {error}"))?;
+    let bus = Arc::new(
+        Bus::new(
+            stores.events.clone(),
+            Arc::new(SystemClock),
+            config.events.retention,
+            BUS_PLACES,
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("[events]: {error}"))?,
+    );
+    let notifier = Arc::new(Notifier::new(
+        bus.clone(),
+        stores.notifications.clone(),
+        Some(stores.apps.clone()),
+    ));
+    tokio::spawn(notifier.clone().run(Duration::from_secs(5)));
+    service = service.with_notifier(notifier);
+    let app_client = HttpAppClient::new(&http, env!("CARGO_PKG_VERSION"))
+        .map_err(|error| anyhow::anyhow!("[http]: {error}"))?;
+    let apps = Arc::new(
+        Apps::new(
+            stores.apps.clone(),
+            stores.audit.clone(),
+            Arc::new(SystemClock),
+            AppsSettings {
+                platform: config.app_platform.clone(),
+                sections: sections.clone(),
+                adapters: registry::adapters(),
+                services: config.services.iter().map(|s| s.id.clone()).collect(),
+                core: env!("CARGO_PKG_VERSION")
+                    .parse()
+                    .map_err(|error| anyhow::anyhow!("the build's version: {error}"))?,
+                limit,
+                action_limit: ActionLimit::default(),
+            },
+        )
+        .with_client(Arc::new(app_client))
+        .with_events(bus.clone()),
+    );
+    if config.app_platform.enabled {
+        tracing::info!(
+            hosts = ?config.app_platform.allowed_hosts,
+            "operators may install apps"
+        );
+        tokio::spawn(apps_tick(apps.clone()));
+    }
+    service = service.with_apps(apps);
     if config.pool.enabled {
         if !stores.persistent {
             tracing::warn!(
@@ -178,7 +235,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         let mut pool = Pool::new(
-            stores.pool.clone(),
+            Arc::new(PublishingPoolStore::new(stores.pool.clone(), bus.clone())),
             stores.audit.clone(),
             Arc::new(SystemClock),
             config.pool.clone(),
@@ -215,16 +272,16 @@ async fn main() -> anyhow::Result<()> {
         service = service.with_pool(pool);
     }
     let service = Arc::new(service);
-    if state_settings.retention().is_some() {
-        tokio::spawn(sample_health(
-            service.clone(),
-            state_settings.sample_every(),
-        ));
-    }
+    // Health is sampled for the history and to publish what changed.
+    tokio::spawn(sample_health(
+        service.clone(),
+        state_settings.sample_every(),
+    ));
     let state = AppState {
         service,
         adapters: registry::adapters(),
         i18n: I18n::load()?,
+        sections: sections.clone(),
         config,
         server,
         auth,
@@ -240,7 +297,8 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Samples the health of every service once per cycle, for the history.
+/// Samples the health of every service once per cycle, for the history and
+/// the events.
 async fn sample_health(service: Arc<Service>, every: Duration) {
     let mut ticker = tokio::time::interval(every);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -248,6 +306,21 @@ async fn sample_health(service: Arc<Service>, every: Duration) {
         ticker.tick().await;
         if let Err(error) = service.sample_health(time::now_unix()).await {
             tracing::warn!(%error, "could not store the health history");
+        }
+    }
+}
+
+/// How many publishes the event bus lets wait on the log at once.
+const BUS_PLACES: usize = 64;
+
+/// The apps' loop: health checks and their events, as each app declares.
+async fn apps_tick(apps: Arc<Apps>) {
+    let mut ticker = tokio::time::interval(Duration::from_secs(15));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        if let Err(error) = apps.tick().await {
+            tracing::warn!(%error, "the apps' pass failed");
         }
     }
 }
