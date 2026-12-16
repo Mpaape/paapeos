@@ -122,10 +122,12 @@ pub struct InstallRequest {
 
 /// `PUT /api/v1/apps/installed/{id}`: update an app.
 ///
-/// An `http` app's manifest is read again from its address; a `link` or
-/// `native` app's comes in `manifest`. A newer version replaces the old
-/// one; the same version only changes the grants. Without `grants`, an
-/// update keeps what was granted and the new manifest still asks for.
+/// With `grants` and no `manifest`, only the grants change: the app is not
+/// asked and its manifest is kept, so an operator can always narrow what an
+/// app may do, even when the app is down or no longer fits the
+/// installation. Otherwise the manifest is read again (from an `http` app's
+/// address, or from `manifest` for the others): a newer version replaces
+/// the installed one, and keeps only the grants it still asks for unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateRequest {

@@ -924,3 +924,82 @@ async fn nothing_is_installed_when_the_request_cannot_be_audited() {
     assert!(matches!(error, AppError::Unavailable(_)));
     assert!(apps.list().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_operator_narrows_grants_without_the_app_or_the_installation() {
+    let w = world().await;
+    w.install_http(Grants::all(&Manifest::from_toml(HTTP).unwrap()))
+        .await;
+    // The app now serves an older version, and then nothing at all.
+    w.app
+        .manifest(&HTTP.replace("version = \"1.2.0\"", "version = \"1.0.0\""));
+    w.app.answer(
+        "/.well-known/paapeos/manifest",
+        Err(ProviderError::Unreachable("connection refused".into())),
+    );
+    let fetched = w.app.seen("/.well-known/paapeos/manifest").len();
+    let narrower = Grants {
+        actions: vec![LocalId::new("archive").unwrap()],
+        ..Grants::default()
+    };
+    let updated = w
+        .apps
+        .update(
+            &operator(),
+            "personal-finance",
+            UpdateRequest {
+                grants: Some(narrower.clone()),
+                ..UpdateRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.grants, narrower);
+    assert_eq!(updated.manifest.app.version.to_string(), "1.2.0");
+    assert_eq!(
+        w.app.seen("/.well-known/paapeos/manifest").len(),
+        fetched,
+        "a grants-only update does not ask the app"
+    );
+    // The same record on a server whose section and platform are gone.
+    let changed = world_with(false, &[]).await;
+    let record = w
+        .store
+        .app(&AppId::new("personal-finance").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    changed.store.put_app(record, None).await.unwrap();
+    let revoked = changed
+        .apps
+        .update(
+            &operator(),
+            "personal-finance",
+            UpdateRequest {
+                grants: Some(Grants::default()),
+                ..UpdateRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked.grants, Grants::default());
+    // Grants beyond what the manifest asks are still refused.
+    let greedy = Grants {
+        reads: vec![Capability::Vault],
+        ..Grants::default()
+    };
+    let refused = refusal(
+        w.apps
+            .update(
+                &operator(),
+                "personal-finance",
+                UpdateRequest {
+                    grants: Some(greedy),
+                    ..UpdateRequest::default()
+                },
+            )
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.field.as_deref(), Some("grants.reads[0]"));
+}

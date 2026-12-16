@@ -346,11 +346,13 @@ The answer (`201`) holds the app and its `secret`, shown this once: the app
 checks it on every call of the server, and sends it to read back what it
 was granted.
 
-**Update.** `PUT /api/v1/apps/installed/{id}` with `{}` reads an HTTP app's
-manifest again (or takes `manifest` for the others). A newer version
-replaces the installed one and keeps the grants the new manifest still asks
-for; the same version may only change `grants`; an older version is
-refused.
+**Update.** `PUT /api/v1/apps/installed/{id}` with only `grants` changes
+the grants and nothing else: the app is not asked, so an operator can always
+narrow what an app may do, even when it is down or no longer fits the
+installation. With `{}` it reads an HTTP app's manifest again (or takes
+`manifest` for the others): a newer version replaces the installed one and
+keeps only the grants the new manifest still asks for unchanged; an older
+version, or a changed manifest under the same version, is refused.
 
 **Refusals** are `{"error", "kind", "message", "field"}`:
 

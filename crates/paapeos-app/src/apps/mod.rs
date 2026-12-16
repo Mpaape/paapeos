@@ -737,6 +737,21 @@ impl Apps {
             target: target.clone(),
             refusal,
         };
+        let current = match self.record(id).await {
+            Ok(record) => record,
+            Err(AppError::Refused(refusal)) => {
+                return Err(self.refuse(actor, refused(refusal)).await)
+            }
+            Err(error) => return Err(error),
+        };
+        // Changing only the grants needs neither the app nor the
+        // installation as it is now: the operator can always narrow what an
+        // app may do, even when it is down, hostile, or no longer fits.
+        if request.manifest.is_none() {
+            if let Some(grants) = request.grants.clone() {
+                return self.regrant(actor, current, grants).await;
+            }
+        }
         if !self.settings.platform.enabled {
             return Err(self
                 .refuse(
@@ -748,13 +763,6 @@ impl Apps {
                 )
                 .await);
         }
-        let current = match self.record(id).await {
-            Ok(record) => record,
-            Err(AppError::Refused(refusal)) => {
-                return Err(self.refuse(actor, refused(refusal)).await)
-            }
-            Err(error) => return Err(error),
-        };
         let old = &current.app;
         let manifest = match self
             .manifest_of(old.endpoint.as_deref(), request.manifest.as_deref())
@@ -846,6 +854,67 @@ impl Apps {
             .await;
         }
         Ok(record.app)
+    }
+
+    /// Replaces what an app was granted, keeping its manifest: the grants
+    /// must be ones the installed manifest asks for, and nothing else is
+    /// checked or asked.
+    async fn regrant(
+        &self,
+        actor: &Principal,
+        current: AppRecord,
+        grants: Grants,
+    ) -> Result<InstalledApp, AppError> {
+        let id = current.app.id().clone();
+        let target = format!("{id} grants");
+        let check = if grants == current.app.grants {
+            Err(AppRefusal::new(
+                AppRefusalKind::Conflict,
+                format!("{id} has these grants already"),
+            ))
+        } else {
+            grants
+                .check(&current.app.manifest)
+                .map_err(|error| invalid(&error))
+        };
+        if let Err(refusal) = check {
+            return Err(self
+                .refuse(
+                    actor,
+                    Refusal {
+                        action: actions::UPDATE.into(),
+                        target,
+                        refusal,
+                    },
+                )
+                .await);
+        }
+        self.requested(actor, actions::UPDATE, &target).await?;
+        let mut record = current.clone();
+        record.app.grants = grants;
+        record.app.updated_at = self.clock.now_unix();
+        record.app.revision += 1;
+        let written = self
+            .store
+            .put_app(record.clone(), Some(current.app.revision))
+            .await;
+        let outcome = match &written {
+            Ok(true) => AuditOutcome::Succeeded,
+            Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
+            Err(error) => AuditOutcome::Failed(error.to_string()),
+        };
+        self.done(actor, actions::UPDATE, &target, outcome).await?;
+        match written {
+            Ok(true) => {
+                self.forget(&id);
+                Ok(record.app)
+            }
+            Ok(false) => Err(AppError::refused(
+                AppRefusalKind::Conflict,
+                "another operator changed the app first: ask again",
+            )),
+            Err(error) => Err(unavailable(error)),
+        }
     }
 
     /// Drops what is remembered of an app's answers.
