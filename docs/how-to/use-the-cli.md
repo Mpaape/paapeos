@@ -6,6 +6,9 @@ works from any machine that can reach the server.
 
 ## Install it
 
+On Debian and Ubuntu, install the package, which brings the manual pages and
+the shell completions too: [install on Debian](install-on-debian.md).
+
 Each release has the command ready to run, as
 `paapeos-<version>-<target>.tar.gz` for Linux (`x86_64`/`aarch64-unknown-linux-musl`,
 static) and macOS (`x86_64`/`aarch64-apple-darwin`) and

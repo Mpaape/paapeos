@@ -1,6 +1,7 @@
 # How to run paapeOS with systemd
 
-Run the static binary directly on a Linux machine, without containers.
+Run the static binary directly on a Linux machine, without containers. On
+Debian and Ubuntu, [the packages](install-on-debian.md) do all of this.
 
 1. Download `paaped-amd64` or `paaped-arm64` and `SHA256SUMS` from the
    release, check the binary and install it:
@@ -30,9 +31,8 @@ Run the static binary directly on a Linux machine, without containers.
 
 The unit runs the server as a dynamic user with no capabilities, a read-only
 system and a private `/tmp`. To keep the audit log and the health history,
-give it a state directory and point `[state] path` at it: add
-`StateDirectory=paapeos` under `[Service]` and set
-`path = "/var/lib/paapeos/state.redb"`.
+set `path = "/var/lib/paapeos/state.redb"` under `[state]`; the unit makes
+that directory (`StateDirectory=paapeos`), readable only by the service.
 
 Token files named in the configuration must be readable by the service's
 dynamic user; `LoadCredential=` is a good way to hand them over.

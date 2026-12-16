@@ -61,6 +61,9 @@ user.
 
 ### Linux
 
+With [the Debian package](install-on-debian.md#a-machine-of-the-pool) the
+user, the directory and the unit are already there: only join and enable it.
+
 ```sh
 sudo install -m 0755 paapeos-agent /usr/local/bin/
 sudo useradd --system --home-dir /var/lib/paapeos-agent --shell /usr/sbin/nologin paapeos-agent
