@@ -2,7 +2,7 @@
 
 Date: 2026-12-15. Status: proposed. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (sessions survive a restart).
 
-Released with paapeOS 0.9.1 as ADR 9. That number was also taken by [ADR 9](0009-machine-pool-and-scheduler.md), the machine pool, on the main line, so this record became 12 when the two lines met; its text is otherwise unchanged.
+Released with paapeOS 0.9.1 as ADR 9. That number was also taken by [ADR 9](0009-machine-pool-and-scheduler.md), the machine pool, on the main line, so this record became 12 when the two lines met (paapeOS 0.10.0). Its text is unchanged but for one paragraph added then, marked below, which says that the pool's machines hold no session.
 
 ## Context
 
@@ -60,7 +60,7 @@ The rules of the grant:
 
 **Program clients are unchanged.** The command line, the terminal interface and MCP still send a bearer token. A device credential is only another kind of bearer token.
 
-**Machines of the pool hold no session.** The pool's role `machine` ([ADR 10](0010-agent-protocol.md)) is a credential a machine gets by joining, and it ranks below viewer. "No higher than the approver's role" alone would let a person grant it, so the rule is stated outright: a session, a device credential and an approval are only ever for a person's role (viewer or operator), a machine opens no session, sees and revokes none, and neither looks up nor decides on a waiting device. The routes refuse it first (`/sessions`, `/device` and `/api/v1/sessions` need a person), and the use cases refuse it again. A bearer token that starts with `paapeos_device_` is only ever read as a device credential, never as a machine's.
+**Machines of the pool hold no session.** (Added in 0.10.0, when this record met the machine pool.) The pool's role `machine` ([ADR 10](0010-agent-protocol.md)) is a credential a machine gets by joining, and it ranks below viewer. "No higher than the approver's role" alone would let a person grant it, so the rule is stated outright: a session, a device credential and an approval are only ever for a person's role (viewer or operator), a machine opens no session, sees and revokes none, and neither looks up nor decides on a waiting device. The routes refuse it first (`/sessions`, `/device` and `/api/v1/sessions` need a person), and the use cases refuse it again. A bearer token that starts with `paapeos_device_` is only ever read as a device credential, never as a machine's.
 
 ## Threats
 
