@@ -589,6 +589,162 @@ pub struct Model {
     pub copy_state: Option<String>,
 }
 
+/// Where one transfer of a model file stands.
+///
+/// A source's own words are read into these states. A word this build does
+/// not know is [`ModelTransferState::Unknown`], never an error, and so is a
+/// state a newer server sends.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{Health, ModelTransferState};
+///
+/// assert_eq!(ModelTransferState::Failed.health(), Health::Down);
+/// assert_eq!(ModelTransferState::Running.slug(), "running");
+/// let newer: ModelTransferState = serde_json::from_str("\"verifying\"").unwrap();
+/// assert_eq!(newer, ModelTransferState::Unknown);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ModelTransferState {
+    /// Being fetched now.
+    Running,
+    /// Waiting for its turn, never started.
+    Queued,
+    /// Started or tried before and waiting to run again: interrupted, or
+    /// put off until later after an error.
+    Deferred,
+    /// Given up: no attempt is left.
+    Failed,
+    /// Finished.
+    Done,
+    /// Stopped by someone before it finished.
+    Cancelled,
+    /// A state this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ModelTransferState {
+    /// The state's name in the JSON API and in translation keys.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            ModelTransferState::Running => "running",
+            ModelTransferState::Queued => "queued",
+            ModelTransferState::Deferred => "deferred",
+            ModelTransferState::Failed => "failed",
+            ModelTransferState::Done => "done",
+            ModelTransferState::Cancelled => "cancelled",
+            ModelTransferState::Unknown => "unknown",
+        }
+    }
+
+    /// How the transfer is doing: down when it failed, degraded when it
+    /// has to be tried again, unknown when nothing says, up otherwise.
+    #[must_use]
+    pub fn health(self) -> Health {
+        match self {
+            ModelTransferState::Running | ModelTransferState::Queued | ModelTransferState::Done => {
+                Health::Up
+            }
+            ModelTransferState::Deferred => Health::Degraded,
+            ModelTransferState::Failed => Health::Down,
+            ModelTransferState::Cancelled | ModelTransferState::Unknown => Health::Unknown,
+        }
+    }
+}
+
+/// One model file a source is fetching, waits to fetch, or lately fetched
+/// or failed to fetch: a hub that mirrors a model from where it comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelTransfer {
+    /// The model, by its id on the source, such as `org/name`.
+    pub model: String,
+    /// The file of the model, when the transfer is of one file.
+    pub file: Option<String>,
+    /// Where it stands.
+    pub state: ModelTransferState,
+    /// Bytes fetched so far.
+    pub done_bytes: Option<u64>,
+    /// Bytes in all.
+    pub total_bytes: Option<u64>,
+    /// How fast it is being fetched now.
+    pub bytes_per_second: Option<u64>,
+    /// Estimated time left, in seconds.
+    pub eta_seconds: Option<u64>,
+    /// What went wrong, in the source's words, when something did.
+    pub issue: Option<String>,
+    /// When it finished, RFC 3339, once it did.
+    pub finished_at: Option<String>,
+    /// The model's page on the source.
+    pub url: Option<String>,
+}
+
+impl ModelTransfer {
+    /// How much is done, from 0 to 100, when both sizes are known and the
+    /// total is not zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::{ModelTransfer, ModelTransferState};
+    ///
+    /// let transfer = ModelTransfer {
+    ///     model: "example/tiny-model".into(),
+    ///     file: Some("model.safetensors".into()),
+    ///     state: ModelTransferState::Running,
+    ///     done_bytes: Some(250),
+    ///     total_bytes: Some(1000),
+    ///     bytes_per_second: None,
+    ///     eta_seconds: None,
+    ///     issue: None,
+    ///     finished_at: None,
+    ///     url: None,
+    /// };
+    /// assert_eq!(transfer.progress_percent(), Some(25.0));
+    /// ```
+    #[must_use]
+    pub fn progress_percent(&self) -> Option<f64> {
+        match (self.done_bytes, self.total_bytes) {
+            (Some(done), Some(total)) if total > 0 => {
+                // Precision lost above 2^53 bytes does not show in a percentage.
+                #[allow(clippy::cast_precision_loss)]
+                let percent = done as f64 / total as f64 * 100.0;
+                Some(percent.clamp(0.0, 100.0))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What a model source is fetching: how many transfers are in each state,
+/// and the ones worth seeing first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelTransfers {
+    /// The transfers worth seeing first, at most as many as the source's
+    /// adapter reads: running, failed, deferred, lately done, then queued.
+    pub items: Vec<ModelTransfer>,
+    /// How many are being fetched now.
+    pub running: u64,
+    /// How many wait for their turn.
+    pub queued: u64,
+    /// How many wait to run again.
+    pub deferred: u64,
+    /// How many failed and were not tried again since.
+    pub failed: u64,
+    /// How many finished lately (the adapter says how lately).
+    pub done: u64,
+    /// Every transfer counted, states this build does not know included.
+    /// May be more than `items` holds.
+    pub total: u64,
+    /// Whether the counts are complete. `false` when the source has more
+    /// than paapeOS reads, so the counts are lower bounds.
+    pub complete: bool,
+}
+
 /// A password vault that answered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VaultStatus {
@@ -1196,6 +1352,94 @@ pub mod time {
         )
     }
 
+    /// Seconds since 1970-01-01T00:00:00Z of an RFC 3339 timestamp, such as
+    /// `2026-12-13T03:20:59.625Z` or `2026-12-13T00:20:59-03:00`. Fractions
+    /// of a second are dropped. `None` for anything else, or a time before
+    /// 1970.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::time::{rfc3339, unix};
+    ///
+    /// assert_eq!(unix("2027-01-01T00:00:00Z"), Some(1_798_761_600));
+    /// assert_eq!(unix("2026-12-31T21:00:00.5-03:00"), Some(1_798_761_600));
+    /// assert_eq!(unix(&rfc3339(1_765_000_000)), Some(1_765_000_000));
+    /// assert_eq!(unix("yesterday"), None);
+    /// ```
+    #[must_use]
+    pub fn unix(text: &str) -> Option<u64> {
+        let number = |range: std::ops::Range<usize>| -> Option<u64> {
+            let digits = text.get(range)?;
+            if digits.bytes().all(|b| b.is_ascii_digit()) {
+                digits.parse().ok()
+            } else {
+                None
+            }
+        };
+        let separators = text.as_bytes();
+        if separators.len() < 20
+            || separators[4] != b'-'
+            || separators[7] != b'-'
+            || !matches!(separators[10], b'T' | b't' | b' ')
+            || separators[13] != b':'
+            || separators[16] != b':'
+        {
+            return None;
+        }
+        let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+        let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+        let valid = year >= 1970
+            && (1..=12).contains(&month)
+            && (1..=31).contains(&day)
+            && hour <= 23
+            && minute <= 59
+            && second <= 60;
+        if !valid {
+            return None;
+        }
+        let mut rest = &text[19..];
+        if let Some(fraction) = rest.strip_prefix('.') {
+            let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            rest = &fraction[digits..];
+        }
+        let offset: i64 = match rest {
+            "Z" | "z" => 0,
+            _ if rest.len() == 6 && rest.as_bytes()[3] == b':' => {
+                let hours = i64::try_from(number(text.len() - 5..text.len() - 3)?).ok()?;
+                let minutes = i64::try_from(number(text.len() - 2..text.len())?).ok()?;
+                match rest.as_bytes()[0] {
+                    b'+' => hours * 3600 + minutes * 60,
+                    b'-' => -(hours * 3600 + minutes * 60),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let days = i64::try_from(days_from_civil(year, month, day)).ok()?;
+        let local = days * 86_400 + i64::try_from(hour * 3600 + minute * 60 + second).ok()?;
+        u64::try_from(local - offset).ok()
+    }
+
+    /// Days from 1970-01-01 to a proleptic Gregorian date from 1970 on
+    /// (Howard Hinnant's `days_from_civil`).
+    fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+        let year = if month <= 2 {
+            year.saturating_sub(1)
+        } else {
+            year
+        };
+        let era = year / 400;
+        let year_of_era = year - era * 400;
+        let month_index = if month > 2 { month - 3 } else { month + 9 };
+        let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        (era * 146_097 + day_of_era).saturating_sub(719_468)
+    }
+
     /// The proleptic Gregorian date `days` after 1970-01-01 (Howard
     /// Hinnant's `civil_from_days`, for non-negative days).
     fn civil_from_days(days: u64) -> (u64, u64, u64) {
@@ -1222,6 +1466,40 @@ pub mod time {
             assert_eq!(rfc3339(1_709_164_799), "2024-02-28T23:59:59Z");
             assert_eq!(rfc3339(1_709_251_200), "2024-03-01T00:00:00Z");
             assert_eq!(rfc3339(4_102_444_800), "2100-01-01T00:00:00Z");
+        }
+
+        #[test]
+        fn timestamps_read_back_to_the_same_second() {
+            for seconds in [0, 951_782_400, 1_709_164_799, 1_709_251_200, 4_102_444_800] {
+                assert_eq!(unix(&rfc3339(seconds)), Some(seconds));
+            }
+            assert_eq!(
+                unix("2026-12-15T04:43:39.320586Z"),
+                unix("2026-12-15T04:43:39Z")
+            );
+            assert_eq!(
+                unix("2026-12-15T05:43:39+01:00"),
+                unix("2026-12-15T04:43:39Z")
+            );
+            assert_eq!(unix("1970-01-01T01:00:00+01:00"), Some(0));
+        }
+
+        #[test]
+        fn what_is_not_a_timestamp_reads_as_none() {
+            for text in [
+                "",
+                "2026-12-15",
+                "2026-13-01T00:00:00Z",
+                "2026-12-15T24:00:00Z",
+                "2026-12-15T04:43:39",
+                "2026-12-15T04:43:39.Z",
+                "2026-12-15T04:43:39+0100",
+                "1969-12-31T23:59:59Z",
+                "1970-01-01T00:00:00+01:00",
+                "2026-12-15T04:4a:39Z",
+            ] {
+                assert_eq!(unix(text), None, "{text}");
+            }
         }
     }
 }

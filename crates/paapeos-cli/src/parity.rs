@@ -107,6 +107,42 @@ pub const ROUTES: &[Entry] = &[
         "logout",
         Tui::Gap("sign out with paapeos logout"),
     ),
+    entry(
+        "GET",
+        "/sessions",
+        "sessions list",
+        Tui::Gap("a list to act on once; paapeos sessions"),
+    ),
+    entry(
+        "POST",
+        "/sessions/revoke",
+        "sessions revoke",
+        Tui::Gap("a list to act on once; paapeos sessions"),
+    ),
+    entry(
+        "GET",
+        "/login/device",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "POST",
+        "/login/device",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "GET",
+        "/device",
+        "--",
+        Tui::Gap("a person approves in a browser, never a program"),
+    ),
+    entry(
+        "POST",
+        "/device",
+        "--",
+        Tui::Gap("a person approves in a browser, never a program"),
+    ),
     entry("POST", "/actions/restart", "restart", Tui::RestartDialog),
     entry(
         "POST",
@@ -134,6 +170,30 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/api/v1/version", "version", Tui::Header),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
+    entry(
+        "POST",
+        "/api/v1/device/code",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/token",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/sessions",
+        "sessions list",
+        Tui::Gap("a list to act on once; paapeos sessions"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/sessions/{id}",
+        "sessions revoke",
+        Tui::Gap("a list to act on once; paapeos sessions"),
+    ),
     entry(
         "GET",
         "/api/v1/audit",

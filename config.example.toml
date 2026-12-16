@@ -7,6 +7,7 @@ title = "paapeOS"
 default_lang = "en"        # en, es or pt; the browser's language wins when supported
 refresh_seconds = 30       # 0 turns automatic refresh off; readers can turn it off too
 deadline_seconds = 3       # a page still waiting for its data after this says so and asks again
+# public_url = "https://paapeos.example.org"   # starts the links to approve a new device; else the request's Host
 
 [http]
 timeout_seconds = 5
@@ -22,7 +23,13 @@ timeout_seconds = 5
 # and paste the entry it prints. Only the hash is stored here.
 [auth]
 mode = "open"
-session_hours = 12         # how long a browser stays signed in
+session_hours = 12         # how long a browser stays signed in when the device is not remembered
+# With [state] path set, "Remember this device" keeps a browser signed in
+# across restarts: until it goes unused for remember_idle_days, and never
+# longer than remember_max_days (at most 400). In memory, sessions last
+# session_hours or until the server restarts.
+remember_idle_days = 30
+remember_max_days = 90
 
 # [[auth.tokens]]
 # name = "phone"           # what the audit log records
@@ -41,8 +48,9 @@ session_hours = 12         # how long a browser stays signed in
 restart_namespaces = []    # e.g. ["apps", "media"]
 
 # ---- State --------------------------------------------------------------------
-# paapeOS's own database: the audit log and the health history of every
-# service. Without `path` they are kept in memory and lost on restart.
+# paapeOS's own database: the audit log, the health history of every
+# service and the browser sessions. Without `path` they are kept in memory
+# and lost on restart.
 [state]
 # path = "/var/lib/paapeos/state.redb"
 history_days = 7           # 0 keeps no history

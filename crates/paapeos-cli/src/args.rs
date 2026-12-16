@@ -134,6 +134,13 @@ pub enum Command {
     },
     /// Who the server thinks you are.
     Whoami,
+    /// Browsers and devices signed in to the server: list them, or revoke
+    /// one.
+    Sessions {
+        /// What to do with them.
+        #[command(subcommand)]
+        action: SessionsAction,
+    },
     /// Every route the server answers.
     Routes,
     /// The server's name and version.
@@ -158,12 +165,24 @@ pub enum Command {
         /// '{"namespace":"web","kind":"Deployment","name":"site"}'.
         arguments: Option<String>,
     },
-    /// Save the server address and a token in the configuration file.
+    /// Save the server address and a credential in the configuration file.
     ///
-    /// The token comes from `--token`, `PAAPEOS_TOKEN`, `--token-file`, or a
-    /// hidden prompt. With `--token-cmd`, the command is saved instead of the
-    /// token. It is checked against the server before anything is written.
-    Login,
+    /// In a terminal, with no token given, this device is approved from
+    /// another one where you are signed in: it shows a code and a link, and
+    /// waits (`--device` does so anywhere). A token from `--token`,
+    /// `PAAPEOS_TOKEN`, `--token-file` or standard input is used as before,
+    /// and `--prompt` asks for one. With `--token-cmd`, the command is saved
+    /// instead of the token. It is checked against the server before
+    /// anything is written.
+    Login {
+        /// Approve this device from another one where you are signed in,
+        /// even when a token is given or nobody is at a terminal.
+        #[arg(long, conflicts_with = "prompt")]
+        device: bool,
+        /// Ask for an API token at a hidden prompt.
+        #[arg(long)]
+        prompt: bool,
+    },
     /// Remove the token from the configuration file.
     Logout,
     /// One module's screen, drawn as text (or its blocks with `--json`).
@@ -202,6 +221,20 @@ pub enum Command {
     Completions {
         /// bash, zsh, fish, powershell or elvish.
         shell: Shell,
+    },
+}
+
+/// What `paapeos sessions` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum SessionsAction {
+    /// Every signed-in browser and device the token may see: all of them
+    /// for an operator token, the token's own otherwise. Never a secret.
+    List,
+    /// Sign one browser or device out at its next request; the others stay
+    /// signed in. Audited.
+    Revoke {
+        /// The session's id, as `paapeos sessions list` shows it.
+        id: String,
     },
 }
 
@@ -643,6 +676,43 @@ mod tests {
         };
         assert_eq!(tool.as_deref(), Some("restart_workload"));
         assert_eq!(arguments.as_deref(), Some("{\"a\":1}"));
+    }
+
+    #[test]
+    fn sessions_list_and_revoke_one() {
+        assert!(matches!(
+            parse(&["sessions", "list"]).command,
+            Command::Sessions {
+                action: SessionsAction::List
+            }
+        ));
+        match parse(&["sessions", "revoke", "0123abcd"]).command {
+            Command::Sessions {
+                action: SessionsAction::Revoke { id },
+            } => assert_eq!(id, "0123abcd"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["paapeos", "sessions", "revoke"]).is_err());
+    }
+
+    #[test]
+    fn login_approves_this_device_or_asks_for_a_token() {
+        assert!(matches!(
+            parse(&["login"]).command,
+            Command::Login {
+                device: false,
+                prompt: false
+            }
+        ));
+        assert!(matches!(
+            parse(&["login", "--device"]).command,
+            Command::Login { device: true, .. }
+        ));
+        assert!(matches!(
+            parse(&["login", "--prompt"]).command,
+            Command::Login { prompt: true, .. }
+        ));
+        assert!(Cli::try_parse_from(["paapeos", "login", "--device", "--prompt"]).is_err());
     }
 
     #[test]

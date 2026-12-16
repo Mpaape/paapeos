@@ -23,6 +23,7 @@ tokio.workspace = true
 sha2.workspace = true
 subtle = "2.6"
 getrandom.workspace = true
+qrcodegen = "1.8"
 
 [dev-dependencies]
 paapeos-store.workspace = true

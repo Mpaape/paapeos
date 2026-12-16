@@ -11,7 +11,7 @@ pub use settings::StateSettings;
 
 use paapeos_core::model::Health;
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, PoolStore, ProviderError, ProviderResult, StateStore,
+    AuditLog, HealthHistory, PoolStore, ProviderError, ProviderResult, SessionStore, StateStore,
 };
 use std::sync::Arc;
 
@@ -22,6 +22,8 @@ pub struct Stores {
     pub state: Arc<dyn StateStore>,
     /// The record of who did what.
     pub audit: Arc<dyn AuditLog>,
+    /// The sessions of people who signed in.
+    pub sessions: Arc<dyn SessionStore>,
     /// How each service was doing over time.
     pub history: Arc<dyn HealthHistory>,
     /// The machine pool's machines, tokens, tasks, attempts and output
@@ -32,7 +34,7 @@ pub struct Stores {
 }
 
 impl Stores {
-    fn of<T: StateStore + AuditLog + HealthHistory + PoolStore + 'static>(
+    fn of<T: StateStore + AuditLog + SessionStore + HealthHistory + PoolStore + 'static>(
         store: T,
         persistent: bool,
     ) -> Stores {
@@ -40,11 +42,17 @@ impl Stores {
         Stores {
             state: store.clone(),
             audit: store.clone(),
+            sessions: store.clone(),
             history: store.clone(),
             pool: store,
             persistent,
         }
     }
+}
+
+/// The version a session gets when it is written over version `expected`.
+fn next_version(expected: Option<u64>) -> u64 {
+    expected.map_or(1, |version| version.saturating_add(1))
 }
 
 /// Opens the store `[state]` asks for: the redb file at `path`, created if
@@ -87,8 +95,9 @@ fn store_error(error: impl std::fmt::Display) -> ProviderError {
 pub(crate) mod contract {
     //! The behaviour every store must have, run against each of them.
 
-    use paapeos_core::model::{AuditEvent, AuditOutcome, Health};
-    use paapeos_core::ports::{AuditLog, HealthHistory, StateStore};
+    use paapeos_core::model::{AuditEvent, AuditOutcome, Health, Principal, Role};
+    use paapeos_core::ports::{AuditLog, HealthHistory, SessionStore, StateStore};
+    use paapeos_core::session::{SecretDigest, SessionKind, SessionRecord, SessionSecrets};
 
     pub(crate) fn event(actor: &str, outcome: AuditOutcome) -> AuditEvent {
         AuditEvent {
@@ -157,5 +166,60 @@ pub(crate) mod contract {
         assert_eq!(history.prune(160).await.unwrap(), 2);
         assert_eq!(history.history("web", 10).await.unwrap().len(), 2);
         assert_eq!(history.history("dns", 10).await.unwrap().len(), 2);
+    }
+
+    pub(crate) fn session(id: &str, expires_at: u64) -> SessionRecord {
+        SessionRecord {
+            id: id.to_string(),
+            principal: Principal {
+                name: "phone".to_string(),
+                role: Role::Operator,
+            },
+            origin: "token:00112233".to_string(),
+            origin_role: Role::Operator,
+            kind: SessionKind::Browser,
+            device: "Firefox · Android".to_string(),
+            approved_from: None,
+            approved_by: None,
+            remember: true,
+            created_at: 100,
+            last_used_at: 100,
+            expires_at,
+            secrets: SessionSecrets::new(SecretDigest([7; 32]), 100),
+            version: 0,
+        }
+    }
+
+    pub(crate) async fn sessions(store: &dyn SessionStore) {
+        assert!(store.sessions().await.unwrap().is_empty());
+        assert_eq!(store.session("a").await.unwrap(), None);
+        let first = session("a", 1_000);
+        assert!(store.save(&first, None).await.unwrap(), "a new session");
+        assert!(
+            !store.save(&first, None).await.unwrap(),
+            "a second new session with the same id is refused"
+        );
+        let stored = store.session("a").await.unwrap().expect("stored");
+        assert_eq!(stored.version, 1);
+        assert_eq!(stored.device, "Firefox · Android");
+
+        // Two updates based on the same version: the first wins.
+        let mut one = stored.clone();
+        one.last_used_at = 200;
+        let mut two = stored.clone();
+        two.last_used_at = 300;
+        assert!(store.save(&one, Some(1)).await.unwrap());
+        assert!(!store.save(&two, Some(1)).await.unwrap(), "stale");
+        let now = store.session("a").await.unwrap().unwrap();
+        assert_eq!((now.version, now.last_used_at), (2, 200));
+        assert!(!store.save(&session("b", 1), Some(1)).await.unwrap());
+
+        assert!(store.save(&session("b", 500), None).await.unwrap());
+        assert_eq!(store.sessions().await.unwrap().len(), 2);
+        assert_eq!(store.prune(500).await.unwrap(), 1, "b expires at 500");
+        assert!(store.session("b").await.unwrap().is_none());
+        assert!(store.remove("a").await.unwrap());
+        assert!(!store.remove("a").await.unwrap());
+        assert!(store.sessions().await.unwrap().is_empty());
     }
 }

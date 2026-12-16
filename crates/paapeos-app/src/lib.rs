@@ -19,8 +19,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
+pub mod device_login;
 pub mod pool;
 pub mod screens;
+pub mod sessions;
 
 pub use paapeos_core::ports::Providers;
 
@@ -900,9 +902,15 @@ impl Service {
 
     async fn load_machine_learning(&self) -> MachineLearning {
         let sources = join_all(self.providers.models.iter().map(|provider| async move {
+            let (models, transfers) = tokio::join!(
+                section(Some(provider.models()), self.limit),
+                section(Some(provider.transfers()), self.limit),
+            );
             ModelSource {
                 name: provider.name(),
-                models: section(Some(provider.models()), self.limit).await,
+                url: provider.url(),
+                models,
+                transfers,
             }
         }))
         .await;
@@ -1452,6 +1460,77 @@ mod tests {
         async fn checks(&self) -> ProviderResult<Vec<Check>> {
             Ok(self.0.clone())
         }
+    }
+
+    /// A hub whose model list answers and whose queue answers `queue`, or
+    /// a model server without a queue when `queue` is `None`.
+    struct Hub {
+        queue: Option<ProviderResult<paapeos_core::model::ModelTransfers>>,
+    }
+
+    #[async_trait]
+    impl paapeos_core::ports::ModelProvider for Hub {
+        fn name(&self) -> String {
+            "Hub".to_string()
+        }
+
+        fn url(&self) -> Option<String> {
+            self.queue
+                .as_ref()
+                .map(|_| "https://hub.example.org".to_string())
+        }
+
+        async fn models(&self) -> ProviderResult<Vec<paapeos_core::model::Model>> {
+            Ok(vec![paapeos_core::model::Model {
+                id: "example/tiny-model".to_string(),
+                ..paapeos_core::model::Model::default()
+            }])
+        }
+
+        async fn transfers(&self) -> ProviderResult<paapeos_core::model::ModelTransfers> {
+            match &self.queue {
+                Some(queue) => queue.clone(),
+                None => Err(ProviderError::Unsupported("no queue".to_string())),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_queue_never_hides_the_models() {
+        let hubs = |queue| Providers {
+            models: vec![Arc::new(Hub { queue })],
+            ..Providers::default()
+        };
+        let failed = Err(ProviderError::NotFound(
+            "Hangar: HTTP 404: this Hangar has no job list".to_string(),
+        ));
+        let ml = service(hubs(Some(failed))).machine_learning().await;
+        let source = &ml.sources[0];
+        assert_eq!(source.models.ready().map(Vec::len), Some(1));
+        assert_eq!(
+            source.transfers.failure().map(|failure| failure.kind),
+            Some(FailureKind::NotFound)
+        );
+        assert_eq!(source.url.as_deref(), Some("https://hub.example.org"));
+        let empty = paapeos_core::model::ModelTransfers {
+            items: Vec::new(),
+            running: 0,
+            queued: 0,
+            deferred: 0,
+            failed: 0,
+            done: 0,
+            total: 0,
+            complete: true,
+        };
+        let ml = service(hubs(Some(Ok(empty.clone()))))
+            .machine_learning()
+            .await;
+        assert_eq!(ml.sources[0].transfers, Section::Ready(empty));
+        // A model server without a queue: not configured, models as before.
+        let ml = service(hubs(None)).machine_learning().await;
+        assert_eq!(ml.sources[0].transfers, Section::NotConfigured);
+        assert_eq!(ml.sources[0].url, None);
+        assert!(ml.sources[0].models.ready().is_some());
     }
 
     struct Slow;

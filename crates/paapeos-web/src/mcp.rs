@@ -77,7 +77,7 @@ pub const TOOLS: [Tool; 18] = [
     tool(
         "machine_learning",
         "Machine learning",
-        "Models served and published.",
+        "Models served and published, and what each hub is downloading.",
     ),
     tool(
         "vault",

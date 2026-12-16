@@ -182,7 +182,8 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "hangar",
-        summary: "Models of a Hangar hub, with how much of each is really stored",
+        summary:
+            "Models of a Hangar hub, with how much of each is really stored, and its download queue",
         capabilities: &[Capability::Models],
         needs_url: true,
         options: &[],

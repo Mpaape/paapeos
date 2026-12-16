@@ -9,8 +9,9 @@ use paapeos_core::pool::{
     SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
 };
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, MachineRegistry, ProviderResult, StateStore, TaskStore,
+    AuditLog, HealthHistory, MachineRegistry, ProviderResult, SessionStore, StateStore, TaskStore,
 };
+use paapeos_core::session::SessionRecord;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
 use std::sync::{Mutex, MutexGuard};
@@ -28,6 +29,8 @@ struct Inner {
     audit: VecDeque<AuditEvent>,
     /// (service id, unix seconds) → health code.
     history: BTreeMap<(String, u64), u8>,
+    /// Session id → session.
+    sessions: BTreeMap<String, SessionRecord>,
     /// The pool's tables.
     pool: PoolTables,
 }
@@ -247,6 +250,40 @@ impl AuditLog for MemoryStore {
 }
 
 #[async_trait]
+impl SessionStore for MemoryStore {
+    async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>> {
+        Ok(self.lock().sessions.get(id).cloned())
+    }
+
+    async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
+        Ok(self.lock().sessions.values().cloned().collect())
+    }
+
+    async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        let mut inner = self.lock();
+        let stored = inner.sessions.get(&record.id).map(|stored| stored.version);
+        if stored != expected {
+            return Ok(false);
+        }
+        let mut record = record.clone();
+        record.version = crate::next_version(expected);
+        inner.sessions.insert(record.id.clone(), record);
+        Ok(true)
+    }
+
+    async fn remove(&self, id: &str) -> ProviderResult<bool> {
+        Ok(self.lock().sessions.remove(id).is_some())
+    }
+
+    async fn prune(&self, now: u64) -> ProviderResult<usize> {
+        let mut inner = self.lock();
+        let count = inner.sessions.len();
+        inner.sessions.retain(|_, record| record.expires_at > now);
+        Ok(count - inner.sessions.len())
+    }
+}
+
+#[async_trait]
 impl HealthHistory for MemoryStore {
     async fn record(&self, unix: u64, samples: &[(String, Health)]) -> ProviderResult<()> {
         let mut inner = self.lock();
@@ -382,6 +419,11 @@ mod tests {
     #[tokio::test]
     async fn keeps_and_prunes_the_health_history() {
         contract::history(&MemoryStore::default()).await;
+    }
+
+    #[tokio::test]
+    async fn keeps_sessions_and_refuses_stale_writes() {
+        contract::sessions(&MemoryStore::default()).await;
     }
 
     #[tokio::test]

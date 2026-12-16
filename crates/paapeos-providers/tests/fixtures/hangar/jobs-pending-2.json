@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "attempts": 0,
+      "created_at": "2026-12-01T10:00:01Z",
+      "id": "00000000-0000-7000-8000-000000000102",
+      "kind": "pull.file",
+      "max_attempts": 8,
+      "payload": {
+        "path": "Q4_K_M/big-model-Q4_K_M-00001-of-00003.gguf",
+        "repo": "example/big-model-GGUF",
+        "size": 45000000000,
+        "type": "model"
+      },
+      "progress": {
+        "bytes_done": 0,
+        "bytes_total": 0,
+        "files_done": 0,
+        "files_total": 0,
+        "rate": 0
+      },
+      "run_after": "2026-12-01T10:00:01Z",
+      "status": "pending"
+    }
+  ]
+}

@@ -85,7 +85,7 @@ The [documentation index](docs/README.md) is organized as tutorials, how-to guid
 
 ## Status
 
-Reading works without sign-in by default (`[auth] mode = "open"`, with a warning); `mode = "token"` closes everything behind API tokens and browser sessions ([how](docs/how-to/enable-token-login.md)). Actions need an operator token and are audited ([ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)). Do not expose paapeOS to the internet; see the [security policy](SECURITY.md).
+Reading works without sign-in by default (`[auth] mode = "open"`, with a warning); `mode = "token"` closes everything behind API tokens and browser sessions ([how](docs/how-to/enable-token-login.md)). A phone can stay signed in across restarts, and a new device signs in by being approved from one already signed in, with no token to type ([how](docs/how-to/sign-in-on-a-new-device.md)). Actions need an operator token and are audited ([ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)). Do not expose paapeOS to the internet; see the [security policy](SECURITY.md).
 
 ## Contributing
 

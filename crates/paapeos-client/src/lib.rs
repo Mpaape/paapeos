@@ -19,6 +19,9 @@ use paapeos_core::model::{
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
+use paapeos_core::session::{
+    DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody, SessionList,
+};
 use paapeos_core::Section;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION};
 use reqwest::{redirect, Method, StatusCode};
@@ -238,6 +241,28 @@ impl Client {
             request = request.timeout(timeout);
         }
         let response = request
+            .send()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        Ok((status, text))
+    }
+
+    /// Posts `fields` as a form (`application/x-www-form-urlencoded`) and
+    /// returns the status and body of any answer.
+    async fn send_form(
+        &self,
+        path: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<(StatusCode, String), ClientError> {
+        let response = self
+            .http
+            .post(self.url(path)?)
+            .form(fields)
             .send()
             .await
             .map_err(|error| describe(&error, path))?;
@@ -473,6 +498,71 @@ impl Client {
         self.get(&format!("api/v1/audit?limit={limit}")).await
     }
 
+    /// `GET /api/v1/sessions`: the browsers signed in that this token may
+    /// see (all of them for an operator). Never a secret.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Unauthorized`] without a token.
+    pub async fn sessions(&self) -> Result<SessionList, ClientError> {
+        self.get("api/v1/sessions").await
+    }
+
+    /// `DELETE /api/v1/sessions/{id}`: signs one browser out. Returns the
+    /// audit event the server recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] for a session that does not exist or that
+    /// this token may not see, and any other [`ClientError`].
+    pub async fn revoke_session(&self, id: &str) -> Result<AuditEvent, ClientError> {
+        let path = format!("api/v1/sessions/{}", escape_segment(id));
+        let text = self.text(Method::DELETE, &path, None).await?;
+        decode(&path, &text)
+    }
+
+    /// `POST /api/v1/device/code`: asks to sign in from another device
+    /// (RFC 8628). `device_name` is how the approval screen names this
+    /// device, such as `laptop`. Needs no token.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] from a server without device sign-in
+    /// (before 0.10); [`ClientError::Status`] with the server's sentence
+    /// when it refuses (429: too many requests, 503: not available); any
+    /// other [`ClientError`].
+    pub async fn device_code(&self, device_name: &str) -> Result<DeviceAuthorization, ClientError> {
+        let path = "api/v1/device/code";
+        let fields = [("client_id", "paapeos-cli"), ("device_name", device_name)];
+        let (status, text) = self.send_form(path, &fields).await?;
+        if status.is_success() {
+            return decode(path, &text);
+        }
+        Err(refusal_error(status.as_u16(), path, &text))
+    }
+
+    /// `POST /api/v1/device/token`: one poll for the credential of a device
+    /// that asked with [`Client::device_code`]. Wait
+    /// [`DeviceAuthorization::interval`] seconds between polls, five more
+    /// after each [`DeviceRefusal::SlowDown`].
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`] for an answer that is neither a credential nor a
+    /// refusal the standard names.
+    pub async fn device_token(&self, device_code: &str) -> Result<DevicePoll, ClientError> {
+        let path = "api/v1/device/token";
+        let fields = [("grant_type", DEVICE_GRANT), ("device_code", device_code)];
+        let (status, text) = self.send_form(path, &fields).await?;
+        if status.is_success() {
+            return decode(path, &text).map(DevicePoll::Approved);
+        }
+        match serde_json::from_str::<DeviceRefusalBody>(&text) {
+            Ok(body) if matches!(status.as_u16(), 400 | 429 | 503) => Ok(DevicePoll::Refused(body)),
+            _ => Err(refusal_error(status.as_u16(), path, &text)),
+        }
+    }
+
     /// `GET /api/v1/history/{service}?limit=`: one service's health samples.
     ///
     /// # Errors
@@ -617,10 +707,56 @@ impl Client {
     }
 }
 
+/// The grant a device names when it polls for its credential (RFC 8628).
+pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// What one poll of `POST /api/v1/device/token` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevicePoll {
+    /// A person approved the device: its credential, handed out once.
+    Approved(DeviceCredential),
+    /// No credential (yet): why. Keep polling while
+    /// [`DeviceRefusal::keep_polling`] says so.
+    Refused(DeviceRefusalBody),
+}
+
+impl DevicePoll {
+    /// The refusal, if it is one.
+    #[must_use]
+    pub fn refusal(&self) -> Option<DeviceRefusal> {
+        match self {
+            DevicePoll::Approved(_) => None,
+            DevicePoll::Refused(body) => Some(body.error),
+        }
+    }
+}
+
+/// The error of a refused device request: the server's sentence when it
+/// wrote one.
+fn refusal_error(status: u16, path: &str, text: &str) -> ClientError {
+    match serde_json::from_str::<DeviceRefusalBody>(text) {
+        Ok(body) if status != 404 => ClientError::Status {
+            status,
+            message: if body.error_description.is_empty() {
+                body.error.slug().to_string()
+            } else {
+                body.error_description
+            },
+        },
+        _ => ClientError::from_status(status, path, text),
+    }
+}
+
 /// The path of a service's history, with the name escaped.
 fn history_path(service: &str, limit: usize) -> String {
+    format!("api/v1/history/{}?limit={limit}", escape_segment(service))
+}
+
+/// Percent-escapes everything but unreserved characters, for one path
+/// segment.
+fn escape_segment(text: &str) -> String {
     let mut escaped = String::new();
-    for byte in service.bytes() {
+    for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 escaped.push(byte as char);
@@ -628,7 +764,7 @@ fn history_path(service: &str, limit: usize) -> String {
             _ => escaped.push_str(&format!("%{byte:02X}")),
         }
     }
-    format!("api/v1/history/{escaped}?limit={limit}")
+    escaped
 }
 
 fn tool_result(result: &Value) -> ToolResult {
@@ -730,6 +866,7 @@ mod tests {
     #[test]
     fn a_service_name_is_escaped_in_the_path() {
         assert_eq!(history_path("a b/c", 5), "api/v1/history/a%20b%2Fc?limit=5");
+        assert_eq!(escape_segment("../x"), "..%2Fx");
     }
 
     #[test]

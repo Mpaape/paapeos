@@ -85,7 +85,7 @@ O [índice da documentação](docs/README.md) segue tutoriais, guias práticos, 
 
 ## Estado
 
-Por padrão a leitura funciona sem login (`[auth] mode = "open"`, com um aviso); `mode = "token"` fecha tudo atrás de tokens de API e sessões do navegador ([como](docs/how-to/enable-token-login.md)). Ações exigem token de operador e são auditadas ([ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)). Não exponha o paapeOS na internet; veja a [política de segurança](SECURITY.md).
+Por padrão a leitura funciona sem login (`[auth] mode = "open"`, com um aviso); `mode = "token"` fecha tudo atrás de tokens de API e sessões do navegador ([como](docs/how-to/enable-token-login.md)). Um celular pode continuar conectado depois de um reinício, e um dispositivo novo entra ao ser aprovado por outro já conectado, sem digitar token ([como](docs/how-to/sign-in-on-a-new-device.md)). Ações exigem token de operador e são auditadas ([ADR 4](docs/adr/0004-actions-with-tokens-and-audit.md)). Não exponha o paapeOS na internet; veja a [política de segurança](SECURITY.md).
 
 ## Contribuir
 

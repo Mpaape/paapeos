@@ -24,6 +24,9 @@ Not promises; the order the work makes sense in. What has shipped is in
   ([ADR 4](adr/0004-actions-with-tokens-and-audit.md)) (0.9).
 - **The `paapeos` command and terminal interface** for Linux, macOS and
   Windows, and **the installable app** for phones (0.9).
+- **Remembered devices and signing in from another device**: sessions that
+  survive a restart, a Devices page, and approving a new device with a
+  short code or a QR code ([ADR 12](adr/0012-remembered-devices.md)) (0.9.1).
 - **The machine pool** (0.10, unreleased): any machine joins with a
   single-use token and runs `paapeos-agent`; tasks say what they need and
   a scheduler picks the machine; a Kubernetes cluster's nodes can be

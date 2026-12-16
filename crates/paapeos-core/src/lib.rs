@@ -8,6 +8,7 @@ pub mod ports;
 pub mod presentation;
 pub mod section;
 pub mod service;
+pub mod session;
 
 pub use section::Section;
 

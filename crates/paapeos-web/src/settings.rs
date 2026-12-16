@@ -20,9 +20,43 @@ pub struct ServerSettings {
     /// Seconds a page waits for its data. When they take longer, the page
     /// says it is still loading and asks again; the load goes on meanwhile.
     pub deadline_seconds: u64,
+    /// The address people reach this server at, such as
+    /// `https://paapeos.example.org`: the base of the link and the QR code a
+    /// device shows when it signs in from another device. When unset, each
+    /// request gives it: its `Host` header, and `X-Forwarded-Proto` when a
+    /// reverse proxy sets it (else `http`).
+    pub public_url: Option<String>,
+    /// The addresses of the reverse proxies in front of this server. Only
+    /// a request from one of them may say, in `X-Forwarded-For`, where its
+    /// client is; any other request is taken to come from the address that
+    /// opened the connection. Empty by default: nothing is trusted.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 impl ServerSettings {
+    /// `public_url` without the slash it may end with, when it is an
+    /// `http` or `https` address.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the key when it is set to anything else.
+    pub fn public_base(&self) -> Result<Option<String>, String> {
+        let Some(url) = &self.public_url else {
+            return Ok(None);
+        };
+        let url = url.trim().trim_end_matches('/');
+        let host = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .unwrap_or_default();
+        if host.is_empty() || host.contains(['?', '#', ' ', '@']) {
+            return Err(format!(
+                "server.public_url must be an http:// or https:// address, such as https://paapeos.example.org (got {url:?})"
+            ));
+        }
+        Ok(Some(url.to_string()))
+    }
+
     /// How long a page waits for its data, at least one second.
     #[must_use]
     pub fn deadline(&self) -> std::time::Duration {
@@ -38,6 +72,8 @@ impl Default for ServerSettings {
             default_lang: Lang::En,
             refresh_seconds: 30,
             deadline_seconds: 3,
+            public_url: None,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -61,6 +97,39 @@ mod tests {
             parse("deadline_seconds = 0\n").unwrap().deadline(),
             std::time::Duration::from_secs(1)
         );
+    }
+
+    #[test]
+    fn trusted_proxies_are_addresses() {
+        assert!(parse("").unwrap().trusted_proxies.is_empty());
+        let settings = parse("trusted_proxies = [\"192.0.2.1\", \"2001:db8::1\"]\n").unwrap();
+        assert_eq!(settings.trusted_proxies.len(), 2);
+        assert!(parse("trusted_proxies = [\"proxy.example.org\"]\n").is_err());
+    }
+
+    #[test]
+    fn the_public_address_is_an_http_url_without_a_final_slash() {
+        let base = |raw: &str| parse(raw).unwrap().public_base();
+        assert_eq!(base(""), Ok(None));
+        assert_eq!(
+            base("public_url = \"https://paapeos.example.org/\"\n"),
+            Ok(Some("https://paapeos.example.org".to_string()))
+        );
+        assert_eq!(
+            base("public_url = \"http://192.0.2.10:8080/lab\"\n"),
+            Ok(Some("http://192.0.2.10:8080/lab".to_string()))
+        );
+        for wrong in [
+            "paapeos.example.org",
+            "ftp://x",
+            "https://",
+            "https://a?b=c",
+        ] {
+            assert!(
+                base(&format!("public_url = \"{wrong}\"\n")).is_err(),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
