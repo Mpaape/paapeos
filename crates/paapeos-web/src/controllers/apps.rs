@@ -15,7 +15,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::apps::{AppError, Apps};
-use paapeos_app::events::Notifier;
+use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
 use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
     NotificationList, Sections, Subscriptions, UpdateRequest,
@@ -27,7 +27,6 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 type Answer = Result<Response, Response>;
@@ -408,30 +407,6 @@ impl Credential {
     }
 }
 
-/// The most event streams open at once.
-const STREAMS_MAX: usize = 64;
-static STREAMS: AtomicUsize = AtomicUsize::new(0);
-
-/// One open stream, counted while it lives.
-struct StreamSlot;
-
-impl StreamSlot {
-    fn take() -> Option<StreamSlot> {
-        if STREAMS.fetch_add(1, Ordering::SeqCst) < STREAMS_MAX {
-            Some(StreamSlot)
-        } else {
-            STREAMS.fetch_sub(1, Ordering::SeqCst);
-            None
-        }
-    }
-}
-
-impl Drop for StreamSlot {
-    fn drop(&mut self) {
-        STREAMS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 fn sse_events(page: &EventPage) -> Vec<Result<SseEvent, Infallible>> {
     let mut out = Vec::new();
     if page.missed > 0 {
@@ -461,11 +436,26 @@ pub(crate) async fn stream(
 ) -> Answer {
     let bus = notifier(&state)?.bus().clone();
     let credential = Credential::of(&caller, &headers);
-    let Some(slot) = StreamSlot::take() else {
-        return Err(refusal(AppRefusal::new(
-            AppRefusalKind::TooMany,
-            format!("at most {STREAMS_MAX} event streams are open at once"),
-        )));
+    // Callers are counted by name; everyone without one (open mode)
+    // shares one name, so they cannot take what signed-in callers need.
+    let who = caller.principal.as_ref().map_or_else(
+        || "(anonymous)".to_string(),
+        |principal| principal.name.clone(),
+    );
+    let slot = match bus.stream_place(&who) {
+        Ok(slot) => slot,
+        Err(StreamsFull::Holder) => {
+            return Err(refusal(AppRefusal::new(
+                AppRefusalKind::TooMany,
+                format!("at most {STREAMS_PER_HOLDER} event streams per caller are open at once"),
+            )))
+        }
+        Err(StreamsFull::Bus) => {
+            return Err(refusal(AppRefusal::new(
+                AppRefusalKind::TooMany,
+                format!("at most {STREAMS_MAX} event streams are open at once"),
+            )))
+        }
     };
     let after = headers
         .get("last-event-id")

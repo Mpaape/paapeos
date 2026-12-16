@@ -44,6 +44,43 @@ pub struct Bus {
     places: Semaphore,
     latest: watch::Sender<u64>,
     failed: AtomicU64,
+    /// Streams held open by each holder, to bound them.
+    streams: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+}
+
+/// The most streams of events a bus lets clients hold at once.
+pub const STREAMS_MAX: usize = 64;
+/// The most streams one holder keeps at once, so no one takes them all.
+pub const STREAMS_PER_HOLDER: usize = 8;
+
+/// Why no stream place was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamsFull {
+    /// Every place of the bus is taken.
+    Bus,
+    /// The holder has their share.
+    Holder,
+}
+
+/// A place for one stream of events, held until it is dropped.
+pub struct StreamPlace {
+    holder: String,
+    streams: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+}
+
+impl Drop for StreamPlace {
+    fn drop(&mut self) {
+        let mut streams = self
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(held) = streams.get_mut(&self.holder) {
+            *held = held.saturating_sub(1);
+            if *held == 0 {
+                streams.remove(&self.holder);
+            }
+        }
+    }
 }
 
 impl Bus {
@@ -89,6 +126,7 @@ impl Bus {
             places: Semaphore::new(capacity.max(1)),
             latest: watch::channel(last).0,
             failed: AtomicU64::new(0),
+            streams: Arc::default(),
         })
     }
 
@@ -124,6 +162,32 @@ impl Bus {
     #[must_use]
     pub fn watch(&self) -> watch::Receiver<u64> {
         self.latest.subscribe()
+    }
+
+    /// A place for one stream of events held by `holder` (a caller's
+    /// name): at most [`STREAMS_MAX`] in all and [`STREAMS_PER_HOLDER`] per
+    /// holder.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamsFull`] when no place is left.
+    pub fn stream_place(&self, holder: &str) -> Result<StreamPlace, StreamsFull> {
+        let mut streams = self
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if streams.values().sum::<usize>() >= STREAMS_MAX {
+            return Err(StreamsFull::Bus);
+        }
+        let held = streams.entry(holder.to_string()).or_insert(0);
+        if *held >= STREAMS_PER_HOLDER {
+            return Err(StreamsFull::Holder);
+        }
+        *held += 1;
+        Ok(StreamPlace {
+            holder: holder.to_string(),
+            streams: self.streams.clone(),
+        })
     }
 
     /// How many publishes failed because the log could not be written.

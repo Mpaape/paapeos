@@ -379,7 +379,9 @@ reconnects with `Last-Event-ID` misses nothing the log still keeps, and a
 `missed` event says how many it did. A stream checks the caller's token or
 session again before it sends anything, ends once they no longer let the
 caller read, and ends anyway after ten minutes: an `EventSource` comes back
-by itself with its `Last-Event-ID`. At most 64 streams are open at once.
+by itself with its `Last-Event-ID`. At most 64 streams are open at once,
+and at most 8 for one caller (callers without a name, in open mode, share
+one share), so no caller can take them all.
 
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,

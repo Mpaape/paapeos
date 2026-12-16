@@ -520,3 +520,33 @@ async fn a_stream_ends_once_its_session_is_over() {
         .expect("the stream ends rather than waiting");
     assert!(next.is_none(), "an event reached a signed-out session");
 }
+
+async fn open_stream(lab: &Lab, token: &str) -> axum::response::Response {
+    let request = Request::builder()
+        .uri("/api/v1/events/stream")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    lab.router.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn one_caller_cannot_take_every_event_stream() {
+    let lab = lab().await;
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        let response = open_stream(&lab, VIEWER).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        held.push(response);
+    }
+    let refused = open_stream(&lab, VIEWER).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    let operator = open_stream(&lab, OPERATOR).await;
+    assert_eq!(
+        operator.status(),
+        StatusCode::OK,
+        "another caller still gets one"
+    );
+    drop(held.pop());
+    assert_eq!(open_stream(&lab, VIEWER).await.status(), StatusCode::OK);
+}
