@@ -56,5 +56,5 @@ The order of 0.10 is kept in [AGENTS.md](../AGENTS.md#next-010-in-this-order).
    playback control in Media.
 6. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
-8. **Update notice.** An opt-in check for a newer release. Off by default:
+7. **Update notice.** An opt-in check for a newer release. Off by default:
    paapeOS makes no outbound call you did not configure.
