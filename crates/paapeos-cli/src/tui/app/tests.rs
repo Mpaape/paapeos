@@ -1,0 +1,323 @@
+use super::*;
+use crate::pool::view::tests::{machine_view, pool_data, task_data};
+use paapeos_core::model::Health;
+use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::presentation::ui::{Block, Cell, Column, Command};
+
+fn key(code: KeyCode) -> Msg {
+    Msg::Key(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+fn infra() -> Screen {
+    Screen {
+        module: Module::Infra,
+        title: "Infrastructure".into(),
+        blocks: vec![Block::Table {
+            title: "Workloads".into(),
+            note: None,
+            columns: vec![
+                Column::text("Name"),
+                Column::text("State"),
+                Column::text(""),
+            ],
+            rows: vec![
+                vec![
+                    Cell::code("web/site"),
+                    Cell::Status {
+                        health: Health::Up,
+                        label: "Up".into(),
+                    },
+                    Cell::Command {
+                        label: "Restart".into(),
+                        command: Command::RestartWorkload {
+                            kind: WorkloadKind::Deployment,
+                            namespace: "web".into(),
+                            name: "site".into(),
+                        },
+                    },
+                ],
+                vec![
+                    Cell::code("ai/bot"),
+                    Cell::Status {
+                        health: Health::Down,
+                        label: "Down".into(),
+                    },
+                    Cell::Empty,
+                ],
+            ],
+        }],
+    }
+}
+
+fn app() -> App {
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Module(Module::Infra),
+    );
+    assert_eq!(
+        app.start(),
+        vec![Effect::Who, Effect::Load(View::Module(Module::Infra))]
+    );
+    app.update(Msg::Screen(Module::Infra, Ok(infra())));
+    app
+}
+
+/// The interface on the Pool tab, with machines and tasks loaded.
+fn pool_app() -> App {
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Pool,
+    );
+    assert_eq!(app.start(), vec![Effect::Who, Effect::Load(View::Pool)]);
+    app.update(Msg::Pool(Ok(pool_data())));
+    app.focus = Focus::Panel;
+    app
+}
+
+/// Moves the highlight to the first line whose text holds `text`.
+fn highlight(app: &mut App, text: &str) {
+    let index = app
+        .visible()
+        .iter()
+        .position(|line| line.plain().contains(text))
+        .unwrap_or_else(|| panic!("no line holds {text:?}"));
+    app.cursor = index;
+}
+
+#[test]
+fn quitting_keys() {
+    for code in [KeyCode::Char('q'), KeyCode::Esc] {
+        assert_eq!(app().update(key(code)), vec![Effect::Quit]);
+    }
+    let ctrl_c = Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert_eq!(app().update(ctrl_c), vec![Effect::Quit]);
+}
+
+#[test]
+fn tab_and_arrows_change_modules_and_load_them_once() {
+    let mut app = app();
+    let tabs = Tab::all();
+    let infra = tabs
+        .iter()
+        .position(|tab| *tab == Tab::Module(Module::Infra))
+        .unwrap();
+    let next = tabs[infra + 1];
+    assert_eq!(
+        app.update(key(KeyCode::Tab)),
+        vec![Effect::Load(next.view())]
+    );
+    assert_eq!(app.tab(), next);
+    assert_eq!(app.update(key(KeyCode::BackTab)), Vec::new());
+    assert_eq!(app.tab(), Tab::Module(Module::Infra));
+    assert_eq!(app.update(key(KeyCode::Char('j'))), Vec::new());
+    assert_eq!(app.tab(), next, "still loading, not asked again");
+}
+
+#[test]
+fn the_pool_has_one_tab_where_the_navigation_lists_it() {
+    let tabs = Tab::all();
+    assert_eq!(tabs.iter().filter(|tab| **tab == Tab::Pool).count(), 1);
+    assert!(
+        !tabs
+            .iter()
+            .any(|tab| matches!(tab, Tab::Module(module) if module.slug() == "pool")),
+        "the pool is drawn from its JSON, never as a module's screen"
+    );
+    let listed = Module::ALL.iter().any(|module| module.slug() == "pool");
+    assert_eq!(tabs.len(), Module::ALL.len() + usize::from(!listed));
+    for tab in &tabs {
+        assert_eq!(Tab::from_slug(tab.slug()), Some(*tab));
+    }
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Module(Module::Overview),
+    );
+    let pool = tabs.iter().position(|tab| *tab == Tab::Pool).unwrap();
+    let mut effects = Vec::new();
+    for _ in 0..pool {
+        effects = app.update(key(KeyCode::Tab));
+    }
+    assert_eq!(effects, vec![Effect::Load(View::Pool)]);
+    assert_eq!(app.tab(), Tab::Pool);
+    assert_eq!(app.tab_name(app.selected), "Pool");
+    assert_eq!(app.equivalent_command(), "paapeos pool");
+}
+
+#[test]
+fn enter_on_a_restart_row_asks_first_and_y_confirms() {
+    let mut app = app();
+    app.update(key(KeyCode::Enter));
+    assert_eq!(app.focus, Focus::Panel);
+    // The panel starts with the table's title, then its heading row.
+    app.update(key(KeyCode::Down));
+    app.update(key(KeyCode::Down));
+    assert_eq!(
+        app.equivalent_command(),
+        "paapeos restart web/deployment/site"
+    );
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    let dialog = app.dialog.clone().expect("a dialog");
+    assert_eq!(dialog.target(), "Deployment web/site");
+    assert_eq!(
+        app.update(key(KeyCode::Char('y'))),
+        vec![Effect::Restart(dialog)]
+    );
+    assert!(app.dialog.is_none());
+}
+
+#[test]
+fn escape_cancels_a_restart_without_quitting() {
+    let mut app = app();
+    app.dialog = Some(Dialog {
+        kind: WorkloadKind::Deployment,
+        workload: WorkloadRef {
+            namespace: "web".into(),
+            name: "site".into(),
+        },
+    });
+    assert!(app.update(key(KeyCode::Esc)).is_empty());
+    assert!(app.dialog.is_none());
+}
+
+#[test]
+fn the_filter_keeps_matching_rows_and_headings_and_q_types() {
+    let mut app = app();
+    app.update(key(KeyCode::Char('/')));
+    for c in "bot".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    app.update(key(KeyCode::Char('q')));
+    assert_eq!(app.filter, "botq");
+    app.update(key(KeyCode::Backspace));
+    app.update(key(KeyCode::Enter));
+    let visible: Vec<String> = app.visible().iter().map(|l| l.plain()).collect();
+    assert_eq!(visible.len(), 2, "{visible:?}");
+    assert!(visible[1].contains("ai/bot"));
+    assert!(
+        app.update(key(KeyCode::Esc)).is_empty(),
+        "Esc clears the filter first"
+    );
+    assert!(app.filter.is_empty());
+}
+
+#[test]
+fn y_copies_the_module_command_and_r_reloads() {
+    let mut app = app();
+    assert_eq!(
+        app.update(key(KeyCode::Char('y'))),
+        vec![Effect::Copy("paapeos infra".into())]
+    );
+    assert_eq!(
+        app.update(key(KeyCode::Char('r'))),
+        vec![Effect::Load(View::Module(Module::Infra))]
+    );
+    assert_eq!(
+        app.update(key(KeyCode::Char('r'))),
+        Vec::new(),
+        "already loading"
+    );
+    let all = app.update(key(KeyCode::Char('R')));
+    assert_eq!(all, vec![Effect::Who]);
+}
+
+#[test]
+fn a_failed_load_keeps_the_old_lines_and_says_why() {
+    let mut app = app();
+    app.update(Msg::Refresh);
+    app.update(Msg::Screen(Module::Infra, Err("timed out".into())));
+    assert!(!app.page().unwrap().lines.is_empty());
+    let (text, role) = app.status.clone().unwrap();
+    assert!(text.contains("timed out"));
+    assert_eq!(role, Role::Bad);
+}
+
+#[test]
+fn help_opens_and_any_key_closes_it() {
+    let mut app = app();
+    app.update(key(KeyCode::Char('?')));
+    assert!(app.help);
+    assert!(app.update(key(KeyCode::Esc)).is_empty());
+    assert!(!app.help);
+}
+
+#[test]
+fn the_pool_tab_shows_machines_with_meters_and_tasks() {
+    let app = pool_app();
+    let text: Vec<String> = app.visible().iter().map(|line| line.plain()).collect();
+    let text = text.join("\n");
+    assert!(text.contains("1 of 2 machines take work"), "{text}");
+    assert!(text.contains("builder"), "{text}");
+    assert!(
+        text.contains("█"),
+        "a meter for the machine with a sample: {text}"
+    );
+    assert!(text.contains("compile"), "{text}");
+    assert!(text.contains("▲ Waiting for an operator"), "{text}");
+}
+
+#[test]
+fn enter_on_a_task_opens_it_and_escape_comes_back() {
+    let mut app = pool_app();
+    highlight(&mut app, "compile");
+    assert_eq!(app.equivalent_command(), "paapeos tasks show 7");
+    assert_eq!(
+        app.update(key(KeyCode::Enter)),
+        vec![Effect::Load(View::Task(TaskId(7)))]
+    );
+    assert_eq!(app.view(), View::Task(TaskId(7)));
+    app.update(Msg::Task(TaskId(7), Ok(Box::new(task_data()))));
+    let page = app.page().expect("the task's page");
+    assert_eq!(page.title, "#7 compile");
+    let text: Vec<String> = page.lines.iter().map(Line::plain).collect();
+    let text = text.join("\n");
+    assert!(text.contains("Output"), "{text}");
+    assert!(text.contains("building 1 of 2"), "{text}");
+    assert!(!text.contains("hunter22"), "a sensitive value never shows");
+    assert_eq!(app.equivalent_command(), "paapeos tasks show 7");
+    assert_eq!(
+        app.update(key(KeyCode::Char('r'))),
+        vec![Effect::Load(View::Task(TaskId(7)))]
+    );
+    assert!(app.update(key(KeyCode::Esc)).is_empty(), "back, not quit");
+    assert_eq!(app.view(), View::Pool);
+    assert_eq!(app.cursor, 0);
+}
+
+#[test]
+fn enter_on_a_machine_opens_it() {
+    let mut app = pool_app();
+    highlight(&mut app, "builder");
+    assert_eq!(app.equivalent_command(), "paapeos pool show 1");
+    assert_eq!(
+        app.update(key(KeyCode::Enter)),
+        vec![Effect::Load(View::Machine(MachineId(1)))]
+    );
+    app.update(Msg::Machine(
+        MachineId(1),
+        Ok((Box::new(machine_view()), 1_000_100)),
+    ));
+    let text: Vec<String> = app.visible().iter().map(|line| line.plain()).collect();
+    let text = text.join("\n");
+    assert!(text.contains("Runners"), "{text}");
+    assert!(text.contains("self.zone"), "{text}");
+    // Backspace also comes back; switching tabs forgets the detail.
+    app.update(key(KeyCode::Backspace));
+    assert_eq!(app.view(), View::Pool);
+    app.update(key(KeyCode::Enter));
+    app.update(key(KeyCode::Tab));
+    assert_eq!(app.detail, None);
+}
+
+#[test]
+fn a_failed_pool_load_says_why() {
+    let mut app = pool_app();
+    app.update(Msg::Refresh);
+    app.update(Msg::Pool(Err("refused (disabled): the pool is off".into())));
+    let (text, role) = app.status.clone().unwrap();
+    assert!(text.contains("the pool is off"), "{text}");
+    assert_eq!(role, Role::Bad);
+    assert!(!app.page().unwrap().lines.is_empty(), "the old lines stay");
+}

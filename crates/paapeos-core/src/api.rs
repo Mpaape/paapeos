@@ -8,7 +8,8 @@
 //! `#[non_exhaustive]` and read a value they do not know as a fallback
 //! variant instead of failing the whole answer.
 //!
-//! `paapeos-app` builds them and re-exports them under their old paths.
+//! `paapeos-app` builds them and re-exports them under their old paths. The
+//! machine pool's bodies are in [`pool`].
 
 use crate::model::{
     Agent, Alert, App, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads, Filesystem,
@@ -18,6 +19,8 @@ use crate::model::{
 use crate::service::ServiceStatus;
 use crate::Section;
 use serde::{Deserialize, Serialize};
+
+pub mod pool;
 
 /// What kind of problem an [`Attention`] item is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

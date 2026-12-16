@@ -1,6 +1,6 @@
 //! Signing in and out with a browser, and the devices signed in: a token is
 //! exchanged for a session cookie on the sign-in form; the Devices page and
-//! `/api/v1/sessions` list the sessions and revoke them (ADR 9).
+//! `/api/v1/sessions` list the sessions and revoke them (ADR 12).
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;

@@ -8,7 +8,7 @@ paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertman
 
 - **Nada es inventado.** Cada número viene de un servicio. Un módulo sin servicio dice "sin configurar"; si el servicio falla, se muestra el error.
 - **Agnóstico.** Nada de una red concreta está en el código. Todo vive en un archivo de configuración y cada servicio es opcional.
-- **Primero lee; actúa solo si se permite.** Nunca lee secretos. La única acción, reiniciar una carga de trabajo, necesita un token de operador, está apagada hasta que listes los namespaces permitidos y cada intento queda en un registro de auditoría.
+- **Primero lee; actúa solo si se permite.** Nunca lee secretos. Cada acción (reiniciar una carga de trabajo, y las tareas y máquinas del pool de máquinas) necesita un token de operador, está apagada hasta que la enciendas y cada intento queda en un registro de auditoría.
 - **Un binario estático**, escrito en Rust. Una pequeña base de datos embebida propia (auditoría, historial de salud), ninguna externa. Páginas generadas en el servidor que se instalan en el teléfono como app, sin framework y con un único service worker pequeño.
 - **Cada interfaz dibuja las mismas pantallas**: las páginas web, la línea de comandos e interfaz de terminal `paapeos`, y cualquier otro cliente de la API JSON.
 - **Inglés, español y portugués**, elegidos por el navegador o con un clic.
@@ -29,6 +29,7 @@ paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertman
 | Aprendizaje automático | Modelos que sirves y publicas | servidores compatibles con OpenAI, hubs compatibles con Hugging Face, Hangar |
 | Bóveda | Si la bóveda de contraseñas responde | Vaultwarden |
 | Servicios | El mapa de servicios: cada servicio registrado, lo que alimenta y si responde, con su historial de salud | el archivo de configuración |
+| Pool | Máquinas que se unieron al pool para ejecutar tareas, con su carga actual y capacidad libre; tareas, y por qué cada una corre donde corre | `paapeos-agent` en cualquier máquina, nodos de Kubernetes |
 
 Cada módulo es una página, un endpoint JSON en `/api/v1/`, una pantalla de bloques genéricos en `/api/v1/ui/{module}` y una herramienta MCP. Las máquinas, tal como las describes en `[[inventory]]`, están en `/api/v1/inventory`.
 
@@ -55,6 +56,17 @@ paapeos tui               # la interfaz interactiva
 ```
 
 Consulta [cómo usarlo](docs/how-to/use-the-cli.md) y [todos los comandos](docs/reference/cli.md).
+
+## Pool de máquinas
+
+Cualquier máquina (Linux, macOS o Windows, cualquier arquitectura, con o sin GPU) se une al pool ejecutando un solo programa, `paapeos-agent`, que solo abre conexiones hacia el servidor. Una tarea dice lo que necesita (procesadores, memoria, arquitectura, GPU, etiquetas) y nunca nombra una máquina: el planificador elige una y muestra por qué. Apagado por defecto.
+
+```sh
+paapeos pool enroll                                   # un token de un solo uso y la línea para ejecutar en la máquina
+paapeos tasks run --profile builds --cpu 4 --memory 8G -f -- cargo test --locked
+```
+
+Empieza por [añadir una máquina al pool](docs/tutorials/add-a-machine-to-the-pool.md); luego [inscribir una máquina](docs/how-to/enroll-a-machine.md), [ejecutar una tarea](docs/how-to/run-a-task.md) y [cómo decide el planificador](docs/explanation/pool-and-scheduler.md). La documentación está en inglés.
 
 ## Para agentes de IA
 

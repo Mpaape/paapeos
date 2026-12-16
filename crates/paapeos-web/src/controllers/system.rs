@@ -160,7 +160,7 @@ mod tests {
 
     /// The worker keeps the files it names at install and nothing else: no
     /// page, no JSON and no answer that could carry a session's secret
-    /// (ADR 5, ADR 9).
+    /// (ADR 5, ADR 12).
     #[test]
     fn the_service_worker_keeps_no_page_and_no_data() {
         let start = SERVICE_WORKER

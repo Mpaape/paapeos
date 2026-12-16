@@ -4,6 +4,7 @@
 use clap::CommandFactory;
 use paapeos_cli::args::Cli;
 use paapeos_cli::parity::{self, Tui};
+use paapeos_cli::tui::app::Tab;
 use paapeos_core::model::Module;
 
 fn document(name: &str) -> String {
@@ -38,7 +39,8 @@ fn every_route_of_the_catalog_has_a_command() {
 fn every_command_named_exists() {
     let cli = Cli::command();
     for entry in parity::ROUTES {
-        let first = entry.cli.split_whitespace().next().unwrap_or_default();
+        let mut words = entry.cli.split_whitespace();
+        let first = words.next().unwrap_or_default();
         if let Some(option) = first.strip_prefix("--") {
             if option.is_empty() {
                 continue; // Nothing to reach, such as the stylesheet.
@@ -49,15 +51,22 @@ fn every_command_named_exists() {
                 "--{option} is not an option"
             );
         } else {
-            assert!(
-                cli.find_subcommand(first).is_some(),
-                "{first} is not a command ({} {})",
-                entry.method,
-                entry.path
-            );
+            let mut command = cli.find_subcommand(first).unwrap_or_else(|| {
+                panic!("{first} is not a command ({} {})", entry.method, entry.path)
+            });
+            // `pool machines`: every word that is not an option is a
+            // subcommand of the one before.
+            for word in words.take_while(|word| !word.starts_with('-')) {
+                command = command.find_subcommand(word).unwrap_or_else(|| {
+                    panic!(
+                        "{} is not a command ({} {})",
+                        entry.cli, entry.method, entry.path
+                    )
+                });
+            }
         }
         if let Tui::Module(slug) = entry.tui {
-            assert!(slug == "*" || Module::from_slug(slug).is_some(), "{slug}");
+            assert!(slug == "*" || Tab::from_slug(slug).is_some(), "{slug}");
         }
     }
 }
@@ -95,6 +104,15 @@ fn every_module_is_in_the_terminal_interface() {
                 .any(|entry| entry.tui == Tui::Module(module.slug())),
             "{} has no module in the terminal interface",
             module.slug()
+        );
+    }
+    for tab in Tab::all() {
+        assert!(
+            parity::ROUTES
+                .iter()
+                .any(|entry| entry.tui == Tui::Module(tab.slug())),
+            "the {} tab reaches no route",
+            tab.slug()
         );
     }
 }

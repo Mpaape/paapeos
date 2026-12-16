@@ -1,0 +1,208 @@
+# The `paapeos-agent` command
+
+`paapeos-agent` makes a machine part of the pool: it announces what the
+machine is and how busy it is, takes the attempts the scheduler places on
+it, runs them, sends their output and reports how they ended. One binary,
+for Linux, macOS and Windows on any architecture Rust builds for. It only
+ever connects out to the server, so the machine needs no open port. How to
+put it on a machine: [enrol a machine](../how-to/enroll-a-machine.md). The
+protocol it speaks: [machine pool API](pool-api.md#machines-the-agents-protocol)
+and [ADR 10](../adr/0010-agent-protocol.md).
+
+```text
+paapeos-agent [--dir DIR] <command>
+```
+
+| Option | Variable | Meaning |
+|---|---|---|
+| `--dir` | `PAAPEOS_AGENT_DIR` | The agent's directory: its state (the machine's credential), scratch directories, secrets and bundles. The system's per-user data directory when not given (see [Files](#files)). |
+
+## Commands
+
+### `join`
+
+Describes the machine, trades a single-use enrolment token for the
+machine's own credential, and keeps it in `state.toml`. Joining again from
+the same directory keeps the machine's identity and sends the credential
+it holds (only to the server that gave it) as the proof that it is that
+machine, so the server enrols it again instead of adding a twin. From
+anywhere else, a machine already in the pool needs a token made for it
+(`paapeos pool enroll --machine <id>`): knowing its identity is not
+enough.
+
+| Option | Variable | Default | Meaning |
+|---|---|---|---|
+| `--url` | | required | The server's address, such as `https://paapeos.example.org`. |
+| `--token` | `PAAPEOS_ENROLMENT_TOKEN` | required | The enrolment token an operator created (`paapeos pool enroll`). Prefer the variable: it stays out of the shell's history and the process list. |
+| `--name` | | from the host name | The machine's name in the pool: letters, digits, `-`, `_`, `.`, at most 63. |
+| `--label KEY=VALUE` | | none | A label the machine announces, repeatable. Every key goes under `self.` (`zone=attic` is `self.zone`), and a policy never trusts it; only an operator gives the labels a profile may require. A tool is announced the same way: `tool.cargo=1.100` is `self.tool.cargo`. |
+| `--max-tasks` | | one per processor | The most attempts it runs at once (1 to 1024). |
+| `--storage-group` | | none | The group of machines whose scratch space is the same storage, so its free space is counted once. |
+| `--ca` | | none | A certificate authority (PEM file) to trust for the server, besides the usual ones. It is kept in the state file. |
+| `--identity` | | the system's | The machine's physical identity, any text (hashed), for systems whose own id is not unique, such as cloned virtual machines. |
+| `--gpu SPEC` | | none | A GPU the agent cannot detect (on Windows and macOS, or not NVIDIA's on Linux), repeatable: `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. It is kept in the state file and replaces a detected GPU of the same id. |
+
+The machine lends the pool all its processors, memory and the disk that
+holds its directory; `--max-tasks` caps how many attempts run at once.
+
+### `run`
+
+Opens a session (a new incarnation) and works until it is stopped: sends a
+heartbeat with a sample of its load every `heartbeat_seconds` (the server
+decides, 10 by default), asks for work by long poll, runs what it gets,
+sends its output and reports it. Only one `run` works from a directory at
+a time.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
+| `--container-engine` | `auto` | `auto` (Podman if it answers, else Docker), `podman`, `docker` or `none`. |
+| `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`. |
+| `--log-buffer-bytes` | `4194304` | The most output of one attempt kept while the server cannot be reached; the oldest is dropped first, and the output says how much. |
+
+### `status`
+
+Shows the server and machine it joined, its labels, whether the server
+answers, and, when `run` works from the same directory, its incarnation,
+last heartbeat, last error, runners and the attempts it holds. `--json`
+prints the same as JSON.
+
+### `leave`
+
+Deletes the credential. With `--operator-token` (or `PAAPEOS_TOKEN`, an
+operator's API token) it first removes the machine on the server; otherwise
+an operator does (`paapeos pool remove`). It refuses while `run` works from
+the same directory.
+
+### `facts`
+
+Prints what this machine would announce, as JSON: processors, memory, disk,
+GPUs, system, runners and the limits each enforces. It sends nothing.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | It stopped as asked. |
+| `1` | An error; the message says which. |
+| `3` | The server refuses the machine's credential: it was removed, or joined again from elsewhere. Restarting does not help; a new enrolment does. A service manager should not restart it on this code. |
+| `130` | A second signal stopped it at once. |
+
+## Files
+
+The directory is `--dir`, else:
+
+| System | Default |
+|---|---|
+| Linux and other Unix | `$XDG_DATA_HOME/paapeos-agent`, or `~/.local/share/paapeos-agent` |
+| macOS | `~/Library/Application Support/paapeos-agent` |
+| Windows | `%LOCALAPPDATA%\paapeos-agent` |
+
+| Path | What |
+|---|---|
+| `state.toml` | The server, the machine's id and name, its identity and **its credential**. Written atomically, mode `0600` in a directory of mode `0700` on Unix; the agent refuses a state file others can read. On Windows it relies on the per-user directory's permissions. |
+| `status.json` | What `run` is doing, for `status`. |
+| `run.lock` | Held while `run` works. |
+| `work/` | One scratch directory per attempt, removed when it ends, and all of them when `run` starts. |
+| `secrets/` | One file per secret a task may name: `secrets/<name>`, its value with a trailing line break dropped. On Unix a file others can read is refused. |
+| `bundles/` | Input bundles, `sha256-<64 hex>.tar`. |
+
+## What a task gets
+
+The agent runs an attempt only after the server accepted its start, in a
+scratch directory of its own, after checking its inputs.
+
+**Environment.** A minimal one, never the agent's own: `PATH`, `HOME`,
+`USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ` (and on Windows `SystemRoot`,
+`SystemDrive`, `windir`, `ComSpec`, `PATHEXT`, `USERPROFILE`, `USERNAME`,
+`APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`,
+`ProgramFiles(x86)`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`) when
+the agent has them; then the task's variables and secrets; then the
+agent's, which a task cannot override:
+
+| Variable | Value |
+|---|---|
+| `PAAPEOS_TASK` | the task's id |
+| `PAAPEOS_ATTEMPT` | the attempt's generation (1, 2, ...) |
+| `PAAPEOS_SCRATCH` | the scratch directory (`/work` in a container) |
+| `TMPDIR`, `TEMP`, `TMP` | the scratch directory |
+| `PAAPEOS_GPUS` | the GPU devices it holds, by id |
+| `CUDA_VISIBLE_DEVICES`, `NVIDIA_VISIBLE_DEVICES` | the same devices, so it sees only those |
+
+**Inputs.** A bundle is looked up in the bundle directory by its SHA-256,
+hashed again, and unpacked only if it matches; otherwise the attempt is
+refused (`input_mismatch`) before anything runs, and the task fails. The
+server has no route to send a bundle yet: bundles reach a machine through
+its bundle directory (a shared mount, say). A git input is fetched with the
+machine's `git` (`https`, `http`, `ssh` or `git`), checked out at its full
+commit id, and the checkout is verified. An input's path, like a process's
+working directory, must stay inside the scratch directory: one that goes
+through a symbolic link (which an earlier input may have made) is refused
+(`unsupported`), and a bundle is copied and checked beside the scratch
+directory, not in it.
+
+**Secrets.** A task names a secret; its value never travels. The agent
+reads it from `secrets/<name>` and puts it in the task's environment.
+
+**Redaction.** Secret values, values marked sensitive and the machine's
+credential are replaced by `[redacted]` in the output the agent sends, even
+across two writes. It is best effort: a value shorter than four bytes, or
+one the task encodes or transforms, gets through.
+
+## Runners
+
+| Runner | Offered when | Enforces | Notes |
+|---|---|---|---|
+| `process` | always | time | The program runs directly, never through a shell. On Unix it leads its own process group, and stopping it stops every process in it. On Windows the agent stops it by terminating it and every descendant it finds; there is no grace period for the task, and a process whose parent already exited is not found. |
+| `container` | `podman` or `docker` is on the `PATH`, answers, and runs Linux containers | processor, memory, time, network | It announces the system and architecture its containers run on, as the engine's `info` says (`linux/arm64` on a Mac with Apple silicon, for instance), and the scheduler compares a task's `--os` and `--arch` with those, not with the machine's; an engine whose `info` does not say is taken to run the machine's own. An engine set to Windows containers is not offered. The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through an environment file only the agent's user can read, beside the scratch directory and removed with the attempt: never through the engine command's own environment (which runs on the machine, outside the container) nor its command line. A value with a line break is refused. Disk is not limited. |
+
+A task whose isolation is `required` is refused (`limit_unavailable`) on a
+runner that cannot enforce every limit it asks for, and the scheduler does
+not place it there in the first place. The `cluster` runner is the
+server's own ([Kubernetes nodes as machines](../how-to/use-kubernetes-nodes-as-machines.md)),
+never an agent's.
+
+## GPUs
+
+Detected without a vendor library: NVIDIA GPUs on Linux, from the driver's
+files (`/proc/driver/nvidia/gpus/*/information`), each by its UUID.
+Nothing else is detected: on Windows and macOS, and for GPUs of other
+vendors, declare them on `join` with `--gpu`
+(`id=0,name=TEXT,vendor=TEXT,memory=24GiB`, repeatable; only `id` is
+required). The id is what a task holding the GPU finds in `PAAPEOS_GPUS`
+(and, for NVIDIA's, in `CUDA_VISIBLE_DEVICES`), so give the one its tools
+expect, such as the device's index. A machine with no GPU, detected or
+declared, takes no task that asks for one.
+
+## Leases, signals and stopping
+
+- Every heartbeat renews the leases of the attempts the agent holds,
+  counted from when the heartbeat was **sent**. When a lease runs out (the
+  server cannot be reached, or does not renew it), the agent kills the
+  attempt's whole process tree and reports it `fenced`, never succeeded.
+  A lease runs out on whichever clock says so first: the monotonic clock,
+  which a change of the system's time does not move, or the wall clock,
+  which goes on while the machine sleeps (the monotonic clock stops then
+  on Linux and macOS). A laptop that wakes after a lease kills the attempt
+  within a second, before its next heartbeat.
+- A `conflict` answer to a start or a report (others changed the same
+  records first) is asked again, like a server that cannot be reached.
+- A heartbeat's answer may fence an attempt (killed, nothing reported) or
+  cancel it (asked to stop, killed after the grace period, reported
+  `cancelled`).
+- A report is sent again, with a growing pause (1 to 30 seconds), until the
+  server takes it or refuses it; an attempt the server refuses
+  (`not_current`) is forgotten.
+- On Ctrl-C or SIGTERM (on Windows also Ctrl-Break, the console closing and
+  the system shutting down) it stops asking for work, asks what runs to
+  stop, kills what is left after the grace period, reports it `fenced`, and
+  exits. A second signal exits at once (code 130).
+
+## Platforms
+
+| System | Built and tested by | Notes |
+|---|---|---|
+| Linux (`x86_64`, `aarch64`) | CI on every push; the end-to-end tests of `crates/paaped/tests` run a real agent | rootless Podman preferred for containers |
+| macOS (`x86_64`, `aarch64`) | CI builds and runs the agent's tests | no GPU detection; launchd notes in [deploy/agent](../../deploy/agent/README.md) |
+| Windows (`x86_64`) | CI builds and runs the agent's tests | no process group: see the `process` runner; Task Scheduler notes in [deploy/agent](../../deploy/agent/README.md) |
+| FreeBSD and others | not built by CI | builds from source where its dependencies do |

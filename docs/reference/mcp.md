@@ -54,6 +54,14 @@ every read tool, and another checks that this table lists each of them.
 | `inventory` | Inventory | The machines and devices of the lab as the owner declared them: address, role, OS, hardware, what runs there and how to reach each. |
 | `adapters` | Adapters | The kinds of service that can be registered, with the options each accepts. |
 | `routes` | Route catalog | Every HTTP route this server answers, with what it returns. |
+| `pool_machines` | Machine pool | Machines that joined the pool to run tasks: architecture, OS, connectivity, live load and free capacity. `{"enabled": false}` when the pool is off. |
+| `tasks` | Tasks | Tasks of the machine pool, newest first (at most 100): state, machine, why one waits. Sensitive values are never shown. `{"enabled": false}` when the pool is off. |
+
+The two pool tools only read. Submitting, cancelling or retrying a task,
+and enrolling, draining or removing a machine, are not MCP tools: they run
+commands on machines, so they stay with an operator's token on the
+[machine pool API](pool-api.md) or the `paapeos` command. How the pool
+decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
 
 ## Action tool
 

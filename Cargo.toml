@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.9.1"
+version = "0.10.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/Mpaape/paapeos"
@@ -17,12 +17,26 @@ anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
+dirs = "6"
 futures = "0.3"
+# Random secrets: enrolment tokens, machine credentials, sessions.
+getrandom = "0.4"
 maud = "0.27"
+# The agent kills the process group of a task it must fence (Unix only).
+nix = { version = "0.30", default-features = false, features = ["signal", "process"] }
 redb = "5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The agent checks the digest of a task's inputs before running it.
+sha2 = "0.11"
+# Capacity and live load of the machine the agent runs on (and the free space
+# of its scratch disk). 0.38 is the newest release whose minimum Rust is not
+# above `rust-version`.
+sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
+# The agent unpacks a task's input bundle (a tar archive) after checking its
+# digest. Without extended attributes.
+tar = { version = "0.4", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net", "fs", "sync", "io-util"] }
 toml = "0.8"
@@ -35,6 +49,7 @@ paapeos-providers = { path = "crates/paapeos-providers" }
 paapeos-web = { path = "crates/paapeos-web" }
 paapeos-store = { path = "crates/paapeos-store" }
 paapeos-client = { path = "crates/paapeos-client" }
+paapeos-agent = { path = "crates/paapeos-agent" }
 
 # Lints shared by every crate (each manifest has `lints.workspace = true`).
 # Every public item is documented, and no crate opts out.

@@ -37,6 +37,7 @@ pub const ALL_KEYS: &[(&str, &str)] = &[
     ("← →  h l", "tui.key.focus"),
     ("tab  shift-tab", "tui.key.module"),
     ("enter", "tui.key.open"),
+    ("esc  backspace", "tui.key.back"),
     ("pgup pgdn  g G", "tui.key.scroll"),
     ("r", "tui.key.refresh"),
     ("R", "tui.key.refresh_all"),
@@ -117,7 +118,7 @@ fn draw_header(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         parts.push(Span::styled("  │  ", theme.role(Role::Muted)));
         parts.push(Span::styled(who.clone(), theme.role(Role::Plain)));
     }
-    let updated = if app.loading.contains(&app.module()) {
+    let updated = if app.loading.contains(&app.view()) {
         app.texts.t("tui.loading")
     } else if let Some(at) = app.page().and_then(|page| page.loaded_at) {
         let seconds = at.elapsed().as_secs().to_string();
@@ -133,7 +134,7 @@ fn draw_header(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
 }
 
 fn module_name(app: &App, index: usize) -> String {
-    app.texts.t(&format!("nav.{}", app.modules[index].slug()))
+    app.tab_name(index)
 }
 
 fn draw_sidebar(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
@@ -147,7 +148,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.hits.sidebar = Some(inner);
-    let lines: Vec<Line> = (0..app.modules.len())
+    let lines: Vec<Line> = (0..app.tabs.len())
         .map(|index| {
             let name = module_name(app, index);
             let width = usize::from(inner.width);
@@ -169,7 +170,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let mut spans = Vec::new();
     let mut x = area.x;
     let end = area.x + area.width;
-    for index in 0..app.modules.len() {
+    for index in 0..app.tabs.len() {
         let name = module_name(app, index);
         let text = if index == app.selected {
             format!("[{name}]")
@@ -345,7 +346,7 @@ fn draw_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::{Dialog, Msg};
+    use crate::tui::app::{Dialog, Msg, Tab, View};
     use crate::Texts;
     use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
     use paapeos_core::presentation::i18n::Lang;
@@ -357,7 +358,7 @@ mod tests {
         let mut app = App::new(
             Texts::new(Lang::En),
             "https://lab.example".into(),
-            Module::Overview,
+            Tab::Module(Module::Overview),
         );
         app.start();
         app.update(Msg::Screen(
@@ -455,6 +456,50 @@ mod tests {
     }
 
     #[test]
+    fn the_pool_tab_draws_its_meters_and_a_task_in_full() {
+        use crate::pool::view::tests::{pool_data, task_data};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::new(
+            Texts::new(Lang::En),
+            "https://lab.example".into(),
+            Tab::Pool,
+        );
+        app.start();
+        app.update(Msg::Pool(Ok(pool_data())));
+        let screen = render(&mut app, 140, 30);
+        assert!(screen.contains("▸ Pool"), "{screen}");
+        assert!(screen.contains("1 of 2 machines take work"), "{screen}");
+        assert!(screen.contains("███░░░░░░░  25%"), "{screen}");
+        assert!(screen.contains("▲ Waiting for an operator"), "{screen}");
+
+        app.focus = crate::tui::app::Focus::Panel;
+        let row = app
+            .visible()
+            .iter()
+            .position(|line| line.plain().contains("compile"))
+            .unwrap();
+        app.cursor = row;
+        let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert_eq!(
+            app.update(key(KeyCode::Enter)),
+            vec![crate::tui::app::Effect::Load(View::Task(
+                paapeos_core::pool::TaskId(7)
+            ))]
+        );
+        app.update(Msg::Task(
+            paapeos_core::pool::TaskId(7),
+            Ok(Box::new(task_data())),
+        ));
+        let screen = render(&mut app, 140, 40);
+        assert!(
+            screen.contains(" #7 compile "),
+            "the panel's title: {screen}"
+        );
+        assert!(screen.contains("── attempt 1 ──"), "{screen}");
+        assert!(!screen.contains("hunter22"), "{screen}");
+    }
+
+    #[test]
     fn a_click_on_the_sidebar_opens_a_module() {
         use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         let mut app = app();
@@ -466,7 +511,10 @@ mod tests {
             row: sidebar.y + 5,
             modifiers: KeyModifiers::NONE,
         }));
-        assert_eq!(app.module(), Module::Infra);
-        assert_eq!(effects, vec![crate::tui::app::Effect::Load(Module::Infra)]);
+        assert_eq!(app.tab(), Tab::Module(Module::Infra));
+        assert_eq!(
+            effects,
+            vec![crate::tui::app::Effect::Load(View::Module(Module::Infra))]
+        );
     }
 }

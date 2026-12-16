@@ -3,7 +3,7 @@
 //!
 //! The front end proves who someone is (today, with an API token), makes up
 //! the session's id and secret, and hands this use case only the secret's
-//! digest; it never sees a secret. The rules (ADR 9):
+//! digest; it never sees a secret. The rules (ADR 12):
 //!
 //! - A session that is not remembered lasts [`Policy::short`] from sign-in.
 //!   A remembered one ends after [`Policy::idle`] without use, and after

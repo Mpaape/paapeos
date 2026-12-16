@@ -5,7 +5,7 @@ anyone typing or pasting a token: the new device shows a short code, and
 you approve it from a phone or computer where you are already signed in.
 This is the device authorization grant of OAuth 2.0
 ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)); the reasons and the
-threats it answers are in [ADR 9](../adr/0009-remembered-devices.md).
+threats it answers are in [ADR 12](../adr/0012-remembered-devices.md).
 
 You need one device already signed in with a browser. With `[state]
 path` set, the new device also stays signed in across restarts of the

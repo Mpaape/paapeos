@@ -11,12 +11,15 @@ a new status.
 | [1](0001-read-only-first.md) | Read-only first; actions only with sign-in | 2026-12-13 | Superseded by 4 |
 | [2](0002-server-rendered-interface.md) | Server-rendered HTML, no client-side script | 2026-12-13 | Accepted, amended by 5 |
 | [3](0003-core-as-a-stable-api.md) | The core is the contract: domain and presentation, no edges | 2026-12-14 | Accepted |
-| [4](0004-actions-with-tokens-and-audit.md) | Actions behind tokens, roles and an audit log | 2026-12-14 | Accepted, amended by 9 |
-| [5](0005-installable-app-and-service-worker.md) | An installable app, and the one script it needs | 2026-12-14 | Accepted |
+| [4](0004-actions-with-tokens-and-audit.md) | Actions behind tokens, roles and an audit log | 2026-12-14 | Accepted, amended by 12 |
+| [5](0005-installable-app-and-service-worker.md) | An installable app, and the one script it needs | 2026-12-14 | Accepted, amended by 11 |
 | [6](0006-command-line-and-terminal-interface.md) | A command line and terminal interface over the JSON API | 2026-12-14 | Accepted |
 | [7](0007-service-registry.md) | A service registry instead of fixed provider blocks | 2026-12-14 | Accepted |
 | [8](0008-mcp-over-plain-http.md) | MCP over plain HTTP, without sessions or streams | 2026-12-14 | Accepted |
-| [9](0009-remembered-devices.md) | Remembered devices, and signing in from another device | 2026-12-15 | Proposed |
+| [9](0009-machine-pool-and-scheduler.md) | A pool of machines, tasks with attempts, and a scheduler of our own | 2026-12-15 | Proposed |
+| [10](0010-agent-protocol.md) | The agent protocol: pull only, single-use enrolment, fenced attempts | 2026-12-15 | Proposed |
+| [11](0011-copy-buttons.md) | Copy buttons, revealed by the page's one script | 2026-12-15 | Proposed |
+| [12](0012-remembered-devices.md) | Remembered devices, and signing in from another device | 2026-12-15 | Proposed |
 
 ## Writing a new record
 

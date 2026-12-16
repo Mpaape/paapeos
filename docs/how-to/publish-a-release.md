@@ -52,7 +52,8 @@ the CI checks, then:
 - builds static `paaped` binaries (`paaped-amd64`, `paaped-arm64`, musl);
 - builds the `paapeos` command as `paapeos-X.Y.Z-<target>.tar.gz` for
   `x86_64`/`aarch64-unknown-linux-musl` and `x86_64`/`aarch64-apple-darwin`,
-  and `paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`;
+  and `paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`, and the machine agent the
+  same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;

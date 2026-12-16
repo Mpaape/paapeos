@@ -6,6 +6,7 @@
 use crate::auth::{Caller, Via};
 use crate::controllers::actions::RestartRequest;
 use crate::{routes, AppState};
+use paapeos_core::api::pool::{MachineList, TaskList};
 use paapeos_core::model::AuditOutcome;
 use serde_json::{json, Value};
 
@@ -26,7 +27,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
     }
 }
 
-pub const TOOLS: [Tool; 16] = [
+pub const TOOLS: [Tool; 18] = [
     tool(
         "lab_context",
         "Lab context",
@@ -102,6 +103,16 @@ pub const TOOLS: [Tool; 16] = [
         "routes",
         "Route catalog",
         "Every HTTP route this server answers, with what it returns.",
+    ),
+    tool(
+        "pool_machines",
+        "Machine pool",
+        "Machines that joined the pool to run tasks: architecture, OS, connectivity, live load and free capacity. {\"enabled\": false} when the pool is off.",
+    ),
+    tool(
+        "tasks",
+        "Tasks",
+        "Tasks of the machine pool, newest first (at most 100): state, machine, why one waits. Sensitive values are never shown. {\"enabled\": false} when the pool is off.",
     ),
 ];
 
@@ -240,6 +251,27 @@ async fn call_tool(
             serde_json::to_value(&state.adapters).map(|adapters| json!({ "adapters": adapters }))
         }
         "routes" => Ok(json!({ "routes": routes::as_json() })),
+        "pool_machines" => match state.pool() {
+            Some(pool) => match pool.machines().await {
+                Ok(machines) => serde_json::to_value(machines),
+                Err(error) => return Ok(tool_error(&error.to_string())),
+            },
+            None => serde_json::to_value(MachineList {
+                enabled: false,
+                machines: Vec::new(),
+            }),
+        },
+        "tasks" => match state.pool() {
+            Some(pool) => match pool.tasks(false, None, 100).await {
+                Ok(tasks) => serde_json::to_value(tasks),
+                Err(error) => return Ok(tool_error(&error.to_string())),
+            },
+            None => serde_json::to_value(TaskList {
+                enabled: false,
+                tasks: Vec::new(),
+                next: None,
+            }),
+        },
         _ => return Err((-32602, format!("Unknown tool: {name}"))),
     };
     let data = data.map_err(|error| (-32603, format!("Could not encode the answer: {error}")))?;

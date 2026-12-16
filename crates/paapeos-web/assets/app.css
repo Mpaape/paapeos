@@ -276,6 +276,32 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .confirm-title { font-weight: 800; overflow-wrap: anywhere; }
 .hint { color: var(--soft); font-size: var(--fs-sm); }
 
+/* ---- Forms: fields in groups, errors next to their field -------------- */
+.form { display: flex; flex-direction: column; gap: var(--sp-4); max-width: 880px; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
+.form fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-4); min-width: 0; margin: 0; padding: var(--sp-4) 0 0; border: 0; border-top: 1px solid var(--line); }
+.form legend { padding: 0 var(--sp-2) 0 0; font-weight: 800; color: var(--ink); }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field:has(textarea) { grid-column: 1 / -1; }
+.field label { font-size: var(--fs-sm); font-weight: 700; }
+.field input, .field select, .field textarea { width: 100%; min-height: var(--touch); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink); font: inherit; }
+.field textarea { min-height: 96px; padding: var(--sp-2) var(--sp-3); font-family: var(--mono); resize: vertical; }
+.field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible { border-color: var(--focus); }
+.field.invalid input, .field.invalid select, .field.invalid textarea { border-color: var(--bad); }
+.field-error { display: flex; align-items: center; gap: 6px; color: var(--bad); font-size: var(--fs-sm); font-weight: 700; }
+.field-error .icon { flex: none; width: 16px; height: 16px; }
+.form-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); padding-top: var(--sp-2); }
+
+/* ---- Logs: what a program wrote, as it wrote it ----------------------- */
+.log { margin: 0; max-height: 60vh; overflow: auto; padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--ink); font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log .err { color: var(--bad); }
+.log .sys { color: var(--soft); font-style: italic; }
+
+/* ---- Something to copy: the button only shows when a script can copy -- */
+.code-box { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
+.code-box pre { align-self: stretch; }
+.copy[hidden] { display: none; }
+.copy.done { border-color: var(--ok); color: var(--ok); }
+
 /* ---- Pages without navigation: sign-in, offline ----------------------- */
 .bare-page { min-height: 100vh; }
 main.bare { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-5); padding: var(--sp-6) var(--sp-4); background: radial-gradient(70% 60% at 50% 0%, var(--hero-ok) 0%, transparent 70%); }
@@ -369,6 +395,9 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   .state { flex-direction: column; align-items: stretch; gap: var(--sp-3); padding: var(--sp-4); }
   .state-icon { align-self: flex-start; }
   .state.lost { padding: var(--sp-6) var(--sp-4); }
+  .form { padding: var(--sp-4); }
+  .form-actions .button { width: 100%; }
+  .log { max-height: 70vh; padding: var(--sp-3); }
 }
 
 /* Less motion: no transitions, no animation. The server also stops the

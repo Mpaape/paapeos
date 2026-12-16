@@ -9,7 +9,7 @@
 //! cannot be used to sign in. A browser's secret is replaced from time to
 //! time, and a secret that was replaced and comes back later means that
 //! someone else holds a copy ([`SecretMatch::Retired`]). The model is
-//! described in `docs/adr/0009-remembered-devices.md`.
+//! described in `docs/adr/0012-remembered-devices.md`.
 //!
 //! These types do no I/O and name no transport: how the secret travels is
 //! the business of the front end that serves it.

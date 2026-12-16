@@ -38,7 +38,8 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-web` | HTTP API, MCP, web UI; route catalog is the single source |
 | `crates/paapeos-client` | Rust client for the API |
 | `crates/paapeos-cli` | `paapeos` command line and terminal UI |
-| `crates/paaped` | the server binary |
+| `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
+| `crates/paaped` | the server binary; its `tests/` hold the end-to-end tests (a real server and real agents) |
 | `docs/` | Diátaxis: tutorials, how-to, reference, explanation, ADRs |
 | `docs/roadmap.md` | what comes next and in which order |
 
@@ -75,12 +76,36 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 ```
 
 All four must pass locally; CI runs the same and more (cargo-deny, the three
-operating systems). Work on a branch and merge to `main` only when CI is
-green. Update `CHANGELOG.md` and the docs in the same change.
+operating systems). Update `CHANGELOG.md` and the docs in the same change.
+
+## How work reaches main (GitHub Flow)
+
+1. `main` is always releasable. Nobody pushes to it; it only moves by
+   merging a pull request whose checks are green.
+2. One short-lived branch per change, cut from the latest `main`:
+   `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`.
+3. Commit every step that builds. Never leave work only on disk. Tidy the
+   history before the pull request, without rewriting commits already pushed.
+4. Push the branch only when the four commands above pass, and open the pull
+   request then (a draft one earlier is fine). CI runs on pull requests and
+   on `main`; a bare branch push runs nothing, so half-done work does not
+   paint the project red.
+5. Merge when CI is green, then delete the branch. Small pull requests are
+   squashed; a long feature branch keeps its commits with a merge commit.
+6. Merge each finished piece as soon as it is green, behind a setting that
+   is off by default if it is not ready for users. Do not pile finished
+   work on a branch waiting for a release.
+7. A release is a tag `vX.Y.Z` on `main`; the release workflow does the rest.
 
 ## Next (0.10), in this order
 
-1. Machine pool and enrolment, task scheduler and runner adapters.
+1. Machine pool and enrolment, task scheduler and runner adapters: in
+   place (the agent, the Kubernetes Job runner, the API, the CLI, the web
+   pages). See
+   [docs/explanation/pool-and-scheduler.md](docs/explanation/pool-and-scheduler.md);
+   the contract is ADR 9 and ADR 10, and its acceptance tests are in
+   `crates/paaped/tests/pool_*.rs`. Weakening one of them to make a change
+   pass is not allowed.
 2. Identity: single sign-on. paapeOS is an OpenID Connect relying party for
    people (any standards-compliant provider; none is assumed) and keeps
    tokens for machines and agents. Roles come from provider groups. The

@@ -1,9 +1,11 @@
 #![doc = include_str!("../README.md")]
 
 mod error;
+mod pool;
 mod types;
 
 pub use error::ClientError;
+pub use pool::TaskQuery;
 pub use reqwest::Url;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
 
@@ -219,9 +221,24 @@ impl Client {
         path: &str,
         body: Option<&Value>,
     ) -> Result<(StatusCode, String), ClientError> {
+        self.send_with(method, path, body, None).await
+    }
+
+    /// [`Client::send`], with a time limit of its own for this request
+    /// (a long poll waits longer than the configured limit).
+    async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<(StatusCode, String), ClientError> {
         let mut request = self.http.request(method, self.url(path)?);
         if let Some(body) = body {
             request = request.json(body);
+        }
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
         }
         let response = request
             .send()
@@ -264,7 +281,18 @@ impl Client {
         path: &str,
         body: Option<&Value>,
     ) -> Result<String, ClientError> {
-        let (status, text) = self.send(method, path, body).await?;
+        self.text_with(method, path, body, None).await
+    }
+
+    /// [`Client::text`], with a time limit of its own for this request.
+    async fn text_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<String, ClientError> {
+        let (status, text) = self.send_with(method, path, body, timeout).await?;
         if status.is_success() {
             Ok(text)
         } else if status.is_redirection() {

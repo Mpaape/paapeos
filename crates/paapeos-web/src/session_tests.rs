@@ -1,4 +1,4 @@
-//! Sessions end to end (ADR 9): remembering a device across a restart of
+//! Sessions end to end (ADR 12): remembering a device across a restart of
 //! the server, the Devices page and its API, and signing in on a new device
 //! by approving it from another, with every refusal.
 

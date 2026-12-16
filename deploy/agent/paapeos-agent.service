@@ -1,0 +1,51 @@
+# The paapeOS machine agent as a systemd service (Linux).
+#
+# 1. Install the binary at /usr/local/bin/paapeos-agent.
+# 2. Create the user it runs as, and its directory:
+#      useradd --system --home-dir /var/lib/paapeos-agent --shell /usr/sbin/nologin paapeos-agent
+#      install -d -m 0700 -o paapeos-agent -g paapeos-agent /var/lib/paapeos-agent
+# 3. Join once, as that user, with an enrolment token an operator created:
+#      sudo -u paapeos-agent env PAAPEOS_AGENT_DIR=/var/lib/paapeos-agent \
+#        PAAPEOS_ENROLMENT_TOKEN=... paapeos-agent join --url https://paapeos.example.org
+# 4. Install this file as /etc/systemd/system/paapeos-agent.service, then:
+#      systemctl daemon-reload && systemctl enable --now paapeos-agent
+#
+# Tasks run as this user, inside this unit: when the agent stops, systemd
+# stops whatever they left behind. Add the user to the `docker` group only
+# if containers must run through Docker; that group is equivalent to root.
+[Unit]
+Description=paapeOS machine agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=paapeos-agent
+Group=paapeos-agent
+Environment=PAAPEOS_AGENT_DIR=/var/lib/paapeos-agent
+ExecStart=/usr/local/bin/paapeos-agent run --grace-seconds 10
+StateDirectory=paapeos-agent
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/paapeos-agent
+# Restart after a failure, but not when the server refused the machine's
+# credential (exit code 3): that needs a new enrolment.
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=3
+# SIGTERM goes to the agent, which gives what runs its grace period and
+# reports it; anything left after the timeout is killed.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=60
+# Hardening. Tasks may write only in the agent's directory (their scratch
+# directories live there) and in their own /tmp; loosen this if they must
+# write elsewhere.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

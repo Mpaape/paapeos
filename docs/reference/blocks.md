@@ -13,13 +13,20 @@ front end draws it. Why the contract exists is in
 > 0.9 has no `feeds` capability and no `rss-reader` adapter, so it never
 > returns them. The app protocol of 0.10 reuses these types unchanged; see
 > [the widget manifest draft](widget-manifest.md).
+>
+> **Added after 0.9, not released yet:** the `form` and `log` blocks, the
+> `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,
+> `LogLine` and `Stream` types, the module `pool` and the commands
+> `create_enrolment`, `submit_task`, `cancel_task`, `retry_task` and
+> `drain_machine`. The machine pool's page is built from them.
 
 ## Where screens come from
 
 | What | Where |
 |---|---|
 | The types | `paapeos_core::presentation::ui` |
-| The builders, one per module | `paapeos_app::screens` (`overview`, `apps`, `media`, ...) |
+| The builders, one per module | `paapeos_app::screens` (`overview`, `apps`, `media`, ...); the machine pool's in `paapeos_app::screens::pool` (`overview`, `task`, `task_form`, `enrolment_form`, `enrolment`) |
+| Reading and checking what a form sent | `paapeos_core::presentation::forms` (`enrolment::read`, `task::read`) |
 | Building one screen | `paapeos_app::Service::screen(module, &texts)` |
 | The JSON | `GET /api/v1/ui/{module}`, translated by `Accept-Language` (`en`, `es`, `pt`) |
 | The web pages | `crates/paapeos-web/src/render.rs` |
@@ -37,13 +44,15 @@ type on this page.
 |---|---|
 | Blocks and cells are tagged | Each carries its kind in a `type` field, in `snake_case`: `{"type": "table", ...}`. |
 | Commands are tagged by `action` | `{"action": "restart_workload", ...}`. |
+| Targets are tagged by `kind`, field kinds by `type` | `{"kind": "task", "task": 7}`, `{"type": "number", "min": 1, "max": null}`. |
+| Identifiers of the pool are numbers | `TaskId` and `MachineId` are written as plain integers: `"task": 7`. |
 | Enums of words are `snake_case` | `CardStyle`, `Tone`, `Health`, `Module`. |
 | `WorkloadKind` keeps the cluster's spelling | `"Deployment"`, `"StatefulSet"`, `"DaemonSet"`. |
 | `None` is `null` | No field is skipped. `Option` fields are written as `null` when empty. |
 | Lists are always written | An empty `Vec` is `[]`. |
-| Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. |
-| Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `CardStyle` and `Tone` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
-| Unknown kinds, in JSON | `#[non_exhaustive]` does not reach `serde`, and no enum here has a `#[serde(other)]` fallback. Deserializing a screen with an unknown `type`, `style`, `tone` or `action` into these types is an error (`unknown variant`), and the whole screen fails. This is what `paapeos-client` 0.9 does, and so the CLI and the TUI. |
+| Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` is the exception that was added later: a card without it reads as `null`. |
+| Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `Target`, `FieldKind`, `Stream`, `CardStyle` and `Tone` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
+| Unknown kinds, in JSON | Each of those enums has an `Unknown` variant marked `#[serde(other)]`. A screen with an unknown `type`, `style`, `tone`, `action`, `kind` or `stream` still reads: the unknown piece becomes `Unknown` and its fields are dropped. A front end draws an unknown block as nothing, an unknown cell as `–`, an unknown command as its label without a button, an unknown target as plain text, an unknown field kind as a line of text and an unknown stream as output. |
 
 ## Shared values
 
@@ -64,8 +73,8 @@ terminal its symbol.
 ### `Module`
 
 `"overview"`, `"apps"`, `"media"`, `"code"`, `"agents"`, `"infra"`,
-`"storage"`, `"network"`, `"monitoring"`, `"ml"`, `"vault"`, `"services"`.
-Exhaustive: adding one is a kernel change.
+`"pool"`, `"storage"`, `"network"`, `"monitoring"`, `"ml"`, `"vault"`,
+`"services"`. Exhaustive: adding one is a kernel change.
 
 ## `Screen`
 
@@ -205,6 +214,7 @@ A set of cards in one style.
       "footer": null,
       "url": "https://wiki.homelab.example",
       "module": null,
+      "target": null,
       "action": null
     }
   ]
@@ -226,7 +236,7 @@ Text in place of data: nothing to show, all good, not configured, failed.
 | `tone` | `Tone` | Which of those it is. |
 | `text` | `String` | The sentence to show. |
 | `detail` | `Option<String>` | A second sentence with more detail. |
-| `code` | `Option<String>` | Something to copy: a configuration snippet or an error. |
+| `code` | `Option<String>` | Something to copy: a configuration snippet, a command to run or an error. |
 
 What 0.9 returns as the Media screen's only block when no media source is
 configured:
@@ -249,8 +259,107 @@ adapters provide the capability, the line reads
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">` with a state box: class `state failed` (icon `alert`, `role="alert"`), `state good` (icon `check`), `state unset` (icon `plug`) or `state empty` (icon `inbox`). `code` is a `<pre>`. |
+| Web | `<section class="shelf">` with a state box: class `state failed` (icon `alert`, `role="alert"`), `state good` (icon `check`), `state unset` (icon `plug`) or `state empty` (icon `inbox`). `code` is a `<pre><code>` in a `div.code-box`, with a copy button that the page's script shows when the browser can copy ([ADR 11](../adr/0011-copy-buttons.md)); without script the button stays hidden. |
 | Text and TUI | Heading, then the tone symbol and the text, the detail indented (muted), the code indented four spaces, one line per line. |
+
+### `form`
+
+Fields a person fills in, and a button that sends them: a `Command` whose
+arguments the fields are. The kernel only puts a form on a screen built for
+a caller who may carry the command out; the server reads the fields back,
+checks every one again and audits the command.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `note` | `Option<String>` | A sentence that says what sending it does. |
+| `command` | `Command` | What sending it asks for, such as `{"action": "submit_task"}`. |
+| `fields` | `Vec<Field>` | The fields, in order. |
+| `submit` | `String` | What the button that sends it says. |
+| `error` | `Option<String>` | Why the last time it was sent was refused, as a whole. Each field carries its own error. |
+
+The form that creates an enrolment token, as the pool's page builds it in
+English (shortened):
+
+```json
+{
+  "type": "form",
+  "title": "Enrol a machine",
+  "note": "Creates a single-use token. Whoever has it can join one machine to the pool until it expires. The creation is recorded in the audit log.",
+  "command": { "action": "create_enrolment" },
+  "fields": [
+    {
+      "name": "ttl",
+      "label": "Valid for",
+      "kind": {
+        "type": "choice",
+        "options": [
+          { "value": "900", "label": "15 minutes" },
+          { "value": "3600", "label": "1 hour" },
+          { "value": "86400", "label": "1 day" }
+        ]
+      },
+      "required": true,
+      "value": "3600",
+      "hint": null,
+      "error": null,
+      "group": null
+    },
+    {
+      "name": "note",
+      "label": "Note",
+      "kind": { "type": "text" },
+      "required": false,
+      "value": "",
+      "hint": "What the token is for; kept in the audit log.",
+      "error": null,
+      "group": null
+    }
+  ],
+  "submit": "Create the token",
+  "error": null
+}
+```
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf">`, `<h2>` title, note, then `<form class="form" method="post" action="/actions/command">` with two hidden inputs, `csrf` (the session's token) and `command` (the command as JSON), and the fields. Consecutive fields with the same `group` are a `<fieldset>` with that `<legend>`. Each field has its `<label for>`; its hint and error are tied to the control with `aria-describedby`, and a field with an error has `aria-invalid="true"`. `error` is a `p.notice-inline.failed` with `role="alert"` above the fields. Without a session (a token-only client) the form is a link to sign in. |
+| Text and TUI | Not drawn in this build: the CLI has its own commands for what the pool's forms do (`paapeos pool enroll`, `paapeos tasks run`). |
+
+The web sends what the person typed, field by field, as
+`application/x-www-form-urlencoded`, together with `csrf` and `command`;
+see [`POST /actions/command`](api.md). The server answers a refused form
+with the same form, filled with what was sent and an error on each field
+that is wrong (HTTP 422), or with the result: a page that says what
+happened, or a redirect (`303`) to the new task's page.
+
+### `log`
+
+Lines a program wrote, oldest first: the output of a task.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `note` | `Option<String>` | How to read it, such as which lines were left out. |
+| `lines` | `Vec<LogLine>` | The lines, oldest first. |
+
+```json
+{
+  "type": "log",
+  "title": "Output of attempt 1",
+  "note": "Sensitive values are hidden where they appear as they were sent. This is best-effort: a program that transforms a secret can still reveal it.",
+  "lines": [
+    { "stream": "output", "text": "building..." },
+    { "stream": "error", "text": "warning: something to look at" },
+    { "stream": "system", "text": "[paapeos-agent] its lease ran out before the agent could renew it: killed" }
+  ]
+}
+```
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf">`, `<h2>` title, note, then one `<pre class="log" tabindex="0">` that scrolls by itself, one `span.line` per line: `line err` (bad colour) for `error`, `line sys` (muted, italic) for `system`. No lines is `–`. |
+| Text and TUI | Not drawn in this build: `paapeos tasks logs` prints a task's output. |
 
 ## `Tone`
 
@@ -289,6 +398,7 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `footer` | `Option<String>` | A last line in a smaller face. |
 | `url` | `Option<String>` | Where the whole card leads. |
 | `module` | `Option<Module>` | The module the card leads to, inside paapeOS. `url` wins when both are set. |
+| `target` | `Option<Target>` | A more precise place inside paapeOS the card leads to, such as a form. It wins over `module`; `url` wins over both. A front end that does not know the target falls back to `module`. |
 | `action` | `Option<Action>` | A button inside the card. |
 
 ```json
@@ -305,13 +415,14 @@ present (use `[]`); the `Option` fields may be `null` or left out.
   "footer": "rack A",
   "url": null,
   "module": "infra",
+  "target": null,
   "action": { "label": "Open console", "url": "https://console.homelab.example/node-1" }
 }
 ```
 
 | Front end | Drawing |
 |---|---|
-| Web | See `CardStyle`. Poster and panel links (the whole poster tile, the panel title and the panel `action` button) open with `rel="noopener noreferrer"`; alert cards link without `rel`. A card with `module` and no `url` links to that module's page. |
+| Web | See `CardStyle`. Poster and panel links (the whole poster tile, the panel title and the panel `action` button) open with `rel="noopener noreferrer"`; alert cards link without `rel`. A card with `target` and no `url` links to that place's page (see `Target`); one with only `module`, to that module's page. |
 | Text and TUI | `symbol title  eyebrow  status-label` on the first line (symbol from `status`, else `▲` for alerts, `•` otherwise). Then subtitle, lines, one bar per meter with aligned labels, footer (muted), `url` (code colour), and `↗ label: url` for the action. In the TUI, a card with `module` and no `url` opens that module with Enter. |
 
 ### `Status`
@@ -345,6 +456,7 @@ One cell of a table. Every cell has a `type`.
 | `tags` | `tags: Vec<String>` | A few short words. | One `span.tag` each | Joined with `, `, muted |
 | `warning` | `text: String` | Something missing or wrong in this cell. | Alert icon and text | `▲ text`, warning colour |
 | `command` | `label: String`, `command: Command` | A button that asks the server to carry out an action. | A confirmation (`<details>`) with a form that posts with the session's CSRF token; `–` without a session | `↻ label`; the TUI asks to confirm, then calls the API |
+| `open` | `text: String`, `target: Target` | Text that leads to another place inside paapeOS, such as a task's page. | `<a href>` to that place's page (see `Target`); plain text for a target it does not know | `–` in this build |
 | `trend` | `points: Vec<Option<f64>>`, `label: String` | Values over time, oldest first, each 0 to 1; `null` where unknown. | An inline SVG sparkline with the label for screen readers | The last 24 points as `▁▂▃▄▅▆▇█`, a space for `null` |
 | `empty` | none | Nothing to show. | `–` | `–`, muted |
 
@@ -374,6 +486,7 @@ shown, not obeyed.
     }
   },
   { "type": "trend", "points": [1.0, 1.0, null, 0.5, 1.0], "label": "Up 90% of the last hour" },
+  { "type": "open", "text": "#7 build", "target": { "kind": "task", "task": 7 } },
   { "type": "empty" }
 ]
 ```
@@ -394,6 +507,11 @@ An action a `command` cell asks for. Tagged by `action`.
 | `action` | Fields | What it does | Who may |
 |---|---|---|---|
 | `restart_workload` | `kind: WorkloadKind`, `namespace: String`, `name: String` | Rolling restart of a cluster workload, one replica at a time. | An `operator`, in a namespace listed in `[actions] restart_namespaces`. |
+| `create_enrolment` | none; its arguments are the fields of a `form` | Creates a single-use token for a machine to join the pool. | An `operator`, with `[pool] enabled = true`. |
+| `submit_task` | none; its arguments are the fields of a `form` | Submits a task under a profile of `[pool.profiles]`; the scheduler picks the machine. | An `operator`, under a profile that allows what the task asks for. |
+| `cancel_task` | `task: TaskId` | Cancels a task; one that runs stops when its machine confirms. | An `operator`. |
+| `retry_task` | `task: TaskId` | Runs again a task whose last attempt's outcome is not known, knowing that it may then have run twice. | An `operator`. |
+| `drain_machine` | `machine: MachineId`, `drain: bool` | Drains a machine (it finishes what it runs and takes nothing new), or lets it take work again. | An `operator`. |
 
 The kernel only puts a command on a screen built for a caller who may carry
 it out. The server checks again when it is pressed, and writes the request
@@ -402,13 +520,91 @@ and its outcome to the audit log before it answers
 
 | Front end | How it sends the command |
 |---|---|
-| Web | `POST /actions/restart` (form, with the CSRF token) |
-| JSON clients, CLI, TUI | `POST /api/v1/actions/restart` with `{"namespace", "kind", "name"}` and an operator token |
-| MCP | The `restart_workload` tool |
+| Web | `restart_workload`: `POST /actions/restart` (form, with the CSRF token). Every other command: `POST /actions/command`, with `csrf`, `command` (the command as JSON) and, for a form, its fields |
+| JSON clients, CLI, TUI | `POST /api/v1/actions/restart` with `{"namespace", "kind", "name"}` and an operator token; for the pool, `POST /api/v1/pool/enrolments`, `POST /api/v1/tasks`, `POST /api/v1/tasks/{id}/cancel`, `POST /api/v1/tasks/{id}/retry` and `POST /api/v1/pool/machines/{id}/drain` |
+| MCP | The `restart_workload` tool. The pool's commands have no MCP tool: an agent reads the pool, it does not run tasks |
 
 `Command` is the only list of actions. A new action is a kernel change: a
 variant here, a use case that checks the role and audits, a route, and a case
 in each front end's command handler.
+
+On the web, the confirmation of a `command` cell names what it acts on: the
+task's number for `cancel_task` and `retry_task`, the text of the row's first
+cell (the machine's name) for `drain_machine`.
+
+## `Target`
+
+A place inside paapeOS that an `open` cell or a card leads to. Tagged by
+`kind`. Each front end turns it into its own kind of link, so the kernel
+never writes a route.
+
+| `kind` | Fields | Place | Web page |
+|---|---|---|---|
+| `module` | `module: Module` | A module's screen. | `/{module}` (`/` for the overview) |
+| `task` | `task: TaskId` | One task of the pool: its attempts and its output. | `/pool/tasks/{task}` |
+| `task_form` | none | The form that submits a task. | `/pool/tasks/new` |
+| `enrolment_form` | none | The form that creates an enrolment token. | `/pool/enrol` |
+
+```json
+[
+  { "kind": "module", "module": "pool" },
+  { "kind": "task", "task": 7 },
+  { "kind": "task_form" },
+  { "kind": "enrolment_form" }
+]
+```
+
+`paapeos_web::routes::target_path` is the web's list. A target a front end
+does not know is drawn as plain text, never as a broken link.
+
+## `Field`
+
+One field of a `form`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | `String` | The name it is sent under. `csrf` and `command` are never used: the web sends them itself. |
+| `label` | `String` | What it asks for, already translated. |
+| `kind` | `FieldKind` | What kind of value it takes. |
+| `required` | `bool` | Whether it must be filled in. |
+| `value` | `String` | What it holds now: a default, or what the person sent last time. |
+| `hint` | `Option<String>` | A sentence that helps fill it in. |
+| `error` | `Option<String>` | What is wrong with the value it holds. |
+| `group` | `Option<String>` | The heading of the group of fields it belongs to; consecutive fields with the same group are drawn together. |
+
+In Rust, `Field::new(name, label, kind)` builds an empty, optional field
+with no hint.
+
+### `FieldKind`
+
+Tagged by `type`.
+
+| `type` | Fields | Value | Web control |
+|---|---|---|---|
+| `text` | none | One line of text. | `<input type="text">` |
+| `number` | `min: Option<u64>`, `max: Option<u64>` | A whole number. | `<input type="number" step="1" inputmode="numeric">` with `min` and `max` |
+| `lines` | none | Several lines, one item on each (arguments, `NAME=value` pairs). | `<textarea>`, as wide as the form |
+| `choice` | `options: Vec<Choice>` | One of a few values. | `<select>`; a value that is none of the options shows as `–` |
+| `hidden` | none | A value sent back as it is, without showing it, such as a task's idempotency key. | `<input type="hidden">` |
+
+`Choice` is `{ "value": String, "label": String }`: what is sent and what a
+person reads. In Rust, `Choice::new(value, label)`.
+
+The browser's checks (`required`, `min`, `max`) only help the person: the
+server checks every field again, with the same rules, in
+`paapeos_core::presentation::forms`, and draws the form back with an error
+on each field that is wrong.
+
+## `LogLine` and `Stream`
+
+`LogLine` is `{ "stream": Stream, "text": String }`: one line, without its
+line break. `Stream` says where it came from.
+
+| JSON | Meaning | Web class |
+|---|---|---|
+| `"output"` | What the program wrote to its output. | `line` |
+| `"error"` | What the program wrote to its error output. | `line err` |
+| `"system"` | What paapeOS, or the agent that ran the program, says about it. | `line sys` |
 
 ## A whole screen
 
@@ -453,14 +649,16 @@ and no other media source. It needs a build with the patch of
 1. Read `GET /api/v1/ui/{module}` with `Accept-Language` and, when sign-in is
    on, `Authorization: Bearer <token>`. In Rust, `paapeos-client` returns a
    `Screen`.
-2. Match on `type`. Draw the four blocks and ten cells above.
+2. Match on `type`. Draw the six blocks and eleven cells above. A front end
+   that cannot send a form may leave `form` out, as the terminal does.
 3. Draw an unknown `type`, `style` or `tone` as nothing, or as `–`. Never
-   fail the whole screen. This needs a parser of your own that tolerates
-   unknown tags. `paapeos-client` 0.9 does not: it deserializes into the
-   `paapeos-core` types and refuses the whole screen (see
+   fail the whole screen. A parser of your own must tolerate unknown tags;
+   the `paapeos-core` types already do, by their `Unknown` variants (see
    [Serialization rules](#serialization-rules)).
 4. Show `status` and `health` with a word or a symbol, not colour alone.
 5. Treat every string as untrusted text. Escape it; never interpret it as
    markup or terminal codes.
 6. Send a `command` only through the API, never by building your own request
    from the cell's text.
+7. Turn a `target` into a link only through your own list of places, and
+   draw one you do not know as plain text.

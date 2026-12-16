@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 pub mod device_login;
+pub mod pool;
 pub mod screens;
 pub mod sessions;
 
@@ -312,6 +313,7 @@ pub struct Service {
     services: Vec<ServiceInfo>,
     services_cache: Cached<Vec<ServiceStatus>>,
     caches: Caches,
+    pool: Option<Arc<pool::Pool>>,
     action_limit: ActionLimit,
     throttle: Throttle,
 }
@@ -355,9 +357,24 @@ impl Service {
             services: Vec::new(),
             services_cache: Cached::new(PROBE_TTL),
             caches: Caches::new(),
+            pool: None,
             action_limit: ActionLimit::default(),
             throttle: Throttle::default(),
         }
+    }
+
+    /// The machine pool's use cases, when `[pool] enabled = true`. Without
+    /// it, the pool's routes say the pool is off.
+    #[must_use]
+    pub fn with_pool(mut self, pool: Arc<pool::Pool>) -> Service {
+        self.pool = Some(pool);
+        self
+    }
+
+    /// The machine pool, when it is on.
+    #[must_use]
+    pub fn pool(&self) -> Option<&Arc<pool::Pool>> {
+        self.pool.as_ref()
     }
 
     /// The services built from `[[services]]`, for the service map and the
@@ -921,6 +938,14 @@ impl Service {
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),
+            Module::Pool => {
+                let data = screens::pool::PoolOverview::load(
+                    self.pool.as_deref(),
+                    paapeos_core::model::time::now_unix(),
+                )
+                .await;
+                screens::pool::overview(tx, &data)
+            }
             Module::Services => {
                 let services = self.services().await;
                 let trends = self.trends(&services).await;

@@ -1,0 +1,626 @@
+//! The machine pool over HTTP: a fake agent in memory calls the routes the
+//! way the real one does, with its own credential; operators and viewers
+//! use theirs. The scheduler's pass is run by hand, on a manual clock.
+
+use super::*;
+use axum::body::Body;
+use axum::http::Request;
+use paapeos_app::pool::Pool;
+use paapeos_app::Providers;
+use paapeos_core::api::pool::{
+    Dispatch, EnrolmentCreated, JoinResponse, SessionResponse, TaskDetail, TaskLogs, TaskSubmitted,
+    WorkResponse,
+};
+use paapeos_core::pool::{
+    Arch, AttemptRef, EnvVar, Os, Outcome, PoolSettings, ProcessSpec, Profile, Registration,
+    RunnerKind, Sample, TaskRequest, TaskSpec, TaskState,
+};
+use paapeos_core::ports::ManualClock;
+use paapeos_store::MemoryStore;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const SECRET: &str = "s3cr3t-value-of-the-http-test";
+
+struct Lab {
+    router: Router,
+    pool: Arc<Pool>,
+    store: Arc<MemoryStore>,
+}
+
+fn settings() -> PoolSettings {
+    let mut settings = PoolSettings {
+        enabled: true,
+        ..PoolSettings::default()
+    };
+    settings.profiles.insert(
+        "build".into(),
+        Profile {
+            commands: vec!["make".into()],
+            ..Profile::default()
+        },
+    );
+    settings
+}
+
+fn lab(mode: &str) -> Lab {
+    let raw = format!(
+        "mode = \"{mode}\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER)
+    );
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let pool = Arc::new(Pool::new(store.clone(), store.clone(), clock, settings()));
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_pool(pool.clone());
+    let router = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings).unwrap(),
+        i18n: I18n::load().unwrap(),
+        version: "test",
+    });
+    Lab {
+        router,
+        pool,
+        store,
+    }
+}
+
+struct Answer {
+    status: StatusCode,
+    body: String,
+}
+
+impl Answer {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+
+    fn read<T: serde::de::DeserializeOwned>(&self) -> T {
+        assert_eq!(self.status, StatusCode::OK, "{}", self.body);
+        serde_json::from_str(&self.body).unwrap()
+    }
+
+    /// The refusal's kind, as a client reads it.
+    fn kind(&self) -> String {
+        self.json()["kind"].as_str().unwrap_or_default().to_string()
+    }
+}
+
+async fn call(lab: &Lab, method: &str, path: &str, token: Option<&str>, body: &Value) -> Answer {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let body = if body.is_null() {
+        Body::empty()
+    } else {
+        Body::from(body.to_string())
+    };
+    let response = lab
+        .router
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        body: String::from_utf8_lossy(&bytes).to_string(),
+    }
+}
+
+fn registration(name: &str) -> Registration {
+    let mut registration = Registration::new(
+        name,
+        &format!("identity-of-{name}-000000"),
+        Arch::Amd64,
+        Os::Linux,
+        4,
+        8 << 30,
+        vec![RunnerKind::Process],
+    );
+    registration.disk_bytes = 100 << 30;
+    registration
+}
+
+fn task_request(name: &str) -> TaskRequest {
+    let mut spec = ProcessSpec::new("make");
+    spec.env = vec![EnvVar::sensitive("API_TOKEN", SECRET)];
+    let mut request = TaskRequest::new(name, "build", "build", TaskSpec::Process(spec));
+    request.requirements.cpu_millis = 1000;
+    request.requirements.memory_bytes = 1 << 30;
+    request
+}
+
+/// The fake agent: its credential and its current start.
+struct Agent {
+    credential: String,
+    incarnation: u64,
+    seq: u64,
+}
+
+impl Agent {
+    async fn join(lab: &Lab, name: &str) -> Agent {
+        let created: EnrolmentCreated = call(
+            lab,
+            "POST",
+            "/api/v1/pool/enrolments",
+            Some(OPERATOR),
+            &json!({ "note": "test" }),
+        )
+        .await
+        .read();
+        let joined: JoinResponse = call(
+            lab,
+            "POST",
+            "/api/v1/pool/join",
+            None,
+            &json!({ "token": created.token, "registration": registration(name) }),
+        )
+        .await
+        .read();
+        let session: SessionResponse = call(
+            lab,
+            "POST",
+            "/api/v1/pool/session",
+            Some(&joined.credential),
+            &json!({ "registration": registration(name) }),
+        )
+        .await
+        .read();
+        Agent {
+            credential: joined.credential,
+            incarnation: session.incarnation,
+            seq: 0,
+        }
+    }
+
+    async fn post(&self, lab: &Lab, path: &str, body: &Value) -> Answer {
+        call(lab, "POST", path, Some(&self.credential), body).await
+    }
+
+    async fn beat(&mut self, lab: &Lab, held: &[AttemptRef]) -> Answer {
+        self.seq += 1;
+        let sample = Sample {
+            seq: self.seq,
+            received_unix: 0,
+            cpu_free_millis: 4000,
+            memory_free_bytes: 8 << 30,
+            disk_free_bytes: 100 << 30,
+            usage: Vec::new(),
+        };
+        let body = json!({ "incarnation": self.incarnation, "sample": sample, "held": held });
+        self.post(lab, "/api/v1/pool/heartbeat", &body).await
+    }
+
+    async fn fetch(&self, lab: &Lab) -> Option<Dispatch> {
+        let body = json!({ "incarnation": self.incarnation, "wait_seconds": 0 });
+        let work: WorkResponse = self.post(lab, "/api/v1/pool/work", &body).await.read();
+        work.work
+    }
+}
+
+/// An operator submits a task and the scheduler places it on `agent`.
+async fn placed(lab: &Lab, agent: &mut Agent) -> (u64, AttemptRef) {
+    assert_eq!(agent.beat(lab, &[]).await.status, StatusCode::OK);
+    let submitted: TaskSubmitted = call(
+        lab,
+        "POST",
+        "/api/v1/tasks",
+        Some(OPERATOR),
+        &json!(task_request("compile")),
+    )
+    .await
+    .read();
+    assert_eq!(lab.pool.tick().await.unwrap().placed, 1);
+    let work = agent.fetch(lab).await.expect("an attempt");
+    (submitted.task.id.0, work.attempt)
+}
+
+#[tokio::test]
+async fn a_task_runs_over_http_from_enrolment_to_success() {
+    let lab = lab("token");
+    let mut agent = Agent::join(&lab, "builder").await;
+    let (id, attempt) = placed(&lab, &mut agent).await;
+
+    let started = agent
+        .post(
+            &lab,
+            "/api/v1/pool/attempts/start",
+            &json!({ "attempt": attempt }),
+        )
+        .await;
+    assert_eq!(started.json()["run"], true, "{}", started.body);
+    let logs = json!({
+        "attempt": attempt,
+        "pieces": [{ "seq": 1, "stream": "stdout", "text": format!("using {SECRET}") }],
+    });
+    let sent = agent.post(&lab, "/api/v1/pool/attempts/logs", &logs).await;
+    assert_eq!(sent.json()["accepted"], 1, "{}", sent.body);
+    let report =
+        json!({ "attempt": attempt, "outcome": Outcome::Succeeded { exit_code: Some(0) } });
+    let reported = agent
+        .post(&lab, "/api/v1/pool/attempts/report", &report)
+        .await;
+    assert_eq!(reported.json()["task"], "succeeded", "{}", reported.body);
+
+    // A viewer reads it all, with nothing sensitive.
+    let answer = call(
+        &lab,
+        "GET",
+        &format!("/api/v1/tasks/{id}"),
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    let detail: TaskDetail = answer.read();
+    assert_eq!(detail.task.state, TaskState::Succeeded);
+    assert!(!answer.body.contains(SECRET));
+    let answer = call(
+        &lab,
+        "GET",
+        &format!("/api/v1/tasks/{id}/logs"),
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    let output: TaskLogs = answer.read();
+    assert_eq!(output.chunks.len(), 1);
+    assert!(!answer.body.contains(SECRET));
+    let next = output.next.unwrap();
+    let path = format!(
+        "/api/v1/tasks/{id}/logs?after_generation={}&after_seq={}",
+        next.generation, next.seq
+    );
+    let more: TaskLogs = call(&lab, "GET", &path, Some(VIEWER), &Value::Null)
+        .await
+        .read();
+    assert!(more.chunks.is_empty());
+    let list = call(
+        &lab,
+        "GET",
+        "/api/v1/tasks?limit=5",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(list.json()["tasks"][0]["state"], "succeeded");
+    let machines = call(
+        &lab,
+        "GET",
+        "/api/v1/pool/machines",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(machines.json()["enabled"], true);
+    assert_eq!(machines.json()["machines"][0]["name"], "builder");
+    assert_eq!(machines.json()["machines"][0]["connectivity"], "online");
+
+    // The audit log names the operator and the machine.
+    let audit = paapeos_core::ports::AuditLog::recent(&*lab.store, 1000)
+        .await
+        .unwrap();
+    assert!(audit
+        .iter()
+        .any(|event| event.actor == "phone" && event.action == "pool.task.submit"));
+    assert!(audit
+        .iter()
+        .any(|event| event.actor == "machine:builder" && event.action == "pool.attempt.report"));
+    assert!(audit
+        .iter()
+        .all(|event| !event.target.contains(SECRET) && !event.target.contains(&agent.credential)));
+}
+
+#[tokio::test]
+async fn a_machine_reaches_only_its_own_routes() {
+    let lab = lab("token");
+    let mut owner = Agent::join(&lab, "owner").await;
+    let mut other = Agent::join(&lab, "other").await;
+    let (id, attempt) = placed(&lab, &mut owner).await;
+    other.beat(&lab, &[]).await;
+
+    // Not the modules, not the reads of people, not the MCP tools, not the
+    // operators' routes.
+    for (method, path) in [
+        ("GET", "/api/v1/infra"),
+        ("GET", "/api/v1/context"),
+        ("GET", "/api/v1/tasks"),
+        ("GET", "/api/v1/pool/machines"),
+        ("GET", "/api/v1/audit"),
+        ("POST", "/mcp"),
+        ("POST", "/api/v1/tasks"),
+        ("POST", "/api/v1/pool/enrolments"),
+        ("POST", "/api/v1/actions/restart"),
+    ] {
+        let answer = call(&lab, method, path, Some(&other.credential), &json!({})).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    let path = format!("/api/v1/tasks/{id}");
+    let answer = call(&lab, "GET", &path, Some(&other.credential), &Value::Null).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    let path = format!("/api/v1/tasks/{id}/logs");
+    let answer = call(&lab, "GET", &path, Some(&other.credential), &Value::Null).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+
+    // Not another machine's attempt either.
+    let body = json!({ "attempt": attempt });
+    let answer = other.post(&lab, "/api/v1/pool/attempts/start", &body).await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    assert_eq!(answer.kind(), "not_current");
+    let report =
+        json!({ "attempt": attempt, "outcome": Outcome::Succeeded { exit_code: Some(0) } });
+    let answer = other
+        .post(&lab, "/api/v1/pool/attempts/report", &report)
+        .await;
+    assert_eq!(answer.kind(), "not_current");
+    let logs = json!({
+        "attempt": attempt,
+        "pieces": [{ "seq": 1, "stream": "stdout", "text": "forged" }],
+    });
+    let answer = other.post(&lab, "/api/v1/pool/attempts/logs", &logs).await;
+    assert_eq!(answer.kind(), "not_current");
+    // The owner still runs it.
+    let answer = owner.post(&lab, "/api/v1/pool/attempts/start", &body).await;
+    assert_eq!(answer.json()["run"], true);
+
+    // People and strangers do not reach the machines' routes.
+    let beat = json!({ "incarnation": 1, "sample": {}, "held": [] });
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/pool/heartbeat",
+        Some(OPERATOR),
+        &beat,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    let answer = call(&lab, "POST", "/api/v1/pool/heartbeat", None, &beat).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    let forged = "paapeos_machine_0000000000000000000000000000000000000000000000000000000000000000";
+    let answer = call(&lab, "POST", "/api/v1/pool/heartbeat", Some(forged), &beat).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn only_an_operator_changes_the_pool_over_http() {
+    let lab = lab("token");
+    let task = json!(task_request("compile"));
+    let answer = call(&lab, "POST", "/api/v1/tasks", Some(VIEWER), &task).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    assert_eq!(answer.kind(), "policy");
+    let answer = call(&lab, "POST", "/api/v1/tasks", None, &task).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/pool/enrolments",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(answer.kind(), "policy");
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/tasks/1/cancel",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(answer.kind(), "policy");
+    let answer = call(
+        &lab,
+        "DELETE",
+        "/api/v1/pool/machines/1",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(answer.kind(), "policy");
+    // A body that is not a task, and a task its profile does not allow.
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/tasks",
+        Some(OPERATOR),
+        &json!({ "x": 1 }),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer.kind(), "invalid");
+    let mut other = task_request("x");
+    other.spec = TaskSpec::Process(ProcessSpec::new("rm"));
+    let answer = call(&lab, "POST", "/api/v1/tasks", Some(OPERATOR), &json!(other)).await;
+    assert_eq!(answer.kind(), "policy");
+    let answer = call(&lab, "GET", "/api/v1/tasks/99", Some(VIEWER), &Value::Null).await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(answer.kind(), "not_found");
+    let answer = call(&lab, "GET", "/api/v1/tasks/abc", Some(VIEWER), &Value::Null).await;
+    assert_eq!(answer.kind(), "invalid");
+    let answer = call(
+        &lab,
+        "GET",
+        "/api/v1/tasks/1/logs?after_seq=3",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(answer.kind(), "invalid");
+}
+
+#[tokio::test]
+async fn a_browser_session_must_send_its_csrf_token() {
+    let lab = lab("token");
+    let sign_in = |token: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/login")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("token={token}&next=/")))
+            .unwrap()
+    };
+    let session_cookie = |response: &Response| {
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .find(|value| value.starts_with("paapeos_session="))
+            .map(|value| value.split(';').next().unwrap_or_default().to_string())
+    };
+    // A machine's credential never opens a browser session.
+    let agent = Agent::join(&lab, "builder").await;
+    let response = lab
+        .router
+        .clone()
+        .oneshot(sign_in(&agent.credential))
+        .await
+        .unwrap();
+    assert!(session_cookie(&response).is_none());
+    // An operator's does; its calls then need the CSRF token.
+    let response = lab.router.clone().oneshot(sign_in(OPERATOR)).await.unwrap();
+    let cookie = session_cookie(&response).expect("a session cookie");
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/pool/enrolments")
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_older_start_of_the_agent_is_told_so() {
+    let lab = lab("token");
+    let mut agent = Agent::join(&lab, "builder").await;
+    let (_, attempt) = placed(&lab, &mut agent).await;
+    let body = json!({ "attempt": attempt });
+    agent.post(&lab, "/api/v1/pool/attempts/start", &body).await;
+    // The agent restarts.
+    let old = agent.incarnation;
+    let session: SessionResponse = agent
+        .post(
+            &lab,
+            "/api/v1/pool/session",
+            &json!({ "registration": registration("builder") }),
+        )
+        .await
+        .read();
+    assert!(session.incarnation > old);
+    let report =
+        json!({ "attempt": attempt, "outcome": Outcome::Succeeded { exit_code: Some(0) } });
+    let answer = agent
+        .post(&lab, "/api/v1/pool/attempts/report", &report)
+        .await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    assert_eq!(answer.kind(), "old_incarnation");
+    let answer = agent.beat(&lab, &[]).await;
+    assert_eq!(answer.kind(), "old_incarnation");
+}
+
+#[tokio::test]
+async fn a_used_enrolment_token_is_refused_without_saying_why() {
+    let lab = lab("token");
+    let created: EnrolmentCreated = call(
+        &lab,
+        "POST",
+        "/api/v1/pool/enrolments",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await
+    .read();
+    let join = json!({ "token": created.token, "registration": registration("a") });
+    assert_eq!(
+        call(&lab, "POST", "/api/v1/pool/join", None, &join)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let again = json!({ "token": created.token, "registration": registration("b") });
+    let answer = call(&lab, "POST", "/api/v1/pool/join", None, &again).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    assert_eq!(answer.kind(), "enrolment");
+    // The same words whether the token was unknown, used or expired.
+    assert_eq!(
+        answer.json()["message"],
+        "the enrolment token is unknown, used or expired"
+    );
+    let unknown = json!({ "token": "paapeos_enrol_nope", "registration": registration("c") });
+    let answer = call(&lab, "POST", "/api/v1/pool/join", None, &unknown).await;
+    assert_eq!(answer.kind(), "enrolment");
+    assert_eq!(
+        answer.json()["message"],
+        "the enrolment token is unknown, used or expired"
+    );
+}
+
+#[tokio::test]
+async fn open_mode_keeps_the_pool_off() {
+    let lab = lab("open");
+    let answer = call(&lab, "GET", "/api/v1/pool/machines", None, &Value::Null).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.json(), json!({ "enabled": false, "machines": [] }));
+    let answer = call(&lab, "GET", "/api/v1/tasks", None, &Value::Null).await;
+    assert_eq!(answer.json()["enabled"], false);
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/pool/enrolments",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(answer.kind(), "disabled");
+    let task = json!(task_request("compile"));
+    let answer = call(&lab, "POST", "/api/v1/tasks", Some(OPERATOR), &task).await;
+    assert_eq!(answer.kind(), "disabled");
+    let join = json!({ "token": "paapeos_enrol_x", "registration": registration("a") });
+    let answer = call(&lab, "POST", "/api/v1/pool/join", None, &join).await;
+    assert_eq!(answer.kind(), "disabled");
+    let context = call(&lab, "GET", "/api/v1/context", None, &Value::Null).await;
+    assert!(context.body.contains("## Machine pool\n\nOff"));
+}
+
+#[tokio::test]
+async fn the_context_and_the_tools_show_the_pool() {
+    let lab = lab("token");
+    let mut agent = Agent::join(&lab, "builder").await;
+    placed(&lab, &mut agent).await;
+    let context = call(&lab, "GET", "/api/v1/context", Some(VIEWER), &Value::Null).await;
+    assert!(context.body.contains("## Machine pool"));
+    assert!(context.body.contains("**builder**"));
+    assert!(context.body.contains("compile (build) · dispatched"));
+    for tool in ["pool_machines", "tasks"] {
+        let message = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": {} },
+        });
+        let answer = call(&lab, "POST", "/mcp", Some(VIEWER), &message).await;
+        let result = &answer.json()["result"];
+        assert_eq!(result["isError"], false, "{tool}");
+        assert_eq!(result["structuredContent"]["enabled"], true, "{tool}");
+        assert!(!answer.body.contains(SECRET), "{tool}");
+    }
+}

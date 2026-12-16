@@ -8,7 +8,7 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 
 - **Nothing is made up.** Every number comes from a service. A module whose service is missing says "not configured"; one whose service fails shows the error.
 - **Agnostic.** Nothing about any particular network is in the code. Everything lives in one configuration file, and every service is optional.
-- **Reads first, acts only when allowed.** It never reads secrets. The one action, a rolling restart of a workload, needs an operator token, is off until you list the namespaces it may touch, and every attempt is recorded in an audit log.
+- **Reads first, acts only when allowed.** It never reads secrets. Every action (a rolling restart of a workload, and the machine pool's tasks and machines) needs an operator token, is off until you turn it on, and every attempt is recorded in an audit log.
 - **One static binary**, written in Rust. Its own small embedded database (audit log, health history), no external one. Server-rendered pages that install on a phone as an app, with no framework and a single small service worker.
 - **Every front end draws the same screens**: the web pages, the `paapeos` command line and terminal interface, and any other client of the JSON API.
 - **English, Spanish and Portuguese**, chosen from the browser or with one click.
@@ -29,6 +29,7 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 | Machine learning | Models you serve and publish | OpenAI-compatible servers, Hugging Face-compatible hubs, Hangar |
 | Vault | Whether the password vault answers | Vaultwarden |
 | Services | The service map: every registered service, what it feeds and whether it answers, with its health history | the configuration file |
+| Pool | Machines that joined to run tasks, with their live load and free capacity; tasks, and why each runs where it does | `paapeos-agent` on any machine, Kubernetes nodes |
 
 Each module is a page, a JSON endpoint under `/api/v1/`, a screen of generic blocks at `/api/v1/ui/{module}` and an MCP tool. The machines themselves, as you describe them in `[[inventory]]`, are served at `/api/v1/inventory`.
 
@@ -55,6 +56,17 @@ paapeos tui               # the interactive interface
 ```
 
 See [how to use it](docs/how-to/use-the-cli.md) and [every command](docs/reference/cli.md).
+
+## Machine pool
+
+Any machine (Linux, macOS or Windows, any architecture, with or without a GPU) can join the pool by running one program, `paapeos-agent`, which only connects out to the server. A task says what it needs (processors, memory, an architecture, GPUs, labels) and never names a machine: the scheduler picks one, and shows why. Off by default.
+
+```sh
+paapeos pool enroll                                   # a single-use token, and the line to run on the machine
+paapeos tasks run --profile builds --cpu 4 --memory 8G -f -- cargo test --locked
+```
+
+Start with [add a machine to the pool](docs/tutorials/add-a-machine-to-the-pool.md); then [enrol a machine](docs/how-to/enroll-a-machine.md), [run a task](docs/how-to/run-a-task.md) and [how the scheduler decides](docs/explanation/pool-and-scheduler.md).
 
 ## For AI agents
 

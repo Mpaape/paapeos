@@ -1,6 +1,6 @@
 //! Everything in one redb file: what runs when `[state] path` is set.
 //!
-//! Four tables:
+//! Four tables, plus the pool's (see the `pool` module):
 //!
 //! | Table | Key | Value |
 //! |---|---|---|
@@ -10,20 +10,31 @@
 //! | `health` | (service id, unix seconds) | health as one byte |
 //!
 //! Opening a file creates the tables it lacks, so a file written by an
-//! earlier release (0.9 had no `sessions`) gains the new table and keeps
-//! the rest. A session that cannot be read back is never accepted, and the
-//! next prune removes it.
+//! earlier release keeps everything it had and gains what is new: a file of
+//! 0.9.0 gains `sessions` and the pool's tables, one of 0.9.1 the pool's.
+//! A session that cannot be read back is never accepted, and the next prune
+//! removes it.
 //!
 //! redb calls block, so every call runs on tokio's blocking pool.
 
+use crate::pool::{self as records, inverted, Entry, Table, Tables, TablesMut};
 use crate::{health_code, health_from, store_error};
 use paapeos_core::async_trait;
 use paapeos_core::model::{time, AuditEvent, Health, HealthSample};
+use paapeos_core::pool::{
+    Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
+    SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
+};
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, ProviderError, ProviderResult, SessionStore, StateStore,
+    AuditLog, HealthHistory, MachineRegistry, ProviderError, ProviderResult, SessionStore,
+    StateStore, TaskStore,
 };
 use paapeos_core::session::SessionRecord;
-use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
+use redb::{
+    Database, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
+    TableDefinition, WriteTransaction,
+};
+use std::ops::Bound;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -56,9 +67,56 @@ impl RedbStore {
             write.open_table(AUDIT).map_err(store_error)?;
             write.open_table(HEALTH).map_err(store_error)?;
             write.open_table(SESSIONS).map_err(store_error)?;
+            for table in Table::ALL {
+                write.open_table(definition(table)).map_err(store_error)?;
+            }
+            records::prepare(&mut Writing(&write))?;
         }
         write.commit().map_err(store_error)?;
         Ok(RedbStore { db: Arc::new(db) })
+    }
+
+    /// Reads the pool's tables on the blocking pool, in one read
+    /// transaction.
+    async fn pool<T, F>(&self, work: F) -> ProviderResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Reading<'_>) -> ProviderResult<T> + Send + 'static,
+    {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let read = db.begin_read().map_err(store_error)?;
+            work(&Reading(&read))
+        })
+        .await
+        .map_err(store_error)?
+    }
+
+    /// Changes the pool's tables on the blocking pool, in one write
+    /// transaction that is committed only when `work` succeeds.
+    async fn pool_write<T, E, F>(&self, work: F) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<ProviderError> + Send + 'static,
+        F: FnOnce(&mut Writing<'_>) -> Result<T, E> + Send + 'static,
+    {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let write = db.begin_write().map_err(store_error)?;
+            let result = work(&mut Writing(&write));
+            match result {
+                Ok(value) => {
+                    write.commit().map_err(store_error)?;
+                    Ok(value)
+                }
+                Err(error) => {
+                    write.abort().map_err(store_error)?;
+                    Err(error)
+                }
+            }
+        })
+        .await
+        .map_err(|error| E::from(store_error(error)))?
     }
 
     /// Runs a blocking closure on the blocking pool.
@@ -72,6 +130,116 @@ impl RedbStore {
             .await
             .map_err(store_error)?
             .map_err(store_error)
+    }
+}
+
+/// A pool table in the file: bytes to bytes.
+fn definition(table: Table) -> TableDefinition<'static, &'static [u8], &'static [u8]> {
+    TableDefinition::new(table.name())
+}
+
+/// The entries of `range`, in order or reversed, at most `limit`.
+fn collect(
+    range: redb::Range<'_, &'static [u8], &'static [u8]>,
+    reverse: bool,
+    limit: usize,
+) -> ProviderResult<Vec<Entry>> {
+    let rows: Box<dyn Iterator<Item = _>> = if reverse {
+        Box::new(range.rev())
+    } else {
+        Box::new(range)
+    };
+    let mut entries = Vec::new();
+    for row in rows.take(limit) {
+        let (key, value) = row.map_err(store_error)?;
+        entries.push((key.value().to_vec(), value.value().to_vec()));
+    }
+    Ok(entries)
+}
+
+fn get_in(
+    table: &impl ReadableTable<&'static [u8], &'static [u8]>,
+    key: &[u8],
+) -> ProviderResult<Option<Vec<u8>>> {
+    Ok(table
+        .get(key)
+        .map_err(store_error)?
+        .map(|value| value.value().to_vec()))
+}
+
+/// The pool's tables in a read transaction.
+struct Reading<'a>(&'a ReadTransaction);
+
+impl Tables for Reading<'_> {
+    fn get(&self, table: Table, key: &[u8]) -> ProviderResult<Option<Vec<u8>>> {
+        get_in(
+            &self.0.open_table(definition(table)).map_err(store_error)?,
+            key,
+        )
+    }
+
+    fn scan(
+        &self,
+        table: Table,
+        from: Bound<&[u8]>,
+        to: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Entry>> {
+        if inverted(from, to) {
+            return Ok(Vec::new());
+        }
+        let opened = self.0.open_table(definition(table)).map_err(store_error)?;
+        let range = opened.range((from, to)).map_err(store_error)?;
+        collect(range, reverse, limit)
+    }
+}
+
+/// The pool's tables in a write transaction.
+struct Writing<'a>(&'a WriteTransaction);
+
+impl Tables for Writing<'_> {
+    fn get(&self, table: Table, key: &[u8]) -> ProviderResult<Option<Vec<u8>>> {
+        get_in(
+            &self.0.open_table(definition(table)).map_err(store_error)?,
+            key,
+        )
+    }
+
+    fn scan(
+        &self,
+        table: Table,
+        from: Bound<&[u8]>,
+        to: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Entry>> {
+        if inverted(from, to) {
+            return Ok(Vec::new());
+        }
+        let opened = self.0.open_table(definition(table)).map_err(store_error)?;
+        let range = opened.range((from, to)).map_err(store_error)?;
+        collect(range, reverse, limit)
+    }
+}
+
+impl TablesMut for Writing<'_> {
+    fn put(&mut self, table: Table, key: &[u8], value: &[u8]) -> ProviderResult<()> {
+        self.0
+            .open_table(definition(table))
+            .map_err(store_error)?
+            .insert(key, value)
+            .map_err(store_error)?;
+        Ok(())
+    }
+
+    fn remove(&mut self, table: Table, key: &[u8]) -> ProviderResult<()> {
+        self.0
+            .open_table(definition(table))
+            .map_err(store_error)?
+            .remove(key)
+            .map_err(store_error)?;
+        Ok(())
     }
 }
 
@@ -335,11 +503,105 @@ impl HealthHistory for RedbStore {
     }
 }
 
+#[async_trait]
+impl MachineRegistry for RedbStore {
+    async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+        self.pool(|tables| records::machines(tables)).await
+    }
+
+    async fn machine(&self, id: MachineId) -> ProviderResult<Option<Machine>> {
+        self.pool(move |tables| records::machine(tables, id)).await
+    }
+
+    async fn authenticate(&self, credential: &SecretHash) -> ProviderResult<Option<MachineId>> {
+        let credential = *credential;
+        self.pool(move |tables| records::authenticate(tables, &credential))
+            .await
+    }
+
+    async fn create_enrolment(&self, enrolment: Enrolment) -> StoreResult<()> {
+        self.pool_write(move |tables| records::create_enrolment(tables, &enrolment))
+            .await
+    }
+
+    async fn join(&self, join: Join) -> StoreResult<Joined> {
+        self.pool_write(move |tables| records::join(tables, join))
+            .await
+    }
+
+    async fn update_machine(&self, machine: Machine, expected: u64) -> StoreResult<()> {
+        self.pool_write(move |tables| records::update_machine(tables, &machine, expected))
+            .await
+    }
+
+    async fn remove_machine(&self, id: MachineId) -> StoreResult<Option<Machine>> {
+        self.pool_write(move |tables| records::remove_machine(tables, id))
+            .await
+    }
+
+    async fn prune_enrolments(&self, before: u64) -> ProviderResult<usize> {
+        self.pool_write(move |tables| records::prune_enrolments(tables, before))
+            .await
+    }
+}
+
+#[async_trait]
+impl TaskStore for RedbStore {
+    async fn submit(&self, submission: Submission) -> StoreResult<Submitted> {
+        self.pool_write(move |tables| records::submit(tables, submission))
+            .await
+    }
+
+    async fn task(&self, id: TaskId) -> ProviderResult<Option<Task>> {
+        self.pool(move |tables| records::task(tables, id)).await
+    }
+
+    async fn tasks(&self, query: TaskQuery) -> ProviderResult<Vec<Task>> {
+        self.pool(move |tables| records::tasks(tables, query)).await
+    }
+
+    async fn attempts(&self, task: TaskId) -> ProviderResult<Vec<Attempt>> {
+        self.pool(move |tables| records::attempts(tables, task))
+            .await
+    }
+
+    async fn active_attempts(&self) -> ProviderResult<Vec<Attempt>> {
+        self.pool(|tables| records::active_attempts(tables)).await
+    }
+
+    async fn commit(&self, changes: Changes) -> StoreResult<()> {
+        self.pool_write(move |tables| records::commit(tables, changes))
+            .await
+    }
+
+    async fn append_log(
+        &self,
+        attempt: AttemptKey,
+        chunk: LogChunk,
+        limit_bytes: u64,
+    ) -> StoreResult<bool> {
+        self.pool_write(move |tables| records::append_log(tables, attempt, &chunk, limit_bytes))
+            .await
+    }
+
+    async fn logs(
+        &self,
+        task: TaskId,
+        after: Option<LogCursor>,
+        limit: usize,
+    ) -> ProviderResult<Vec<(AttemptKey, LogChunk)>> {
+        self.pool(move |tables| records::logs(tables, task, after, limit))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::contract;
+    use crate::pool::contract::{self as pool, NOW};
     use paapeos_core::model::AuditOutcome;
+    use paapeos_core::pool::{lifecycle, AttemptState, Outcome, TaskState, Timing};
 
     /// A file in a fresh directory under the system's temporary directory,
     /// removed when dropped.
@@ -488,5 +750,349 @@ mod tests {
         let file = TempFile::new("garbage");
         std::fs::write(&file.0, b"not a database at all, just some text").unwrap();
         assert!(RedbStore::open(&file.0).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn spends_enrolment_tokens_once() {
+        let file = TempFile::new("enrol");
+        pool::enrolment_tokens(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn keeps_one_machine_per_physical_identity() {
+        let file = TempFile::new("identity");
+        pool::second_enrolment_of_the_same_identity(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn compares_machine_versions() {
+        let file = TempFile::new("versions");
+        pool::machines_compare_versions(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn replays_idempotency_keys() {
+        let file = TempFile::new("idempotency");
+        pool::idempotency_key_replay(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn commits_all_or_nothing() {
+        let file = TempFile::new("commit");
+        pool::commits_are_all_or_nothing(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn lists_tasks_and_attempts() {
+        let file = TempFile::new("tasks");
+        pool::tasks_and_attempts_are_listed(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn bounds_task_logs() {
+        let file = TempFile::new("logs");
+        pool::logs_are_bounded(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn acceptance_a2_double_booking() {
+        let file = TempFile::new("a2");
+        pool::acceptance_a2_double_booking(Arc::new(RedbStore::open(&file.0).unwrap())).await;
+    }
+
+    /// The current task and attempt of `id`.
+    async fn current(store: &RedbStore, id: TaskId) -> (Task, Attempt) {
+        let task = store.task(id).await.unwrap().unwrap();
+        let attempt = store
+            .attempts(id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|attempt| Some(attempt.generation) == task.current)
+            .unwrap();
+        (task, attempt)
+    }
+
+    async fn store_step(store: &RedbStore, before: (&Task, &Attempt), after: (Task, Attempt)) {
+        store
+            .commit(
+                Changes::new()
+                    .task(after.0, before.0.version)
+                    .attempt(after.1),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A3: the server stops at each crash point (after a reservation was
+    /// written; after a dispatch was written; after an agent's result was
+    /// received and before it was written) and starts again on the same
+    /// file. No task is lost, none runs twice against its policy, and
+    /// nothing stays reserved forever.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn acceptance_a3_restart_at_each_crash_point() {
+        let file = TempFile::new("a3");
+        let timing = Timing::default();
+        let succeeded = Outcome::Succeeded { exit_code: Some(0) };
+        let (reserved, dispatched, reported, machine) = {
+            let store = RedbStore::open(&file.0).unwrap();
+            let machine = pool::joined(&store, 1, "m", NOW).await;
+            let mut ids = Vec::new();
+            for name in ["reserved", "dispatched", "reported"] {
+                let task = pool::submitted(&store, name, 500).await;
+                store
+                    .commit(pool::pass(&store, task.id, NOW).await.unwrap())
+                    .await
+                    .unwrap();
+                ids.push(task.id);
+            }
+            // The second was dispatched; its answer never reached the agent.
+            let (task, attempt) = current(&store, ids[1]).await;
+            let next = lifecycle::dispatch(&task, &attempt, NOW, &timing).unwrap();
+            store_step(&store, (&task, &attempt), next).await;
+            // The third runs; its result arrives, and the server stops
+            // before writing it.
+            let (task, attempt) = current(&store, ids[2]).await;
+            let (task2, attempt2) = lifecycle::dispatch(&task, &attempt, NOW, &timing).unwrap();
+            store_step(&store, (&task, &attempt), (task2.clone(), attempt2.clone())).await;
+            let lifecycle::Start::Run(task3, attempt3) = lifecycle::start(
+                &task2,
+                &attempt2,
+                &attempt2.reference(),
+                machine.incarnation,
+                NOW + 1,
+                &timing,
+            )
+            .unwrap() else {
+                panic!("not started");
+            };
+            store_step(
+                &store,
+                (&task2, &attempt2),
+                (task3.clone(), attempt3.clone()),
+            )
+            .await;
+            let lost = lifecycle::finish(
+                &task3,
+                &attempt3,
+                &attempt3.reference(),
+                machine.incarnation,
+                &succeeded,
+                NOW + 2,
+            );
+            assert!(lost.is_ok(), "computed, never written");
+            (ids[0], ids[1], ids[2], machine)
+        };
+
+        let back = NOW + 10_000;
+        let store = RedbStore::open(&file.0).unwrap();
+        // Reconcile before scheduling: nothing was lost, and the time the
+        // server was down does not count against anyone.
+        let active = store.active_attempts().await.unwrap();
+        assert_eq!(active.len(), 3, "every attempt is still there");
+        for attempt in &active {
+            let moved = lifecycle::on_restart(attempt, back, &timing).unwrap();
+            store.commit(Changes::new().attempt(moved)).await.unwrap();
+        }
+        let machine = store.machine(machine.id).await.unwrap().unwrap();
+        pool::fresh(&store, &machine, back).await;
+
+        // After the result was received: the agent sends it again, and it is
+        // taken once.
+        let (task, attempt) = current(&store, reported).await;
+        assert_eq!(attempt.state, AttemptState::Running);
+        assert!(lifecycle::expire(&task, &attempt, back + 1, &timing).is_none());
+        let done = lifecycle::finish(
+            &task,
+            &attempt,
+            &attempt.reference(),
+            attempt.incarnation,
+            &succeeded,
+            back + 1,
+        )
+        .unwrap();
+        store_step(&store, (&task, &attempt), done).await;
+        let (task, attempt) = (
+            store.task(reported).await.unwrap().unwrap(),
+            store.attempts(reported).await.unwrap().remove(0),
+        );
+        assert!(lifecycle::finish(
+            &task,
+            &attempt,
+            &attempt.reference(),
+            attempt.incarnation,
+            &succeeded,
+            back + 2,
+        )
+        .is_err());
+
+        // After the reservation: the agent fetches it now, and it runs once.
+        let (task, attempt) = current(&store, reserved).await;
+        let (task2, attempt2) = lifecycle::dispatch(&task, &attempt, back + 1, &timing).unwrap();
+        store_step(&store, (&task, &attempt), (task2.clone(), attempt2.clone())).await;
+        let lifecycle::Start::Run(task3, attempt3) = lifecycle::start(
+            &task2,
+            &attempt2,
+            &attempt2.reference(),
+            attempt2.incarnation,
+            back + 2,
+            &timing,
+        )
+        .unwrap() else {
+            panic!("not started");
+        };
+        store_step(
+            &store,
+            (&task2, &attempt2),
+            (task3.clone(), attempt3.clone()),
+        )
+        .await;
+        let done = lifecycle::finish(
+            &task3,
+            &attempt3,
+            &attempt3.reference(),
+            attempt3.incarnation,
+            &succeeded,
+            back + 3,
+        )
+        .unwrap();
+        store_step(&store, (&task3, &attempt3), done).await;
+
+        // After the dispatch: the agent never got it, so the dispatch is
+        // abandoned at its deadline, the slot is freed, and the task, which
+        // never ran, waits again in its place.
+        let (task, attempt) = current(&store, dispatched).await;
+        assert!(lifecycle::expire(&task, &attempt, attempt.deadline_unix, &timing).is_none());
+        let late = attempt.deadline_unix + 1;
+        let abandoned = lifecycle::expire(&task, &attempt, late, &timing).unwrap();
+        assert_eq!(abandoned.1.state, AttemptState::Abandoned);
+        store_step(&store, (&task, &attempt), abandoned).await;
+        assert!(
+            store.active_attempts().await.unwrap().is_empty(),
+            "nothing holds the machine"
+        );
+        let machine = store.machine(machine.id).await.unwrap().unwrap();
+        pool::fresh(&store, &machine, late).await;
+        store
+            .commit(pool::pass(&store, dispatched, late).await.unwrap())
+            .await
+            .unwrap();
+
+        drop(store);
+        let store = RedbStore::open(&file.0).unwrap();
+        for id in [reserved, reported] {
+            let task = store.task(id).await.unwrap().unwrap();
+            assert_eq!(
+                (task.state, task.generation),
+                (TaskState::Succeeded, 1),
+                "ran once"
+            );
+        }
+        let task = store.task(dispatched).await.unwrap().unwrap();
+        assert_eq!((task.state, task.generation), (TaskState::Reserved, 2));
+        let states: Vec<_> = store
+            .attempts(dispatched)
+            .await
+            .unwrap()
+            .iter()
+            .map(|attempt| attempt.state)
+            .collect();
+        assert_eq!(
+            states,
+            vec![AttemptState::Abandoned, AttemptState::Reserved]
+        );
+        assert_eq!(store.active_attempts().await.unwrap().len(), 1);
+    }
+
+    /// A file paapeOS 0.9 wrote has no pool tables: opening it adds them,
+    /// keeps what it had, and the pool works.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_file_from_before_the_pool_gains_its_tables() {
+        let file = TempFile::new("v09");
+        {
+            let db = Database::create(&file.0).unwrap();
+            let write = db.begin_write().unwrap();
+            {
+                write
+                    .open_table(STATE)
+                    .unwrap()
+                    .insert("prefs/lang", b"pt".as_slice())
+                    .unwrap();
+                let event =
+                    serde_json::to_vec(&contract::event("a", AuditOutcome::Succeeded)).unwrap();
+                write
+                    .open_table(AUDIT)
+                    .unwrap()
+                    .insert(1, event.as_slice())
+                    .unwrap();
+                write
+                    .open_table(HEALTH)
+                    .unwrap()
+                    .insert(("web", 5), 2)
+                    .unwrap();
+            }
+            write.commit().unwrap();
+            let read = db.begin_read().unwrap();
+            assert!(read.open_table(definition(Table::Machines)).is_err());
+        }
+        let store = RedbStore::open(&file.0).unwrap();
+        assert_eq!(store.get("prefs/lang").await.unwrap(), Some(b"pt".to_vec()));
+        assert_eq!(store.recent(10).await.unwrap().len(), 1);
+        assert_eq!(
+            store.history("web", 10).await.unwrap()[0].health,
+            Health::Down
+        );
+        assert!(store.machines().await.unwrap().is_empty());
+        let machine = pool::joined(&store, 1, "first", NOW).await;
+        assert_eq!(machine.id, MachineId(1));
+        let task = pool::submitted(&store, "t", 100).await;
+        assert_eq!(task.id, TaskId(1));
+        drop(store);
+        // Opening it again changes nothing.
+        let store = RedbStore::open(&file.0).unwrap();
+        assert_eq!(store.machines().await.unwrap().len(), 1);
+        assert_eq!(store.get("prefs/lang").await.unwrap(), Some(b"pt".to_vec()));
+    }
+
+    #[test]
+    fn a_file_from_a_newer_paapeos_is_refused() {
+        let file = TempFile::new("newer");
+        drop(RedbStore::open(&file.0).unwrap());
+        {
+            let db = Database::create(&file.0).unwrap();
+            let write = db.begin_write().unwrap();
+            write
+                .open_table(definition(Table::Meta))
+                .unwrap()
+                .insert(
+                    b"schema".as_slice(),
+                    (records::SCHEMA + 1).to_be_bytes().as_slice(),
+                )
+                .unwrap();
+            write.commit().unwrap();
+        }
+        let refused = RedbStore::open(&file.0).err().unwrap();
+        assert!(refused.message().contains("newer paapeOS"), "{refused}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_failed_call_writes_nothing() {
+        let file = TempFile::new("abort");
+        let store = RedbStore::open(&file.0).unwrap();
+        let result: Result<(), ProviderError> = store
+            .pool_write(|tables| {
+                tables.put(Table::Meta, b"x", b"1")?;
+                assert_eq!(tables.get(Table::Meta, b"x")?, Some(b"1".to_vec()));
+                Err(ProviderError::Invalid("no".into()))
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(
+            store
+                .pool(|tables| tables.get(Table::Meta, b"x"))
+                .await
+                .unwrap(),
+            None
+        );
     }
 }

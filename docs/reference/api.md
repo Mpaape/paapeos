@@ -27,9 +27,12 @@ not `public` behind a token. One route changes something: the restart action.
 | `public` | anyone | anyone |
 | `read` | anyone | a token or a session |
 | `act` | a token or a session | a token or a session |
+| `machine` | nobody (the pool is off) | a machine of the pool, with its own credential |
 
 Whether the caller may carry out an action (the `operator` role) is decided
-by the action itself, which records the refusal.
+by the action itself, which records the refusal. A machine's credential
+reaches only the `machine` routes, about that machine (see
+[Machine pool](#machine-pool)).
 
 ### Pages (HTML for people)
 
@@ -47,6 +50,10 @@ by the action itself, which records the refusal.
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
+| `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
+| `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
+| `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
+| `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
@@ -60,6 +67,7 @@ by the action itself, which records the refusal.
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
 | `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
+| `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
 ### JSON API (clients, scripts and agents)
 
@@ -92,6 +100,30 @@ by the action itself, which records the refusal.
 | `GET` | `/api/v1/inventory` | api | read | Machines and devices as the owner declared them: address, role, hardware, how to reach each |
 | `GET` | `/api/v1/adapters` | api | read | Kinds of service this build can talk to, with the options each accepts |
 | `GET` | `/api/v1/ui/{module}` | api | read | One module's screen as generic blocks, translated (Accept-Language): for any front end |
+
+### Machine pool (operators, viewers and machines)
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `POST` | `/api/v1/pool/enrolments` | api | act | A single-use enrolment token for a machine to join the pool ({ttl_seconds?, note?}); operator only, audited |
+| `GET` | `/api/v1/pool/machines` | api | read | Machines of the pool: what each is, connectivity, live load and free capacity |
+| `GET` | `/api/v1/pool/machines/{id}` | api | read | One machine of the pool |
+| `DELETE` | `/api/v1/pool/machines/{id}` | api | act | Remove a machine and revoke its credential; what it ran becomes uncertain; operator only, audited |
+| `POST` | `/api/v1/pool/machines/{id}/drain` | api | act | Drain a machine ({drain: true}) or let it take work again ({drain: false}); operator only, audited |
+| `PUT` | `/api/v1/pool/machines/{id}/labels` | api | act | Replace a machine's operator labels ({labels}); self.* labels come from the machine; operator only, audited |
+| `POST` | `/api/v1/tasks` | api | act | Submit a task under a [pool.profiles] profile: it declares what it needs, the scheduler picks the machine; operator only, audited |
+| `GET` | `/api/v1/tasks` | api | read | Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted |
+| `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts, and what the scheduler thought of every machine |
+| `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted |
+| `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task; one that runs stops when its machine confirms; operator only, audited |
+| `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited |
+| `POST` | `/api/v1/pool/join` | api | public | A machine joins with an enrolment token and gets its own credential, shown once |
+| `POST` | `/api/v1/pool/session` | api | machine | The machine's agent started: a new incarnation; what the previous start held is settled |
+| `POST` | `/api/v1/pool/heartbeat` | api | machine | The machine's load and the attempts it holds; renews leases, names what to kill or cancel |
+| `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds) |
+| `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
+| `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
+| `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
 
 ### MCP (AI agents)
 
@@ -143,12 +175,47 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 
 People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), or on `/login/device` by approving the browser from a device that is already signed in. A page asked for without a session in token mode redirects to `/login`.
 
-A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 9](../adr/0009-remembered-devices.md).
+A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 
 A program that signed in from another device (`paapeos login`) sends its own credential, `paapeos_device_<id>_<secret>`, as a bearer token, exactly like an API token. It acts with the role it was granted and ends when it is revoked, when it goes unused for `remember_idle_days`, after `remember_max_days`, when the token of the person who approved it leaves the configuration or changes role, or when the session that approved it is found copied or is revoked.
 
 
 How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
+
+## Machine pool
+
+The pool runs tasks on machines that joined it (ADR 9, ADR 10). It is off
+unless `[pool] enabled = true`, and it needs `[auth] mode = "token"`:
+submitting a task runs a command on a machine. When it is off,
+`GET /api/v1/pool/machines` and `GET /api/v1/tasks` answer
+`{"enabled": false, ...}` and every other pool route refuses with the kind
+`disabled`. The bodies are the types of `paapeos_core::api::pool`; every
+route with its bodies, the agent's protocol and the states are in the
+[machine pool API reference](pool-api.md).
+
+A machine joins with a single-use enrolment token that an operator created,
+and gets its own credential, shown once. It sends that credential as
+`Authorization: Bearer` on the `machine` routes; it reads no module and acts
+on nothing else, and a call about an attempt that is not its current one is
+refused and audited. Tasks read through the API never show a sensitive
+value; output is redacted of them when it arrives.
+
+A refused pool call answers `{"error", "kind", "message"}`; clients act on
+`kind`:
+
+| Kind | Status | Meaning |
+|---|---|---|
+| `disabled` | 404 | the pool is off |
+| `invalid` | 400 | the body or a parameter breaks a rule |
+| `policy` | 403 | not an operator, or the task's profile does not allow it |
+| `enrolment` | 403 | the enrolment token is unknown, used or expired (which is not said) |
+| `not_current` | 409 | the attempt is not the task's current one on this machine: kill and forget it |
+| `old_incarnation` | 409 | the call comes from an older start of the agent: open a new session |
+| `state` | 409 | the task or attempt is not in a state that allows it |
+| `conflict` | 409 | the records changed meanwhile, or an idempotency key was used for another request |
+| `not_found` | 404 | no such machine or task |
+
+503 means the pool's store or the audit log could not be used.
 
 ## Actions
 
@@ -179,6 +246,26 @@ curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: appl
 | 503 | the audit log cannot be written; when the request itself could not be recorded nothing was done |
 
 A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.
+
+### `POST /actions/command`
+
+What the web pages post for every command and form of a screen
+([blocks](blocks.md)) other than a restart: cancelling, running again or
+draining in the pool, creating an enrolment token, submitting a task. It
+takes a browser session only, as an HTML form (`application/x-www-form-urlencoded`):
+
+| Field | What |
+|---|---|
+| `csrf` | the session's CSRF token |
+| `command` | the screen's `Command`, as JSON (`{"action":"cancel_task","task":7}`) |
+| any other | a form's fields, by name, as the screen's `Form` block names them |
+
+The answer is a page: `303 See Other` to what changed (the task's page, the
+pool's page), the form again with what is wrong (`422`), the refusal of the
+use case with the status its kind has in the pool's API, or `403` when the
+session or its CSRF token is missing. Clients with a token use the JSON
+routes of the pool instead; the use cases, their checks and their audit are
+the same.
 
 ### `GET /api/v1/audit?limit=100`
 

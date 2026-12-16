@@ -72,7 +72,7 @@ server restarts, and the sign-in page offers nothing longer. A session ends
 when the token it was opened with leaves the configuration, gets another
 hash or another role. See [stay signed in on your
 devices](../how-to/stay-signed-in.md) and [ADR
-9](../adr/0009-remembered-devices.md).
+12](../adr/0012-remembered-devices.md).
 
 ### `[[auth.tokens]]`
 
@@ -108,6 +108,88 @@ keeps the latest 10 000 events, and a refusal is dropped before any event
 of an action that was requested, succeeded or failed.
 | `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
+
+## `[pool]`
+
+The machine pool (ADR 9, ADR 10): machines join with a single-use enrolment
+token and run tasks; each task declares what it needs and the scheduler picks
+the machine. Off by default. Submitting a task runs a command on a machine,
+so `enabled = true` is refused unless `[auth] mode = "token"`. Keep `[state]
+path` set: without it machines, credentials and tasks are lost on restart.
+How the timings below play together:
+[the pool and its scheduler](../explanation/pool-and-scheduler.md); a first
+walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether the pool's routes answer and the scheduler runs. Off, the lists answer `{"enabled": false}` and every other pool route refuses with `disabled`. |
+| `enrolment_ttl_seconds` | integer | `3600` | How long an enrolment token is valid when its creator does not say (60 to 604800). |
+| `task_log_bytes` | integer | `1048576` | Most output kept per task, oldest dropped first (at least 65536). |
+
+### `[pool.timing]`
+
+Seconds. `lease_seconds` is at least twice `heartbeat_seconds`;
+`lease_margin_seconds` at least `heartbeat_seconds`; `stale_after_seconds`
+more than `heartbeat_seconds`; `offline_after_seconds` more than
+`stale_after_seconds`; `poll_seconds` less than `lease_seconds`;
+`dispatch_timeout_seconds` at least `lease_seconds`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `heartbeat_seconds` | `10` | How often an agent sends a heartbeat. |
+| `lease_seconds` | `45` | How long a lease lasts after each renewal; an agent kills an attempt it could not renew in time. |
+| `lease_margin_seconds` | `30` | After a lease ran out, how long before the attempt is treated as gone and another may start. |
+| `stale_after_seconds` | `35` | How old a machine's newest sample may be for it to take new work. |
+| `offline_after_seconds` | `120` | How long without contact before a machine is offline. |
+| `reserve_timeout_seconds` | `120` | How long a reserved attempt may wait for its machine to fetch it. |
+| `dispatch_timeout_seconds` | `60` | How long a fetched attempt may wait for its agent to start it after the last heartbeat that held it: an agent that fetches inputs keeps the attempt with every heartbeat, and gives it up when its lease runs out without one. |
+| `poll_seconds` | `25` | The longest an agent's request for work is held open. |
+| `aging_seconds` | `600` | How long a waiting task waits before it climbs one priority class. |
+| `hold_after_seconds` | `900` | How long a task that fits nowhere waits before a machine is held for it. |
+
+### `[pool.profiles.<name>]`
+
+Every task names a profile and gets only what it allows. A profile without
+`commands`, `images` or `free_form` allows nothing to run.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. A name without a path is looked up in the search path of the machine's agent, never the task's; such a task may not set `PATH`, `PATHEXT`, `ComSpec`, `GCONV_PATH` or a variable under `LD_` or `DYLD_`. An allowed program still does what its inputs say (a build runs the build scripts it is given), and may read other variables of its own. |
+| `images` | list of strings | `[]` | Images a container task may use: exact references, or prefixes ending in `*`. |
+| `free_form` | boolean | `false` | Any command or image. Only for profiles kept to trusted callers. |
+| `runners` | list of `"process"`, `"container"`, `"cluster"` | all | Runners its tasks may use. |
+| `max_cpu_millis`, `max_memory_bytes`, `max_disk_bytes` | integer | no limit | The most a task may ask for. |
+| `max_gpus` | integer | `0` | The most GPUs a task may ask for. |
+| `max_timeout_seconds` | integer | no limit | The longest time limit. |
+| `machine_labels` | table | `{}` | Operator labels every machine that runs its tasks must have. Labels under `self.` are refused: machines announce those. |
+| `allowed_labels` | list of strings | any | The label keys its tasks may require or prefer, besides its `machine_labels`. |
+| `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
+| `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
+| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+
+### `[pool.kubernetes]`
+
+The server runs container tasks itself as Kubernetes Jobs (ADR 9, "The
+orchestrator is a means"): the cluster's nodes join the pool as machines of
+origin `cluster` with the `cluster` runner, the scheduler still picks the
+node, and each attempt is one Job pinned to it. Off by default; `enabled =
+true` is refused unless `[pool] enabled = true`. The service account needs
+the permissions in `deploy/kubernetes/pool-jobs.yaml`; see
+[use Kubernetes nodes as machines](../how-to/use-kubernetes-nodes-as-machines.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether the cluster's nodes join the pool and run attempts. |
+| `namespace` | string | `"paapeos-tasks"` | Where the attempts' Jobs, pods and Secrets live. |
+| `node_selector` | string | every node | A label selector of the nodes offered to the pool, as `kubectl get nodes -l` takes it. |
+| `tolerations` | list of tables | `[]` | Tolerations of the attempts' pods: `key`, `operator` (`"Equal"` or `"Exists"`), `value`, `effect` (`"NoSchedule"`, `"PreferNoSchedule"`, `"NoExecute"`), `toleration_seconds` (with `NoExecute`). A node with a `NoSchedule` or `NoExecute` taint not tolerated here offers nothing, and neither does a cordoned one. |
+| `secret` | string | none | The Secret, in `namespace`, that holds the values of the secrets tasks name, one key per secret. Without it, a task that names a secret is refused by this runner. |
+| `pending_seconds` | integer | `600` | How long a Job may wait to run (an image to pull, a node that does not admit it) before it is stopped and its attempt ends as fenced (10 to 86400). |
+| `gpu_resources` | list of strings | `["nvidia.com/gpu", "amd.com/gpu"]` | The extended resources that are GPUs. |
+| `metrics` | boolean | `true` | Read the load of the nodes, and of the attempts' own pods, from the metrics API (`metrics.k8s.io`) when the cluster serves it; without it, what pods request counts alone. |
+| `url` | string | in-cluster | The API server's URL. |
+| `token_file` | path | the pod's service account token | The token to send. |
+| `ca_file` | path | the pod's CA in the cluster, the system's with `url` | The API server's certificate authority. |
 
 ## `[[services]]`
 

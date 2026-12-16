@@ -2,7 +2,7 @@
 //! code, a person approves it from a device that is already signed in, and
 //! the new device collects a session of its own. The steps and the names
 //! are those of the OAuth 2.0 device authorization grant (RFC 8628); the
-//! rules are in `paapeos_app::device_login` and ADR 9.
+//! rules are in `paapeos_app::device_login` and ADR 12.
 //!
 //! - A program (the command line) asks with `POST /api/v1/device/code` and
 //!   polls `POST /api/v1/device/token` with its device code, which travels

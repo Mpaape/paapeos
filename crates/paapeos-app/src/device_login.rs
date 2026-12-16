@@ -1,6 +1,6 @@
 //! Signing in on a new device without typing a token: the device asks, a
 //! person approves it from a device that is already signed in, and the new
-//! device collects a session of its own (ADR 9).
+//! device collects a session of its own (ADR 12).
 //!
 //! The steps are those of the device authorization grant of OAuth 2.0
 //! (RFC 8628):

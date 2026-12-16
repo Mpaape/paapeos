@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod memory;
+mod pool;
 mod redb_store;
 mod settings;
 
@@ -10,11 +11,11 @@ pub use settings::StateSettings;
 
 use paapeos_core::model::Health;
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, ProviderError, ProviderResult, SessionStore, StateStore,
+    AuditLog, HealthHistory, PoolStore, ProviderError, ProviderResult, SessionStore, StateStore,
 };
 use std::sync::Arc;
 
-/// The four ports, served by one store.
+/// The ports, served by one store.
 #[derive(Clone)]
 pub struct Stores {
     /// Small key-value state.
@@ -25,12 +26,15 @@ pub struct Stores {
     pub sessions: Arc<dyn SessionStore>,
     /// How each service was doing over time.
     pub history: Arc<dyn HealthHistory>,
+    /// The machine pool's machines, tokens, tasks, attempts and output
+    /// (ADR 9). Its tables exist whether or not `[pool]` is enabled.
+    pub pool: Arc<dyn PoolStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
 
 impl Stores {
-    fn of<T: StateStore + AuditLog + SessionStore + HealthHistory + 'static>(
+    fn of<T: StateStore + AuditLog + SessionStore + HealthHistory + PoolStore + 'static>(
         store: T,
         persistent: bool,
     ) -> Stores {
@@ -39,7 +43,8 @@ impl Stores {
             state: store.clone(),
             audit: store.clone(),
             sessions: store.clone(),
-            history: store,
+            history: store.clone(),
+            pool: store,
             persistent,
         }
     }

@@ -5,6 +5,7 @@
 //! have exactly the same keys.
 
 use crate::model::{Health, Module};
+use crate::pool::{AttemptState, Connectivity, TaskState};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
@@ -49,11 +50,62 @@ impl TextKey for Module {
             Module::Agents => "nav.agents",
             Module::Network => "nav.network",
             Module::Infra => "nav.infra",
+            Module::Pool => "nav.pool",
             Module::Storage => "nav.storage",
             Module::Monitoring => "nav.monitoring",
             Module::Ml => "nav.ml",
             Module::Vault => "nav.vault",
             Module::Services => "nav.services",
+        }
+    }
+}
+
+impl TextKey for TaskState {
+    fn text_key(&self) -> &'static str {
+        match self {
+            TaskState::Queued => "pool.task.queued",
+            TaskState::Reserved => "pool.task.reserved",
+            TaskState::Dispatched => "pool.task.dispatched",
+            TaskState::Running => "pool.task.running",
+            TaskState::Uncertain => "pool.task.uncertain",
+            TaskState::Cancelling => "pool.task.cancelling",
+            TaskState::AttemptUncertain => "pool.task.attempt_uncertain",
+            TaskState::Succeeded => "pool.task.succeeded",
+            TaskState::Failed => "pool.task.failed",
+            TaskState::AttemptsExhausted => "pool.task.attempts_exhausted",
+            TaskState::Cancelled => "pool.task.cancelled",
+            TaskState::CancelUncertain => "pool.task.cancel_uncertain",
+            _ => "health.unknown",
+        }
+    }
+}
+
+impl TextKey for AttemptState {
+    fn text_key(&self) -> &'static str {
+        match self {
+            AttemptState::Reserved => "pool.attempt.reserved",
+            AttemptState::Dispatched => "pool.attempt.dispatched",
+            AttemptState::Running => "pool.attempt.running",
+            AttemptState::Uncertain => "pool.attempt.uncertain",
+            AttemptState::Succeeded => "pool.attempt.succeeded",
+            AttemptState::Failed => "pool.attempt.failed",
+            AttemptState::Refused => "pool.attempt.refused",
+            AttemptState::Fenced => "pool.attempt.fenced",
+            AttemptState::Expired => "pool.attempt.expired",
+            AttemptState::Cancelled => "pool.attempt.cancelled",
+            AttemptState::Abandoned => "pool.attempt.abandoned",
+            _ => "health.unknown",
+        }
+    }
+}
+
+impl TextKey for Connectivity {
+    fn text_key(&self) -> &'static str {
+        match self {
+            Connectivity::Online => "pool.machine.online",
+            Connectivity::Stale => "pool.machine.stale",
+            Connectivity::Offline => "pool.machine.offline",
+            _ => "health.unknown",
         }
     }
 }
@@ -294,6 +346,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_module_and_every_state_of_the_pool_has_a_name_in_every_language() {
+        use crate::pool::{AttemptState as A, Connectivity as C, TaskState as T};
+        let i18n = I18n::load().unwrap();
+        let tasks = [
+            T::Queued,
+            T::Reserved,
+            T::Dispatched,
+            T::Running,
+            T::Uncertain,
+            T::Cancelling,
+            T::AttemptUncertain,
+            T::Succeeded,
+            T::Failed,
+            T::AttemptsExhausted,
+            T::Cancelled,
+            T::CancelUncertain,
+            T::Unknown,
+        ];
+        let attempts = [
+            A::Reserved,
+            A::Dispatched,
+            A::Running,
+            A::Uncertain,
+            A::Succeeded,
+            A::Failed,
+            A::Refused,
+            A::Fenced,
+            A::Expired,
+            A::Cancelled,
+            A::Abandoned,
+            A::Unknown,
+        ];
+        let keys = Module::ALL
+            .iter()
+            .map(TextKey::text_key)
+            .chain(tasks.iter().map(TextKey::text_key))
+            .chain(attempts.iter().map(TextKey::text_key))
+            .chain(
+                [C::Online, C::Stale, C::Offline, C::Unknown]
+                    .iter()
+                    .map(TextKey::text_key),
+            );
+        for key in keys {
+            for lang in Lang::ALL {
+                assert!(i18n.has(lang, key), "{key} in {}", lang.code());
+            }
+        }
+        // Every known state has a name of its own.
+        let named: std::collections::HashSet<&str> = tasks[..12]
+            .iter()
+            .map(TextKey::text_key)
+            .chain(attempts[..11].iter().map(TextKey::text_key))
+            .collect();
+        assert_eq!(named.len(), 23);
     }
 
     #[test]

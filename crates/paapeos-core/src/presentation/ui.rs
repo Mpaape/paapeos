@@ -10,9 +10,16 @@
 //! with `serde`: a Rust client deserializes them into these very types. In
 //! JSON, blocks and cells carry their kind in a `type` field.
 //!
-//! [`Block`], [`Cell`], [`Command`], [`CardStyle`] and [`Tone`] are
-//! `#[non_exhaustive]`, and each has an `Unknown` variant that a kind this
-//! build does not know is read into (`#[serde(other)]`). A client built
+//! A screen can also ask a person for something: a [`Block::Form`] is a
+//! [`Command`] whose arguments a person fills in, and a [`Cell::Command`]
+//! is a button. [`Cell::Open`] and [`Card::target`] lead to another place
+//! inside paapeOS by a [`Target`], which each front end turns into its own
+//! kind of link, so the kernel never writes a route.
+//!
+//! [`Block`], [`Cell`], [`Command`], [`Target`], [`FieldKind`],
+//! [`Stream`], [`CardStyle`] and [`Tone`] are `#[non_exhaustive]`, and each
+//! has an `Unknown` variant that a kind this build does not know is read
+//! into (`#[serde(other)]`). A client built
 //! against an older core therefore still reads a screen from a newer server:
 //! the unknown block or cell is dropped to `Unknown`, which a front end draws
 //! as nothing (a block), a dash (a cell) or plain text, instead of failing
@@ -49,6 +56,7 @@
 //! ```
 
 use crate::model::{Health, Module, WorkloadKind};
+use crate::pool::{MachineId, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// Everything one module shows, in one language.
@@ -108,8 +116,37 @@ pub enum Block {
         text: String,
         /// A second sentence with more detail.
         detail: Option<String>,
-        /// Something to copy or quote, such as a configuration snippet or an error.
+        /// Something to copy or quote, such as a configuration snippet, a
+        /// command to run or an error. A front end offers to copy it.
         code: Option<String>,
+    },
+    /// Fields a person fills in, and a button that sends them: a
+    /// [`Command`] whose arguments the fields are. The kernel only puts one
+    /// on a screen built for a caller who may carry it out; the server reads
+    /// the fields back, checks them again and audits the command.
+    Form {
+        /// The heading of the form.
+        title: String,
+        /// A sentence that says what sending it does.
+        note: Option<String>,
+        /// What sending it asks for.
+        command: Command,
+        /// The fields, in order.
+        fields: Vec<Field>,
+        /// What the button that sends it says.
+        submit: String,
+        /// Why the last time it was sent was refused, as a whole; each field
+        /// carries its own error.
+        error: Option<String>,
+    },
+    /// Lines a program wrote, oldest first: the output of a task.
+    Log {
+        /// The heading.
+        title: String,
+        /// A sentence that explains how to read it, such as what was left out.
+        note: Option<String>,
+        /// The lines, oldest first.
+        lines: Vec<LogLine>,
     },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
@@ -211,6 +248,14 @@ pub enum Cell {
         /// What pressing it asks for.
         command: Command,
     },
+    /// Text that leads to another place inside paapeOS, such as the page of
+    /// a task. Each front end turns the [`Target`] into its own kind of link.
+    Open {
+        /// The text.
+        text: String,
+        /// Where it leads.
+        target: Target,
+    },
     /// Values over time, oldest first, drawn as a small line (a sparkline).
     Trend {
         /// Each value from 0 to 1; `None` where nothing is known.
@@ -241,6 +286,31 @@ pub enum Command {
         namespace: String,
         /// Its name.
         name: String,
+    },
+    /// Create a single-use token for a machine to join the pool. Its
+    /// arguments are the fields of a [`Block::Form`].
+    CreateEnrolment,
+    /// Submit a task to the pool. Its arguments are the fields of a
+    /// [`Block::Form`].
+    SubmitTask,
+    /// Cancel a task. One that runs stops when its machine confirms.
+    CancelTask {
+        /// The task.
+        task: TaskId,
+    },
+    /// Run again a task whose last attempt's outcome is not known, knowing
+    /// that it may then have run twice.
+    RetryTask {
+        /// The task.
+        task: TaskId,
+    },
+    /// Drain a machine of the pool (it finishes what it runs and takes
+    /// nothing new), or let it take work again.
+    DrainMachine {
+        /// The machine.
+        machine: MachineId,
+        /// `true` to drain it, `false` to let it take work again.
+        drain: bool,
     },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
@@ -332,6 +402,11 @@ pub struct Card {
     /// The module the whole card leads to, when it leads inside paapeOS. Each
     /// front end turns it into its own kind of link; `url` wins when both are set.
     pub module: Option<Module>,
+    /// A more precise place inside paapeOS the whole card leads to, such as
+    /// a form. It wins over `module`; a front end that does not know the
+    /// target falls back to `module`, and `url` wins over both.
+    #[serde(default)]
+    pub target: Option<Target>,
     /// A button inside the card.
     pub action: Option<Action>,
 }
@@ -361,6 +436,147 @@ pub struct Action {
     pub label: String,
     /// Where it leads.
     pub url: String,
+}
+
+/// A place inside paapeOS that a [`Cell::Open`] or a [`Card`] leads to.
+/// Each front end turns it into its own kind of link (a page, a panel of a
+/// terminal); the kernel never writes a route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Target {
+    /// A module's screen.
+    Module {
+        /// The module.
+        module: Module,
+    },
+    /// One task of the machine pool: its attempts and its output.
+    Task {
+        /// The task.
+        task: TaskId,
+    },
+    /// The form that submits a task to the pool.
+    TaskForm,
+    /// The form that creates an enrolment token for a machine.
+    EnrolmentForm,
+    /// A place this build does not know, sent by a newer server; drawn as
+    /// plain text. The kernel never builds one.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One field of a [`Block::Form`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    /// The name it is sent under. `command` and `csrf` are never used.
+    pub name: String,
+    /// What it asks for, already translated.
+    pub label: String,
+    /// What kind of value it takes.
+    pub kind: FieldKind,
+    /// Whether it must be filled in.
+    pub required: bool,
+    /// What it holds now: a default, or what the person sent last time.
+    pub value: String,
+    /// A sentence that helps fill it in.
+    pub hint: Option<String>,
+    /// What is wrong with the value it holds.
+    pub error: Option<String>,
+    /// The heading of the group of fields it belongs to; consecutive fields
+    /// with the same group are drawn together.
+    pub group: Option<String>,
+}
+
+impl Field {
+    /// A field named `name` of `kind`, empty, optional, with no hint.
+    #[must_use]
+    pub fn new(name: impl Into<String>, label: impl Into<String>, kind: FieldKind) -> Field {
+        Field {
+            name: name.into(),
+            label: label.into(),
+            kind,
+            required: false,
+            value: String::new(),
+            hint: None,
+            error: None,
+            group: None,
+        }
+    }
+}
+
+/// What kind of value a [`Field`] takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FieldKind {
+    /// One line of text.
+    Text,
+    /// A whole number.
+    Number {
+        /// The smallest value it takes.
+        min: Option<u64>,
+        /// The largest value it takes.
+        max: Option<u64>,
+    },
+    /// Several lines of text, one item on each.
+    Lines,
+    /// One of a few values.
+    Choice {
+        /// The values, in order.
+        options: Vec<Choice>,
+    },
+    /// A value the front end sends back as it is, without showing it.
+    Hidden,
+    /// A kind this build does not know, sent by a newer server; drawn as
+    /// [`FieldKind::Text`].
+    #[serde(other)]
+    Unknown,
+}
+
+/// One of the values of a [`FieldKind::Choice`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// What is sent.
+    pub value: String,
+    /// What a person reads, already translated.
+    pub label: String,
+}
+
+impl Choice {
+    /// A choice of `value`, shown as `label`.
+    #[must_use]
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Choice {
+        Choice {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
+/// One line of a [`Block::Log`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLine {
+    /// Where it came from.
+    pub stream: Stream,
+    /// The text, without its line break.
+    pub text: String,
+}
+
+/// Where a [`LogLine`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Stream {
+    /// What the program wrote to its output.
+    Output,
+    /// What the program wrote to its error output.
+    Error,
+    /// What paapeOS, or the agent that ran the program, says about it.
+    System,
+    /// A stream this build does not know, sent by a newer server; drawn as
+    /// [`Stream::Output`].
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a [`Block::Notice`] stands for.
@@ -503,6 +719,7 @@ mod tests {
                         footer: Some("foot".to_string()),
                         url: None,
                         module: Some(Module::Infra),
+                        target: None,
                         action: Some(Action {
                             label: "Open".to_string(),
                             url: "https://homelab.example/x".to_string(),
@@ -526,6 +743,196 @@ mod tests {
         let json = serde_json::to_string(&screen).expect("serializes");
         let back: Screen = serde_json::from_str(&json).expect("deserializes");
         assert_eq!(back, screen);
+    }
+
+    /// A screen with the pieces a screen of the machine pool uses.
+    fn pool_pieces() -> Screen {
+        let mut name = Field::new("name", "Name", FieldKind::Text);
+        name.required = true;
+        name.value = "build".to_string();
+        name.error = Some("Too long".to_string());
+        name.group = Some("What runs".to_string());
+        Screen {
+            module: Module::Pool,
+            title: "Pool".to_string(),
+            blocks: vec![
+                Block::Form {
+                    title: "New task".to_string(),
+                    note: None,
+                    command: Command::SubmitTask,
+                    fields: vec![
+                        name,
+                        Field::new("args", "Arguments", FieldKind::Lines),
+                        Field::new(
+                            "memory",
+                            "Memory",
+                            FieldKind::Number {
+                                min: Some(1),
+                                max: None,
+                            },
+                        ),
+                        Field::new(
+                            "retry",
+                            "Retry",
+                            FieldKind::Choice {
+                                options: vec![Choice::new("never", "Never")],
+                            },
+                        ),
+                        Field::new("key", "", FieldKind::Hidden),
+                    ],
+                    submit: "Submit".to_string(),
+                    error: Some("Refused".to_string()),
+                },
+                Block::Log {
+                    title: "Output".to_string(),
+                    note: None,
+                    lines: vec![
+                        LogLine {
+                            stream: Stream::Output,
+                            text: "compiling".to_string(),
+                        },
+                        LogLine {
+                            stream: Stream::Error,
+                            text: "warning".to_string(),
+                        },
+                        LogLine {
+                            stream: Stream::System,
+                            text: "fenced".to_string(),
+                        },
+                    ],
+                },
+                Block::Table {
+                    title: "Tasks".to_string(),
+                    note: None,
+                    columns: vec![Column::text("Task"), Column::text("")],
+                    rows: vec![vec![
+                        Cell::Open {
+                            text: "#7 build".to_string(),
+                            target: Target::Task { task: TaskId(7) },
+                        },
+                        Cell::Command {
+                            label: "Drain".to_string(),
+                            command: Command::DrainMachine {
+                                machine: MachineId(2),
+                                drain: true,
+                            },
+                        },
+                    ]],
+                },
+                Block::Cards {
+                    title: String::new(),
+                    style: CardStyle::Panel,
+                    cards: vec![Card {
+                        title: "Enrol a machine".to_string(),
+                        target: Some(Target::EnrolmentForm),
+                        ..Card::default()
+                    }],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_the_pool_survive_a_json_round_trip() {
+        let screen = pool_pieces();
+        let json = serde_json::to_string(&screen).expect("serializes");
+        let back: Screen = serde_json::from_str(&json).expect("deserializes");
+        assert_eq!(back, screen);
+        for command in [
+            Command::CreateEnrolment,
+            Command::SubmitTask,
+            Command::CancelTask { task: TaskId(1) },
+            Command::RetryTask { task: TaskId(1) },
+            Command::DrainMachine {
+                machine: MachineId(1),
+                drain: false,
+            },
+        ] {
+            let json = serde_json::to_string(&command).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_the_pool_have_the_documented_json() {
+        let json = serde_json::to_value(pool_pieces()).unwrap();
+        assert_eq!(json["module"], "pool");
+        let form = &json["blocks"][0];
+        assert_eq!(form["type"], "form");
+        assert_eq!(form["command"]["action"], "submit_task");
+        assert_eq!(form["fields"][0]["kind"]["type"], "text");
+        assert_eq!(form["fields"][0]["group"], "What runs");
+        assert_eq!(form["fields"][2]["kind"]["type"], "number");
+        assert_eq!(form["fields"][2]["kind"]["min"], 1);
+        assert_eq!(form["fields"][3]["kind"]["options"][0]["value"], "never");
+        assert_eq!(form["fields"][4]["kind"]["type"], "hidden");
+        let log = &json["blocks"][1];
+        assert_eq!(log["type"], "log");
+        assert_eq!(log["lines"][1]["stream"], "error");
+        let open = &json["blocks"][2]["rows"][0][0];
+        assert_eq!(open["type"], "open");
+        assert_eq!(
+            open["target"],
+            serde_json::json!({"kind": "task", "task": 7})
+        );
+        let drain = &json["blocks"][2]["rows"][0][1]["command"];
+        assert_eq!(
+            drain,
+            &serde_json::json!({"action": "drain_machine", "machine": 2, "drain": true})
+        );
+        assert_eq!(
+            json["blocks"][3]["cards"][0]["target"],
+            serde_json::json!({"kind": "enrolment_form"})
+        );
+    }
+
+    #[test]
+    fn pieces_of_the_pool_from_a_newer_server_still_read() {
+        let json = serde_json::json!({
+            "module": "pool",
+            "title": "Pool",
+            "blocks": [
+                {"type": "form", "title": "", "note": null,
+                 "command": {"action": "future_action"},
+                 "fields": [{"name": "x", "label": "X", "kind": {"type": "colour"},
+                             "required": false, "value": "", "hint": null,
+                             "error": null, "group": null}],
+                 "submit": "Go", "error": null},
+                {"type": "log", "title": "", "note": null,
+                 "lines": [{"stream": "future_stream", "text": "x"}]},
+                {"type": "table", "title": "", "note": null, "columns": [],
+                 "rows": [[{"type": "open", "text": "x", "target": {"kind": "future"}}]]},
+                {"type": "cards", "title": "", "style": "panel",
+                 "cards": [{"title": "Old card", "lines": [], "meters": []}]}
+            ]
+        });
+        let screen: Screen = serde_json::from_value(json).expect("reads");
+        let Block::Form {
+            command, fields, ..
+        } = &screen.blocks[0]
+        else {
+            panic!("a form");
+        };
+        assert_eq!(*command, Command::Unknown);
+        assert_eq!(fields[0].kind, FieldKind::Unknown);
+        let Block::Log { lines, .. } = &screen.blocks[1] else {
+            panic!("a log");
+        };
+        assert_eq!(lines[0].stream, Stream::Unknown);
+        let Block::Table { rows, .. } = &screen.blocks[2] else {
+            panic!("a table");
+        };
+        assert!(matches!(
+            rows[0][0],
+            Cell::Open {
+                target: Target::Unknown,
+                ..
+            }
+        ));
+        let Block::Cards { cards, .. } = &screen.blocks[3] else {
+            panic!("cards");
+        };
+        assert_eq!(cards[0].target, None, "a card without a target still reads");
     }
 
     #[test]

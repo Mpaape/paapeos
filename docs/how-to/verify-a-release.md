@@ -6,7 +6,7 @@ as CI. It publishes three things you can check before you run them:
 
 | What | How it is protected |
 |---|---|
-| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip`, `paapeos-image-*.tar`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
+| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, `paapeos-image-*.tar`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
 | Container image `ghcr.io/<owner>/paapeos:X.Y.Z` (owner in lower case) | signed with cosign, with an SBOM (SPDX) and SLSA build provenance attached |
 | Release notes | the version's section of `CHANGELOG.md` and the image digest |
 

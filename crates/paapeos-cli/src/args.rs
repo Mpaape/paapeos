@@ -1,8 +1,11 @@
 //! The command line, as `clap` reads it.
 
+use crate::pool::parse::{self, LabelChange};
+use crate::tui::app::Tab;
 use clap::{Args, Parser, Subcommand};
 use clap_complete::Shell;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
+use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
 use std::path::PathBuf;
 
@@ -189,6 +192,19 @@ pub enum Command {
         #[arg(value_parser = parse_module, value_name = "MODULE")]
         module: Module,
     },
+    /// The machine pool: machines, their load, joining a new one. Alone,
+    /// what the pool does now: its machines and its newest tasks.
+    Pool {
+        /// What to do with the pool; nothing for the summary.
+        #[command(subcommand)]
+        command: Option<PoolCommand>,
+    },
+    /// Tasks of the machine pool: run one, follow it, cancel it.
+    Tasks {
+        /// What to do with tasks.
+        #[command(subcommand)]
+        command: TasksCommand,
+    },
     /// The interactive terminal interface.
     Tui {
         /// Seconds between refreshes of the open module [default: 15].
@@ -197,9 +213,9 @@ pub enum Command {
         /// Let the mouse select modules and scroll.
         #[arg(long)]
         mouse: bool,
-        /// The module to open first.
-        #[arg(long, value_parser = parse_module, value_name = "MODULE")]
-        module: Option<Module>,
+        /// The module to open first, or `pool`.
+        #[arg(long, value_parser = parse_tab, value_name = "MODULE")]
+        module: Option<Tab>,
     },
     /// Print a shell completion script.
     Completions {
@@ -220,6 +236,269 @@ pub enum SessionsAction {
         /// The session's id, as `paapeos sessions list` shows it.
         id: String,
     },
+}
+
+/// What `paapeos pool` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum PoolCommand {
+    /// Every machine of the pool: whether the server hears from it, its
+    /// load, what is free for tasks.
+    #[command(visible_alias = "ls")]
+    Machines,
+    /// One machine in full: runners and the limits they enforce, GPUs,
+    /// labels, load.
+    Show {
+        /// The machine's id, as `paapeos pool machines` lists it.
+        id: MachineId,
+    },
+    /// Create a single-use enrolment token and print the one command that
+    /// joins a new machine (operator; audited).
+    Enroll {
+        /// How long the token is valid, such as 30m or 2h [default: the
+        /// server's, one hour].
+        #[arg(long, value_parser = parse::seconds, value_name = "DURATION")]
+        ttl: Option<u64>,
+        /// What it is for, for the audit log.
+        #[arg(long)]
+        note: Option<String>,
+        /// The address the new machine reaches the server at [default: the
+        /// one this command uses].
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+        /// Make it to enrol this machine again (it lost its credential, or a
+        /// cluster node gets an agent): only that machine may use it.
+        #[arg(long, value_name = "ID")]
+        machine: Option<MachineId>,
+    },
+    /// Drain a machine: it finishes what it runs and takes nothing new
+    /// (operator; audited).
+    Drain {
+        /// The machine's id.
+        id: MachineId,
+    },
+    /// Let a drained machine take work again (operator; audited).
+    Resume {
+        /// The machine's id.
+        id: MachineId,
+    },
+    /// Set (`KEY=VALUE`) or remove (`KEY-`) a machine's operator labels,
+    /// the ones a profile may trust (operator; audited).
+    Label {
+        /// The machine's id.
+        id: MachineId,
+        /// `KEY=VALUE` to set, `KEY-` to remove.
+        #[arg(required = true, value_parser = parse::label_change, value_name = "KEY=VALUE|KEY-")]
+        changes: Vec<LabelChange>,
+    },
+    /// Remove a machine and revoke its credential; what it ran becomes
+    /// uncertain. Asks first (operator; audited).
+    Remove {
+        /// The machine's id.
+        id: MachineId,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos tasks` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum TasksCommand {
+    /// Tasks, newest first.
+    #[command(visible_alias = "ls")]
+    List {
+        /// Only tasks that have not ended.
+        #[arg(long)]
+        active: bool,
+        /// How many, at most.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Only tasks older than this id (the next page).
+        #[arg(long, value_name = "ID")]
+        before: Option<TaskId>,
+    },
+    /// Submit a task: it says what it needs, the scheduler picks the
+    /// machine (operator; audited).
+    Run(Box<RunArgs>),
+    /// One task: what it runs and needs, its attempts, and why the
+    /// scheduler placed it where it did, or why it waits.
+    Show {
+        /// The task's id.
+        id: TaskId,
+    },
+    /// A task's output, redacted on a best-effort basis.
+    Logs {
+        /// The task's id.
+        id: TaskId,
+        /// Keep printing until the task ends.
+        #[arg(long, short = 'f')]
+        follow: bool,
+    },
+    /// Cancel a task. One that runs stops when its machine confirms. Asks
+    /// first (operator; audited).
+    Cancel {
+        /// The task's id.
+        id: TaskId,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Run again a task whose last attempt is uncertain, knowing it may run
+    /// twice. Asks first (operator; audited).
+    Retry {
+        /// The task's id.
+        id: TaskId,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos tasks run` submits. Nothing names a machine: the task
+/// says what it needs and the scheduler chooses.
+#[derive(Debug, Clone, Args)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct RunArgs {
+    /// The operator's profile it runs under (`[pool.profiles.<name>]`),
+    /// which says what may run and how big.
+    #[arg(long, env = "PAAPEOS_PROFILE")]
+    pub profile: String,
+    /// Its name [default: from the program or the image].
+    #[arg(long)]
+    pub name: Option<String>,
+    /// What kind of work it is, for grouping.
+    #[arg(long, default_value = "task")]
+    pub kind: String,
+    /// Processors it needs, such as 2, 0.5 or 1500m [default: 1].
+    #[arg(long, value_parser = parse::cpu_millis, value_name = "CPUS")]
+    pub cpu: Option<u64>,
+    /// Memory it needs, such as 512M or 4G [default: 512M].
+    #[arg(long, value_parser = parse::bytes, value_name = "SIZE")]
+    pub memory: Option<u64>,
+    /// Scratch disk it needs [default: none].
+    #[arg(long, value_parser = parse::bytes, value_name = "SIZE")]
+    pub disk: Option<u64>,
+    /// The longest it may run, such as 90s, 30m or 2h [default: 1h].
+    #[arg(long, value_parser = parse::seconds, value_name = "DURATION")]
+    pub timeout: Option<u64>,
+    /// The architecture it must run on: amd64, arm64, arm, x86, riscv64...
+    #[arg(long)]
+    pub arch: Option<Arch>,
+    /// The system it must run on: linux, macos, windows or freebsd.
+    #[arg(long)]
+    pub os: Option<Os>,
+    /// How many GPUs it needs; each is reserved by device id.
+    #[arg(long, value_name = "COUNT")]
+    pub gpu: Option<u32>,
+    /// Who must make the GPUs, such as nvidia.
+    #[arg(long, requires = "gpu", value_name = "VENDOR")]
+    pub gpu_vendor: Option<String>,
+    /// The least memory each GPU must have.
+    #[arg(long, requires = "gpu", value_parser = parse::bytes, value_name = "SIZE")]
+    pub gpu_memory: Option<u64>,
+    /// A label the machine must have, KEY=VALUE; repeatable.
+    #[arg(long = "label", value_parser = parse::key_value, value_name = "KEY=VALUE")]
+    pub labels: Vec<(String, String)>,
+    /// A label it would rather have (data locality, say): only a
+    /// tie-break; repeatable.
+    #[arg(long = "prefer", value_parser = parse::key_value, value_name = "KEY=VALUE")]
+    pub preferred: Vec<(String, String)>,
+    /// A runner it accepts: process, container or cluster; repeatable
+    /// [default: any that can run it].
+    #[arg(long = "runner", value_enum)]
+    pub runners: Vec<RunnerArg>,
+    /// Run it only where every limit it asks for is enforced; it waits,
+    /// with the reason, while no machine can.
+    #[arg(long)]
+    pub isolated: bool,
+    /// It must not use the network.
+    #[arg(long)]
+    pub no_network: bool,
+    /// Run a container of this image instead of a process; what follows
+    /// `--` is then the program and its arguments, instead of the image's.
+    #[arg(long)]
+    pub image: Option<String>,
+    /// An environment variable, NAME=VALUE; repeatable.
+    #[arg(long = "env", value_parser = parse::key_value, value_name = "NAME=VALUE")]
+    pub env: Vec<(String, String)>,
+    /// An environment variable whose value is taken from this command's
+    /// own environment and kept out of every read and log; repeatable.
+    #[arg(long = "sensitive-env", value_name = "NAME")]
+    pub sensitive_env: Vec<String>,
+    /// An environment variable the machine fills from one of its own
+    /// secrets, NAME=SECRET; the value never travels; repeatable.
+    #[arg(long = "secret", value_parser = parse::key_value, value_name = "NAME=SECRET")]
+    pub secrets: Vec<(String, String)>,
+    /// Where the process starts, inside its scratch directory.
+    #[arg(long, value_name = "PATH")]
+    pub workdir: Option<String>,
+    /// An input bundle by its content, sha256:HEX[#PATH]; repeatable.
+    #[arg(long = "bundle", value_parser = parse::bundle, value_name = "DIGEST[#PATH]")]
+    pub bundles: Vec<Input>,
+    /// A git input at a full commit id, URL#COMMIT[#PATH]; repeatable.
+    #[arg(long = "git", value_parser = parse::git, value_name = "URL#COMMIT[#PATH]")]
+    pub git: Vec<Input>,
+    /// May it run again after a failed or uncertain attempt?
+    #[arg(long, value_enum, default_value_t = RetryArg::Never)]
+    pub retry: RetryArg,
+    /// How many attempts it may get in all.
+    #[arg(long, value_name = "N")]
+    pub max_attempts: Option<u32>,
+    /// How soon it should run.
+    #[arg(long, value_enum, default_value_t = PriorityArg::Normal)]
+    pub priority: PriorityArg,
+    /// Submitting again with the same key gives back the same task.
+    #[arg(long, value_name = "KEY")]
+    pub idempotency_key: Option<String>,
+    /// Print its output until it ends; exit 0 only if it succeeded.
+    #[arg(long, short = 'f')]
+    pub follow: bool,
+    /// The program and its arguments, after `--`.
+    #[arg(last = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
+}
+
+/// A runner a task accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum RunnerArg {
+    /// A process of the machine's system.
+    Process,
+    /// A container, with the machine's container engine.
+    Container,
+    /// A container on a node of a cluster.
+    Cluster,
+}
+
+/// Whether a task may run again on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum RetryArg {
+    /// Never: an uncertain attempt waits for an operator.
+    Never,
+    /// Running it twice does no harm.
+    Idempotent,
+}
+
+/// How soon a task should run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PriorityArg {
+    /// Someone is waiting for it.
+    Interactive,
+    /// The default.
+    Normal,
+    /// It can wait.
+    Batch,
+}
+
+/// Reads a tab of the terminal interface: a module's slug, or `pool`.
+///
+/// # Errors
+///
+/// A sentence listing them when the slug is not one.
+pub fn parse_tab(text: &str) -> Result<Tab, String> {
+    Tab::from_slug(&text.to_ascii_lowercase()).ok_or_else(|| {
+        let all: Vec<&str> = Tab::all().into_iter().map(Tab::slug).collect();
+        format!("{text:?} is not a module: {}", all.join(", "))
+    })
 }
 
 /// A workload to restart.
@@ -377,6 +656,12 @@ mod tests {
         assert_eq!(module_command(Module::Overview), "status");
         for module in Module::ALL {
             let cli = parse(&[module_command(module)]);
+            if module.slug() == "pool" {
+                // The pool has commands of its own; alone, `paapeos pool`
+                // draws its summary from the pool's JSON.
+                assert!(matches!(cli.command, Command::Pool { command: None }));
+                continue;
+            }
             assert_eq!(cli.command.module(), Some(module));
         }
     }
@@ -428,6 +713,170 @@ mod tests {
             Command::Login { prompt: true, .. }
         ));
         assert!(Cli::try_parse_from(["paapeos", "login", "--device", "--prompt"]).is_err());
+    }
+
+    #[test]
+    fn pool_commands_read_ids_durations_and_labels() {
+        let cli = parse(&["pool"]);
+        assert!(matches!(cli.command, Command::Pool { command: None }));
+        let cli = parse(&["pool", "ls"]);
+        assert!(matches!(
+            cli.command,
+            Command::Pool {
+                command: Some(PoolCommand::Machines)
+            }
+        ));
+        let cli = parse(&["pool", "enroll", "--ttl", "30m", "--note", "attic"]);
+        let Command::Pool {
+            command:
+                Some(PoolCommand::Enroll {
+                    ttl,
+                    note,
+                    server,
+                    machine,
+                }),
+        } = cli.command
+        else {
+            panic!("not enroll");
+        };
+        assert_eq!(
+            (ttl, note.as_deref(), server, machine),
+            (Some(1800), Some("attic"), None, None)
+        );
+        let cli = parse(&["pool", "enroll", "--machine", "3"]);
+        let Command::Pool {
+            command: Some(PoolCommand::Enroll { machine, .. }),
+        } = cli.command
+        else {
+            panic!("not enroll");
+        };
+        assert_eq!(machine, Some(MachineId(3)));
+        let cli = parse(&["pool", "label", "3", "zone=attic", "old-"]);
+        let Command::Pool {
+            command: Some(PoolCommand::Label { id, changes }),
+        } = cli.command
+        else {
+            panic!("not label");
+        };
+        assert_eq!(id, MachineId(3));
+        assert_eq!(
+            changes,
+            [
+                LabelChange::Set("zone".into(), "attic".into()),
+                LabelChange::Remove("old".into())
+            ]
+        );
+        assert!(Cli::try_parse_from(["paapeos", "pool", "label", "3"]).is_err());
+        assert!(Cli::try_parse_from(["paapeos", "pool", "drain", "builder"]).is_err());
+        let cli = parse(&["pool", "remove", "3", "-y"]);
+        assert!(matches!(
+            cli.command,
+            Command::Pool {
+                command: Some(PoolCommand::Remove { yes: true, .. })
+            }
+        ));
+    }
+
+    #[test]
+    fn tasks_commands_and_the_command_after_the_dashes() {
+        let cli = parse(&["tasks", "ls", "--active", "--before", "40"]);
+        let Command::Tasks {
+            command:
+                TasksCommand::List {
+                    active,
+                    limit,
+                    before,
+                },
+        } = cli.command
+        else {
+            panic!("not list");
+        };
+        assert!(active);
+        assert_eq!((limit, before), (50, Some(TaskId(40))));
+        let cli = parse(&[
+            "tasks",
+            "run",
+            "--profile",
+            "builds",
+            "--cpu",
+            "2",
+            "--memory",
+            "4G",
+            "--label",
+            "trust=builds",
+            "--",
+            "make",
+            "--jobs",
+            "4",
+        ]);
+        let Command::Tasks {
+            command: TasksCommand::Run(args),
+        } = cli.command
+        else {
+            panic!("not run");
+        };
+        assert_eq!(args.profile, "builds");
+        assert_eq!(args.cpu, Some(2000));
+        assert_eq!(args.memory, Some(4 << 30));
+        assert_eq!(args.labels, [("trust".to_string(), "builds".to_string())]);
+        assert_eq!(args.command, ["make", "--jobs", "4"]);
+        assert_eq!(args.retry, RetryArg::Never);
+        assert!(!args.follow);
+        let cli = parse(&["tasks", "logs", "7", "-f"]);
+        assert!(matches!(
+            cli.command,
+            Command::Tasks {
+                command: TasksCommand::Logs {
+                    id: TaskId(7),
+                    follow: true
+                }
+            }
+        ));
+        for wrong in [
+            &[
+                "tasks",
+                "run",
+                "--profile",
+                "p",
+                "--gpu-vendor",
+                "nvidia",
+                "--",
+                "x",
+            ][..],
+            &["tasks", "run", "--profile", "p", "--cpu", "lots", "--", "x"],
+            &[
+                "tasks",
+                "run",
+                "--profile",
+                "p",
+                "--arch",
+                "pdp11",
+                "--",
+                "x",
+            ],
+            &["tasks", "cancel", "seven"],
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("paapeos").chain(wrong.iter().copied()))
+                    .is_err(),
+                "{wrong:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_interface_opens_on_a_module_or_the_pool() {
+        assert_eq!(parse_tab("pool"), Ok(Tab::Pool));
+        assert_eq!(parse_tab("Infra"), Ok(Tab::Module(Module::Infra)));
+        assert!(parse_tab("nope").unwrap_err().contains("pool"));
+        let cli = parse(&["tui", "--module", "pool"]);
+        assert!(matches!(
+            cli.command,
+            Command::Tui {
+                module: Some(Tab::Pool),
+                ..
+            }
+        ));
     }
 
     #[test]

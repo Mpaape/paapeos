@@ -3,7 +3,7 @@
 In token mode, a browser signs in with an API token and gets a session
 cookie. This guide makes that session last on a phone or computer you use
 every day, across restarts of the server, and shows how to sign a device
-out. Why it works this way is in [ADR 9](../adr/0009-remembered-devices.md).
+out. Why it works this way is in [ADR 12](../adr/0012-remembered-devices.md).
 
 ## 1. Keep sessions in the state file
 

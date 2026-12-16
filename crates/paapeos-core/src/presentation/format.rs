@@ -83,6 +83,29 @@ pub fn timestamp(rfc3339: &str) -> String {
     }
 }
 
+/// Thousandths of a processor as processors, with at most one decimal
+/// (rounded down, so free capacity is never overstated), in `lang`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::processors;
+/// use paapeos_core::presentation::i18n::Lang;
+///
+/// assert_eq!(processors(Lang::En, 12_500), "12.5");
+/// assert_eq!(processors(Lang::Pt, 1_250), "1,2");
+/// assert_eq!(processors(Lang::En, 16_000), "16");
+/// ```
+#[must_use]
+pub fn processors(lang: Lang, millis: u64) -> String {
+    let tenths = millis / 100;
+    if tenths.is_multiple_of(10) {
+        (tenths / 10).to_string()
+    } else {
+        decimal(lang, format!("{}.{}", tenths / 10, tenths % 10))
+    }
+}
+
 fn decimal(lang: Lang, number: String) -> String {
     match lang {
         Lang::En => number,
@@ -121,6 +144,14 @@ mod tests {
     fn percent_is_clamped() {
         assert_eq!(percent(83.96), "84%");
         assert_eq!(percent(140.0), "100%");
+    }
+
+    #[test]
+    fn processors_never_overstate() {
+        assert_eq!(processors(Lang::En, 0), "0");
+        assert_eq!(processors(Lang::En, 999), "0.9");
+        assert_eq!(processors(Lang::Es, 2_050), "2");
+        assert_eq!(processors(Lang::Pt, 500), "0,5");
     }
 
     #[test]

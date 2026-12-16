@@ -27,6 +27,7 @@
 //! ```
 
 use crate::model::WorkloadRef;
+use crate::pool::PoolSettings;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -74,6 +75,10 @@ pub struct Config {
     /// `[actions]`: which actions are switched on, and where.
     #[serde(default)]
     pub actions: Actions,
+    /// `[pool]`: the machine pool, its clocks and its profiles. Off by
+    /// default.
+    #[serde(default)]
+    pub pool: PoolSettings,
 }
 
 /// `[actions]`: what an operator may do. Everything is off by default.
@@ -504,6 +509,7 @@ impl Config {
                 )));
             }
         }
+        self.pool.validate().map_err(ConfigError::Invalid)?;
         Ok(())
     }
 }
@@ -595,5 +601,18 @@ mod tests {
             assert!(Config::from_toml(&raw).is_err(), "{bad}");
         }
         assert!(Config::from_toml("[actions]\nrestart = true\n").is_err());
+        // The pool is off unless switched on, and its rules are checked.
+        assert!(!Config::default().pool.enabled);
+        let pool = Config::from_toml(
+            "[pool]\nenabled = true\n[pool.profiles.builds]\ncommands = [\"cargo\"]\n",
+        )
+        .unwrap();
+        assert!(pool.pool.enabled && pool.pool.profiles.contains_key("builds"));
+        assert!(Config::from_toml("[pool.timing]\nlease_seconds = 1\n").is_err());
+        assert!(Config::from_toml(
+            "[pool.profiles.x]\nmachine_labels = { \"self.zone\" = \"a\" }\n"
+        )
+        .is_err());
+        assert!(Config::from_toml("[pool]\nenable = true\n").is_err());
     }
 }

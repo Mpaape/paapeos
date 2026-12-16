@@ -2,6 +2,7 @@
 //! notes followed by the live state of every module.
 
 use crate::routes::{self, Kind};
+use paapeos_app::pool::Pool;
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
 use paapeos_core::model::{DnsOutcome, Health};
@@ -530,6 +531,77 @@ pub fn inventory(hosts: &[HostEntry]) -> String {
         if let Some(notes) = &host.notes {
             out.push_str(&format!("  - {notes}\n"));
         }
+    }
+    out
+}
+
+/// The machine pool as a section of the context document: off, or its
+/// machines and the tasks in progress, as the store holds them now.
+pub async fn pool(pool: Option<&Pool>) -> String {
+    let mut out = String::from("\n## Machine pool\n\n");
+    let Some(pool) = pool else {
+        out.push_str(
+            "Off: `[pool] enabled = false` (the pool also needs `[auth] mode = \"token\"`). \
+             No task can be submitted.\n",
+        );
+        return out;
+    };
+    out.push_str(
+        "Machines join with a single-use token and run tasks. A task declares what it needs; \
+         the scheduler picks the machine, never a person. Submitting a task runs a command on a \
+         machine: operator only, audited, and only what a `[pool.profiles]` profile allows. An \
+         attempt whose machine went silent is `uncertain`, never failed.\n",
+    );
+    match pool.machines().await {
+        Ok(list) => {
+            out.push_str(&format!("\nMachines ({}):\n", list.machines.len()));
+            if list.machines.is_empty() {
+                out.push_str("- none has joined yet\n");
+            }
+            for view in &list.machines {
+                let machine = &view.machine;
+                out.push_str(&format!(
+                    "- **{}** (#{}) · {}/{} · {} · free {} millicores, {} · {} attempt(s){}\n",
+                    machine.name,
+                    machine.id,
+                    machine.arch,
+                    machine.os,
+                    view.connectivity,
+                    view.available.cpu_millis,
+                    format::bytes(LANG, view.available.memory_bytes),
+                    view.attempts,
+                    if machine.drain { " · draining" } else { "" }
+                ));
+            }
+        }
+        Err(error) => out.push_str(&format!("\nMachines: failed to load ({error})\n")),
+    }
+    match pool.tasks(true, None, 50).await {
+        Ok(list) => {
+            out.push_str(&format!("\nTasks in progress ({}):\n", list.tasks.len()));
+            if list.tasks.is_empty() {
+                out.push_str("- none\n");
+            }
+            for task in &list.tasks {
+                let place = task
+                    .machine
+                    .map(|machine| format!(" on #{machine}"))
+                    .unwrap_or_default();
+                let why = task
+                    .waiting
+                    .as_deref()
+                    .map(|why| format!(" · {why}"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "- #{} {} ({}) · {}{place}{why}\n",
+                    task.id,
+                    task.name,
+                    task.kind,
+                    task.state.slug()
+                ));
+            }
+        }
+        Err(error) => out.push_str(&format!("\nTasks: failed to load ({error})\n")),
     }
     out
 }

@@ -25,6 +25,16 @@ cargo run -p paapeos-cli -- --url http://localhost:8080 status
 No test needs a network or a real service: parsing lives in pure functions
 tested against JSON fixtures, and the web layer is tested in memory.
 
+## How a change reaches main
+
+paapeOS uses GitHub Flow. `main` is always releasable and only moves through
+pull requests with green checks. Cut one short-lived branch per change from
+the latest `main` (`feat/<topic>`, `fix/<topic>`, `docs/<topic>`,
+`chore/<topic>`), commit every step that builds, open a pull request, and
+merge it when CI passes; the branch is deleted after the merge. CI runs on
+pull requests and on `main`, not on bare branch pushes. A release is a
+`vX.Y.Z` tag on `main`.
+
 ## Before you open a pull request
 
 Every item below runs in CI; run them locally first:

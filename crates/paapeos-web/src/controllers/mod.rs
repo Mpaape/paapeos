@@ -6,5 +6,6 @@ pub(crate) mod api;
 pub(crate) mod device;
 pub(crate) mod mcp;
 pub(crate) mod pages;
+pub(crate) mod pool;
 pub(crate) mod session;
 pub(crate) mod system;
