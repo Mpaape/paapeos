@@ -26,8 +26,13 @@ struct Lab {
 }
 
 async fn lab() -> Lab {
+    lab_with("token", true).await
+}
+
+/// A lab whose sign-in mode is `mode` and whose app platform is on or off.
+async fn lab_with(mode: &str, platform: bool) -> Lab {
     let raw = format!(
-        "mode = \"token\"\n\
+        "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
          [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
         auth::hash_token(OPERATOR),
@@ -57,7 +62,7 @@ async fn lab() -> Lab {
         clock,
         AppsSettings {
             platform: AppPlatform {
-                enabled: true,
+                enabled: platform,
                 allowed_hosts: vec!["wiki.example.com".into()],
             },
             sections: sections.clone(),
@@ -566,5 +571,36 @@ async fn mcp_marks_what_apps_wrote_as_untrusted() {
             text.contains(crate::mcp::UNTRUSTED),
             "{tool}: the text carries the warning"
         );
+    }
+}
+
+#[tokio::test]
+async fn an_app_prefixed_token_is_no_way_around_sign_in() {
+    // With open reading, a token that is not valid is still refused: an
+    // app-prefixed one is not taken for "nobody" on a reading route.
+    let lab = lab_with("open", true).await;
+    let installed = lab.install().await;
+    let secret = installed["secret"].as_str().unwrap().to_owned();
+    for token in [secret.as_str(), "paapeos_app_guess"] {
+        for path in ["/api/v1/overview", "/api/v1/sections", "/healthz"] {
+            let (status, _) = lab.call("GET", path, Some(token), None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        }
+    }
+    let (status, _) = lab.call("GET", "/api/v1/overview", None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "open reading still works without a token"
+    );
+    // With the platform off, the prefix means nothing: the token is simply
+    // not valid, on the apps' route too.
+    let lab = lab_with("open", false).await;
+    for path in [
+        "/api/v1/overview",
+        "/api/v1/apps/self/capabilities/machines",
+    ] {
+        let (status, _) = lab.call("GET", path, Some("paapeos_app_guess"), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
 }

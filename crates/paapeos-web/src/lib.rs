@@ -223,16 +223,23 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
 /// on, a machine's credential (the role `machine`). A bearer token that is
 /// not valid is refused here, whatever the route, so a client with a wrong
 /// token learns it at once. An `Authorization` header with another scheme
-/// is ignored.
+/// is ignored. A bearer token with the prefix of an app's secret is
+/// passed on as one only while the app platform is on, for the routes of
+/// apps alone.
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
     let mode = state.auth.mode();
     let bearer = bearer_token(request.headers());
     let caller = if let Some(token) = bearer {
         if token.starts_with(paapeos_app::apps::SECRET_PREFIX)
             && state.auth.verify(&token).is_none()
+            && state
+                .service
+                .installed_apps()
+                .is_some_and(|apps| apps.enabled())
         {
-            // An app's secret: only the routes for apps read it, and the use
-            // case decides what it may do.
+            // An app's secret, while apps may be installed: only the routes
+            // for apps read it (`guard` refuses it on every other route),
+            // and the use case decides what it may do.
             request
                 .extensions_mut()
                 .insert(controllers::apps::AppSecret(token));
@@ -305,6 +312,16 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
 /// caller who is known but may not use the route (a machine on any other
 /// route, a person on a machine's route) is refused with 403.
 async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Response {
+    if access != Access::App
+        && request
+            .extensions()
+            .get::<controllers::apps::AppSecret>()
+            .is_some()
+    {
+        // An app's secret is no one's token: elsewhere it is a bearer
+        // token that is not valid, refused as any other.
+        return unauthorized("invalid_token", "the bearer token is not valid");
+    }
     let caller = request.extensions().get::<Caller>().cloned();
     let allowed = match (access, &caller) {
         (Access::Public, _) => true,

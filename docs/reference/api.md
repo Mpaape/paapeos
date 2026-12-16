@@ -36,7 +36,9 @@ by the action itself, which records the refusal. A machine's credential
 reaches only the `machine` routes, about that machine (see
 [Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
 only the `app` route, and the use case decides what the app may read (see
-[Apps](#apps)).
+[Apps](#apps)); on any other route, and on every route while
+`[app_platform] enabled` is off, it is a bearer token that is not valid
+(401 `invalid_token`), even where reading is open.
 
 ### Pages (HTML for people)
 
