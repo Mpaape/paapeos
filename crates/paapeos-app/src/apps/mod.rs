@@ -466,6 +466,9 @@ impl Apps {
 
     /// Reads the manifest an `http` app serves at `endpoint`.
     async fn fetch_manifest(&self, endpoint: &str) -> Result<Manifest, AppRefusal> {
+        // Checked here as on every other call: an update of an app whose
+        // host left the list contacts nothing.
+        self.allowed(endpoint)?;
         let client = self.client()?;
         let id = request_id();
         let call = AppCall {

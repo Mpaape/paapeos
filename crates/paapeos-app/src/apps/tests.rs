@@ -1003,3 +1003,34 @@ async fn an_operator_narrows_grants_without_the_app_or_the_installation() {
     );
     assert_eq!(refused.field.as_deref(), Some("grants.reads[0]"));
 }
+
+#[tokio::test]
+async fn an_update_contacts_no_host_that_left_the_list() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    let narrowed = world_with(true, &[]).await;
+    let record = w
+        .store
+        .app(&AppId::new("personal-finance").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    narrowed.store.put_app(record, None).await.unwrap();
+    narrowed
+        .app
+        .manifest(&HTTP.replace("version = \"1.2.0\"", "version = \"1.3.0\""));
+    let refused = refusal(
+        narrowed
+            .apps
+            .update(&operator(), "personal-finance", UpdateRequest::default())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.kind, AppRefusalKind::HostNotAllowed);
+    assert!(
+        narrowed.app.seen("/").is_empty(),
+        "nothing was asked of the host"
+    );
+    let kept = narrowed.apps.detail("personal-finance").await.unwrap();
+    assert_eq!(kept.app.manifest.app.version.to_string(), "1.2.0");
+}
