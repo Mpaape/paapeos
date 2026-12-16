@@ -321,4 +321,42 @@ mod tests {
             .expect_err("missing scheme");
         assert!(error.to_string().contains("providers.prometheus.url"));
     }
+
+    #[test]
+    fn comms_is_off_unless_asked_for_and_checked_when_given() {
+        let defaults = Settings::from_toml("").unwrap();
+        assert!(!defaults.config.comms.enabled);
+        assert!(defaults.config.comms.channels.is_empty());
+        let on = Settings::from_toml(
+            "[comms]\nenabled = true\n[comms.channels.inbox]\nadapter = \"centre\"\n\
+             [[comms.routes]]\nkinds = [\"alert\"]\nchannels = [\"inbox\"]\n",
+        )
+        .unwrap();
+        assert!(on.config.comms.enabled);
+        assert!(Settings::from_toml(
+            "[comms]\nenabled = true\n[[comms.routes]]\nchannels = [\"mail\"]\n"
+        )
+        .is_err());
+        assert!(Settings::from_toml("[comms]\nsend = true\n").is_err());
+        assert!(
+            Settings::from_toml("[comms.quiet_hours]\nstart = \"25:00\"\nend = \"07:00\"\n")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_commented_comms_of_the_example_is_valid() {
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [comms]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
+            .collect();
+        assert!(block.starts_with("[comms]"), "{block}");
+        let settings = Settings::from_toml(&block)
+            .expect("the commented [comms] of config.example.toml must stay valid");
+        assert!(settings.config.comms.enabled);
+        assert!(!settings.config.comms.routes.is_empty());
+    }
 }
