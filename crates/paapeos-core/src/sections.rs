@@ -1,0 +1,614 @@
+//! Sections: the groups of the navigation, as declared values.
+//!
+//! A section is data: an id, its name in English, Spanish and Portuguese, an
+//! icon and a place in the order. The built-in ones are the modules of
+//! paapeOS ([`Module`]), shipped as declarations by [`builtin`]; the owner
+//! declares more in `[[sections]]`, and installed apps are placed in any of
+//! them. A new section needs no code: every front end draws the catalog the
+//! API serves (`GET /api/v1/sections`).
+//!
+//! An icon is a **name** from the front end's own set (`apps`, `media`,
+//! `wallet`...), never a drawing: no markup an owner or an app writes ever
+//! reaches a front end, and a front end draws a name it does not know as a
+//! neutral shape.
+//!
+//! # Examples
+//!
+//! ```
+//! use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
+//!
+//! let finance: SectionDeclaration = toml::from_str(r#"
+//!     id = "finance"
+//!     icon = "wallet"
+//!     order = 35
+//!     names = { en = "Finance", es = "Finanzas", pt = "Finanças" }
+//! "#)?;
+//! let catalog = SectionCatalog::new(vec![finance])?;
+//! assert_eq!(catalog.get("finance").map(|s| s.names.get("pt")), Some("Finanças"));
+//! // Built-in sections keep their module and their order.
+//! assert_eq!(catalog.all()[0].id.as_str(), "overview");
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use crate::model::Module;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
+
+/// The longest id of a section, an app, an icon or an event.
+pub const ID_MAX: usize = 32;
+
+/// Ids a section may not take: the addresses the server answers outside the
+/// sections, and the ones kept for later.
+pub const RESERVED: [&str; 14] = [
+    "actions",
+    "admin",
+    "api",
+    "assets",
+    "healthz",
+    "lang",
+    "login",
+    "logout",
+    "mcp",
+    "refresh",
+    "sections",
+    "settings",
+    "theme",
+    "well-known",
+];
+
+/// Whether `text` is a slug: a lowercase ASCII letter, then lowercase
+/// letters, digits and `-`, from 2 to [`ID_MAX`] characters, not ending in
+/// `-`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::sections::is_slug;
+///
+/// assert!(is_slug("personal-finance"));
+/// assert!(!is_slug("Finance") && !is_slug("x") && !is_slug("a-") && !is_slug("../etc"));
+/// ```
+#[must_use]
+pub fn is_slug(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (2..=ID_MAX).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[bytes.len() - 1] != b'-'
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+/// The id of a section, such as `media` or `finance`. Always a
+/// [slug](is_slug).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct SectionId(String);
+
+impl SectionId {
+    /// The id, when `text` is a slug.
+    ///
+    /// # Errors
+    ///
+    /// [`SectionError`] with [`SectionRule::Slug`] when it is not.
+    pub fn new(text: &str) -> Result<SectionId, SectionError> {
+        if is_slug(text) {
+            Ok(SectionId(text.to_string()))
+        } else {
+            Err(SectionError::new("id", SectionRule::Slug))
+        }
+    }
+
+    /// The id as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for SectionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for SectionId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<SectionId, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        SectionId::new(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The name of an icon from the front end's own set, such as `media`. A
+/// [slug](is_slug).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct IconName(String);
+
+impl IconName {
+    /// The name, when `text` is a slug.
+    ///
+    /// # Errors
+    ///
+    /// [`SectionError`] with [`SectionRule::Slug`] when it is not.
+    pub fn new(text: &str) -> Result<IconName, SectionError> {
+        if is_slug(text) {
+            Ok(IconName(text.to_string()))
+        } else {
+            Err(SectionError::new("icon", SectionRule::Slug))
+        }
+    }
+
+    /// The name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for IconName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<IconName, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        IconName::new(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The longest name of a section, in characters.
+pub const NAME_MAX: usize = 60;
+
+/// A name in the three languages paapeOS speaks. Every one is required, so
+/// no reader sees a section named in a language they did not choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Names {
+    /// English.
+    pub en: String,
+    /// Spanish.
+    pub es: String,
+    /// Portuguese.
+    pub pt: String,
+}
+
+impl Names {
+    /// The name in the language whose code is `code` (`en`, `es`, `pt`, or
+    /// a tag such as `pt-BR`); English for any other.
+    #[must_use]
+    pub fn get(&self, code: &str) -> &str {
+        match code.get(..2) {
+            Some("es") => &self.es,
+            Some("pt") => &self.pt,
+            _ => &self.en,
+        }
+    }
+
+    /// The first of the three names that breaks a rule: empty, longer than
+    /// `max` characters, or with a control character.
+    fn check(&self, field: &str, max: usize) -> Result<(), SectionError> {
+        for (code, name) in [("en", &self.en), ("es", &self.es), ("pt", &self.pt)] {
+            if let Err(rule) = check_text(name, 1, max) {
+                return Err(SectionError::new(&format!("{field}.{code}"), rule));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `c` is an invisible character that changes how text around it
+/// is shown: the bidirectional marks, embeddings, overrides and isolates
+/// (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), and the
+/// zero-width space, word joiner and byte order mark (U+200B, U+2060,
+/// U+FEFF). Joiners used by scripts and emoji (U+200C, U+200D) are not.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::sections::is_hidden_format;
+///
+/// assert!(is_hidden_format('\u{202E}'));
+/// assert!(!is_hidden_format('a') && !is_hidden_format('\u{200D}'));
+/// ```
+#[must_use]
+pub fn is_hidden_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+/// Whether `text` has from `min` to `max` characters, none of them a
+/// control character or a [hidden format character](is_hidden_format), and
+/// is not only blank.
+///
+/// # Errors
+///
+/// [`SectionRule::Length`] or [`SectionRule::Control`].
+pub fn check_text(text: &str, min: usize, max: usize) -> Result<(), SectionRule> {
+    let count = text.chars().count();
+    if count < min || count > max || (min > 0 && text.trim().is_empty()) {
+        Err(SectionRule::Length { min, max })
+    } else if text.chars().any(|c| c.is_control() || is_hidden_format(c)) {
+        Err(SectionRule::Control)
+    } else {
+        Ok(())
+    }
+}
+
+/// One section of the navigation.
+/// A key a configuration file adds that this type does not know is refused
+/// by [`Config::from_table`](crate::config::Config::from_table); a client
+/// reading the API ignores it, so a newer server's optional key does not
+/// break it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionDeclaration {
+    /// Its id: in addresses (`/sections/{id}`), in the API and in app
+    /// manifests (`app.section`).
+    pub id: SectionId,
+    /// Its name in every language.
+    pub names: Names,
+    /// Its icon, from the front end's set.
+    pub icon: IconName,
+    /// Where it goes: sections are listed by `order`, then by id. Built-in
+    /// sections take 10, 20, 30... so a declared one can go between them.
+    pub order: u32,
+    /// The built-in module whose screen it is; `None` for a declared
+    /// section, whose screen lists the apps placed in it. A configuration
+    /// file may not set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<Module>,
+}
+
+impl SectionDeclaration {
+    /// Checks what serde cannot: the names' lengths and characters, and that
+    /// the id is not reserved.
+    ///
+    /// # Errors
+    ///
+    /// The first [`SectionError`] found.
+    pub fn validate(&self) -> Result<(), SectionError> {
+        if self.module.is_none() && RESERVED.contains(&self.id.as_str()) {
+            return Err(SectionError::new("id", SectionRule::Reserved));
+        }
+        self.names.check("names", NAME_MAX)
+    }
+}
+
+/// The English, Spanish and Portuguese names of the built-in sections, the
+/// same as `nav.<slug>` in `locales/` (a test checks it).
+fn builtin_names(module: Module) -> [&'static str; 3] {
+    match module {
+        Module::Overview => ["Overview", "Resumen", "Visão geral"],
+        Module::Apps => ["Apps", "Aplicaciones", "Aplicativos"],
+        Module::Media => ["Media", "Multimedia", "Mídia"],
+        Module::Code => ["Code", "Código", "Código"],
+        Module::Agents => ["Agents", "Agentes", "Agentes"],
+        Module::Infra => ["Infrastructure", "Infraestructura", "Infraestrutura"],
+        Module::Pool => ["Machine pool", "Grupo de máquinas", "Pool de máquinas"],
+        Module::Storage => ["Storage", "Almacenamiento", "Armazenamento"],
+        Module::Network => ["Network", "Red", "Rede"],
+        Module::Monitoring => ["Monitoring", "Monitoreo", "Monitoramento"],
+        Module::Ml => [
+            "Machine learning",
+            "Aprendizaje automático",
+            "Machine learning",
+        ],
+        Module::Vault => ["Vault", "Bóveda", "Cofre"],
+        Module::Services => ["Services", "Servicios", "Serviços"],
+    }
+}
+
+/// The built-in sections: one per [`Module`], in [`Module::ALL`]'s order,
+/// with orders 10, 20, 30...
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::Module;
+/// use paapeos_core::sections::builtin;
+///
+/// let sections = builtin();
+/// assert_eq!(sections.len(), Module::ALL.len());
+/// assert_eq!(sections[1].module, Some(Module::Apps));
+/// assert_eq!(sections[1].order, 20);
+/// ```
+#[must_use]
+pub fn builtin() -> Vec<SectionDeclaration> {
+    Module::ALL
+        .iter()
+        .zip(1u32..)
+        .map(|(module, place)| {
+            let [en, es, pt] = builtin_names(*module);
+            SectionDeclaration {
+                id: SectionId(module.slug().to_string()),
+                names: Names {
+                    en: en.to_string(),
+                    es: es.to_string(),
+                    pt: pt.to_string(),
+                },
+                icon: IconName(module.slug().to_string()),
+                order: place * 10,
+                module: Some(*module),
+            }
+        })
+        .collect()
+}
+
+/// What a section broke.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SectionRule {
+    /// Not a slug: a lowercase letter, then lowercase letters, digits and
+    /// `-`, from 2 to 32 characters.
+    Slug,
+    /// The id is one the server keeps for itself.
+    Reserved,
+    /// Another section has the same id.
+    Duplicate,
+    /// A text is empty, blank or too long.
+    Length {
+        /// Fewest characters.
+        min: usize,
+        /// Most characters.
+        max: usize,
+    },
+    /// A text holds a control character.
+    Control,
+    /// The field may not be set here, such as `module` in `[[sections]]`.
+    NotAllowed,
+}
+
+impl fmt::Display for SectionRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SectionRule::Slug => f.write_str(
+                "must be a lowercase letter, then lowercase letters, digits and '-', 2 to 32 characters",
+            ),
+            SectionRule::Reserved => f.write_str("is reserved by paapeOS"),
+            SectionRule::Duplicate => f.write_str("is already the id of another section"),
+            SectionRule::Length { min, max } => {
+                write!(f, "must have from {min} to {max} characters, not only blanks")
+            }
+            SectionRule::Control => {
+                f.write_str("must not contain control or invisible direction characters")
+            }
+            SectionRule::NotAllowed => f.write_str("may not be set here"),
+        }
+    }
+}
+
+/// Why a section was refused: the field and the rule it broke.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("section {field} {rule}")]
+pub struct SectionError {
+    /// The field, such as `id`, `names.es` or `sections[2].icon`.
+    pub field: String,
+    /// The rule it broke.
+    pub rule: SectionRule,
+}
+
+impl SectionError {
+    fn new(field: &str, rule: SectionRule) -> SectionError {
+        SectionError {
+            field: field.to_string(),
+            rule,
+        }
+    }
+}
+
+/// Every section of an installation, built-in and declared, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionCatalog {
+    sections: Vec<SectionDeclaration>,
+}
+
+impl Default for SectionCatalog {
+    /// The built-in sections only: what a 0.9 installation has.
+    fn default() -> SectionCatalog {
+        SectionCatalog {
+            sections: builtin(),
+        }
+    }
+}
+
+impl SectionCatalog {
+    /// The built-in sections and `declared`, ordered by `order`, then id.
+    ///
+    /// # Errors
+    ///
+    /// The first [`SectionError`] of a declared section, its field prefixed
+    /// with `sections[<index>]`: a reserved or repeated id (a built-in one
+    /// included), or a name that breaks a rule.
+    pub fn new(declared: Vec<SectionDeclaration>) -> Result<SectionCatalog, SectionError> {
+        let mut sections = builtin();
+        for (index, section) in declared.into_iter().enumerate() {
+            let at = |error: SectionError| SectionError {
+                field: format!("sections[{index}].{}", error.field),
+                rule: error.rule,
+            };
+            if section.module.is_some() {
+                return Err(at(SectionError::new("module", SectionRule::NotAllowed)));
+            }
+            section.validate().map_err(at)?;
+            if sections.iter().any(|known| known.id == section.id) {
+                return Err(at(SectionError::new("id", SectionRule::Duplicate)));
+            }
+            sections.push(section);
+        }
+        sections.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        Ok(SectionCatalog { sections })
+    }
+
+    /// Every section, in order.
+    #[must_use]
+    pub fn all(&self) -> &[SectionDeclaration] {
+        &self.sections
+    }
+
+    /// The section with this id.
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&SectionDeclaration> {
+        self.sections
+            .iter()
+            .find(|section| section.id.as_str() == id)
+    }
+
+    /// The sections that are not a built-in module, in order.
+    pub fn declared(&self) -> impl Iterator<Item = &SectionDeclaration> {
+        self.sections
+            .iter()
+            .filter(|section| section.module.is_none())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn declared(toml_text: &str) -> SectionDeclaration {
+        toml::from_str(toml_text).unwrap()
+    }
+
+    const FINANCE: &str = r#"
+        id = "finance"
+        icon = "wallet"
+        order = 35
+        names = { en = "Finance", es = "Finanzas", pt = "Finanças" }
+    "#;
+
+    #[test]
+    fn builtin_sections_are_the_modules_in_their_order() {
+        let sections = builtin();
+        let ids: Vec<&str> = sections.iter().map(|s| s.id.as_str()).collect();
+        let slugs: Vec<&str> = Module::ALL.iter().map(|m| m.slug()).collect();
+        assert_eq!(ids, slugs);
+        assert!(sections.iter().all(|s| s.validate().is_ok()));
+        assert!(sections.windows(2).all(|w| w[0].order < w[1].order));
+    }
+
+    #[test]
+    fn builtin_names_match_the_translations() {
+        let i18n = crate::presentation::i18n::I18n::load().unwrap();
+        use crate::presentation::i18n::{Lang, TextKey};
+        for section in builtin() {
+            let module = section.module.unwrap();
+            for lang in Lang::ALL {
+                assert_eq!(
+                    section.names.get(lang.code()),
+                    i18n.t(lang, module.text_key()),
+                    "{} in {}",
+                    module.slug(),
+                    lang.code()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_declared_section_goes_in_its_order() {
+        let catalog = SectionCatalog::new(vec![declared(FINANCE)]).unwrap();
+        let ids: Vec<&str> = catalog.all().iter().map(|s| s.id.as_str()).collect();
+        let at = ids.iter().position(|id| *id == "finance").unwrap();
+        assert_eq!(ids[at - 1], "media");
+        assert_eq!(ids[at + 1], "code");
+        assert_eq!(catalog.declared().count(), 1);
+        assert_eq!(
+            catalog.get("finance").unwrap().names.get("es-MX"),
+            "Finanzas"
+        );
+        assert_eq!(catalog.get("finance").unwrap().names.get("de"), "Finance");
+    }
+
+    #[test]
+    fn the_default_catalog_is_the_builtin_one() {
+        assert_eq!(
+            SectionCatalog::default(),
+            SectionCatalog::new(vec![]).unwrap()
+        );
+    }
+
+    #[test]
+    fn refusals_name_the_field() {
+        let cases = [
+            (
+                FINANCE.replace("finance", "media"),
+                "sections[0].id",
+                SectionRule::Duplicate,
+            ),
+            (
+                FINANCE.replace("\"finance\"", "\"api\""),
+                "sections[0].id",
+                SectionRule::Reserved,
+            ),
+            (
+                FINANCE.replace("Finanzas", ""),
+                "sections[0].names.es",
+                SectionRule::Length {
+                    min: 1,
+                    max: NAME_MAX,
+                },
+            ),
+            (
+                FINANCE.replace("Finanzas", "Fin\\u0007"),
+                "sections[0].names.es",
+                SectionRule::Control,
+            ),
+        ];
+        for (text, field, rule) in cases {
+            let error = SectionCatalog::new(vec![declared(&text)]).unwrap_err();
+            assert_eq!(
+                (error.field.as_str(), &error.rule),
+                (field, &rule),
+                "{text}"
+            );
+            assert!(error.to_string().starts_with(&format!("section {field} ")));
+        }
+        let twice = SectionCatalog::new(vec![declared(FINANCE), declared(FINANCE)]).unwrap_err();
+        assert_eq!(twice.field, "sections[1].id");
+    }
+
+    #[test]
+    fn hostile_ids_and_icons_do_not_parse() {
+        for bad in [
+            "Finance",
+            "../x",
+            "a",
+            "fin ance",
+            "-x",
+            "x-",
+            "finança",
+            &"a".repeat(33),
+        ] {
+            let text = FINANCE.replace("\"finance\"", &format!("{bad:?}"));
+            assert!(
+                toml::from_str::<SectionDeclaration>(&text).is_err(),
+                "{bad}"
+            );
+            let text = FINANCE.replace("\"wallet\"", &format!("{bad:?}"));
+            assert!(
+                toml::from_str::<SectionDeclaration>(&text).is_err(),
+                "icon {bad}"
+            );
+        }
+        let with_module = format!("{FINANCE}\nmodule = \"media\"\n");
+        let error = SectionCatalog::new(vec![declared(&with_module)]).unwrap_err();
+        assert_eq!(
+            (error.field.as_str(), error.rule),
+            ("sections[0].module", SectionRule::NotAllowed)
+        );
+        let missing_pt = FINANCE.replace(", pt = \"Finanças\"", "");
+        assert!(toml::from_str::<SectionDeclaration>(&missing_pt).is_err());
+    }
+
+    #[test]
+    fn it_serializes_without_a_module_when_declared() {
+        let json = serde_json::to_value(declared(FINANCE)).unwrap();
+        assert!(json.get("module").is_none());
+        let json = serde_json::to_value(&builtin()[0]).unwrap();
+        assert_eq!(json["module"], "overview");
+    }
+}

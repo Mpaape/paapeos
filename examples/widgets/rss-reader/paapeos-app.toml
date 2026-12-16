@@ -1,8 +1,11 @@
-# DRAFT manifest, target paapeOS 0.10. paapeOS 0.9 does not read this file.
+# An app manifest (manifest_version 1, read by paapeOS 0.10 and later).
 #
-# A native widget: the `rss-reader` adapter is compiled into paapeOS (see
-# docs/how-to/build-a-native-widget.md). The manifest only describes how the
-# app appears; the adapter does the work.
+# A native app: the `rss-reader` adapter is compiled into paapeOS (see
+# docs/how-to/build-a-native-widget.md and rss-reader.patch). Its data shows
+# in the Media module, as every adapter's does; the manifest places the app
+# in a section, names it and gives it an icon. A build without the patch
+# refuses it: `entry.adapter` must name an adapter of this build, and
+# `permissions.provides` must be exactly that adapter's capabilities.
 
 manifest_version = 1
 
@@ -14,38 +17,11 @@ names = { es = "Lector RSS", pt = "Leitor de RSS" }
 summary = "Unread entries per feed of an RSS reader with the Miniflux API."
 summaries = { es = "Entradas sin leer por fuente de un lector RSS con la API de Miniflux.", pt = "Itens não lidos por feed de um leitor RSS com a API do Miniflux." }
 section = "media"
-icon = "icon.svg"
-levels = ["shortcut", "health", "overview", "screen"]
+icon = "media"
+levels = ["shortcut"]
 paapeos = ">=0.10.0"
 license = "Apache-2.0"
 
 [entry]
 kind = "native"
 adapter = "rss-reader"
-
-[permissions]
-provides = ["feeds"]
-secrets = ["api_token"]
-
-[health]
-path = "/healthcheck"
-expect_status = [200]
-interval_seconds = 60
-
-[[widgets]]
-id = "unread"
-placement = "section"
-title = "Feeds"
-titles = { es = "Fuentes RSS", pt = "Feeds" }
-capability = "feeds"
-blocks = ["table", "notice"]
-refresh_seconds = 300
-
-[[widgets]]
-id = "unread_total"
-placement = "overview"
-title = "Unread"
-titles = { es = "Sin leer", pt = "Não lidos" }
-capability = "feeds"
-blocks = ["cards"]
-refresh_seconds = 300

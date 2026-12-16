@@ -1,0 +1,18 @@
+manifest_version = 1
+
+[app]
+id = "wiki"
+version = "1.0.0"
+name = "Wiki"
+names = { es = "Wiki", pt = "Wiki" }
+section = "apps"
+icon = "apps"
+levels = ["shortcut", "health"]
+
+[entry]
+kind = "link"
+url = "https://wiki.example.com"
+
+[health]
+path = "/healthz"
+expect_status = [200, 204]

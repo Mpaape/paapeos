@@ -11,8 +11,8 @@ front end draws it. Why the contract exists is in
 > `rss-reader` widget: that output comes from a build with the patch of
 > [Build a native widget](../how-to/build-a-native-widget.md) applied. Plain
 > 0.9 has no `feeds` capability and no `rss-reader` adapter, so it never
-> returns them. The app protocol of 0.10 reuses these types unchanged; see
-> [the widget manifest draft](widget-manifest.md).
+> returns them. The app protocol of 0.10 reuses these types unchanged, and reads what an
+> app sends as untrusted data; see [the app manifest and protocol](app-manifest.md).
 >
 > **Added after 0.9, not released yet:** the `form` and `log` blocks, the
 > `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,

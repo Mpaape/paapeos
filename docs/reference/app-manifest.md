@@ -1,0 +1,283 @@
+# App manifest and app protocol
+
+This page is the contract of an app: the manifest (`paapeos-app.toml`,
+`manifest_version = 1`) and the paapeOS app protocol (`paapeos-app/1`) that
+an app served over HTTP speaks. The decisions behind it are
+[ADR 13](../adr/0013-app-manifest.md) (the manifest) and
+[ADR 14](../adr/0014-app-protocol.md) (the protocol and its threat model).
+To install one, see [install your first app](../tutorials/install-an-app.md);
+to write one, [build an app served over HTTP](../how-to/build-an-http-app.md).
+
+The rules on this page are the core's (`paapeos_core::apps::Manifest`), and
+a refusal names the field and the rule, such as
+`manifest field app.section is not a section of this installation`. The
+JSON Schema [`schema/app-manifest.schema.json`](../../schema/app-manifest.schema.json)
+describes the same shape for editors; where it says less, the core decides.
+Three complete manifests are in [`examples/widgets/`](../../examples/widgets/).
+
+## A manifest at a glance
+
+```toml
+manifest_version = 1
+
+[app]
+id = "personal-finance"
+version = "1.2.0"
+name = "Personal finance"
+names = { es = "Finanzas personales", pt = "Finanças pessoais" }
+section = "finance"
+icon = "wallet"
+levels = ["shortcut", "health", "screen", "actions", "notifications"]
+paapeos = ">=0.10.0, <0.11"
+
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[permissions]
+notify = true
+
+[health]
+path = "/paapeos/v1/health"
+
+[[widgets]]
+id = "bills"
+placement = "screen"
+title = "Bills"
+screen = "bills"
+blocks = ["hero", "table", "notice"]
+
+[[actions]]
+id = "mark_paid"
+label = "Mark as paid"
+role = "operator"
+confirm = "Mark {bill} as paid?"
+audit = { verb = "bill.mark_paid", target = "bill {bill}" }
+
+[[actions.params]]
+name = "bill"
+type = "string"
+max_length = 64
+
+[[events]]
+id = "bill_due"
+title = "A bill is due in three days"
+severity = "warning"
+notify = "opt_in"
+```
+
+## General rules
+
+- `manifest_version` comes first and is `1`. A core refuses a version it
+  does not read.
+- Every table is closed: an unknown key is an error.
+- A manifest is at most 64 KiB.
+- Texts have no control characters, no invisible direction marks
+  (bidirectional overrides, embeddings and isolates, zero-width space, byte
+  order mark) and are not only blanks.
+- Addresses are `http://` or `https://`, with a host, without a user name
+  or password, at most 2048 bytes.
+- **Slugs** (`app.id`, `app.section`, `app.icon`): a lowercase letter, then
+  lowercase letters, digits and `-`, 2 to 32 characters, not ending in `-`.
+- **Local ids** (widgets, screens, actions, parameters, choices, events,
+  kinds of search result): a lowercase letter, then lowercase letters,
+  digits and `_`, at most 32 characters, unique where they are listed.
+- **Translations** (`names`, `titles`, `labels`, `summaries`, `confirms`)
+  are tables with `es` and `pt` only; English is the key without `s`.
+
+## `[app]`
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `id` | slug | yes | Unique in an installation. |
+| `version` | text | yes | Semantic Versioning 2.0 (`1.2.0`, `2.0.0-rc.1`). |
+| `name` | text | yes | 1 to 120 characters. |
+| `names` | translations | no | Same rule. |
+| `summary` | text | no | 1 to 200 characters. |
+| `summaries` | translations | no | Same rule. |
+| `section` | slug | yes | A section of the installation (`GET /api/v1/sections`): a built-in one or one in `[[sections]]`. In a built-in section the app's card and section widgets follow the module's own blocks on its page (`/media` for `media`); in a declared one they make the page `/sections/{id}`. |
+| `icon` | slug | yes | A name of the front end's icon set; an unknown name is drawn as a neutral shape. |
+| `levels` | list | yes | Not empty, no repeats; see [levels](#levels). |
+| `paapeos` | text | no | The core versions it works with: comparators `>=`, `>`, `<=`, `<`, `=` separated by commas (`>=0.10.0, <0.11`). |
+| `homepage` | address | no | |
+| `license` | text | no | An SPDX expression, at most 64 characters. |
+| `authors` | list of text | no | At most 16, each 1 to 120 characters. |
+
+## `[entry]`: the service it talks to
+
+| `kind` | Other keys | What it is | Levels it may offer |
+|---|---|---|---|
+| `http` | `protocol = "paapeos-app/1"` | A program that speaks [the protocol](#the-app-protocol-paapeos-app1). Installed from its address; it serves this manifest. | all |
+| `link` | `url` | A tile that opens an address. | `shortcut`, `health` |
+| `native` | `adapter` | An adapter of this build (`paaped --adapters`). Its data shows in the built-in modules; the manifest places it. The operator may name the `[[services]]` entry it talks to at install. | `shortcut` |
+
+## Levels
+
+| Level | Needs | And back |
+|---|---|---|
+| `shortcut` | nothing | |
+| `health` | `[health]` | `[health]` needs `health` |
+| `overview` | a widget with `placement = "overview"` | such a widget needs `overview` |
+| `screen` | a widget with `placement = "section"` or `"screen"` | such a widget needs `screen` |
+| `actions` | an `[[actions]]` entry | `[[actions]]` needs `actions` |
+| `notifications` | an `[[events]]` entry | `[[events]]` needs `notifications` |
+| `search` | `[search]` | `[search]` needs `search` |
+
+## `[permissions]`: what the app asks for
+
+| Key | Type | For | Meaning |
+|---|---|---|---|
+| `provides` | capabilities | `native` | Exactly the capabilities of its adapter. |
+| `reads` | capabilities | `http` | Capabilities of the core it asks to read back, at most 16. |
+| `notify` | boolean | `http` | Whether its events may become notifications. |
+
+A capability is one of `machines`, `alerts`, `checks`, `cluster`,
+`volumes`, `models`, `vault`, `code`, `media`, `downloads`, `wanted`,
+`requests`. Asking is not having: the operator **grants** at install
+(`grants.reads`, `grants.actions`, `grants.notify`), nothing by default and
+never more than asked, and an update keeps only what the new manifest still
+asks for.
+
+## `[health]`
+
+| Key | Default | Rule |
+|---|---|---|
+| `path` | the address itself | Starts with `/`; no `..`, `//`, `?`, `#`, `\` or spaces; at most 200 bytes. |
+| `expect_status` | any `2xx` | Each from 100 to 599, at most 16, no repeats. |
+| `interval_seconds` | 60 | 15 to 3600. |
+| `timeout_seconds` | 5 | 1 to 30. |
+
+The host of the checked address must be in `[app_platform] allowed_hosts`.
+A change of health is an event (`health_changed`, subject `app:<id>`).
+
+## `[[widgets]]`
+
+At most 16.
+
+| Key | Required | Rule |
+|---|---|---|
+| `id` | yes | Local id. |
+| `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a screen of its own). |
+| `title`, `titles` | yes, no | 1 to 120 characters. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`. Not empty, no repeats. Any other block is dropped. |
+| `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
+| `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer. |
+
+## `[[actions]]`
+
+At most 32.
+
+| Key | Required | Rule |
+|---|---|---|
+| `id` | yes | Local id; the app serves it at `POST /paapeos/v1/actions/{id}`. |
+| `label`, `labels` | yes, no | 1 to 60 characters. |
+| `role` | yes | `operator`. |
+| `confirm`, `confirms` | yes, no | 1 to 200 characters; `{param}` placeholders name declared parameters. |
+| `audit.verb` | yes | Dotted lowercase words (`bill.mark_paid`), at most 64 bytes. Recorded as `app.<app id>.<verb>`. |
+| `audit.target` | no | What it acts on, with `{param}` placeholders; 1 to 200 characters. |
+| `danger` | no | Drawn as a destructive button. |
+| `params` | no | At most 8. |
+
+`[[actions.params]]`:
+
+| Key | Required | Rule |
+|---|---|---|
+| `name` | yes | Local id. |
+| `type` | yes | `string`, `integer`, `boolean` or `choice`. |
+| `label`, `labels` | no | 1 to 60 characters. |
+| `required` | no | `true` by default. |
+| `max_length` | `string` only | 1 to 1024; 256 by default. |
+| `minimum`, `maximum` | `integer` only | `minimum` ≤ `maximum`. |
+| `choices` | `choice` only, required | 1 to 32 local ids, no repeats. |
+| `audited` | no | `true` by default; `false` keeps the value out of the audit log. |
+
+## `[[events]]`
+
+At most 32.
+
+| Key | Required | Rule |
+|---|---|---|
+| `id` | yes | Local id. |
+| `title`, `titles` | yes, no | 1 to 120 characters. |
+| `severity` | yes | `info`, `warning` or `critical`. |
+| `notify` | no | `off` (the default: recorded only) or `opt_in` (a person may subscribe), which needs `permissions.notify = true`. |
+| `attention` | no | Whether an unresolved event needs attention. |
+
+## `[search]`
+
+| Key | Required | Rule |
+|---|---|---|
+| `kinds` | yes | 1 to 8 local ids. |
+| `min_query` | no | 1 to 16; 2 by default. |
+| `max_results` | no | 1 to 50; 10 by default. |
+
+## Versions
+
+- `manifest_version` is the format. Within version 1 a release may add
+  optional keys; it never adds a required key, changes a default or removes
+  a key.
+- `app.version` is the app's. An update replaces the installed manifest only
+  with a **newer** version; the same version may only change the grants; a
+  manifest that changed without a new version is refused.
+- Every manifest an app was installed or updated with is kept, with its
+  revision and time (`GET /api/v1/apps/installed/{id}`).
+
+## The app protocol (`paapeos-app/1`)
+
+What an `http` app serves, relative to the address the operator installed it
+at. The core asks; the app answers. Every answer with a body is
+`application/json`, at most 256 KiB; redirects are followed only on the same
+scheme, host and port.
+
+### Requests from the core
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer <secret>`: the app's secret, made by the core at install and shown once to the operator. Not sent for the manifest. The app refuses any other call without it (`401`). |
+| `Accept-Language` | `en`, `es` or `pt`. |
+| `X-Paapeos-Version` | The core's version. |
+| `X-Paapeos-Request` | A unique id; the same on a retry of an action. |
+| `X-Paapeos-Actor`, `X-Paapeos-Role` | For a call made for a person: their name and role, for the app's records only. The core already decided what is allowed. |
+
+### Routes
+
+| Method and path | Level | Answer |
+|---|---|---|
+| `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
+| `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
+| `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
+| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once. |
+| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
+| `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
+
+### What the core does with an answer
+
+Everything is untrusted data:
+
+- **Screens.** Each block is read on its own; one that cannot be read
+  becomes a notice. Only the widget's declared block types are kept, at most
+  32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
+  columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
+  points, 2 KiB per text, control characters removed. A link, a card's
+  address or a card's action is kept only when `http` or `https`. Commands,
+  forms, logs, internal targets (`open` cells, `target`) and module links
+  are dropped. An overview widget keeps one block.
+- **Actions.** The core checks the role, the grant and every parameter
+  against its declaration (no unknown name, every required one, its type and
+  bounds), writes `requested` to the audit log, calls the app, and writes the
+  outcome: `succeeded`, or `failed` with the app's message (cut to 500
+  characters), or with why the app could not be asked or understood.
+- **Events.** Read at most once a minute, at most 100 a call; an undeclared
+  id is dropped; the severity is the declaration's; texts cut to 500
+  characters, keys to 128; an address only when `http` or `https`. The
+  cursor is kept before the events are published.
+- **Search.** Only declared kinds, at most `max_results`; an address only
+  when `http` or `https`; a screen only when the app declares it.
+
+### Reading back
+
+With `reads` granted, the app reads a capability's data at
+`GET /api/v1/apps/self/capabilities/{capability}` on the core, with
+`Authorization: Bearer <secret>`. The answer is the capability's part of
+its module, each piece a [section](api.md#sections) (`ready`,
+`not_configured` or `failed`). The secret reaches no other route.

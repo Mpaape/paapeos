@@ -95,7 +95,7 @@ fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Response> {
 /// The person calling an operator's route. A browser session must send its
 /// CSRF token in `X-CSRF-Token`, from this site; the use case checks the
 /// role and audits.
-fn person(caller: &Caller, headers: &HeaderMap) -> Result<Principal, Response> {
+pub(crate) fn person(caller: &Caller, headers: &HeaderMap) -> Result<Principal, Response> {
     let Some(principal) = caller.principal.clone().filter(|_| caller.is_person()) else {
         return Err(plain(
             StatusCode::UNAUTHORIZED,

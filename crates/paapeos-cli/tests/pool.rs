@@ -73,6 +73,7 @@ async fn serve(pool: bool) -> (String, Option<Arc<Pool>>) {
         server: ServerSettings::default(),
         auth: Auth::from_settings(&auth).unwrap(),
         i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

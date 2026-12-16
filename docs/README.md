@@ -12,6 +12,7 @@ crate documentation.
 - [Your first paapeOS on Kubernetes](tutorials/first-deploy-kubernetes.md)
 - [Your first adapter](tutorials/first-adapter.md)
 - [Add a machine to the pool and run your first task](tutorials/add-a-machine-to-the-pool.md)
+- [Install your first app](tutorials/install-an-app.md)
 
 ## How-to guides: get something done
 
@@ -25,6 +26,8 @@ crate documentation.
 - [Build Rust code with the pool](how-to/build-with-the-pool.md), with a shared compiler cache
 - [Use Kubernetes nodes as machines of the pool](how-to/use-kubernetes-nodes-as-machines.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
+- [Build an app served over HTTP](how-to/build-an-http-app.md)
+- [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
@@ -45,7 +48,7 @@ crate documentation.
 - [The machine agent](reference/agent.md): `paapeos-agent`, its commands, files and runners
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
-- [App and widget manifest](reference/widget-manifest.md) ([português](reference/widget-manifest.pt-BR.md)): draft for 0.10
+- [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
 
 ## Explanation: understand
 

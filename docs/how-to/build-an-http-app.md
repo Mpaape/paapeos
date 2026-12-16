@@ -1,0 +1,117 @@
+# How to build an app served over HTTP
+
+An app served over HTTP is a program of your own, in any language, that
+speaks the paapeOS app protocol (`paapeos-app/1`): paapeOS asks it for its
+manifest, its screens, its events and its search results, and asks it to
+carry out actions it has already checked and audited. This guide builds
+one step by step. The contract is the
+[app manifest and protocol reference](../reference/app-manifest.md); why it
+works this way is [ADR 14](../adr/0014-app-protocol.md).
+
+## 1. Serve the manifest
+
+Write the manifest as TOML, then serve the same structure as JSON at
+`GET /.well-known/paapeos/manifest`, without asking for a secret. A
+complete example is
+[`examples/widgets/personal-finance/paapeos-app.toml`](../../examples/widgets/personal-finance/paapeos-app.toml).
+Declare only what you serve: every level needs its declaration, and every
+declaration its level.
+
+## 2. Check the secret
+
+Every other call carries `Authorization: Bearer <secret>`. The secret is
+made by paapeOS when an operator installs your app, and shown to them once;
+they give it to your app (an environment variable or a file). Refuse any
+call without it with `401`.
+
+## 3. Serve screens as blocks
+
+For each widget, serve `GET /paapeos/v1/screens/{screen}` as
+`{"blocks": [...]}` in the language of `Accept-Language`. Blocks are the
+core's [screen blocks](../reference/blocks.md): `hero`, `table`, `cards`,
+`notice`. paapeOS keeps only the types the widget declares and drops
+anything that is not data (commands, forms, links that are not `http` or
+`https`), so send data, not markup.
+
+```json
+{"blocks": [
+  {"type": "notice", "title": "", "tone": "good",
+   "text": "Nothing is overdue.", "detail": null, "code": null}
+]}
+```
+
+## 4. Carry out actions
+
+For each action, accept `POST /paapeos/v1/actions/{id}` with
+`{"request_id", "params"}` and answer
+`{"outcome": "succeeded" | "failed", "message": "..."}`. paapeOS has already
+checked that the caller is an operator, that the operator granted your app
+this action, and every parameter against its declaration. Carry out one
+`request_id` at most once: a retry sends the same id. `X-Paapeos-Actor`
+names the person, for your records.
+
+## 5. Report events
+
+Serve `GET /paapeos/v1/events?after={cursor}` as
+`{"events": [{"id", "key", "text", "url", "resolved"}], "next": "<cursor>"}`.
+paapeOS asks at most once a minute and keeps `next`; send only what came
+after `after`. An event notifies people only if your manifest says
+`notify = "opt_in"` and `permissions.notify = true`, the operator granted
+`notify`, and the person subscribed to `app:<your id>`.
+
+## 6. Read back what you were granted
+
+With `permissions.reads` asked and granted, read the core's data with your
+secret:
+
+```sh
+curl -H "Authorization: Bearer $PAAPEOS_APP_SECRET" \
+  https://paapeos.example.org/api/v1/apps/self/capabilities/machines
+```
+
+Each piece is a section: `ready`, `not_configured` or `failed`.
+
+## 7. Install it
+
+On the server, allow your app's host and turn apps on:
+
+```toml
+[app_platform]
+enabled = true
+allowed_hosts = ["192.0.2.40:8080"]
+```
+
+Then, as an operator, install it from its address, granting only what it
+needs:
+
+```sh
+paapeos app install --endpoint http://192.0.2.40:8080 \
+  --grant-action mark_paid --grant-notify
+```
+
+Give the secret it prints to your app, then check a widget:
+
+```sh
+paapeos app screen personal-finance bills
+```
+
+## 8. Release a new version
+
+Raise `app.version` in the manifest your app serves, then:
+
+```sh
+paapeos app update personal-finance
+```
+
+An update keeps the grants the new manifest still asks for, and grants
+nothing new unless the operator names it (`--grant-...`).
+
+## Troubleshooting
+
+| Refusal | Means |
+|---|---|
+| `host_not_allowed` | the address's host is not in `[app_platform] allowed_hosts` |
+| `unreachable` | the app did not answer in time, answered something other than JSON, more than 256 KiB, or redirected to another host |
+| `invalid`, with a `field` | the manifest breaks a rule; the field says where |
+| `not_granted` | the operator did not grant this action or capability |
+| `conflict` | the version is not newer, or the manifest changed without a new version |

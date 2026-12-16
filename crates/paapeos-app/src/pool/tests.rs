@@ -1916,3 +1916,49 @@ fn the_service_carries_the_pool_only_when_given_one() {
     let service = service.with_pool(Arc::new(lab.pool));
     assert!(service.pool().is_some_and(|pool| pool.settings().enabled));
 }
+
+#[tokio::test]
+async fn a_task_that_finishes_is_published_once() {
+    use crate::events::{publishing_pool, Bus};
+    use paapeos_core::events::EventKind;
+    use paapeos_core::ports::EventLog;
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let bus = Arc::new(
+        Bus::new(store.clone(), clock.clone(), 1000, 4)
+            .await
+            .unwrap(),
+    );
+    let (pool_store, pool_audit) = publishing_pool(store.clone(), store.clone(), bus);
+    let pool = Pool::new(pool_store, pool_audit, clock, settings());
+    let submitted = pool
+        .submit(&operator(), request("one", RetryPolicy::Never, 1000))
+        .await
+        .unwrap();
+    pool.cancel(&operator(), submitted.task.id).await.unwrap();
+    let page = store.read(0, 100).await.unwrap();
+    // Published after the audit record of the cancel, never before it.
+    let audit = store.recent(100).await.unwrap();
+    assert!(audit
+        .iter()
+        .any(|e| e.action == actions::CANCEL && e.outcome == AuditOutcome::Succeeded));
+    let finished: Vec<&EventKind> = page
+        .events
+        .iter()
+        .map(|event| &event.kind)
+        .filter(|kind| matches!(kind, EventKind::TaskFinished { .. }))
+        .collect();
+    assert_eq!(
+        finished,
+        [&EventKind::TaskFinished {
+            task: submitted.task.id.0,
+            state: "cancelled".into()
+        }]
+    );
+    // Cancelling again changes nothing and publishes nothing.
+    let _ = pool.cancel(&operator(), submitted.task.id).await;
+    assert_eq!(
+        store.read(0, 100).await.unwrap().events.len(),
+        page.events.len()
+    );
+}

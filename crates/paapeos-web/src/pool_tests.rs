@@ -72,6 +72,7 @@ fn lab(mode: &str) -> Lab {
             false,
         ),
         i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
     });
     Lab {

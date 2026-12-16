@@ -1,14 +1,18 @@
 #![doc = include_str!("../README.md")]
 
 pub mod api;
+pub mod apps;
 pub mod config;
+pub mod events;
 pub mod model;
 pub mod pool;
 pub mod ports;
 pub mod presentation;
 pub mod section;
+pub mod sections;
 pub mod service;
 pub mod session;
+pub mod strict;
 
 pub use section::Section;
 

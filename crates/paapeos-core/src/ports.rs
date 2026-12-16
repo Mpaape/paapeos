@@ -43,6 +43,8 @@
 //!
 //! [`Section::NotConfigured`]: crate::Section::NotConfigured
 
+use crate::apps::{AppId, AppRecord, ManifestRevision};
+use crate::events::{Event, EventKind, EventPage, Notification, Topic};
 use crate::model::{
     Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Downloads, Filesystem, Health,
     HealthSample, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback, Pool,
@@ -1054,6 +1056,285 @@ impl Clock for ManualClock {
     fn now_unix(&self) -> u64 {
         self.0.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
+
+/// The durable log of events (ADR 15). A **write** port, append-only,
+/// bounded by a retention.
+///
+/// Implemented by paapeOS's own store. The bus appends to it before any
+/// subscriber hears of an event, so what a subscriber reads from its cursor
+/// is everything that happened since, unless the retention dropped it,
+/// which [`EventPage::missed`] counts.
+#[async_trait]
+pub trait EventLog: Send + Sync {
+    /// Appends `kind` at `unix` seconds with the next sequence number, and
+    /// drops the oldest events beyond `retention`.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be written; the event was then not appended.
+    async fn append(&self, kind: EventKind, unix: u64, retention: u64) -> ProviderResult<Event>;
+
+    /// At most `limit` events after the sequence number `after`, oldest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be read.
+    async fn read(&self, after: u64, limit: usize) -> ProviderResult<EventPage>;
+
+    /// The sequence number of the last event appended; 0 when none was.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be read.
+    async fn last(&self) -> ProviderResult<u64>;
+}
+
+/// Where use cases publish events: the in-process bus (ADR 15).
+///
+/// Publishing waits while the bus is full (back-pressure) and returns once
+/// the event is in the durable log, so an event that was published is never
+/// lost by a subscriber that is slow or restarts.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::events::{Event, EventKind};
+/// use paapeos_core::ports::{EventSink, ProviderResult};
+/// use std::sync::Mutex;
+///
+/// #[derive(Default)]
+/// struct Recorder(Mutex<Vec<EventKind>>);
+///
+/// #[async_trait]
+/// impl EventSink for Recorder {
+///     async fn publish(&self, kind: EventKind) -> ProviderResult<Event> {
+///         let mut all = self.0.lock().unwrap();
+///         all.push(kind.clone());
+///         Ok(Event { seq: all.len() as u64, at: "1970-01-01T00:00:00Z".into(), kind })
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait EventSink: Send + Sync {
+    /// Appends `kind` to the log and wakes the subscribers.
+    ///
+    /// # Errors
+    ///
+    /// When the log cannot be written; the event was not published.
+    async fn publish(&self, kind: EventKind) -> ProviderResult<Event>;
+}
+
+/// The installed apps (ADR 13). A **write** port.
+///
+/// Every write compares the stored revision first, so two operators who
+/// change the same app at once cannot both win: the second is told.
+#[async_trait]
+pub trait AppStore: Send + Sync {
+    /// Every installed app, by id.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn apps(&self) -> ProviderResult<Vec<AppRecord>>;
+
+    /// The app with this id.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn app(&self, id: &AppId) -> ProviderResult<Option<AppRecord>>;
+
+    /// Writes `record` when the stored app's revision is `expected`, or
+    /// when there is none and `expected` is `None`; keeps its manifest as
+    /// the revision `record.app.revision`. Returns `false`, writing
+    /// nothing, when the stored revision is another.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn put_app(&self, record: AppRecord, expected: Option<u64>) -> ProviderResult<bool>;
+
+    /// Removes the app and its manifest revisions when its revision is
+    /// `expected`. Returns `false`, removing nothing, otherwise.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn remove_app(&self, id: &AppId, expected: u64) -> ProviderResult<bool>;
+
+    /// Every manifest the app was installed or updated with, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn manifests(&self, id: &AppId) -> ProviderResult<Vec<ManifestRevision>>;
+}
+
+/// The notification centre's records: what each person subscribed to, and
+/// their notifications with their read state. A **write** port.
+#[async_trait]
+pub trait NotificationStore: Send + Sync {
+    /// The topics `user` subscribed to.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn subscriptions(&self, user: &str) -> ProviderResult<Vec<Topic>>;
+
+    /// Replaces the topics `user` subscribed to.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn set_subscriptions(&self, user: &str, topics: Vec<Topic>) -> ProviderResult<()>;
+
+    /// Every person with at least one topic, and their topics.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn subscribers(&self) -> ProviderResult<Vec<(String, Vec<Topic>)>>;
+
+    /// In one transaction: gives `event` to each of `users` as an unread
+    /// notification (keeping each person's newest `keep`), and moves the
+    /// delivery cursor to `event.seq`. Delivering an event at or before
+    /// the cursor again changes nothing, so a delivery that is retried
+    /// after a crash never doubles a notification.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written; nothing was then delivered.
+    async fn deliver(&self, event: &Event, users: &[String], keep: usize) -> ProviderResult<()>;
+
+    /// The sequence number of the last event delivered; 0 at first.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn delivered(&self) -> ProviderResult<u64>;
+
+    /// The newest `limit` notifications of `user`, newest first; only the
+    /// unread ones when `unread_only`.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn notifications(
+        &self,
+        user: &str,
+        unread_only: bool,
+        limit: usize,
+    ) -> ProviderResult<Vec<Notification>>;
+
+    /// How many notifications of `user` are unread.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn unread(&self, user: &str) -> ProviderResult<u64>;
+
+    /// Marks the notification `id` of `user` read, or every one when `id`
+    /// is `None`. Returns how many changed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64>;
+}
+
+/// Who a call of the core to an app is made for, and how it is told
+/// (ADR 14). How each part travels is the transport adapter's business.
+#[derive(Clone, Copy)]
+pub struct AppCall<'a> {
+    /// Where the operator installed the app, as they gave it.
+    pub endpoint: &'a str,
+    /// The secret the app shares with the core, proving the call comes
+    /// from it; `None` only for the manifest, which an app gives to anyone.
+    pub secret: Option<&'a str>,
+    /// The reader's language code (`en`, `es`, `pt`).
+    pub lang: &'a str,
+    /// The person the call is made for, for the app's own records only.
+    pub actor: Option<&'a crate::model::Principal>,
+    /// A unique id for the call; the same on a retry of an action.
+    pub request_id: &'a str,
+}
+
+impl std::fmt::Debug for AppCall<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppCall")
+            .field("endpoint", &self.endpoint)
+            .field("secret", &self.secret.map(|_| "<redacted>"))
+            .field("lang", &self.lang)
+            .field("actor", &self.actor)
+            .field("request_id", &self.request_id)
+            .finish()
+    }
+}
+
+/// What the core asks an app, in the app protocol's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRequest<'a> {
+    /// Its manifest.
+    Manifest,
+    /// The blocks of one of its screens.
+    Screen {
+        /// The screen's id, as a widget declares it.
+        screen: &'a str,
+    },
+    /// To carry out one of its actions, already checked and audited.
+    Action {
+        /// The action's id.
+        action: &'a str,
+        /// The request as JSON: its id and the checked parameters.
+        body: &'a [u8],
+    },
+    /// Its events after a cursor it gave before (empty the first time).
+    Events {
+        /// The cursor.
+        after: &'a str,
+    },
+    /// Results for a search.
+    Search {
+        /// What to look for.
+        query: &'a str,
+        /// Most results.
+        limit: u32,
+    },
+}
+
+/// What reaches apps outside the binary (ADR 14): the transport of the app
+/// protocol, with its limits. A **read and write** port: an action changes
+/// something in the app.
+///
+/// The adapter bounds every call (a time limit, a size limit on the
+/// answer, the app's address only) and returns the answer's bytes unread:
+/// the use cases parse them as untrusted data. How a request, the secret
+/// and the call's details travel is the adapter's; the core names none of
+/// it.
+#[async_trait]
+pub trait AppClient: Send + Sync {
+    /// Asks the app at the call's endpoint, and returns its answer.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Timeout`], [`ProviderError::Unreachable`],
+    /// [`ProviderError::Unauthorized`] when the app refuses the secret,
+    /// [`ProviderError::NotFound`] when it has no such thing, and
+    /// [`ProviderError::Invalid`] for an answer that is not data, is too
+    /// large, or comes from elsewhere.
+    async fn ask(&self, call: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>>;
+
+    /// Whether the app at `address` answers as its health `check` says it
+    /// should, within the check's time limit.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Invalid`] for an address the adapter cannot use;
+    /// an app that does not answer is not up, not an error.
+    async fn is_up(&self, address: &str, check: &crate::apps::HealthCheck) -> ProviderResult<bool>;
 }
 
 /// The providers that are plugged in. `None` or empty means "not configured".

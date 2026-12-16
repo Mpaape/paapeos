@@ -25,6 +25,9 @@ paapeOS is a control panel for one owner's lab. It is meant to be reached from a
 | The live state: machines, workloads, alerts, app addresses | the same | `[auth] mode = "token"` |
 | The workloads of the cluster | anyone who can call an action | operator token, `[actions] restart_namespaces`, audit log |
 | API tokens | anyone who reads the configuration file | only hashes are stored; token files are read once |
+| The server's reach on the network, through installed apps | an app's author, a manifest, an operator's mistake | apps off by default; the server contacts an app only at a host in `[app_platform] allowed_hosts`, checked on every call; no redirect to another origin; bounded answers ([ADR 14](../adr/0014-app-protocol.md)) |
+| The front ends, through what an app sends | an app's author | blocks only, read as untrusted data: undeclared types, commands, forms, internal links and non-web addresses dropped, texts cut and cleaned |
+| An app's secret | anyone who reads the state file | made at install, shown once; it reaches only the route where the app reads back what it was granted |
 
 ### Open mode exposes everything it reads
 
@@ -71,6 +74,9 @@ Do not expose paapeOS to the internet.
 | Who may act, where, and the audit | `paapeos_app::Service::restart` |
 | Security headers on every answer | `paapeos-web`, `lib.rs` (`CONTENT_SECURITY_POLICY`) |
 | Redirects only to the same host, never to `http` | `paapeos_providers::http::client` |
+| What an app may read, run and notify; its answers read as untrusted data | `paapeos_app::apps` (`Apps`, `sanitize`) |
+| An app's calls: time, size, JSON only, one origin | `paapeos_providers::app_protocol` |
+| Who is notified of what | `paapeos_app::events::Notifier` |
 | Tokens only from files, never ignored in silence | `paapeos_providers::registry` (`TokenUse`) |
 
 The decisions behind these rules are [ADR 4](../adr/0004-actions-with-tokens-and-audit.md)
