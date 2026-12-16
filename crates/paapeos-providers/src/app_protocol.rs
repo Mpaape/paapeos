@@ -31,6 +31,53 @@ pub const ANSWER_MAX_BYTES: usize = 256 * 1024;
 /// Most redirects followed, all on the same origin.
 const REDIRECTS_MAX: usize = 3;
 
+/// Resolves an app's host name and refuses the addresses no app of the
+/// homelab lives at: loopback, unspecified, link-local (cloud metadata
+/// services among them), multicast and broadcast. A name whose DNS was
+/// turned to point there (DNS rebinding) cannot reach the server's own
+/// services that way. An address written in `[app_platform] allowed_hosts`
+/// as an IP is not resolved, so an owner may still allow one on purpose.
+struct AppResolver;
+
+/// Whether no app may be reached at `ip` through a name.
+fn refused_address(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_unspecified()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            let mapped = v6.to_ipv4_mapped();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || mapped.is_some_and(|v4| refused_address(std::net::IpAddr::V4(v4)))
+        }
+    }
+}
+
+impl reqwest::dns::Resolve for AppResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let allowed: Vec<std::net::SocketAddr> = found
+                .filter(|address| !refused_address(address.ip()))
+                .collect();
+            if allowed.is_empty() {
+                return Err(
+                    format!("{host} resolves only to addresses no app may be reached at").into(),
+                );
+            }
+            Ok(Box::new(allowed.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 /// The app protocol over HTTP.
 #[derive(Clone)]
 pub struct HttpAppClient {
@@ -76,6 +123,7 @@ impl HttpAppClient {
             .timeout(timeout)
             .connect_timeout(timeout)
             .redirect(policy)
+            .dns_resolver(std::sync::Arc::new(AppResolver))
             .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| {

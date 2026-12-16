@@ -46,8 +46,12 @@ The app reads back a capability with the same secret at
 | A hostile manifest | Bounded and closed (ADR 12), parsed as data. |
 | The secret leaks from the store | It is kept in the state file, which holds the audit log too: protect it as the configuration. Removing an app forgets it; re-installing makes a new one. |
 
+| A name in the allowed list is pointed elsewhere by its DNS (rebinding) | The adapter resolves names itself and refuses loopback, unspecified, link-local (cloud metadata), multicast and broadcast addresses; an address written as an IP is not resolved, so an owner may allow one on purpose. |
+
 What it does **not** defend against: an app that lies in its own data (the
-screens say what the app says), and a compromised host in the allowed list.
+screens say what the app says), a compromised host in the allowed list, and
+a name whose DNS is turned to another private host of the network: list
+names only from a zone you trust, or list addresses.
 
 ### The port and the transport
 

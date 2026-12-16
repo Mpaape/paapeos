@@ -291,3 +291,41 @@ async fn posts_an_action_and_checks_health_without_reading_it() {
         .await
         .is_err());
 }
+
+#[test]
+fn addresses_no_app_lives_at_are_refused() {
+    for refused in [
+        "127.0.0.1",
+        "0.0.0.0",
+        "169.254.169.254",
+        "224.0.0.1",
+        "::1",
+        "fe80::1",
+        "::ffff:127.0.0.1",
+    ] {
+        assert!(refused_address(refused.parse().unwrap()), "{refused}");
+    }
+    for allowed in ["192.0.2.40", "10.0.0.5", "2001:db8::1"] {
+        assert!(!refused_address(allowed.parse().unwrap()), "{allowed}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_resolves_to_loopback_is_not_contacted() {
+    let (endpoint, seen) = serve(String::new()).await;
+    let port = endpoint.rsplit(':').next().unwrap();
+    let actor = actor();
+    // `localhost` resolves to loopback: the call never reaches the server.
+    let named = format!("http://localhost:{port}");
+    let error = client()
+        .ask(call(&named, &actor), screen("ok"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ProviderError::Unreachable(_)), "{error:?}");
+    assert!(seen.headers.lock().unwrap().is_empty());
+    // The same server, written as an address, is reached.
+    assert!(client()
+        .ask(call(&endpoint, &actor), screen("ok"))
+        .await
+        .is_ok());
+}

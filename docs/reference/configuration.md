@@ -184,7 +184,7 @@ Installed apps ([ADR 12](../adr/0012-app-manifest.md), [ADR 13](../adr/0013-app-
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `false` | Whether operators may install apps, and whether installed apps are asked, checked and shown. Off, installed apps keep their records and are contacted by nothing. |
-| `allowed_hosts` | list of strings | `[]` | The only places paapeOS contacts for an app, as `host` or `host:port` (`192.0.2.40:8080`, `finance.example.com`), compared without case: an app served over HTTP, and the health check of a link app. Checked at install and on every call, so taking a host out stops its app at once. Empty refuses every app served over HTTP. |
+| `allowed_hosts` | list of strings | `[]` | The only places paapeOS contacts for an app, as `host` or `host:port` (`192.0.2.40:8080`, `finance.example.com`), compared without case: an app served over HTTP, and the health check of a link app. Checked at install and on every call, so taking a host out stops its app at once. A name is resolved by paapeOS, which refuses one that resolves to loopback, link-local or multicast addresses; list names only from a DNS zone you trust, or list addresses. Empty refuses every app served over HTTP. |
 
 How to: [install your first app](../tutorials/install-an-app.md), [build an app served over HTTP](../how-to/build-an-http-app.md).
 
