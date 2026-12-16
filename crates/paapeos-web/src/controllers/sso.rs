@@ -10,7 +10,6 @@ use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::{Extension, Form, Json};
-use maud::Markup;
 use paapeos_app::sessions::SessionError;
 use paapeos_app::sso::{Callback, Secrets, SsoError};
 use paapeos_core::model::time;
