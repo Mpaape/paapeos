@@ -471,4 +471,4 @@ mod pool;
 #[cfg(test)]
 mod tests;
 
-pub use pool::PublishingPoolStore;
+pub use pool::{publishing_pool, PublishingAuditLog, PublishingPoolStore};

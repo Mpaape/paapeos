@@ -5,7 +5,7 @@ mod settings;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use paapeos_app::apps::{Apps, AppsSettings};
-use paapeos_app::events::{Bus, Notifier, PublishingPoolStore};
+use paapeos_app::events::{publishing_pool, Bus, Notifier};
 use paapeos_app::pool::{Pool, RunnerOptions};
 use paapeos_app::ActionLimit;
 use paapeos_app::Service;
@@ -234,9 +234,11 @@ async fn main() -> anyhow::Result<()> {
                 "[pool] is on but [state] has no path: machines, credentials and tasks are lost on restart, and every machine must join again"
             );
         }
+        let (pool_store, pool_audit) =
+            publishing_pool(stores.pool.clone(), stores.audit.clone(), bus.clone());
         let mut pool = Pool::new(
-            Arc::new(PublishingPoolStore::new(stores.pool.clone(), bus.clone())),
-            stores.audit.clone(),
+            pool_store,
+            pool_audit,
             Arc::new(SystemClock),
             config.pool.clone(),
         );

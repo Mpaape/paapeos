@@ -39,8 +39,13 @@ notification may cost an audit record.
    server-sent events (`GET /api/v1/events/stream`) that resume from
    `Last-Event-ID`.
 7. **The pool is watched, not changed.** A wrapper of the pool's store
-   publishes `task_finished` when a commit moves a task into a final state;
-   the pool's logic and its acceptance tests are untouched.
+   notes when a commit moves a task into a final state, and a wrapper of
+   its audit log publishes `task_finished` once the pool's next audit
+   record is written, so the event never comes before the record of what
+   ended the task. When the stored task cannot be read to tell, the event
+   is published anyway. A crash between the commit and that record loses
+   the event, never the record. The pool's logic and its acceptance tests
+   are untouched.
 
 ## Consequences
 

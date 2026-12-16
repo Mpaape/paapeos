@@ -1,28 +1,100 @@
-//! The machine pool's store, publishing when a task finishes.
+//! The machine pool's store and audit log, publishing when a task
+//! finishes.
+//!
+//! The store notes which commit moves a task into a final state; the audit
+//! log publishes what was noted once the pool's next record is written, so
+//! the event never comes before the audit record of what ended the task
+//! (ADR 14, "audit first").
 
 use paapeos_core::async_trait;
 use paapeos_core::events::EventKind;
+use paapeos_core::model::AuditEvent;
 use paapeos_core::pool::{
     Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
     SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
 };
-use paapeos_core::ports::{EventSink, MachineRegistry, PoolStore, ProviderResult, TaskStore};
-use std::sync::Arc;
+use paapeos_core::ports::{
+    AuditLog, EventSink, MachineRegistry, PoolStore, ProviderResult, TaskStore,
+};
+use std::sync::{Arc, Mutex};
 
-/// A [`PoolStore`] that publishes [`EventKind::TaskFinished`] when a commit
-/// moves a task into a final state. The pool's own logic is unchanged: this
-/// only watches what it writes.
-pub struct PublishingPoolStore {
-    inner: Arc<dyn PoolStore>,
+/// Finished tasks noted by the store, waiting for the audit record.
+type Noted = Arc<Mutex<Vec<EventKind>>>;
+
+/// The pool's store and audit log, wrapped to publish finished tasks.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::events::{publishing_pool, Bus};
+/// use paapeos_core::ports::SystemClock;
+/// use paapeos_store::MemoryStore;
+/// use std::sync::Arc;
+///
+/// let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+/// let store = Arc::new(MemoryStore::default());
+/// let bus = runtime.block_on(Bus::new(store.clone(), Arc::new(SystemClock), 100, 4))?;
+/// let (pool_store, pool_audit) = publishing_pool(store.clone(), store, Arc::new(bus));
+/// # let _ = (pool_store, pool_audit);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn publishing_pool(
+    store: Arc<dyn PoolStore>,
+    audit: Arc<dyn AuditLog>,
+    events: Arc<dyn EventSink>,
+) -> (Arc<PublishingPoolStore>, Arc<PublishingAuditLog>) {
+    let noted = Noted::default();
+    (
+        Arc::new(PublishingPoolStore {
+            inner: store,
+            noted: noted.clone(),
+        }),
+        Arc::new(PublishingAuditLog {
+            inner: audit,
+            noted,
+            events,
+        }),
+    )
+}
+
+/// The pool's audit log: after each record it writes, it publishes the
+/// finished tasks the store noted.
+pub struct PublishingAuditLog {
+    inner: Arc<dyn AuditLog>,
+    noted: Noted,
     events: Arc<dyn EventSink>,
 }
 
-impl PublishingPoolStore {
-    /// `inner`, publishing to `events`.
-    #[must_use]
-    pub fn new(inner: Arc<dyn PoolStore>, events: Arc<dyn EventSink>) -> PublishingPoolStore {
-        PublishingPoolStore { inner, events }
+#[async_trait]
+impl AuditLog for PublishingAuditLog {
+    async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+        self.inner.record(event).await?;
+        let noted: Vec<EventKind> = std::mem::take(
+            &mut *self
+                .noted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for kind in noted {
+            // A publish that fails is counted by the bus; the task's
+            // records and the audit log are the truth either way.
+            let _ = self.events.publish(kind).await;
+        }
+        Ok(())
     }
+
+    async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+        self.inner.recent(limit).await
+    }
+}
+
+/// A [`PoolStore`] that notes [`EventKind::TaskFinished`] when a commit
+/// moves a task into a final state, for [`PublishingAuditLog`] to publish.
+/// The pool's own logic is unchanged: this only watches what it writes.
+pub struct PublishingPoolStore {
+    inner: Arc<dyn PoolStore>,
+    noted: Noted,
 }
 
 #[async_trait]
@@ -73,7 +145,9 @@ impl TaskStore for PublishingPoolStore {
 
     async fn commit(&self, changes: Changes) -> StoreResult<()> {
         // A task finishes when the version this commit replaces was not
-        // final; the commit fails unless that version is still stored.
+        // final; the commit fails unless that version is still stored. When
+        // the stored version cannot be read, the task is taken as finishing:
+        // an event told twice is better than one lost.
         let mut finishing = Vec::new();
         for write in &changes.tasks {
             let (task, Some(expected)) = (&write.record, write.expected) else {
@@ -82,24 +156,23 @@ impl TaskStore for PublishingPoolStore {
             if !task.state.is_final() {
                 continue;
             }
-            if let Ok(Some(stored)) = self.inner.task(task.id).await {
-                if stored.version == expected && !stored.state.is_final() {
-                    finishing.push((task.id, task.state));
-                }
+            let ended_now = match self.inner.task(task.id).await {
+                Ok(Some(stored)) => stored.version == expected && !stored.state.is_final(),
+                Ok(None) => false,
+                Err(_) => true,
+            };
+            if ended_now {
+                finishing.push(EventKind::TaskFinished {
+                    task: task.id.0,
+                    state: task.state.slug().to_string(),
+                });
             }
         }
         self.inner.commit(changes).await?;
-        for (task, state) in finishing {
-            // A publish that fails is counted by the bus; the task's
-            // records are the truth either way.
-            let _ = self
-                .events
-                .publish(EventKind::TaskFinished {
-                    task: task.0,
-                    state: state.slug().to_string(),
-                })
-                .await;
-        }
+        self.noted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(finishing);
         Ok(())
     }
 

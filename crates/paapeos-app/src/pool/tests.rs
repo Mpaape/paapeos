@@ -1919,7 +1919,7 @@ fn the_service_carries_the_pool_only_when_given_one() {
 
 #[tokio::test]
 async fn a_task_that_finishes_is_published_once() {
-    use crate::events::{Bus, PublishingPoolStore};
+    use crate::events::{publishing_pool, Bus};
     use paapeos_core::events::EventKind;
     use paapeos_core::ports::EventLog;
     let store = Arc::new(MemoryStore::default());
@@ -1929,14 +1929,19 @@ async fn a_task_that_finishes_is_published_once() {
             .await
             .unwrap(),
     );
-    let publishing = Arc::new(PublishingPoolStore::new(store.clone(), bus));
-    let pool = Pool::new(publishing, store.clone(), clock, settings());
+    let (pool_store, pool_audit) = publishing_pool(store.clone(), store.clone(), bus);
+    let pool = Pool::new(pool_store, pool_audit, clock, settings());
     let submitted = pool
         .submit(&operator(), request("one", RetryPolicy::Never, 1000))
         .await
         .unwrap();
     pool.cancel(&operator(), submitted.task.id).await.unwrap();
     let page = store.read(0, 100).await.unwrap();
+    // Published after the audit record of the cancel, never before it.
+    let audit = store.recent(100).await.unwrap();
+    assert!(audit
+        .iter()
+        .any(|e| e.action == actions::CANCEL && e.outcome == AuditOutcome::Succeeded));
     let finished: Vec<&EventKind> = page
         .events
         .iter()
