@@ -282,6 +282,16 @@ Every section of the navigation, built-in and declared (`[[sections]]`), with it
 
 The event log, oldest first: health changes, actions that ran (refusals included), apps installed, updated, removed, enabled or disabled, tasks that finished, and apps' own events. `--follow` (`-f`) keeps printing them as they come. When the log's retention dropped events before they could be read, a line says how many. `--json`: one page of `/api/v1/events` per line.
 
+### `paapeos comms [channels|outbox|send|test|retry]`
+
+The communications layer ([ADR 18](../adr/0018-communications.md)). Reading needs a viewer's token (or none in open mode); sending needs an operator's, and every send is audited.
+
+- `paapeos comms` or `paapeos comms channels`: each channel with its adapter, its target (never a secret) and how many attempts delivered, were deferred or failed, with the last outcome.
+- `paapeos comms outbox [--state STATE] [--before ID] [--limit N]`: deliveries, newest first. `STATE` is `pending`, `batched`, `sending`, `delivered`, `uncertain`, `dead` or `merged`. Subjects are shown only to operators.
+- `paapeos comms send --to <user|address> --subject TEXT (--text TEXT | --text-file FILE) [--kind KIND] [--priority PRIORITY] [--html-file FILE] [--dedup-key KEY] [--yes]`: a message routed by the server's `[comms]` routes. `KIND` is `alert`, `notice` (the default), `transactional` or `digest`; `PRIORITY` is `low`, `normal` (the default), `high` or `urgent`. Asks first.
+- `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
+- `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
+
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
 Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.

@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod args;
 pub mod commands;
+pub mod comms;
 pub mod config;
 pub mod parity;
 pub mod pool;

@@ -156,6 +156,18 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/notifications/subscriptions` | api | act | The topics the caller subscribed to |
 | `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics); nothing by default |
 
+### Communications
+
+`[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409) or `unroutable` (422). See [ADR 18](../adr/0018-communications.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
+| `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
+| `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
+| `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
+| `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |

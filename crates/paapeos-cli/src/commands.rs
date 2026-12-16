@@ -138,6 +138,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             limit,
             follow,
         } => crate::apps::events(&client, *after, *limit, *follow, &mut ctx).await,
+        Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
         Command::Notifications { command } => {
             crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
         }

@@ -229,6 +229,12 @@ pub enum Command {
         #[arg(long, short = 'f')]
         follow: bool,
     },
+    /// The communications layer: channels, the outbox, and sending.
+    Comms {
+        /// What to do; nothing to show the channels.
+        #[command(subcommand)]
+        command: Option<CommsCommand>,
+    },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
         /// What to do; nothing to list them.
@@ -441,6 +447,73 @@ pub struct GrantArgs {
     /// of an app served over HTTP is read by the server).
     #[arg(long = "grant-all")]
     pub all: bool,
+}
+
+/// What `paapeos comms` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum CommsCommand {
+    /// The channels, with what their attempts did.
+    Channels,
+    /// The outbox, newest first.
+    Outbox {
+        /// Only deliveries in this state: pending, batched, sending,
+        /// delivered, uncertain, dead or merged.
+        #[arg(long)]
+        state: Option<String>,
+        /// Only deliveries with a lower number (the next page).
+        #[arg(long)]
+        before: Option<u64>,
+        /// How many, at most.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Send a message, routed by the server's [comms] (operators).
+    Send {
+        /// Who gets it: a user's name, or an e-mail address.
+        #[arg(long)]
+        to: String,
+        /// alert, notice, transactional or digest.
+        #[arg(long, default_value = "notice")]
+        kind: String,
+        /// low, normal, high or urgent.
+        #[arg(long, default_value = "normal")]
+        priority: String,
+        /// One line.
+        #[arg(long)]
+        subject: String,
+        /// The body, in plain text.
+        #[arg(long, required_unless_present = "text_file")]
+        text: Option<String>,
+        /// A file holding the body, in plain text.
+        #[arg(long, conflicts_with = "text")]
+        text_file: Option<std::path::PathBuf>,
+        /// A file holding the body in HTML, for the channels that show it.
+        #[arg(long)]
+        html_file: Option<std::path::PathBuf>,
+        /// Do not send a second message with this key while the first is
+        /// kept.
+        #[arg(long)]
+        dedup_key: Option<String>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Send a test message through one channel (operators).
+    Test {
+        /// The channel's name.
+        channel: String,
+        /// Who gets it: a user's name, or an e-mail address; you when absent.
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Send again a delivery that is dead or uncertain (operators).
+    Retry {
+        /// The delivery's number.
+        id: u64,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos notifications` does.
