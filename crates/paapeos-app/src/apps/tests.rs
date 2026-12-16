@@ -1034,3 +1034,49 @@ async fn an_update_contacts_no_host_that_left_the_list() {
     let kept = narrowed.apps.detail("personal-finance").await.unwrap();
     assert_eq!(kept.app.manifest.app.version.to_string(), "1.2.0");
 }
+
+#[tokio::test]
+async fn events_without_a_cursor_that_moves_are_not_published_again_and_again() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    lock(&w.app.statuses).insert(format!("{ENDPOINT}/paapeos/v1/health"), 200);
+    let page = |next: Value| json!({"events": [{"id": "bill_due", "key": "power", "text": "Power is due."}], "next": next});
+    let published = |w: &World| {
+        let store = w.store.clone();
+        async move {
+            store
+                .read(0, 1000)
+                .await
+                .unwrap()
+                .events
+                .iter()
+                .filter(|e| matches!(e.kind, EventKind::AppEvent { .. }))
+                .count()
+        }
+    };
+    for next in [
+        Value::Null,
+        json!("c".repeat(CURSOR_MAX + 1)),
+        json!("bad\ncursor"),
+    ] {
+        w.app.json("/paapeos/v1/events", page(next));
+        for _ in 0..3 {
+            w.apps.tick().await.unwrap();
+            w.clock.advance(EVENTS_INTERVAL + 1);
+        }
+        assert_eq!(
+            published(&w).await,
+            0,
+            "a page without a usable cursor is not published"
+        );
+    }
+    // A long cursor within the limit is kept, and the same cursor again
+    // with events is not published twice.
+    w.app
+        .json("/paapeos/v1/events", page(json!("c".repeat(CURSOR_MAX))));
+    for _ in 0..3 {
+        w.apps.tick().await.unwrap();
+        w.clock.advance(EVENTS_INTERVAL + 1);
+    }
+    assert_eq!(published(&w).await, 1);
+}

@@ -73,6 +73,8 @@ pub const SECRET_PREFIX: &str = "paapeos_app_";
 pub const SMALL_ANSWER_MAX: usize = 64 * 1024;
 /// The most events read from an app in one call.
 pub const EVENTS_PER_CALL: usize = 100;
+/// The longest cursor an app may give for its events, in bytes.
+pub const CURSOR_MAX: usize = 512;
 /// Seconds between two reads of an app's events.
 pub const EVENTS_INTERVAL: u64 = 60;
 /// Longest target text written to the audit log.
@@ -1886,8 +1888,8 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, 
     let page: AppEvents = serde_json::from_slice(bytes).ok()?;
     let next = page
         .next
-        .filter(|next| next.len() <= 128 && !next.chars().any(char::is_control));
-    let events = page
+        .filter(|next| next.len() <= CURSOR_MAX && !next.chars().any(char::is_control));
+    let events: Vec<EventKind> = page
         .events
         .into_iter()
         .take(EVENTS_PER_CALL)
@@ -1905,5 +1907,10 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, 
             })
         })
         .collect();
+    // Events come with a cursor that moves past them; without one, the same
+    // page would be read, and published, again every minute.
+    if !events.is_empty() && (next.is_none() || next == app.events_cursor) {
+        return None;
+    }
     Some((events, next.or_else(|| app.events_cursor.clone())))
 }

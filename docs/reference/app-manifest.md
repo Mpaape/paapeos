@@ -247,7 +247,7 @@ scheme, host and port.
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
 | `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
 | `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once. |
-| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. |
+| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
 
 ### What the core does with an answer
