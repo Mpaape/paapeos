@@ -12,16 +12,20 @@
 //!    where and when ([`DeviceLogins::lookup`]), and approves it with a role
 //!    no higher than their own, or denies it ([`DeviceLogins::decide`]).
 //! 3. The new device polls with its device code ([`DeviceLogins::poll`]),
-//!    no faster than the interval, and once approved collects the grant,
-//!    once. The front end opens a session with it.
+//!    no faster than the interval, and once approved collects the grant.
+//!    The front end opens a session with it, then tells the use case that
+//!    the grant was collected ([`DeviceLogins::collected`]), or gives it
+//!    back when the session could not be opened
+//!    ([`DeviceLogins::give_back`]), so the device gets it at its next
+//!    poll. A grant opens one session.
 //!
 //! The user code alone is never enough: whoever collects the grant must
 //! hold the device code. Both codes are kept only as digests, and compared
 //! in constant time. A request lasts [`REQUEST_TTL`] seconds; at most
-//! [`MAX_PENDING`] wait at once, and each place may ask a few times a
-//! minute. Requests live in memory: a restart of the server cancels them,
-//! and the device asks again. Every request, approval, denial and expiry
-//! is audited.
+//! [`MAX_PENDING`] wait at once, at most [`MAX_PENDING_PER_PLACE`] from one
+//! place, and each place may ask a few times a minute. Requests live in
+//! memory: a restart of the server cancels them, and the device asks again.
+//! Every request, approval, denial and expiry is audited.
 
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
@@ -180,6 +184,9 @@ pub struct Waiting {
 /// Who approves or denies: a signed-in session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approver {
+    /// The id of their session: what it approves ends with it when it is
+    /// found copied or is revoked.
+    pub session: String,
     /// Who, with the role their session acts with.
     pub principal: Principal,
     /// The credential their session was opened with.
@@ -193,8 +200,15 @@ pub struct Approver {
 /// What a person decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// Let the device in, with this role.
-    Approve(Role),
+    /// Let the device in.
+    Approve {
+        /// The role it gets.
+        role: Role,
+        /// Whether a browser stays signed in (see
+        /// `paapeos_app::sessions::NewSession::remember`). A program's
+        /// credential always does.
+        remember: bool,
+    },
     /// Turn it away.
     Deny,
 }
@@ -214,6 +228,10 @@ pub struct Grant {
     pub device: String,
     /// The approver's device, by its rough name.
     pub approved_from: String,
+    /// The approver's session.
+    pub approved_by: String,
+    /// Whether the approver asked that a browser stay signed in.
+    pub remember: bool,
 }
 
 /// What a poll finds.
@@ -231,7 +249,9 @@ pub enum Poll {
         /// When the request expires, in unix seconds.
         expires_at: u64,
     },
-    /// Approved: the grant, handed out once.
+    /// Approved: the grant. Until the front end reports it
+    /// [`DeviceLogins::collected`] or gives it back, other polls read
+    /// [`Poll::Pending`].
     Approved(Box<Grant>),
     /// Denied.
     Denied,
@@ -252,7 +272,8 @@ pub enum DeviceError {
         /// When to try again.
         retry_after: Duration,
     },
-    /// [`MAX_PENDING`] requests wait already.
+    /// [`MAX_PENDING`] requests wait already, or [`MAX_PENDING_PER_PLACE`]
+    /// from the same place.
     Full,
     /// No request waits with that user code.
     NotFound,
@@ -290,6 +311,8 @@ impl std::error::Error for DeviceError {}
 enum State {
     Waiting,
     Approved(Box<Grant>),
+    /// Handed to the front end, which is opening its session.
+    Collecting(Box<Grant>),
     Denied,
 }
 
@@ -304,6 +327,7 @@ struct Pending {
     kind: SessionKind,
     device: String,
     from: String,
+    place: String,
     requested_at: u64,
     expires_at: u64,
     interval: u64,
@@ -363,15 +387,19 @@ impl Pending {
 ///     place: "192.0.2.10".into(),
 /// }, 1_000).await.unwrap();
 /// let phone = Approver {
+///     session: "s1".into(),
 ///     principal: Principal { name: "phone".into(), role: Role::Operator },
 ///     origin: "token:0011".into(),
 ///     origin_role: Role::Operator,
 ///     device: "Firefox · Android".into(),
 /// };
-/// logins.decide(&phone, "bcdf-ghjk", Decision::Approve(Role::Viewer), 1_010).await.unwrap();
+/// let viewer = Decision::Approve { role: Role::Viewer, remember: false };
+/// logins.decide(&phone, "bcdf-ghjk", viewer, 1_010).await.unwrap();
 /// let kind = SessionKind::Device;
 /// let Poll::Approved(grant) = logins.poll("r1", &secret, kind, 1_020).await.unwrap() else { panic!() };
 /// assert_eq!(grant.principal.role, Role::Viewer);
+/// // The front end opened its session.
+/// logins.collected("r1").await;
 /// assert_eq!(logins.poll("r1", &secret, kind, 1_030).await.unwrap(), Poll::Invalid, "once");
 /// # });
 /// # Ok::<(), std::io::Error>(())
@@ -422,18 +450,18 @@ impl DeviceLogins {
     /// [`MAX_PENDING`] requests wait; [`DeviceError::NotAudited`] when the
     /// request cannot be recorded, in which case it is dropped.
     pub async fn request(&self, new: DeviceRequest, now: u64) -> Result<Ticket, DeviceError> {
-        let place = if new.from.is_empty() {
-            "unknown place"
+        let place = if new.place.is_empty() {
+            "unknown place".to_string()
         } else {
-            new.from.as_str()
+            new.place.chars().take(80).collect()
         };
-        match self.asks.admit(place, self.ask_limit, Instant::now()) {
+        match self.asks.admit(&place, self.ask_limit, Instant::now()) {
             Admission::Allowed => {}
             Admission::FirstOver(retry_after) => {
                 let refused = event(
                     ANONYMOUS,
                     REQUEST_ACTION,
-                    format!("device sign-in from {}", place.chars().take(80).collect::<String>()),
+                    format!("device sign-in from {place}"),
                     AuditOutcome::Refused(format!(
                         "more than {} requests in {} s from one place: further ones in this window are refused without being recorded",
                         self.ask_limit.burst,
@@ -449,12 +477,11 @@ impl DeviceLogins {
         }
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        if requests
-            .iter()
-            .filter(|pending| pending.waiting(now))
-            .count()
-            >= MAX_PENDING
-        {
+        let waiting = requests.iter().filter(|pending| pending.waiting(now));
+        let (all, here) = waiting.fold((0, 0), |(all, here), pending| {
+            (all + 1, here + usize::from(pending.place == place))
+        });
+        if all >= MAX_PENDING || here >= MAX_PENDING_PER_PLACE {
             return Err(DeviceError::Full);
         }
         let hint = new.user_code.chars().skip(4).collect();
@@ -466,6 +493,7 @@ impl DeviceLogins {
             kind: new.kind,
             device: new.device,
             from: new.from,
+            place,
             requested_at: now,
             expires_at: now.saturating_add(REQUEST_TTL),
             interval: INTERVAL,
@@ -536,6 +564,9 @@ impl DeviceLogins {
     /// [`DeviceError::NotAllowed`] for a role above `by`'s, or one this
     /// build does not know; [`DeviceError::NotAudited`] when the decision
     /// cannot be recorded, in which case nothing changes.
+    ///
+    /// Asking the approver to prove again who they are before granting a
+    /// high role is the front end's business.
     pub async fn decide(
         &self,
         by: &Approver,
@@ -544,7 +575,7 @@ impl DeviceLogins {
         now: u64,
     ) -> Result<(), DeviceError> {
         self.admit_lookup(&by.principal, now).await?;
-        if let Decision::Approve(role) = decision {
+        if let Decision::Approve { role, .. } = decision {
             if role == Role::Unknown || role > by.principal.role {
                 return Err(DeviceError::NotAllowed(format!(
                     "a {} may grant at most the role {}",
@@ -559,9 +590,18 @@ impl DeviceLogins {
         let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
         let (action, target, state) = match decision {
-            Decision::Approve(role) => (
+            Decision::Approve { role, remember } => (
                 APPROVE_ACTION,
-                format!("{} as {}", pending.describe(), role.slug()),
+                format!(
+                    "{} as {}{}",
+                    pending.describe(),
+                    role.slug(),
+                    if remember && pending.kind == SessionKind::Browser {
+                        ", remembered"
+                    } else {
+                        ""
+                    }
+                ),
                 State::Approved(Box::new(Grant {
                     principal: Principal {
                         name: by.principal.name.clone(),
@@ -572,6 +612,8 @@ impl DeviceLogins {
                     kind: pending.kind,
                     device: pending.device.clone(),
                     approved_from: by.device.clone(),
+                    approved_by: by.session.clone(),
+                    remember,
                 })),
             ),
             Decision::Deny => (DENY_ACTION, pending.describe(), State::Denied),
@@ -593,11 +635,13 @@ impl DeviceLogins {
     }
 
     /// What the request `id` holds for a device presenting the secret
-    /// whose digest is `presented`, at `now`. An approval is handed out
-    /// once; a denial or an expiry is told once too, and the request is
-    /// then forgotten. A request made for another `kind` of holder (a
-    /// browser's, asked through the API) reads as [`Poll::Invalid`] and is
-    /// left alone.
+    /// whose digest is `presented`, at `now`. An approval is handed to one
+    /// poll at a time, and kept until the front end reports it
+    /// [`DeviceLogins::collected`] or gives it back
+    /// ([`DeviceLogins::give_back`]); a denial or an expiry is told once,
+    /// and the request is then forgotten. A request made for another
+    /// `kind` of holder (a browser's, asked through the API) reads as
+    /// [`Poll::Invalid`] and is left alone.
     ///
     /// # Errors
     ///
@@ -634,18 +678,52 @@ impl DeviceLogins {
                     expires_at: pending.expires_at,
                 });
             }
-            State::Waiting => {
+            State::Waiting | State::Collecting(_) => {
                 return Ok(Poll::Pending {
                     expires_at: pending.expires_at,
                 })
             }
-            State::Denied | State::Approved(_) => requests.remove(index),
+            State::Approved(ref grant) => {
+                let grant = grant.clone();
+                pending.state = State::Collecting(grant.clone());
+                return Ok(Poll::Approved(grant));
+            }
+            State::Denied => requests.remove(index),
         };
         Ok(match decided.state {
-            State::Approved(grant) => Poll::Approved(grant),
             State::Denied => Poll::Denied,
-            State::Waiting => Poll::Invalid,
+            State::Waiting | State::Approved(_) | State::Collecting(_) => Poll::Invalid,
         })
+    }
+
+    /// Forgets the request `id` once the session its grant was handed out
+    /// for is open: the grant opens no other session.
+    pub async fn collected(&self, id: &str) {
+        let mut requests = self.requests.lock().await;
+        requests
+            .retain(|pending| !(pending.id == id && matches!(pending.state, State::Collecting(_))));
+    }
+
+    /// Gives back the grant of the request `id`, handed out but whose
+    /// session could not be opened, so the device collects it at its next
+    /// poll. Returns what to tell the device meanwhile: to slow down, or
+    /// that the request expired.
+    pub async fn give_back(&self, id: &str, now: u64) -> Poll {
+        let mut requests = self.requests.lock().await;
+        let Some(pending) = requests.iter_mut().find(|pending| pending.id == id) else {
+            return Poll::Invalid;
+        };
+        let State::Collecting(grant) = &pending.state else {
+            return Poll::Invalid;
+        };
+        pending.state = State::Approved(grant.clone());
+        if now >= pending.expires_at {
+            return Poll::Expired;
+        }
+        Poll::SlowDown {
+            interval: pending.interval,
+            expires_at: pending.expires_at,
+        }
     }
 
     /// How many requests wait for approval at `now`.
@@ -691,7 +769,7 @@ impl DeviceLogins {
         for pending in requests.iter_mut() {
             if now >= pending.expires_at && !pending.expiry_recorded {
                 let what = match pending.state {
-                    State::Approved(_) => "approved but never collected",
+                    State::Approved(_) | State::Collecting(_) => "approved but never collected",
                     State::Denied => "denied, and the device never asked again",
                     State::Waiting => "nobody approved it in time",
                 };
@@ -763,6 +841,7 @@ mod tests {
 
     fn approver(role: Role) -> Approver {
         Approver {
+            session: "s1".to_string(),
             principal: Principal {
                 name: "phone".to_string(),
                 role,
@@ -841,7 +920,15 @@ mod tests {
         assert_eq!(waiting.from, "192.0.2.10");
         assert_eq!(waiting.requested_at, 0);
         lab.logins
-            .decide(&phone, "BCDF-GHJK", Decision::Approve(Role::Operator), 3)
+            .decide(
+                &phone,
+                "BCDF-GHJK",
+                Decision::Approve {
+                    role: Role::Operator,
+                    remember: false,
+                },
+                3,
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -876,6 +963,8 @@ mod tests {
         assert_eq!(grant.origin, "token:0011");
         assert_eq!(grant.kind, SessionKind::Device);
         assert_eq!(grant.approved_from, "Firefox · Android");
+        assert_eq!(grant.approved_by, "s1");
+        lab.logins.collected("r").await;
         assert_eq!(
             lab.logins
                 .poll("r", &digest(1), SessionKind::Device, 20)
@@ -908,13 +997,29 @@ mod tests {
         let viewer = approver(Role::Viewer);
         assert!(matches!(
             lab.logins
-                .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Operator), 1)
+                .decide(
+                    &viewer,
+                    "BCDFGHJK",
+                    Decision::Approve {
+                        role: Role::Operator,
+                        remember: false
+                    },
+                    1
+                )
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
         assert!(matches!(
             lab.logins
-                .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Unknown), 1)
+                .decide(
+                    &viewer,
+                    "BCDFGHJK",
+                    Decision::Approve {
+                        role: Role::Unknown,
+                        remember: false
+                    },
+                    1
+                )
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
@@ -928,7 +1033,15 @@ mod tests {
             }
         );
         lab.logins
-            .decide(&viewer, "BCDFGHJK", Decision::Approve(Role::Viewer), 3)
+            .decide(
+                &viewer,
+                "BCDFGHJK",
+                Decision::Approve {
+                    role: Role::Viewer,
+                    remember: false,
+                },
+                3,
+            )
             .await
             .unwrap();
         let Poll::Approved(grant) = lab
@@ -1034,7 +1147,10 @@ mod tests {
                 .decide(
                     &phone,
                     "BCDFGHJK",
-                    Decision::Approve(Role::Viewer),
+                    Decision::Approve {
+                        role: Role::Viewer,
+                        remember: false
+                    },
                     REQUEST_TTL
                 )
                 .await,
@@ -1068,7 +1184,15 @@ mod tests {
             .await
             .unwrap();
         lab.logins
-            .decide(&phone, "CDFGHJKL", Decision::Approve(Role::Viewer), 1_001)
+            .decide(
+                &phone,
+                "CDFGHJKL",
+                Decision::Approve {
+                    role: Role::Viewer,
+                    remember: false,
+                },
+                1_001,
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1088,24 +1212,26 @@ mod tests {
     #[tokio::test]
     async fn requests_are_limited_per_place_and_in_all() {
         let lab = lab();
+        // Each one expires before the next, so only the rate counts.
+        let later = |index: u8| u64::from(index) * REQUEST_TTL;
         for index in 0..5u8 {
             lab.logins
                 .request(
                     ask(&format!("r{index}"), index, "BCDFGHJK", SessionKind::Device),
-                    0,
+                    later(index),
                 )
                 .await
                 .unwrap();
         }
         assert!(matches!(
             lab.logins
-                .request(ask("r5", 5, "BCDFGHJK", SessionKind::Device), 0)
+                .request(ask("r5", 5, "BCDFGHJK", SessionKind::Device), later(5))
                 .await,
             Err(DeviceError::TooMany { .. })
         ));
         assert!(matches!(
             lab.logins
-                .request(ask("r6", 6, "BCDFGHJK", SessionKind::Device), 0)
+                .request(ask("r6", 6, "BCDFGHJK", SessionKind::Device), later(6))
                 .await,
             Err(DeviceError::TooMany { .. })
         ));
@@ -1120,10 +1246,12 @@ mod tests {
         for index in 0..MAX_PENDING {
             let mut new = ask(&format!("p{index}"), 1, "BCDFGHJK", SessionKind::Device);
             new.from = format!("192.0.2.{index}");
+            new.place = new.from.clone();
             lab.logins.request(new, 0).await.unwrap();
         }
         let mut one_more = ask("last", 1, "BCDFGHJK", SessionKind::Device);
         one_more.from = "198.51.100.1".to_string();
+        one_more.place = one_more.from.clone();
         assert_eq!(
             lab.logins.request(one_more.clone(), 0).await,
             Err(DeviceError::Full)
@@ -1139,7 +1267,10 @@ mod tests {
         let lab = lab();
         for index in 0..MAX_PENDING_PER_PLACE {
             lab.logins
-                .request(ask(&format!("r{index}"), 1, "BCDFGHJK", SessionKind::Device), 0)
+                .request(
+                    ask(&format!("r{index}"), 1, "BCDFGHJK", SessionKind::Device),
+                    0,
+                )
                 .await
                 .unwrap();
         }
@@ -1194,7 +1325,15 @@ mod tests {
         ));
         assert!(matches!(
             lab.logins
-                .decide(&phone, "BCDFGHJK", Decision::Approve(Role::Viewer), 1)
+                .decide(
+                    &phone,
+                    "BCDFGHJK",
+                    Decision::Approve {
+                        role: Role::Viewer,
+                        remember: false
+                    },
+                    1
+                )
                 .await,
             Err(DeviceError::TooMany { .. })
         ));
@@ -1261,7 +1400,10 @@ mod tests {
             .decide(
                 &approver(Role::Viewer),
                 "BCDFGHJK",
-                Decision::Approve(Role::Viewer),
+                Decision::Approve {
+                    role: Role::Viewer,
+                    remember: false,
+                },
                 1,
             )
             .await
@@ -1280,5 +1422,67 @@ mod tests {
                 .unwrap(),
             Poll::Approved(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_grant_given_back_is_collected_at_the_next_poll() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        lab.logins
+            .decide(
+                &approver(Role::Operator),
+                "BCDFGHJK",
+                Decision::Approve {
+                    role: Role::Viewer,
+                    remember: false,
+                },
+                1,
+            )
+            .await
+            .unwrap();
+        let secret = digest(1);
+        let poll = |now| lab.logins.poll("r", &secret, SessionKind::Device, now);
+        assert!(matches!(poll(2).await.unwrap(), Poll::Approved(_)));
+        // While its session is being opened, another poll waits.
+        assert_eq!(
+            poll(8).await.unwrap(),
+            Poll::Pending {
+                expires_at: REQUEST_TTL
+            }
+        );
+        // The session could not be opened: the grant is not lost.
+        assert_eq!(
+            lab.logins.give_back("r", 9).await,
+            Poll::SlowDown {
+                interval: INTERVAL,
+                expires_at: REQUEST_TTL
+            }
+        );
+        let Poll::Approved(grant) = poll(15).await.unwrap() else {
+            panic!("approved again");
+        };
+        assert_eq!(grant.principal.role, Role::Viewer);
+        lab.logins.collected("r").await;
+        assert_eq!(poll(20).await.unwrap(), Poll::Invalid, "one session");
+        assert_eq!(lab.logins.give_back("r", 21).await, Poll::Invalid);
+    }
+
+    #[tokio::test]
+    async fn the_limits_count_the_place_not_what_the_screen_shows() {
+        let lab = lab();
+        for (index, shown) in ["198.51.100.1", "198.51.100.2", "198.51.100.3"]
+            .iter()
+            .enumerate()
+        {
+            let mut request = ask(&format!("r{index}"), 1, "BCDFGHJK", SessionKind::Device);
+            request.from = (*shown).to_string();
+            lab.logins.request(request, 0).await.unwrap();
+        }
+        let mut fourth = ask("r3", 1, "BCDFGHJK", SessionKind::Device);
+        fourth.from = "198.51.100.4".to_string();
+        assert_eq!(lab.logins.request(fourth, 0).await, Err(DeviceError::Full));
     }
 }
