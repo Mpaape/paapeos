@@ -713,4 +713,32 @@ mod tests {
         .is_err());
         assert!(Config::from_toml("[pool]\nenable = true\n").is_err());
     }
+
+    #[test]
+    fn new_sections_are_off_and_empty_by_default() {
+        let config = Config::from_toml("").unwrap();
+        assert!(config.sections.is_empty());
+        assert!(!config.app_platform.enabled && config.app_platform.allowed_hosts.is_empty());
+        assert_eq!(config.events.retention, 10_000);
+    }
+
+    #[test]
+    fn sections_apps_and_events_are_checked() {
+        let section = "[[sections]]\nid = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n";
+        assert_eq!(Config::from_toml(section).unwrap().sections.len(), 1);
+        let twice = format!("{section}{section}");
+        let error = Config::from_toml(&twice).unwrap_err().to_string();
+        assert!(error.contains("sections[1].id"), "{error}");
+        let builtin = section.replace("finance", "vault");
+        assert!(Config::from_toml(&builtin).is_err());
+        assert!(Config::from_toml("[events]\nretention = 5\n").is_err());
+        for bad in ["http://192.0.2.1", "192.0.2.1/x", "", "a b"] {
+            let text = format!("[app_platform]\nallowed_hosts = [{bad:?}]\n");
+            let error = Config::from_toml(&text).unwrap_err().to_string();
+            assert!(error.contains("app_platform.allowed_hosts[0]"), "{bad}: {error}");
+        }
+        let hosts = Config::from_toml("[app_platform]\nallowed_hosts = [\"Finance.Example.com\"]\n").unwrap();
+        assert!(hosts.app_platform.allows_host("finance.example.com"));
+        assert!(Config::from_toml("[app_platform]\nroot = true\n").is_err());
+    }
 }
