@@ -411,6 +411,7 @@
 "cli.login.saved" = "Sesión iniciada como {name} ({role}). Guardado en {path}."
 "cli.login.not_recognised" = "El servidor no reconoció el token."
 "cli.logout.done" = "El token se quitó de {path}."
+"cli.logout.not_revoked" = "La credencial de la sesión {id} no se pudo revocar en el servidor ({reason}): revócala con paapeos sessions revoke {id} o en la página Dispositivos."
 "cli.login.device_open" = "En un dispositivo donde hayas entrado, abre {uri} y escribe el código {code}"
 "cli.login.device_link" = "O abre allí este enlace: {link}"
 "cli.login.device_waiting" = "Esperando la aprobación; el código caduca en {minutes} min…"

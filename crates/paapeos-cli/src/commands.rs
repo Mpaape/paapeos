@@ -80,7 +80,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 login(&cli.global, settings, *prompt, &mut ctx).await
             };
         }
-        Command::Logout => return logout(settings, &mut ctx),
+        Command::Logout => return logout(settings, &mut ctx).await,
         _ => {}
     }
     let client = client(settings, &texts)?;
@@ -799,6 +799,7 @@ async fn login(
             ctx.t("cli.login.not_recognised"),
         )));
     }
+    let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
         table.insert("url".into(), url.clone().into());
         for key in ["token", "token_file", "token_cmd"] {
@@ -820,14 +821,61 @@ async fn login(
     let role = me.role.clone().unwrap_or_default();
     let path = settings.path.display().to_string();
     if ctx.json {
-        ctx.json_value(&json!({ "saved": path, "name": name, "role": role }))
+        ctx.json_value(&json!({ "saved": path, "name": name, "role": role, "warning": warning }))
     } else {
         let text = ctx.texts.fill(
             "cli.login.saved",
             &[("name", &name), ("role", &role), ("path", &path)],
         );
-        ctx.lines(&[Line::of(format!("● {}", clean(&text)), Role::Good)])
+        let mut lines = vec![Line::of(format!("● {}", clean(&text)), Role::Good)];
+        lines.extend(warning.map(|warning| Line::of(clean(&warning), Role::Bad)));
+        ctx.lines(&lines)
     }
+}
+
+/// The id of the session a device credential stands for: a credential a
+/// server handed to this device when a person approved it from another
+/// one, `paapeos_device_<id>_<secret>`. `None` for an API token.
+fn device_session(token: &str) -> Option<&str> {
+    let (id, secret) = token
+        .trim()
+        .strip_prefix("paapeos_device_")?
+        .split_once('_')?;
+    let valid = id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    (valid && !secret.is_empty()).then_some(id)
+}
+
+/// Revokes on the server the device credential saved in the configuration
+/// file, when it holds one, before it is removed or replaced: a copy of
+/// the file (a backup, another account on the machine) must not keep
+/// working. Returns a warning when it could not be revoked; a credential
+/// the server no longer knows needs nothing.
+async fn end_saved_credential(settings: &Settings, texts: &Texts) -> Option<String> {
+    let file = config::UserConfig::load(&settings.path).ok()?;
+    let saved = file.token?;
+    let id = device_session(&saved)?.to_string();
+    let url = file.url.or_else(|| settings.url.clone())?;
+    let with_it = Settings {
+        url: Some(url),
+        token: Some(TokenSource::Literal(saved)),
+        ..settings.clone()
+    };
+    let revoked = match client(&with_it, texts) {
+        Ok(client) => client.revoke_session(&id).await.map_err(CliError::Client),
+        Err(error) => Err(error),
+    };
+    let reason = match revoked {
+        Ok(event) if event.outcome == AuditOutcome::Succeeded => return None,
+        Ok(event) => event.outcome.slug().to_string(),
+        Err(CliError::Client(ClientError::Unauthorized(_) | ClientError::NotFound(_))) => {
+            return None
+        }
+        Err(error) => error.to_string(),
+    };
+    Some(texts.fill(
+        "cli.logout.not_revoked",
+        &[("id", &id), ("reason", &reason)],
+    ))
 }
 
 /// How this device names itself when it asks to sign in: the program and
@@ -913,6 +961,7 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
             return Err(CliError::NotDone(ctx.t("cli.login.device_expired")));
         }
     };
+    let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
         table.insert("url".into(), url.clone().into());
         for key in ["token", "token_file", "token_cmd"] {
@@ -928,13 +977,16 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
             "name": credential.name,
             "role": role,
             "session": credential.session,
+            "warning": warning,
         }))
     } else {
         let text = ctx.texts.fill(
             "cli.login.device_saved",
             &[("name", &credential.name), ("role", role), ("path", &path)],
         );
-        ctx.lines(&[Line::of(format!("● {}", clean(&text)), Role::Good)])
+        let mut lines = vec![Line::of(format!("● {}", clean(&text)), Role::Good)];
+        lines.extend(warning.map(|warning| Line::of(clean(&warning), Role::Bad)));
+        ctx.lines(&lines)
     }
 }
 
@@ -1031,7 +1083,12 @@ async fn revoke_session(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<
     Ok(())
 }
 
-fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+/// `paapeos logout`: revokes the device credential saved in the file on
+/// the server, when the file holds one, then removes the token from the
+/// file. The file is cleaned even when the server cannot be reached; the
+/// warning says so.
+async fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
         for key in ["token", "token_file", "token_cmd"] {
             table.remove(key);
@@ -1039,16 +1096,37 @@ fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     })?;
     let path = settings.path.display().to_string();
     if ctx.json {
-        ctx.json_value(&json!({ "removed_from": path }))
+        ctx.json_value(&json!({ "removed_from": path, "warning": warning }))
     } else {
         let text = ctx.texts.fill("cli.logout.done", &[("path", &path)]);
-        ctx.write(&text)
+        ctx.write(&text)?;
+        match warning {
+            Some(warning) => ctx.lines(&[Line::of(clean(&warning), Role::Bad)]),
+            None => Ok(()),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_device_credential_names_a_session() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            device_session(&format!("paapeos_device_{id}_{}", "a".repeat(64))),
+            Some(id)
+        );
+        for not_one in [
+            "paapeos_0123456789abcdef0123456789",
+            "paapeos_device_short_secret",
+            &format!("paapeos_device_{id}_"),
+            &format!("paapeos_device_{id}"),
+        ] {
+            assert_eq!(device_session(not_one), None, "{not_one}");
+        }
+    }
 
     #[test]
     fn a_service_id_is_one_path_segment() {

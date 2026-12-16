@@ -411,6 +411,7 @@
 "cli.login.saved" = "Signed in as {name} ({role}). Saved to {path}."
 "cli.login.not_recognised" = "The server did not recognise the token."
 "cli.logout.done" = "The token was removed from {path}."
+"cli.logout.not_revoked" = "The credential of session {id} could not be revoked on the server ({reason}): revoke it with paapeos sessions revoke {id} or on the Devices page."
 "cli.login.device_open" = "On a device where you are signed in, open {uri} and enter the code {code}"
 "cli.login.device_link" = "Or open this link there: {link}"
 "cli.login.device_waiting" = "Waiting for approval; the code expires in {minutes} min…"

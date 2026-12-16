@@ -554,6 +554,56 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
 }
 
 #[tokio::test]
+async fn logout_revokes_the_device_credential_on_the_server() {
+    let url = serve().await;
+    let dir = scratch("logout-device");
+    let config = dir.join("config.toml");
+    let (result, _, _) = login_by_device(&url, &config, "approve").await;
+    result.unwrap();
+    let credential = UserConfig::load(&config).unwrap().token.unwrap();
+    // A copy of the file, as a backup would keep it.
+    let copy = dir.join("backup.toml");
+    std::fs::copy(&config, &copy).unwrap();
+    run(&["logout"], &config).await.unwrap();
+    assert!(UserConfig::load(&config).unwrap().token.is_none());
+    let stale = run(&["whoami"], &copy).await.unwrap_err();
+    assert_eq!(stale.exit_code(), 3, "the copy no longer works");
+    let direct = run(
+        &["--url", &url, "--token", &credential, "whoami"],
+        &dir.join("x.toml"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(direct.exit_code(), 3);
+
+    // A new sign-in on this device ends the credential it replaces.
+    let (result, _, _) = login_by_device(&url, &config, "approve").await;
+    result.unwrap();
+    std::fs::copy(&config, &copy).unwrap();
+    let (result, _, _) = login_by_device(&url, &config, "approve").await;
+    result.unwrap();
+    assert_eq!(run(&["whoami"], &copy).await.unwrap_err().exit_code(), 3);
+    run(&["whoami"], &config).await.unwrap();
+
+    // With the server out of reach, the file is cleaned all the same, and
+    // the warning says what is left to do.
+    let offline = dir.join("offline.toml");
+    std::fs::write(
+        &offline,
+        format!(
+            "url = \"http://127.0.0.1:9\"\ntoken = \"paapeos_device_{}_{}\"\n",
+            "0".repeat(32),
+            "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    let said = run(&["logout"], &offline).await.unwrap();
+    assert!(said.contains("could not be revoked"), "{said}");
+    assert!(UserConfig::load(&offline).unwrap().token.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
 async fn login_by_device_stops_when_the_other_device_denies_it() {
     let url = serve().await;
     let dir = scratch("login-denied");
