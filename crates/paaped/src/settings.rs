@@ -291,13 +291,14 @@ mod tests {
             // Only what reads as TOML: a table, or a key and its value.
             .filter(|line| {
                 line.starts_with('[')
-                    || line
-                        .split_once(" = ")
-                        .is_some_and(|(key, _)| key.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+                    || line.split_once(" = ").is_some_and(|(key, _)| {
+                        key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    })
             })
             .map(|line| format!("{line}\n"))
             .collect();
-        let settings = Settings::from_toml(&block).expect("the commented apps block must stay valid");
+        let settings =
+            Settings::from_toml(&block).expect("the commented apps block must stay valid");
         assert!(settings.config.app_platform.enabled);
         assert_eq!(settings.config.sections.len(), 1);
         assert_eq!(settings.config.events.retention, 10_000);

@@ -13,13 +13,16 @@
 //! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
 //!   and reads the events of each app that declares them.
 //!
-//! Everything an app sends is untrusted data: see [`sanitize`].
+//! Everything an app sends is untrusted data: see [`screen_blocks`].
 
 mod sanitize;
 #[cfg(test)]
 mod tests;
 
-pub use sanitize::{clean, clean_to, screen_blocks, Unreadable, SCREEN_MAX_BYTES};
+pub use sanitize::{
+    clean, clean_to, screen_blocks, Unreadable, BLOCKS_MAX, CARDS_MAX, COLUMNS_MAX, POINTS_MAX,
+    ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
+};
 
 use crate::pool::hash_secret;
 use crate::screens::Texts;

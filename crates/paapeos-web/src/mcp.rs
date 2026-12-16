@@ -1,7 +1,8 @@
 //! Model Context Protocol server: lets an AI agent read the lab through
-//! tools, and act on it through one tool. Every read tool is one use case,
-//! with no arguments. The action tool, `restart_workload`, is marked
-//! destructive, needs an operator's bearer token and is audited.
+//! tools, and act on it through a few. Every read tool is one use case,
+//! with no arguments. The action tools (`restart_workload` and the apps'
+//! life cycle) are marked destructive, need an operator's bearer token and
+//! are audited; the notification tools act on the caller's own list.
 
 use crate::auth::{Caller, Via};
 use crate::controllers::actions::RestartRequest;

@@ -16,7 +16,8 @@ paapeOS answers four kinds of client from one process:
 | AI agents | `/api/v1/context` and `/mcp` | Markdown, Model Context Protocol ([MCP reference](mcp.md)) |
 
 Reading is open by default; `[auth] mode = "token"` puts every route that is
-not `public` behind a token. One route changes something: the restart action.
+not `public` behind a token. Routes that change something (`act`) always
+need a token or a session, and the use case checks the role and audits.
 
 ## Routes
 

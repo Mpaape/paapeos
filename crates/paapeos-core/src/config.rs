@@ -735,9 +735,14 @@ mod tests {
         for bad in ["http://192.0.2.1", "192.0.2.1/x", "", "a b"] {
             let text = format!("[app_platform]\nallowed_hosts = [{bad:?}]\n");
             let error = Config::from_toml(&text).unwrap_err().to_string();
-            assert!(error.contains("app_platform.allowed_hosts[0]"), "{bad}: {error}");
+            assert!(
+                error.contains("app_platform.allowed_hosts[0]"),
+                "{bad}: {error}"
+            );
         }
-        let hosts = Config::from_toml("[app_platform]\nallowed_hosts = [\"Finance.Example.com\"]\n").unwrap();
+        let hosts =
+            Config::from_toml("[app_platform]\nallowed_hosts = [\"Finance.Example.com\"]\n")
+                .unwrap();
         assert!(hosts.app_platform.allows_host("finance.example.com"));
         assert!(Config::from_toml("[app_platform]\nroot = true\n").is_err());
     }
