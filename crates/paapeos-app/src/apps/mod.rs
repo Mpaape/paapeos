@@ -43,7 +43,7 @@ use paapeos_core::ports::{
 };
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Screen, Status, Tone};
-use paapeos_core::sections::SectionCatalog;
+use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::service::{AdapterInfo, Capability};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -1285,6 +1285,60 @@ impl Apps {
             ));
         };
         let lang = tx.lang.code();
+        let mut blocks = self.section_blocks(declaration, tx).await?;
+        if blocks.is_empty() {
+            blocks.push(Block::Notice {
+                title: String::new(),
+                tone: Tone::Empty,
+                text: tx.t("apps.section_empty"),
+                detail: None,
+                code: None,
+            });
+        }
+        Ok(Screen {
+            module: declaration.module.unwrap_or(Module::Apps),
+            title: declaration.names.get(lang).to_string(),
+            blocks,
+        })
+    }
+
+    /// What installed apps add to the screen of the built-in `module`:
+    /// nothing while the platform is off or no enabled app is placed in
+    /// its section, so the module's screen is then what it was before
+    /// apps; a notice when the apps cannot be read.
+    pub async fn module_blocks(&self, module: Module, tx: &Texts<'_>) -> Vec<Block> {
+        if !self.enabled() {
+            return Vec::new();
+        }
+        let Some(declaration) = self
+            .settings
+            .sections
+            .all()
+            .iter()
+            .find(|declaration| declaration.module == Some(module))
+        else {
+            return Vec::new();
+        };
+        match self.section_blocks(declaration, tx).await {
+            Ok(blocks) => blocks,
+            Err(error) => vec![Block::Notice {
+                title: String::new(),
+                tone: Tone::Failed,
+                text: tx.t("apps.section_failed"),
+                detail: Some(error.to_string()),
+                code: None,
+            }],
+        }
+    }
+
+    /// A card per enabled app placed in `declaration`, then the blocks of
+    /// every widget placed there; empty when no enabled app is.
+    async fn section_blocks(
+        &self,
+        declaration: &SectionDeclaration,
+        tx: &Texts<'_>,
+    ) -> Result<Vec<Block>, AppError> {
+        let lang = tx.lang.code();
         let records: Vec<AppRecord> = self
             .store
             .apps()
@@ -1296,15 +1350,7 @@ impl Apps {
             })
             .collect();
         let mut blocks = Vec::new();
-        if records.is_empty() {
-            blocks.push(Block::Notice {
-                title: String::new(),
-                tone: Tone::Empty,
-                text: tx.t("apps.section_empty"),
-                detail: None,
-                code: None,
-            });
-        } else {
+        if !records.is_empty() {
             let cards = records
                 .iter()
                 .map(|record| {
@@ -1358,11 +1404,7 @@ impl Apps {
                 }
             }
         }
-        Ok(Screen {
-            module: declaration.module.unwrap_or(Module::Apps),
-            title: declaration.names.get(lang).to_string(),
-            blocks,
-        })
+        Ok(blocks)
     }
 
     // ------------------------------------------------------------- actions

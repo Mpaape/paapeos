@@ -95,7 +95,7 @@ notify = "opt_in"
 | `names` | translations | no | Same rule. |
 | `summary` | text | no | 1 to 200 characters. |
 | `summaries` | translations | no | Same rule. |
-| `section` | slug | yes | A section of the installation (`GET /api/v1/sections`): a built-in one or one in `[[sections]]`. |
+| `section` | slug | yes | A section of the installation (`GET /api/v1/sections`): a built-in one or one in `[[sections]]`. In a built-in section the app's card and section widgets follow the module's own blocks on its page (`/media` for `media`); in a declared one they make the page `/sections/{id}`. |
 | `icon` | slug | yes | A name of the front end's icon set; an unknown name is drawn as a neutral shape. |
 | `levels` | list | yes | Not empty, no repeats; see [levels](#levels). |
 | `paapeos` | text | no | The core versions it works with: comparators `>=`, `>`, `<=`, `<`, `=` separated by commas (`>=0.10.0, <0.11`). |

@@ -647,3 +647,41 @@ async fn a_section_whose_apps_cannot_be_read_says_so() {
     let (status, _) = lab.page("/sections/nowhere").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn an_app_in_a_built_in_section_shows_on_its_module_page() {
+    let lab = lab_with("open", true).await;
+    let (status, before) = lab.page("/media").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !before.contains("Installed apps"),
+        "with no app placed there the page is what it was"
+    );
+    let manifest = LINK.replace("section = \"apps\"", "section = \"media\"");
+    let (status, body) = lab
+        .call(
+            "POST",
+            "/api/v1/apps/installed",
+            Some(OPERATOR),
+            Some(json!({ "manifest": manifest })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, after) = lab.page("/media").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(after.contains("Installed apps") && after.contains("https://wiki.example.com"));
+    let (status, _) = lab
+        .call(
+            "POST",
+            "/api/v1/apps/installed/wiki/disable",
+            Some(OPERATOR),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, disabled) = lab.page("/media").await;
+    assert!(
+        !disabled.contains("Installed apps"),
+        "a disabled app is not shown"
+    );
+}

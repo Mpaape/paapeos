@@ -1071,8 +1071,18 @@ impl Service {
         MachineLearning { sources }
     }
 
-    /// Any module as a screen: generic blocks, in the reader's language.
+    /// Any module as a screen: generic blocks, in the reader's language,
+    /// then what enabled installed apps place in the module's section.
     pub async fn screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
+        let mut screen = self.module_screen(module, tx).await;
+        if let Some(apps) = &self.apps {
+            screen.blocks.extend(apps.module_blocks(module, tx).await);
+        }
+        screen
+    }
+
+    /// The screen of `module` from its own data, without installed apps.
+    async fn module_screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
         match module {
             Module::Overview => screens::overview(tx, &self.overview().await),
             Module::Apps => screens::apps(tx, &self.apps().await),
