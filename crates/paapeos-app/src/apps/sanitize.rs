@@ -31,7 +31,8 @@ pub const SMALL_LIST_MAX: usize = 16;
 /// The most points of a trend.
 pub const POINTS_MAX: usize = 64;
 
-/// `text` without control characters (each becomes a space) and cut at
+/// `text` without control characters (each becomes a space) or invisible
+/// direction marks (dropped), and cut at
 /// [`TEXT_MAX_BYTES`] on a character boundary, with `…` when cut.
 ///
 /// # Examples
@@ -52,6 +53,11 @@ pub fn clean(text: &str) -> String {
 pub fn clean_to(text: &str, max: usize) -> String {
     let mut out = String::with_capacity(text.len().min(max));
     for c in text.chars() {
+        // Invisible direction marks would let an app show text reversed or
+        // reordered (a spoofed file name): they are dropped.
+        if paapeos_core::sections::is_hidden_format(c) {
+            continue;
+        }
         let c = if c.is_control() { ' ' } else { c };
         if out.len() + c.len_utf8() > max.saturating_sub('…'.len_utf8()) {
             out.push('…');
@@ -438,6 +444,13 @@ mod tests {
         }
         let deep = format!("{{\"blocks\": [{}{}]}}", "[".repeat(5000), "]".repeat(5000));
         assert!(screen_blocks(deep.as_bytes(), &ALL, "broken").is_err());
+    }
+
+    #[test]
+    fn invisible_direction_marks_are_dropped() {
+        assert_eq!(clean("\u{202E}lmth.eciovni\u{202C}"), "lmth.eciovni");
+        assert_eq!(clean("a\u{2066}b\u{2069}c\u{200B}d\u{FEFF}"), "abcd");
+        assert_eq!(clean("👩\u{200D}💻"), "👩\u{200D}💻", "joiners stay");
     }
 
     #[test]

@@ -193,8 +193,38 @@ impl Names {
     }
 }
 
+/// Whether `c` is an invisible character that changes how text around it
+/// is shown: the bidirectional marks, embeddings, overrides and isolates
+/// (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), and the
+/// zero-width space, word joiner and byte order mark (U+200B, U+2060,
+/// U+FEFF). Joiners used by scripts and emoji (U+200C, U+200D) are not.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::sections::is_hidden_format;
+///
+/// assert!(is_hidden_format('\u{202E}'));
+/// assert!(!is_hidden_format('a') && !is_hidden_format('\u{200D}'));
+/// ```
+#[must_use]
+pub fn is_hidden_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 /// Whether `text` has from `min` to `max` characters, none of them a
-/// control character, and is not only blank.
+/// control character or a [hidden format character](is_hidden_format), and
+/// is not only blank.
 ///
 /// # Errors
 ///
@@ -203,7 +233,7 @@ pub fn check_text(text: &str, min: usize, max: usize) -> Result<(), SectionRule>
     let count = text.chars().count();
     if count < min || count > max || (min > 0 && text.trim().is_empty()) {
         Err(SectionRule::Length { min, max })
-    } else if text.chars().any(char::is_control) {
+    } else if text.chars().any(|c| c.is_control() || is_hidden_format(c)) {
         Err(SectionRule::Control)
     } else {
         Ok(())
@@ -341,7 +371,9 @@ impl fmt::Display for SectionRule {
             SectionRule::Length { min, max } => {
                 write!(f, "must have from {min} to {max} characters, not only blanks")
             }
-            SectionRule::Control => f.write_str("must not contain control characters"),
+            SectionRule::Control => {
+                f.write_str("must not contain control or invisible direction characters")
+            }
             SectionRule::NotAllowed => f.write_str("may not be set here"),
         }
     }

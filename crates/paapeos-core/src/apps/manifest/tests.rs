@@ -135,6 +135,15 @@ fn texts_are_bounded_and_without_control_characters() {
         &ManifestRule::Control,
     );
     assert_refused(
+        &edit(
+            HTTP,
+            "name = \"Personal finance\"",
+            "name = \"\\u202Efdp.ecnanif\"",
+        ),
+        "app.name",
+        &ManifestRule::Control,
+    );
+    assert_refused(
         &edit(HTTP, "title = \"Budget\"", "title = \"\""),
         "widgets[1].title",
         &ManifestRule::Length { min: 1, max: 120 },

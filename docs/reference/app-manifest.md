@@ -72,7 +72,9 @@ notify = "opt_in"
   does not read.
 - Every table is closed: an unknown key is an error.
 - A manifest is at most 64 KiB.
-- Texts have no control characters and are not only blanks.
+- Texts have no control characters, no invisible direction marks
+  (bidirectional overrides, embeddings and isolates, zero-width space, byte
+  order mark) and are not only blanks.
 - Addresses are `http://` or `https://`, with a host, without a user name
   or password, at most 2048 bytes.
 - **Slugs** (`app.id`, `app.section`, `app.icon`): a lowercase letter, then

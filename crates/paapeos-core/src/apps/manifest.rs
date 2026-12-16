@@ -619,7 +619,9 @@ impl fmt::Display for ManifestRule {
                     "must have from {min} to {max} characters, not only blanks"
                 )
             }
-            ManifestRule::Control => f.write_str("must not contain control characters"),
+            ManifestRule::Control => {
+                f.write_str("must not contain control or invisible direction characters")
+            }
             ManifestRule::TooMany { max } => write!(f, "must have at most {max} items"),
             ManifestRule::Empty => f.write_str("must not be empty"),
             ManifestRule::Duplicate => f.write_str("is repeated"),
