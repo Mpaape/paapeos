@@ -17,6 +17,10 @@
 //! color = true
 //! refresh_seconds = 15
 //! mouse = false
+//! theme = "tokyo-night"
+//!
+//! [shell]                 # see `paapeos shell`
+//! prompt = "paapeos"
 //! ```
 
 use crate::args::Global;
@@ -70,6 +74,15 @@ pub struct UserConfig {
     pub refresh_seconds: Option<u64>,
     /// Whether the terminal interface uses the mouse.
     pub mouse: Option<bool>,
+    /// The colour theme, as `paapeos theme` lists it.
+    pub theme: Option<String>,
+    /// What `paapeos shell` sets up.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shell: crate::shell::ShellConfig,
+}
+
+fn is_default(config: &crate::shell::ShellConfig) -> bool {
+    *config == crate::shell::ShellConfig::default()
 }
 
 /// The default configuration file, if the system has a configuration directory.

@@ -43,6 +43,7 @@ pub const ALL_KEYS: &[(&str, &str)] = &[
     ("R", "tui.key.refresh_all"),
     ("/", "tui.key.filter"),
     ("y", "tui.key.copy"),
+    ("t", "tui.key.theme"),
     ("?", "tui.key.help"),
 ];
 
@@ -77,6 +78,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
         Constraint::Length(1),
     ])
     .areas(area);
+    frame.buffer_mut().set_style(area, theme.base());
     draw_header(frame, app, theme, header);
     let panel = if area.width >= WIDE_WIDTH {
         let [side, panel] =
@@ -100,6 +102,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     draw_footer(frame, app, theme, footer);
     if app.help {
         draw_help(frame, app, theme, area);
+    }
+    if app.choosing_theme.is_some() {
+        draw_themes(frame, app, theme, area);
     }
     if app.dialog.is_some() {
         draw_dialog(frame, app, theme, area);
@@ -299,6 +304,7 @@ fn draw_help(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     let rows = u16::try_from(ALL_KEYS.len()).unwrap_or(u16::MAX);
     let rect = centered(area, 48, rows + 2);
     frame.render_widget(Clear, rect);
+    frame.buffer_mut().set_style(rect, theme.base());
     let block = Block::bordered()
         .title(Span::styled(
             format!(" {} ", app.texts.t("tui.help.title")),
@@ -317,12 +323,58 @@ fn draw_help(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
+/// The list of themes, on the right so the interface shows behind it in the
+/// theme under the cursor.
+fn draw_themes(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let width = 30.min(area.width);
+    let rows = u16::try_from(app.themes.len()).unwrap_or(u16::MAX);
+    let height = rows.saturating_add(3).min(area.height.saturating_sub(4));
+    let rect = Rect::new(area.right() - width, area.y + 2, width, height);
+    frame.render_widget(Clear, rect);
+    frame.buffer_mut().set_style(rect, theme.base());
+    let block = Block::bordered()
+        .title(Span::styled(
+            format!(" {} ", app.texts.t("tui.themes.title")),
+            theme.title(),
+        ))
+        .border_style(theme.border(true));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let [list, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    let visible = usize::from(list.height);
+    let offset = (app.theme + 1).saturating_sub(visible);
+    let lines: Vec<Line> = app
+        .themes
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(visible)
+        .map(|(index, entry)| {
+            let name = truncate(&entry.name, usize::from(list.width).saturating_sub(3));
+            if index == app.theme {
+                Line::styled(format!("▸ {name}"), theme.selected())
+            } else {
+                Line::styled(format!("  {name}"), theme.role(Role::Plain))
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), list);
+    frame.render_widget(
+        Paragraph::new(Line::styled(
+            truncate(&app.texts.t("tui.themes.keys"), usize::from(keys.width)),
+            theme.role(Role::Muted),
+        )),
+        keys,
+    );
+}
+
 fn draw_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     let Some(dialog) = &app.dialog else {
         return;
     };
     let rect = centered(area, 56, 7);
     frame.render_widget(Clear, rect);
+    frame.buffer_mut().set_style(rect, theme.base());
     let block = Block::bordered()
         .title(Span::styled(
             format!(" ▲ {} ", app.texts.t("tui.confirm.title")),
@@ -394,6 +446,29 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn the_themes_preview_and_only_enter_keeps_one() {
+        use crate::tui::app::Effect;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let mut app = app();
+        app.themes = crate::themes::all(std::path::Path::new("/nonexistent"));
+        app.update(key(KeyCode::Char('t')));
+        app.update(key(KeyCode::Down));
+        let text = render(&mut app, 100, 24);
+        assert!(
+            text.contains("Themes") && text.contains("▸ anduril"),
+            "{text}"
+        );
+        assert!(app.update(key(KeyCode::Esc)).is_empty());
+        assert_eq!(app.theme, 0);
+        app.update(key(KeyCode::Char('t')));
+        app.update(key(KeyCode::Down));
+        let effects = app.update(key(KeyCode::Enter));
+        assert_eq!(effects, [Effect::SaveTheme("anduril-bluechip".into())]);
+        assert_eq!((app.theme, app.choosing_theme), (1, None));
     }
 
     #[test]

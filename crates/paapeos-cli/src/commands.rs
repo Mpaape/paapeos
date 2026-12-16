@@ -1,6 +1,8 @@
 //! What each command does.
 
-use crate::args::{module_api_path, Cli, Command, Global, SessionsAction, Target};
+use crate::args::{
+    module_api_path, Cli, Command, Global, SessionsAction, ShellCommand, Target, ThemeCommand,
+};
 use crate::config::{self, Settings, TokenSource};
 use crate::render::{self, Line, Paint, Role, Span};
 use crate::text::{clean, clean_document};
@@ -58,6 +60,18 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         return Ok(());
     }
     let settings = Settings::resolve(&cli.global)?;
+    let texts = Texts::new(settings.lang);
+    match &cli.command {
+        Command::Theme { command } => {
+            let command = command.as_ref().unwrap_or(&ThemeCommand::List);
+            return crate::themes::run(command, &settings, &texts, out).await;
+        }
+        Command::Shell { command } => {
+            let command = command.as_ref().unwrap_or(&ShellCommand::Show);
+            return crate::shell::run(command, &settings, &texts, out);
+        }
+        _ => {}
+    }
     execute(cli, &settings, out).await
 }
 
@@ -164,6 +178,8 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                     && !config::Environment::current().no_color
                     && settings.file.color.unwrap_or(true),
                 first: module.unwrap_or(crate::tui::app::Tab::Module(Module::Overview)),
+                theme: crate::themes::current(settings).to_string(),
+                config: settings.path.clone(),
             };
             crate::tui::run(client, texts.clone(), options).await
         }
