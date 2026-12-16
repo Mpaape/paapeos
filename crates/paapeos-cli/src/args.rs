@@ -467,7 +467,7 @@ pub enum CommsCommand {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
-    /// Send a message, routed by the server's [comms] (operators).
+    /// Send a message, routed by the routes of the server (operators).
     Send {
         /// Who gets it: a user's name, or an e-mail address.
         #[arg(long)]

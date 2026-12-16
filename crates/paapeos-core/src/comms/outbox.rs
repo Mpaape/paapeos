@@ -1,27 +1,8 @@
 //! The durable outbox: a stored message, one delivery per channel, the
 //! states a delivery goes through, and what a channel reports.
 //!
-//! ```text
-//!            enqueue                       due
-//! (message) ────────▶ pending ◀──────── batched (waits for the digest)
-//!                       │  ▲ deferred,        │ the digest is sent
-//!          prepared and │  │ attempts left    ▼
-//!          marked       ▼  │               merged
-//!                    sending ──────▶ delivered
-//!                       │  └──────▶ dead (failed, or deferred on the last attempt)
-//!                       │ restart while sending
-//!                       ▼
-//!                   uncertain ── retry by an operator ──▶ pending
-//! ```
-//!
-//! A delivery is marked `sending` (and the mark committed) only once the
-//! channel has done everything short of the one step that hands the
-//! message over. A restart that finds one `sending` cannot know whether
-//! that step happened, so it is never sent again on its own: it becomes
-//! `uncertain`, and an operator decides. A channel whose hand-over is part
-//! of the store's own transaction (the in-product list) is
-//! [exactly once](crate::ports::Channel::exactly_once) and is simply sent
-//! again.
+//! The states and their transitions are drawn in the
+//! [`comms`](crate::comms) module.
 
 use super::message::{Message, MessageKind, Priority, Recipient};
 use serde::{Deserialize, Serialize};
@@ -62,7 +43,7 @@ pub struct StoredMessage {
     pub created_at: u64,
 }
 
-/// Where a delivery stands. See the [module](self) for the transitions.
+/// Where a delivery stands. See [`comms`](crate::comms) for the transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

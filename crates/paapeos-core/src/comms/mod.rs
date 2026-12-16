@@ -18,8 +18,32 @@
 //!
 //! This module holds the types and every decision as pure functions; the
 //! ports are in [`ports`](crate::ports), the use case in `paapeos-app`,
-//! the adapters in `paapeos-providers`. ADR 12 records the design and its
+//! the adapters in `paapeos-providers`. ADR 18 records the design and its
 //! threat model.
+//!
+//! A delivery's states:
+//!
+//! ```text
+//!            enqueue                       due
+//! (message) ────────▶ pending ◀──────── batched (waits for the digest)
+//!                       │  ▲ deferred,        │ the digest is sent
+//!          prepared and │  │ attempts left    ▼
+//!          marked       ▼  │               merged
+//!                    sending ──────▶ delivered
+//!                       │  └──────▶ dead (failed, or deferred on the last attempt)
+//!                       │ restart while sending
+//!                       ▼
+//!                   uncertain ── retry by an operator ──▶ pending
+//! ```
+//!
+//! A delivery is marked `sending` (and the mark committed) only once the
+//! channel has done everything short of the one step that hands the
+//! message over. A restart that finds one `sending` cannot know whether
+//! that step happened, so it is never sent again on its own: it becomes
+//! `uncertain`, and an operator decides. A channel whose hand-over is part
+//! of the store's own transaction (the notification centre) is
+//! [exactly once](crate::ports::Channel::exactly_once) and is simply sent
+//! again.
 
 mod message;
 mod outbox;
