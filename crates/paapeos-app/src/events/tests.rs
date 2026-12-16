@@ -300,3 +300,23 @@ async fn subscriptions_are_bounded_and_unique() {
     assert!(notifier.subscribe("ana", many).await.is_err());
     assert!(notifier.subscriptions("ana").await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_cursor_past_the_end_of_the_log_hears_what_comes_next() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    // A client that saw event 500 of a log that started again empty.
+    let mut ahead = bus.subscribe(500);
+    for n in 1..=3 {
+        bus.publish(task(n)).await.unwrap();
+    }
+    let page = tokio::time::timeout(Duration::from_secs(2), ahead.next(10))
+        .await
+        .expect("the events come")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+}

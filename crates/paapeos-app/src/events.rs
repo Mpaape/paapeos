@@ -92,12 +92,15 @@ impl Bus {
         })
     }
 
-    /// A subscription that reads every event after `after`.
+    /// A subscription that reads every event after `after`. A cursor past
+    /// the last event (a log that started again empty, or a state file
+    /// restored from an older copy) starts at the last event instead, as a
+    /// page read does, so the subscriber is not left waiting in silence.
     #[must_use]
     pub fn subscribe(&self, after: u64) -> Subscription {
         Subscription {
             log: self.log.clone(),
-            cursor: after,
+            cursor: after.min(self.last()),
             latest: self.latest.subscribe(),
         }
     }
