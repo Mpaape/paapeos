@@ -1,0 +1,239 @@
+//! The transport of the paapeOS app protocol, `paapeos-app/1` (ADR 13):
+//! the [`AppClient`] port over HTTP.
+//!
+//! Every call is bounded:
+//!
+//! - a time limit for the whole call (`[http] timeout_seconds`) and for
+//!   connecting;
+//! - an answer of at most [`ANSWER_MAX_BYTES`], read in pieces and dropped
+//!   the moment it grows past the limit, whatever `Content-Length` says;
+//! - `application/json` only;
+//! - a redirect is followed only to the same scheme, host and port, at
+//!   most three times; any other comes back as an error;
+//! - no cookies are kept, and the app's secret goes only to the address the
+//!   operator installed it at.
+//!
+//! The answer's bytes are returned unread: the use cases parse them as
+//! untrusted data.
+
+use crate::http::HttpSettings;
+use paapeos_core::async_trait;
+use paapeos_core::ports::{AppCall, AppClient, ProviderError, ProviderResult};
+use reqwest::header::{
+    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE,
+};
+use reqwest::{redirect, Client, Response, StatusCode, Url};
+use std::time::Duration;
+
+/// The most bytes read of any answer of an app.
+pub const ANSWER_MAX_BYTES: usize = 256 * 1024;
+/// Most redirects followed, all on the same origin.
+const REDIRECTS_MAX: usize = 3;
+
+/// The app protocol over HTTP.
+#[derive(Clone)]
+pub struct HttpAppClient {
+    client: Client,
+    version: &'static str,
+}
+
+impl HttpAppClient {
+    /// A client with the time limit of `[http]`, announcing the core's
+    /// `version` to apps.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Invalid`] when the client cannot be built.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_providers::app_protocol::HttpAppClient;
+    /// use paapeos_providers::http::HttpSettings;
+    ///
+    /// let client = HttpAppClient::new(&HttpSettings::default(), "0.10.0")?;
+    /// # let _ = client;
+    /// # Ok::<(), paapeos_core::ports::ProviderError>(())
+    /// ```
+    pub fn new(settings: &HttpSettings, version: &'static str) -> ProviderResult<HttpAppClient> {
+        let policy = redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() > REDIRECTS_MAX {
+                return attempt.error("too many redirects");
+            }
+            let same_origin = attempt
+                .previous()
+                .last()
+                .is_some_and(|from| from.origin() == attempt.url().origin());
+            if same_origin {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        });
+        let timeout = Duration::from_secs(settings.timeout_seconds.max(1));
+        let client = Client::builder()
+            .timeout(timeout)
+            .connect_timeout(timeout)
+            .redirect(policy)
+            .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|error| {
+                ProviderError::Invalid(format!("cannot build the app client: {error}"))
+            })?;
+        Ok(HttpAppClient { client, version })
+    }
+
+    fn url(endpoint: &str, path: &str) -> ProviderResult<Url> {
+        if !path.starts_with('/') || path.starts_with("//") {
+            return Err(ProviderError::Invalid(format!("app: {path} is not a path")));
+        }
+        let url = Url::parse(&format!("{}{path}", endpoint.trim_end_matches('/')))
+            .map_err(|error| ProviderError::Invalid(format!("app: {error}")))?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err(ProviderError::Invalid(
+                "app: not an http or https address".into(),
+            ));
+        }
+        Ok(url)
+    }
+
+    fn headers(&self, call: AppCall<'_>) -> ProviderResult<HeaderMap> {
+        let value = |text: &str| {
+            HeaderValue::from_str(text)
+                .map_err(|_| ProviderError::Invalid("app: a header value is not valid".into()))
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(ACCEPT_LANGUAGE, value(call.lang)?);
+        headers.insert("x-paapeos-version", value(self.version)?);
+        headers.insert("x-paapeos-request", value(call.request_id)?);
+        if let Some(secret) = call.secret {
+            let mut bearer = value(&format!("Bearer {secret}"))?;
+            bearer.set_sensitive(true);
+            headers.insert(AUTHORIZATION, bearer);
+        }
+        if let Some(actor) = call.actor {
+            // A name that is not a valid header value is not sent: it is
+            // for the app's own records only.
+            if let Ok(name) = HeaderValue::from_str(&actor.name) {
+                headers.insert("x-paapeos-actor", name);
+            }
+            let role = serde_json::to_value(actor.role)
+                .ok()
+                .and_then(|role| role.as_str().map(str::to_string))
+                .unwrap_or_default();
+            headers.insert("x-paapeos-role", value(&role)?);
+        }
+        Ok(headers)
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> ProviderResult<Vec<u8>> {
+        let response = request.send().await.map_err(transport)?;
+        read(response).await
+    }
+}
+
+fn transport(error: reqwest::Error) -> ProviderError {
+    if error.is_timeout() {
+        ProviderError::Timeout("app: timed out".into())
+    } else if error.is_redirect() {
+        ProviderError::Invalid("app: too many redirects".into())
+    } else {
+        ProviderError::Unreachable("app: could not be reached".into())
+    }
+}
+
+/// The body of a `2xx` JSON answer, at most [`ANSWER_MAX_BYTES`].
+async fn read(mut response: Response) -> ProviderResult<Vec<u8>> {
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(ProviderError::Invalid(format!(
+            "app: HTTP {} redirects to another place, which is not followed",
+            status.as_u16()
+        )));
+    }
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            return Err(ProviderError::Unauthorized(format!(
+                "app: HTTP {}: the app refused the secret",
+                status.as_u16()
+            )))
+        }
+        StatusCode::NOT_FOUND => return Err(ProviderError::NotFound("app: HTTP 404".into())),
+        status if !status.is_success() => {
+            return Err(ProviderError::Invalid(format!(
+                "app: HTTP {}",
+                status.as_u16()
+            )))
+        }
+        _ => {}
+    }
+    let json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return Err(ProviderError::Invalid(
+            "app: the answer is not application/json".into(),
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > ANSWER_MAX_BYTES as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
+        if body.len() + chunk.len() > ANSWER_MAX_BYTES {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn too_large() -> ProviderError {
+    ProviderError::Invalid(format!(
+        "app: the answer is larger than {ANSWER_MAX_BYTES} bytes"
+    ))
+}
+
+#[async_trait]
+impl AppClient for HttpAppClient {
+    async fn get(&self, call: AppCall<'_>, path: &str) -> ProviderResult<Vec<u8>> {
+        let url = HttpAppClient::url(call.endpoint, path)?;
+        self.send(self.client.get(url).headers(self.headers(call)?))
+            .await
+    }
+
+    async fn post(&self, call: AppCall<'_>, path: &str, body: Vec<u8>) -> ProviderResult<Vec<u8>> {
+        let url = HttpAppClient::url(call.endpoint, path)?;
+        self.send(
+            self.client
+                .post(url)
+                .headers(self.headers(call)?)
+                .header(CONTENT_TYPE, "application/json")
+                .body(body),
+        )
+        .await
+    }
+
+    async fn status(&self, url: &str, timeout: Duration) -> ProviderResult<u16> {
+        let url =
+            Url::parse(url).map_err(|error| ProviderError::Invalid(format!("app: {error}")))?;
+        let response = self
+            .client
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(transport)?;
+        Ok(response.status().as_u16())
+    }
+}
+
+#[cfg(test)]
+mod tests;
