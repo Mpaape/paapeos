@@ -376,7 +376,10 @@ log's retention dropped before they could be read. The stream
 (`GET /api/v1/events/stream`) sends each event as a server-sent event whose
 `id` is its sequence number and whose `event` is its kind; a client that
 reconnects with `Last-Event-ID` misses nothing the log still keeps, and a
-`missed` event says how many it did. At most 64 streams are open at once.
+`missed` event says how many it did. A stream checks the caller's token or
+session again before it sends anything, ends once they no longer let the
+caller read, and ends anyway after ten minutes: an `EventSource` comes back
+by itself with its `Last-Event-ID`. At most 64 streams are open at once.
 
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,

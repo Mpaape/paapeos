@@ -371,6 +371,43 @@ pub(crate) async fn events(
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))
 }
 
+/// How long one event stream lasts before the client must ask again.
+const STREAM_LIFETIME: Duration = Duration::from_secs(600);
+
+/// What proved who opened a stream, to ask again while it lasts.
+enum Credential {
+    /// Nothing: open mode, where anyone reads.
+    Nobody,
+    /// A token of `[[auth.tokens]]`.
+    Token(String),
+    /// A browser session.
+    Session(String),
+}
+
+impl Credential {
+    fn of(caller: &Caller, headers: &HeaderMap) -> Credential {
+        match caller.via {
+            crate::auth::Via::Token => {
+                crate::bearer_token(headers).map_or(Credential::Nobody, Credential::Token)
+            }
+            crate::auth::Via::Session => crate::cookie_value(headers, crate::auth::SESSION_COOKIE)
+                .map_or(Credential::Nobody, |cookie| {
+                    Credential::Session(cookie.to_string())
+                }),
+            crate::auth::Via::Nothing => Credential::Nobody,
+        }
+    }
+
+    /// Whether it still lets its holder read.
+    fn still_valid(&self, state: &Shared) -> bool {
+        match self {
+            Credential::Nobody => state.auth.mode() == crate::auth::AuthMode::Open,
+            Credential::Token(token) => state.auth.verify(token).is_some(),
+            Credential::Session(cookie) => state.auth.session(cookie).is_some(),
+        }
+    }
+}
+
 /// The most event streams open at once.
 const STREAMS_MAX: usize = 64;
 static STREAMS: AtomicUsize = AtomicUsize::new(0);
@@ -418,10 +455,12 @@ fn sse_events(page: &EventPage) -> Vec<Result<SseEvent, Infallible>> {
 /// retention dropped.
 pub(crate) async fn stream(
     State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     Query(query): Query<EventsQuery>,
 ) -> Answer {
     let bus = notifier(&state)?.bus().clone();
+    let credential = Credential::of(&caller, &headers);
     let Some(slot) = StreamSlot::take() else {
         return Err(refusal(AppRefusal::new(
             AppRefusalKind::TooMany,
@@ -435,15 +474,27 @@ pub(crate) async fn stream(
         .or(query.after)
         .unwrap_or_else(|| bus.last());
     let subscription = bus.subscribe(after);
+    let until = tokio::time::Instant::now() + STREAM_LIFETIME;
     let stream = futures::stream::unfold(
-        (subscription, slot),
-        |(mut subscription, slot)| async move {
+        (subscription, slot, state, credential),
+        move |(mut subscription, slot, state, credential)| async move {
             loop {
-                match subscription.next(50).await {
+                // A stream ends at its lifetime, and before sending anything
+                // once its caller is no longer signed in; the client comes
+                // back with its Last-Event-ID and is asked again.
+                let next = tokio::time::timeout_at(until, subscription.next(50)).await;
+                let Ok(next) = next else { return None };
+                if !credential.still_valid(&state) {
+                    return None;
+                }
+                match next {
                     None => return None,
                     Some(Ok(page)) => {
                         let events = sse_events(&page);
-                        return Some((futures::stream::iter(events), (subscription, slot)));
+                        return Some((
+                            futures::stream::iter(events),
+                            (subscription, slot, state, credential),
+                        ));
                     }
                     // The log could not be read: try again shortly; the
                     // cursor did not move, so nothing is skipped.

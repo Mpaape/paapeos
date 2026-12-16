@@ -210,7 +210,7 @@ async fn secure_headers(request: Request, next: Next) -> Response {
 /// that scheme. The scheme is compared without regard to case (RFC 9110
 /// §11.1); any other scheme (`Basic` from a reverse proxy, say) is not ours
 /// and gives `None`.
-fn bearer_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
     let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
     scheme

@@ -452,3 +452,71 @@ async fn events_are_paged_and_streamed() {
         "token mode closes the stream to strangers"
     );
 }
+
+/// Signs the viewer in and returns the session cookie and its CSRF token.
+async fn signed_in(lab: &Lab) -> (String, String) {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/login")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("token={VIEWER}&next=/")))
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    let cookie = response.headers()[axum::http::header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let request = Request::builder()
+        .uri("/")
+        .header("cookie", &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    let html = String::from_utf8(
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let csrf = html
+        .split("name=\"csrf\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the page carries the session's CSRF token")
+        .to_string();
+    (cookie, csrf)
+}
+
+#[tokio::test]
+async fn a_stream_ends_once_its_session_is_over() {
+    let lab = lab().await;
+    let (cookie, csrf) = signed_in(&lab).await;
+    let request = Request::builder()
+        .uri("/api/v1/events/stream")
+        .header("cookie", &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    // Signing out ends the session...
+    let request = Request::builder()
+        .method("POST")
+        .uri("/logout")
+        .header("cookie", &cookie)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf={csrf}")))
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    assert!(response.status().is_redirection(), "{}", response.status());
+    // ...so what happens next is not sent, and the stream ends.
+    lab.install().await;
+    let next = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .expect("the stream ends rather than waiting");
+    assert!(next.is_none(), "an event reached a signed-out session");
+}
