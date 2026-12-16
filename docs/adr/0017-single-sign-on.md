@@ -16,7 +16,7 @@ paapeOS is one binary with its own embedded database. It runs where there may be
 
 **The flow is the authorization code flow with PKCE, and every check is ours.** The checks live in the use case (`paapeos_app::sso`), the network in an adapter (`paapeos_providers::oidc`) behind a port (`paapeos_core::identity::IdentityProvider`) that only moves documents:
 
-1. The button is a same-site `POST /login/sso`. The server makes a `state`, a `nonce` and a PKCE verifier (256 random bits each), keeps them in memory for ten minutes (at most 64 sign-ins in progress; the oldest goes first), sets the `state` in an `HttpOnly; Secure; SameSite=Lax` cookie on `/login/sso`, and redirects to the provider's authorization endpoint with `code_challenge_method=S256`.
+1. The button is a same-site `POST /login/sso`. The server makes a `state`, a `nonce` and a PKCE verifier (256 random bits each), keeps them in memory for ten minutes (at most 64 sign-ins in progress; the oldest goes first), sets the `state` in an `HttpOnly; Secure; SameSite=Lax` cookie on `/login/sso`, and sends the browser on to the provider's authorization endpoint (see below why not by a redirect) with `code_challenge_method=S256`.
 2. The provider sends the browser back to `GET /login/sso/callback`. The `state` must be one this server handed out, to this browser (the cookie, compared in constant time), less than ten minutes ago; it is removed at once, so an answer works once.
 3. If the answer has `iss` (RFC 9207), it must be the configured issuer, and if the provider's metadata says it always sends `iss`, an answer without it is refused. The provider's metadata must name exactly the configured issuer, every endpoint must be `https`, and a provider that lists PKCE methods must list `S256`.
 4. The code is exchanged at the token endpoint with the verifier, and the client secret by HTTP Basic when there is one.
@@ -32,7 +32,7 @@ Because the callback is the end of a navigation that started at the provider, a 
 
 **Signing out.** The provider can end sessions with a back-channel logout (`POST /login/sso/logout`, a signed logout token with the back-channel event, `iss`, `aud`, a recent `iat`, `nbf` reached when present, a `jti` used once, `sub` or `sid`, and no `nonce`); the sessions of that subject, or of that provider session, end and are audited as ended by the identity provider, with the devices they approved; their event streams ([ADR 15](0015-event-bus.md)) end before they send anything more. Signing out of paapeOS from a session opened with the provider shows a page that offers, as a link, signing out at the provider too (RP-initiated logout, `client_id` and `post_logout_redirect_uri`), when the provider offers it and `logout` is on. It is a link and not a redirect, because signing out at the provider signs the person out of every other app, and a person may not want that.
 
-**The sign-in page allows the provider in `form-action`.** Browsers check the end of a form's redirects against `form-action`. Only the sign-in page's policy adds the origin of the provider's authorization endpoint; every other page keeps `form-action 'self'`.
+**Every page keeps `form-action 'self'`, the sign-in page too.** Browsers check every redirect that follows a form's submission against `form-action`, not only the last one, and a provider may send the browser through other origins before its login page (a separate login host, or an upstream provider it brokers). No policy can list those in advance, so the button's answer is not a redirect: it is a short page that moves on to the provider by itself (a `Refresh` header, and a link), a new navigation that `form-action` does not cover. The sign-in page then needs nothing from the provider to be served.
 
 **paapeOS is not an identity provider, and will not become one.** The apps it lists sign in through the same provider, either with their own OpenID Connect support or behind forward authentication at the reverse proxy ([how-to](../how-to/put-apps-behind-the-same-provider.md)). Being a provider would mean keeping passwords, second factors, recovery, consent screens and signing keys, and every app's login would fail when paapeOS is down for an update. Identity providers are mature, separate, audited projects; paapeOS reads their answer and keeps its own concern, which is showing and operating the lab.
 
@@ -62,7 +62,7 @@ Because the callback is the end of a navigation that started at the provider, a 
 - A restart cancels sign-ins in progress (ten minutes at most); sessions themselves survive, as in ADR 12.
 - Back-channel logout only reaches paapeOS if the provider can reach `/login/sso/logout`.
 - The provider must be reachable for anyone to sign in with it; tokens and device sign-in remain for when it is not.
-- The callback page that moves on by itself costs one extra page load per sign-in.
+- The pages that move on by themselves, before the provider and after it, cost two extra page loads per sign-in.
 
 ## Alternatives
 

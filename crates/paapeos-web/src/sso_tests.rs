@@ -288,7 +288,23 @@ async fn start(server: &Router, next: &str) -> (String, String) {
         &format!("next={}&remember=on", encode(next)),
     )
     .await;
-    assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
+    // Not a redirect: a page that moves on by itself, so that no redirect
+    // after the form leaves this site (`form-action 'self'`), whatever
+    // hosts the provider sends the browser through.
+    assert_eq!(pressed.status, StatusCode::OK, "{}", pressed.body);
+    let url = pressed
+        .header("refresh")
+        .strip_prefix("0;url=")
+        .expect("a page that moves on")
+        .to_string();
+    assert!(url.starts_with(&format!("{ISSUER}/authorize?")), "{url}");
+    assert!(
+        pressed.body.contains(&url.replace('&', "&amp;")),
+        "and a link: {}",
+        pressed.body
+    );
+    assert!(pressed.body.contains("On the way to Example ID"));
+    assert!(pressed.header("location").is_empty());
     let cookie = pressed
         .set_cookie(controllers::sso::SSO_COOKIE)
         .expect("a state cookie");
@@ -296,7 +312,7 @@ async fn start(server: &Router, next: &str) -> (String, String) {
         cookie.contains("SameSite=Lax") && cookie.contains("HttpOnly") && cookie.contains("Secure")
     );
     assert!(cookie.contains("Path=/login/sso"));
-    (pressed.header("location").to_string(), pair(&cookie))
+    (url, pair(&cookie))
 }
 
 /// Comes back from the provider with `token` for the sign-in at `url`.
@@ -339,7 +355,7 @@ async fn whoami(server: &Router, cookie: &str) -> Value {
 }
 
 #[tokio::test]
-async fn the_sign_in_page_offers_the_provider_and_allows_its_origin_for_the_form() {
+async fn the_sign_in_page_offers_the_provider_with_the_strict_policy() {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::new());
     let server = server(&store, &fake, true);
@@ -352,11 +368,11 @@ async fn the_sign_in_page_offers_the_provider_and_allows_its_origin_for_the_form
     );
     assert!(page.body.contains("action=\"/login/sso\""));
     assert!(page.body.contains("name=\"token\""), "tokens keep working");
+    // The policy stays strict: the way to the provider is not a form's
+    // redirect but a page that moves on by itself (see `start`).
     let policy = page.header("content-security-policy");
-    assert!(
-        policy.contains("form-action 'self' https://id.example.com"),
-        "{policy}"
-    );
+    assert!(policy.contains("form-action 'self'"), "{policy}");
+    assert!(!policy.contains("id.example.com"), "{policy}");
     assert!(policy.contains("script-src 'self'"));
     for lang in ["es", "pt"] {
         let page = call(&server, "GET", "/login", &[("accept-language", lang)], "").await;

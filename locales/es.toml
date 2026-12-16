@@ -318,6 +318,7 @@
 "auth.sso_not_allowed" = "Iniciaste sesión en el proveedor de identidad, pero tu cuenta no está en ningún grupo permitido aquí. Pregunta al propietario."
 "auth.sso_failed" = "Se rechazó la respuesta del proveedor de identidad. Inténtalo de nuevo; si sigue fallando, el registro de auditoría dice por qué."
 "auth.sso_name_taken" = "Tu nombre en el proveedor de identidad también es el nombre de un token de API aquí, así que no se puede usar. Pregunta al propietario."
+"auth.sso_going" = "De camino a {provider}"
 "auth.sso_signed_in" = "Sesión iniciada"
 "auth.sso_continue" = "Continuar"
 "auth.signed_out" = "Sesión cerrada"

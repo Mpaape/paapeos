@@ -472,6 +472,17 @@ pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Markup {
     bare(cx, title, body)
 }
 
+/// On the way to the provider: the page moves on by itself, and this link
+/// does the same.
+pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Markup {
+    let title = cx.t("auth.sso_going").replace("{provider}", provider);
+    let body = html! {
+        h1 { (title) }
+        p { a class="button primary wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
+    };
+    bare(cx, &title, body)
+}
+
 /// Signed out of a session opened with the provider: a link to sign out at
 /// the provider too (a link, not a redirect, so it is the person's choice).
 pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Markup {

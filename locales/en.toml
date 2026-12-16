@@ -318,6 +318,7 @@
 "auth.sso_not_allowed" = "You signed in at the identity provider, but your account is in no group allowed here. Ask the owner."
 "auth.sso_failed" = "The identity provider's answer was refused. Try again; if it keeps failing, the audit log says why."
 "auth.sso_name_taken" = "Your name at the identity provider is also the name of an API token here, so it cannot be used. Ask the owner."
+"auth.sso_going" = "On the way to {provider}"
 "auth.sso_signed_in" = "Signed in"
 "auth.sso_continue" = "Continue"
 "auth.signed_out" = "Signed out"

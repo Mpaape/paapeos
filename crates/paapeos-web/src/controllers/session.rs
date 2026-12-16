@@ -57,7 +57,7 @@ pub(crate) async fn login_page(
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
     let cx = state.ctx(&headers, &caller, None);
     let markup = views::login(&cx, &state.auth, &next, LoginProblem::None);
-    sso::login_page_response(&state, StatusCode::OK, markup).await
+    (StatusCode::OK, page(markup)).into_response()
 }
 
 /// Checks the token and opens a session, remembered when asked and when
@@ -100,7 +100,7 @@ pub(crate) async fn login(
     };
     let cx = state.ctx(&headers, &caller, None);
     let markup = views::login(&cx, &state.auth, &next, problem.1);
-    sso::login_page_response(&state, problem.0, markup).await
+    (problem.0, page(markup)).into_response()
 }
 
 /// Where a browser goes once its session has ended.

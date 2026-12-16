@@ -5,10 +5,10 @@
 
 use crate::auth::{fresh_secret, Caller, OpenError, SessionCookie, Via};
 use crate::views::{self, LoginProblem};
-use crate::{cookie_value, page, safe_local_path, same_origin, Shared, CONTENT_SECURITY_POLICY};
+use crate::{cookie_value, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
+use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::{Extension, Form, Json};
 use maud::Markup;
 use paapeos_app::sessions::SessionError;
@@ -37,42 +37,17 @@ fn clear_state_cookie() -> String {
     format!("{SSO_COOKIE}=; Path={SSO_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
 }
 
-/// The origin (`https://host:port`) of `url`.
-fn origin_of(url: &str) -> Option<&str> {
-    let (scheme, rest) = url.split_once("://")?;
-    if scheme != "https" && scheme != "http" {
-        return None;
-    }
-    let host_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let origin = &url[..scheme.len() + 3 + host_len];
-    (host_len > 0 && !origin.contains([' ', '\'', ';', ','])).then_some(origin)
-}
-
-/// The content security policy of a page with the sign-in form: as every
-/// page's, and the provider's authorization endpoint may be the end of a
-/// form's redirect, which browsers check against `form-action`.
-pub(crate) async fn login_policy(state: &Shared) -> Option<HeaderValue> {
-    let sso = state.auth.sso()?;
-    let metadata = sso.metadata(time::now_unix()).await.ok()?;
-    let origin = origin_of(&metadata.authorization_endpoint)?;
-    let policy = CONTENT_SECURITY_POLICY.replace(
-        "form-action 'self'",
-        &format!("form-action 'self' {origin}"),
-    );
-    HeaderValue::from_str(&policy).ok()
-}
-
-/// A page with the sign-in form, with the policy it needs.
-pub(crate) async fn login_page_response(
-    state: &Shared,
-    status: StatusCode,
-    markup: Markup,
-) -> Response {
-    let mut response = (status, page(markup)).into_response();
-    if let Some(policy) = login_policy(state).await {
+/// A page that moves on by itself to `url`: a `Refresh` header, and a
+/// link. Used where a redirect would not do: after the callback (a
+/// `SameSite=Strict` cookie would not come along), and before the provider
+/// (browsers check every redirect after a form against `form-action`, so a
+/// provider that sends the browser through another origin, a separate login
+/// host or an upstream provider, would be blocked by this site's policy).
+fn moving_on(mut response: Response, url: &str) -> Response {
+    if let Ok(refresh) = HeaderValue::from_str(&format!("0;url={url}")) {
         response
             .headers_mut()
-            .insert(header::CONTENT_SECURITY_POLICY, policy);
+            .insert(header::HeaderName::from_static("refresh"), refresh);
     }
     response
 }
@@ -87,7 +62,7 @@ async fn problem(
 ) -> Response {
     let cx = state.ctx(headers, caller, None);
     let markup = views::login(&cx, &state.auth, next, problem);
-    let mut response = login_page_response(state, status, markup).await;
+    let mut response = (status, page(markup)).into_response();
     if let Ok(clear) = clear_state_cookie().parse() {
         response.headers_mut().append(header::SET_COOKIE, clear);
     }
@@ -140,11 +115,22 @@ pub(crate) async fn start(
         .begin(&secrets, next.clone(), remember, time::now_unix())
         .await
     {
-        Ok(started) => (
-            [(header::SET_COOKIE, state_cookie(&secrets.state))],
-            Redirect::to(&started.authorization_url),
-        )
-            .into_response(),
+        Ok(started) => {
+            // A page and not a redirect: the form's submission ends here, on
+            // this site, and the way to the provider is a new navigation,
+            // which `form-action 'self'` does not cover.
+            let cx = state.ctx(&headers, &caller, None);
+            let provider = state.auth.sso_name().unwrap_or_default();
+            let url = &started.authorization_url;
+            moving_on(
+                (
+                    [(header::SET_COOKIE, state_cookie(&secrets.state))],
+                    page(views::sso_leaving(&cx, provider, url)),
+                )
+                    .into_response(),
+                url,
+            )
+        }
         Err(error) => {
             eprintln!("paapeos-web: single sign-on: {error}");
             problem(
@@ -261,20 +247,17 @@ pub(crate) async fn callback(
     // same-site navigation, which carries it.
     let next = safe_local_path(&signed_in.next);
     let cx = state.ctx(&headers, &caller, None);
-    let mut response = (
-        AppendHeaders([
-            (header::SET_COOKIE, cookie.header()),
-            (header::SET_COOKIE, clear_state_cookie()),
-        ]),
-        page(views::sso_continue(&cx, &next)),
+    moving_on(
+        (
+            AppendHeaders([
+                (header::SET_COOKIE, cookie.header()),
+                (header::SET_COOKIE, clear_state_cookie()),
+            ]),
+            page(views::sso_continue(&cx, &next)),
+        )
+            .into_response(),
+        &next,
     )
-        .into_response();
-    if let Ok(refresh) = HeaderValue::from_str(&format!("0;url={next}")) {
-        response
-            .headers_mut()
-            .insert(header::HeaderName::from_static("refresh"), refresh);
-    }
-    response
 }
 
 #[derive(Deserialize)]
@@ -330,24 +313,4 @@ pub(crate) async fn signed_out_page(
         )
             .into_response(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_origin_of_an_endpoint_is_its_scheme_host_and_port() {
-        assert_eq!(
-            origin_of("https://id.example.com:8443/realms/lab/auth?x=1"),
-            Some("https://id.example.com:8443")
-        );
-        assert_eq!(
-            origin_of("https://id.example.com"),
-            Some("https://id.example.com")
-        );
-        assert_eq!(origin_of("javascript://x"), None);
-        assert_eq!(origin_of("https://a.example.com; script-src *"), None);
-        assert_eq!(origin_of("https:///path"), None);
-    }
 }
