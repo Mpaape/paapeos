@@ -95,7 +95,7 @@ itself is first reached when someone signs in.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `provider_name` | string | required | The provider's name on the button, "Sign in with …". 1 to 40 characters. |
-| `issuer` | URL | required | The issuer identifier, exactly as the provider's metadata writes it. `https://`; plain `http://` only for `localhost`, `127.0.0.1` or `[::1]`. |
+| `issuer` | URL | required | The issuer identifier, exactly as the provider's metadata writes it. `https://`; plain `http://` only for `localhost`, `127.0.0.1` or `[::1]`, and then every endpoint its metadata names must be `https` or on this machine too. |
 | `client_id` | string | required | paapeOS's client id at the provider. |
 | `client_secret_file` | path | none | A file holding the client secret, read at start and sent only to the token endpoint (HTTP Basic). Leave it out for a public client. A secret is never written in this file. |
 | `redirect_url` | URL | `server.public_url` + `/login/sso/callback` | Where the provider sends browsers back; register it at the provider. Must end in `/login/sso/callback`. Required when `server.public_url` is unset. |

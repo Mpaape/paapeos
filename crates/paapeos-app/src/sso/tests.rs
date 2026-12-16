@@ -861,6 +861,24 @@ async fn a_provider_whose_metadata_names_another_issuer_or_plain_http_is_refused
     );
 }
 
+#[test]
+fn plain_http_is_only_for_a_provider_on_this_machine() {
+    let local = "http://127.0.0.1:5556/dex";
+    assert!(secure("https://id.example.com/token", local));
+    assert!(secure("http://127.0.0.1:5556/dex/token", local));
+    assert!(secure("http://localhost/token", "http://localhost:8080"));
+    assert!(secure("http://[::1]:9000/keys", local));
+    // An http issuer on this machine does not make every http address safe:
+    // the code, the verifier and the client secret would cross the network.
+    assert!(!secure("http://192.0.2.5/token", local));
+    assert!(!secure("http://id.example.com/token", local));
+    assert!(!secure("http://127.0.0.1@id.example.com/token", local));
+    assert!(!secure("http://127.0.0.1.example.com/token", local));
+    assert!(!secure("http://[::1].example.com/token", local));
+    // And an https issuer never accepts http.
+    assert!(!secure("http://127.0.0.1/token", ISSUER));
+}
+
 #[tokio::test]
 async fn the_provider_saying_no_is_refused_and_audited() {
     let key = Signer::ed("k1", 1);

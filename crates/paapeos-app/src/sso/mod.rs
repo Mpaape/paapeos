@@ -926,10 +926,36 @@ fn claim_texts<'a>(claims: &'a Claims, path: &str) -> Vec<&'a str> {
 }
 
 /// Whether `endpoint` may be used with the provider `issuer`: `https`, or
-/// `http` when the issuer itself is a local `http` address.
+/// `http` on this machine when the issuer itself is a local `http` address.
+/// The code, the PKCE verifier and the client secret never cross the
+/// network in clear text.
 fn secure(endpoint: &str, issuer: &str) -> bool {
     endpoint.starts_with("https://")
-        || (issuer.starts_with("http://") && endpoint.starts_with("http://"))
+        || (local_http(issuer).is_some() && local_http(endpoint).is_some())
+}
+
+/// The host of a plain `http` address on this machine (`localhost`,
+/// `127.0.0.1`, `[::1]`); `None` for any other address.
+fn local_http(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("http://")?;
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains('@') {
+        return None;
+    }
+    let host = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        let after = &authority[end + 1..];
+        if !after.is_empty() && !after.starts_with(':') {
+            return None;
+        }
+        &authority[..=end]
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .any(|local| host.eq_ignore_ascii_case(local))
+        .then_some(host)
 }
 
 /// The provider's error code, kept to plain characters and 100 of them.
