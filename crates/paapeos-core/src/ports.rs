@@ -1132,22 +1132,20 @@ pub trait NotificationStore: Send + Sync {
     async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64>;
 }
 
-/// One call of the core to an app that speaks the app protocol (ADR 13).
+/// Who a call of the core to an app is made for, and how it is told
+/// (ADR 13). How each part travels is the transport adapter's business.
 #[derive(Clone, Copy)]
 pub struct AppCall<'a> {
-    /// The address the operator installed the app at, such as
-    /// `http://192.0.2.40:8080`. Every path is relative to it.
+    /// Where the operator installed the app, as they gave it.
     pub endpoint: &'a str,
-    /// The secret sent as `Authorization: Bearer`; `None` only for the
-    /// manifest, which an app serves to anyone.
+    /// The secret the app shares with the core, proving the call comes
+    /// from it; `None` only for the manifest, which an app gives to anyone.
     pub secret: Option<&'a str>,
-    /// The reader's language, sent as `Accept-Language`.
+    /// The reader's language code (`en`, `es`, `pt`).
     pub lang: &'a str,
-    /// The person the call is made for, sent as `X-Paapeos-Actor` and
-    /// `X-Paapeos-Role` for the app's own records.
+    /// The person the call is made for, for the app's own records only.
     pub actor: Option<&'a crate::model::Principal>,
-    /// A unique id for the call, sent as `X-Paapeos-Request`; the same on
-    /// a retry of an action.
+    /// A unique id for the call; the same on a retry of an action.
     pub request_id: &'a str,
 }
 
@@ -1163,42 +1161,67 @@ impl std::fmt::Debug for AppCall<'_> {
     }
 }
 
-/// What reaches apps over HTTP (ADR 13): the transport of the app
+/// What the core asks an app, in the app protocol's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRequest<'a> {
+    /// Its manifest.
+    Manifest,
+    /// The blocks of one of its screens.
+    Screen {
+        /// The screen's id, as a widget declares it.
+        screen: &'a str,
+    },
+    /// To carry out one of its actions, already checked and audited.
+    Action {
+        /// The action's id.
+        action: &'a str,
+        /// The request as JSON: its id and the checked parameters.
+        body: &'a [u8],
+    },
+    /// Its events after a cursor it gave before (empty the first time).
+    Events {
+        /// The cursor.
+        after: &'a str,
+    },
+    /// Results for a search.
+    Search {
+        /// What to look for.
+        query: &'a str,
+        /// Most results.
+        limit: u32,
+    },
+}
+
+/// What reaches apps outside the binary (ADR 13): the transport of the app
 /// protocol, with its limits. A **read and write** port: an action changes
 /// something in the app.
 ///
 /// The adapter bounds every call (a time limit, a size limit on the
-/// answer, no redirect to another host, JSON only) and returns the answer's
-/// bytes unread: the use cases parse them as untrusted data.
+/// answer, the app's address only) and returns the answer's bytes unread:
+/// the use cases parse them as untrusted data. How a request, the secret
+/// and the call's details travel is the adapter's; the core names none of
+/// it.
 #[async_trait]
 pub trait AppClient: Send + Sync {
-    /// `GET` of `path` (with its query) under the call's endpoint; the
-    /// body of a `2xx` answer.
+    /// Asks the app at the call's endpoint, and returns its answer.
     ///
     /// # Errors
     ///
     /// [`ProviderError::Timeout`], [`ProviderError::Unreachable`],
-    /// [`ProviderError::Unauthorized`] for `401` and `403`,
-    /// [`ProviderError::NotFound`] for `404`, and
-    /// [`ProviderError::Invalid`] for any other status, a redirect, an
-    /// answer that is not JSON or is too large.
-    async fn get(&self, call: AppCall<'_>, path: &str) -> ProviderResult<Vec<u8>>;
+    /// [`ProviderError::Unauthorized`] when the app refuses the secret,
+    /// [`ProviderError::NotFound`] when it has no such thing, and
+    /// [`ProviderError::Invalid`] for an answer that is not data, is too
+    /// large, or comes from elsewhere.
+    async fn ask(&self, call: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>>;
 
-    /// `POST` of the JSON `body` to `path` under the call's endpoint; the
-    /// body of a `2xx` answer.
+    /// Whether the app at `address` answers as its health `check` says it
+    /// should, within the check's time limit.
     ///
     /// # Errors
     ///
-    /// As [`get`](AppClient::get).
-    async fn post(&self, call: AppCall<'_>, path: &str, body: Vec<u8>) -> ProviderResult<Vec<u8>>;
-
-    /// The status of a `GET` of `url`, for a health check, within
-    /// `timeout`; the body is not read.
-    ///
-    /// # Errors
-    ///
-    /// [`ProviderError::Timeout`] or [`ProviderError::Unreachable`].
-    async fn status(&self, url: &str, timeout: std::time::Duration) -> ProviderResult<u16>;
+    /// [`ProviderError::Invalid`] for an address the adapter cannot use;
+    /// an app that does not answer is not up, not an error.
+    async fn is_up(&self, address: &str, check: &crate::apps::HealthCheck) -> ProviderResult<bool>;
 }
 
 /// The providers that are plugged in. `None` or empty means "not configured".

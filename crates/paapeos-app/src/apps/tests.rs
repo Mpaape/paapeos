@@ -83,19 +83,54 @@ impl FakeApp {
     }
 }
 
+/// The protocol's routes, as the HTTP adapter writes them, so the tests
+/// read like the wire.
+fn path_of(request: AppRequest<'_>) -> (String, Option<Vec<u8>>) {
+    let encode = |text: &str| {
+        text.bytes()
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    char::from(byte).to_string()
+                } else {
+                    format!("%{byte:02X}")
+                }
+            })
+            .collect::<String>()
+    };
+    match request {
+        AppRequest::Manifest => ("/.well-known/paapeos/manifest".into(), None),
+        AppRequest::Screen { screen } => (format!("/paapeos/v1/screens/{screen}"), None),
+        AppRequest::Action { action, body } => {
+            (format!("/paapeos/v1/actions/{action}"), Some(body.to_vec()))
+        }
+        AppRequest::Events { after } => {
+            (format!("/paapeos/v1/events?after={}", encode(after)), None)
+        }
+        AppRequest::Search { query, limit } => (
+            format!("/paapeos/v1/search?q={}&limit={limit}", encode(query)),
+            None,
+        ),
+    }
+}
+
 #[async_trait]
 impl AppClient for FakeApp {
-    async fn get(&self, call: AppCall<'_>, path: &str) -> ProviderResult<Vec<u8>> {
-        self.reply(call, path, None)
+    async fn ask(&self, call: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>> {
+        let (path, body) = path_of(request);
+        self.reply(call, &path, body)
     }
-    async fn post(&self, call: AppCall<'_>, path: &str, body: Vec<u8>) -> ProviderResult<Vec<u8>> {
-        self.reply(call, path, Some(body))
-    }
-    async fn status(&self, url: &str, _: Duration) -> ProviderResult<u16> {
-        lock(&self.statuses)
-            .get(url)
-            .copied()
-            .ok_or_else(|| ProviderError::Unreachable("connection refused".into()))
+    async fn is_up(
+        &self,
+        url: &str,
+        check: &paapeos_core::apps::HealthCheck,
+    ) -> ProviderResult<bool> {
+        Ok(lock(&self.statuses).get(url).is_some_and(|status| {
+            if check.expect_status.is_empty() {
+                (200..300).contains(status)
+            } else {
+                check.expect_status.contains(status)
+            }
+        }))
     }
 }
 

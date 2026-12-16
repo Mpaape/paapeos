@@ -17,8 +17,9 @@
 //! untrusted data.
 
 use crate::http::HttpSettings;
+use paapeos_core::apps::HealthCheck;
 use paapeos_core::async_trait;
-use paapeos_core::ports::{AppCall, AppClient, ProviderError, ProviderResult};
+use paapeos_core::ports::{AppCall, AppClient, AppRequest, ProviderError, ProviderResult};
 use reqwest::header::{
     HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE,
 };
@@ -201,37 +202,69 @@ fn too_large() -> ProviderError {
     ))
 }
 
+/// Percent-encodes everything but unreserved characters.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The protocol's route of a request, and its JSON body when it has one.
+fn route<'a>(request: AppRequest<'a>) -> (String, Option<&'a [u8]>) {
+    match request {
+        AppRequest::Manifest => ("/.well-known/paapeos/manifest".to_string(), None),
+        AppRequest::Screen { screen } => (format!("/paapeos/v1/screens/{}", encode(screen)), None),
+        AppRequest::Action { action, body } => (
+            format!("/paapeos/v1/actions/{}", encode(action)),
+            Some(body),
+        ),
+        AppRequest::Events { after } => {
+            (format!("/paapeos/v1/events?after={}", encode(after)), None)
+        }
+        AppRequest::Search { query, limit } => (
+            format!("/paapeos/v1/search?q={}&limit={limit}", encode(query)),
+            None,
+        ),
+    }
+}
+
 #[async_trait]
 impl AppClient for HttpAppClient {
-    async fn get(&self, call: AppCall<'_>, path: &str) -> ProviderResult<Vec<u8>> {
-        let url = HttpAppClient::url(call.endpoint, path)?;
-        self.send(self.client.get(url).headers(self.headers(call)?))
-            .await
-    }
-
-    async fn post(&self, call: AppCall<'_>, path: &str, body: Vec<u8>) -> ProviderResult<Vec<u8>> {
-        let url = HttpAppClient::url(call.endpoint, path)?;
-        self.send(
-            self.client
+    async fn ask(&self, call: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>> {
+        let (path, body) = route(request);
+        let url = HttpAppClient::url(call.endpoint, &path)?;
+        let headers = self.headers(call)?;
+        let request = match body {
+            None => self.client.get(url).headers(headers),
+            Some(body) => self
+                .client
                 .post(url)
-                .headers(self.headers(call)?)
+                .headers(headers)
                 .header(CONTENT_TYPE, "application/json")
-                .body(body),
-        )
-        .await
+                .body(body.to_vec()),
+        };
+        self.send(request).await
     }
 
-    async fn status(&self, url: &str, timeout: Duration) -> ProviderResult<u16> {
+    async fn is_up(&self, address: &str, check: &HealthCheck) -> ProviderResult<bool> {
         let url =
-            Url::parse(url).map_err(|error| ProviderError::Invalid(format!("app: {error}")))?;
-        let response = self
-            .client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(transport)?;
-        Ok(response.status().as_u16())
+            Url::parse(address).map_err(|error| ProviderError::Invalid(format!("app: {error}")))?;
+        let timeout = Duration::from_secs(u64::from(check.timeout()));
+        let Ok(response) = self.client.get(url).timeout(timeout).send().await else {
+            return Ok(false);
+        };
+        let status = response.status().as_u16();
+        Ok(if check.expect_status.is_empty() {
+            response.status().is_success()
+        } else {
+            check.expect_status.contains(&status)
+        })
     }
 }
 

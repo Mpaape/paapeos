@@ -39,7 +39,7 @@ use paapeos_core::config::AppPlatform;
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal};
 use paapeos_core::ports::{
-    AppCall, AppClient, AppStore, AuditLog, Clock, EventSink, ProviderError,
+    AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
 };
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Screen, Status, Tone};
@@ -508,26 +508,24 @@ impl Apps {
             actor: None,
             request_id: &id,
         };
-        let bytes = tokio::time::timeout(
-            self.settings.limit,
-            client.get(call, "/.well-known/paapeos/manifest"),
-        )
-        .await
-        .map_err(|_| {
-            AppRefusal::new(
-                AppRefusalKind::Unreachable,
-                "the app did not answer in time",
-            )
-        })?
-        .map_err(|error| {
-            AppRefusal::new(
-                AppRefusalKind::Unreachable,
-                format!(
-                    "the app's manifest could not be read: {}",
-                    clean_to(error.message(), 300)
-                ),
-            )
-        })?;
+        let bytes =
+            tokio::time::timeout(self.settings.limit, client.ask(call, AppRequest::Manifest))
+                .await
+                .map_err(|_| {
+                    AppRefusal::new(
+                        AppRefusalKind::Unreachable,
+                        "the app did not answer in time",
+                    )
+                })?
+                .map_err(|error| {
+                    AppRefusal::new(
+                        AppRefusalKind::Unreachable,
+                        format!(
+                            "the app's manifest could not be read: {}",
+                            clean_to(error.message(), 300)
+                        ),
+                    )
+                })?;
         let manifest = Manifest::from_json(&bytes).map_err(|error| invalid(&error))?;
         if !matches!(manifest.entry, Entry::Http { .. }) {
             return Err(AppRefusal {
@@ -1151,8 +1149,7 @@ impl Apps {
         lang: &str,
         actor: Option<&Principal>,
         request_id: &str,
-        path: &str,
-        body: Option<Vec<u8>>,
+        request: AppRequest<'_>,
     ) -> Result<Vec<u8>, ProviderError> {
         let client = self.client.as_ref().ok_or_else(|| {
             ProviderError::Unsupported("this server has no client for apps served over HTTP".into())
@@ -1169,17 +1166,13 @@ impl Apps {
             actor,
             request_id,
         };
-        let answer = match body {
-            None => tokio::time::timeout(self.settings.limit, client.get(call, path)).await,
-            Some(body) => {
-                tokio::time::timeout(self.settings.limit, client.post(call, path, body)).await
-            }
-        };
-        answer.unwrap_or_else(|_| {
-            Err(ProviderError::Timeout(
-                "the app did not answer in time".into(),
-            ))
-        })
+        tokio::time::timeout(self.settings.limit, client.ask(call, request))
+            .await
+            .unwrap_or_else(|_| {
+                Err(ProviderError::Timeout(
+                    "the app did not answer in time".into(),
+                ))
+            })
     }
 
     /// The cleaned blocks of one widget, reused for its `refresh_seconds`.
@@ -1199,15 +1192,16 @@ impl Apps {
                 return Ok(blocks.clone());
             }
         }
-        let path = format!("/paapeos/v1/screens/{}", widget.screen);
+
         let bytes = self
             .call(
                 record,
                 tx.lang.code(),
                 tx.caller,
                 &request_id(),
-                &path,
-                None,
+                AppRequest::Screen {
+                    screen: widget.screen.as_str(),
+                },
             )
             .await
             .map_err(|error| {
@@ -1448,9 +1442,18 @@ impl Apps {
         let body =
             serde_json::to_vec(&serde_json::json!({ "request_id": request, "params": params }))
                 .map_err(unavailable)?;
-        let path = format!("/paapeos/v1/actions/{}", declared.id);
+
         let (outcome, message) = match self
-            .call(&record, lang, Some(actor), &request, &path, Some(body))
+            .call(
+                &record,
+                lang,
+                Some(actor),
+                &request,
+                AppRequest::Action {
+                    action: declared.id.as_str(),
+                    body: &body,
+                },
+            )
             .await
         {
             Ok(bytes) => read_outcome(&bytes),
@@ -1491,19 +1494,16 @@ impl Apps {
             if self.usable(&record).is_err() || length < declared.min_query() as usize {
                 continue;
             }
-            let path = format!(
-                "/paapeos/v1/search?q={}&limit={}",
-                encode(query),
-                declared.max_results()
-            );
             match self
                 .call(
                     &record,
                     tx.lang.code(),
                     tx.caller,
                     &request_id(),
-                    &path,
-                    None,
+                    AppRequest::Search {
+                        query,
+                        limit: declared.max_results(),
+                    },
                 )
                 .await
             {
@@ -1624,8 +1624,8 @@ impl Apps {
         let health = match (&self.client, self.allowed(&url)) {
             (Some(client), Ok(())) => {
                 let timeout = Duration::from_secs(u64::from(check.timeout()));
-                match tokio::time::timeout(timeout, client.status(&url, timeout)).await {
-                    Ok(Ok(status)) if check.accepts(status) => Health::Up,
+                match tokio::time::timeout(timeout, client.is_up(&url, check)).await {
+                    Ok(Ok(true)) => Health::Up,
                     _ => Health::Down,
                 }
             }
@@ -1679,12 +1679,15 @@ impl Apps {
         let Some(record) = self.store.app(id).await.map_err(unavailable)? else {
             return Ok(0);
         };
-        let path = format!(
-            "/paapeos/v1/events?after={}",
-            encode(record.app.events_cursor.as_deref().unwrap_or(""))
-        );
+        let after = record.app.events_cursor.clone().unwrap_or_default();
         let Ok(bytes) = self
-            .call(&record, "en", None, &request_id(), &path, None)
+            .call(
+                &record,
+                "en",
+                None,
+                &request_id(),
+                AppRequest::Events { after: &after },
+            )
             .await
         else {
             return Ok(0);
@@ -1739,19 +1742,6 @@ fn new_secret() -> Result<String, String> {
         "{SECRET_PREFIX}{}",
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     ))
-}
-
-/// Percent-encodes everything but unreserved characters.
-fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 /// The parameters, checked against their declaration: no unknown name,

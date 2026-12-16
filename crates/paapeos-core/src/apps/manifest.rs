@@ -219,7 +219,8 @@ pub struct HealthCheck {
     /// The path asked, starting with `/`; the address itself when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// The statuses that mean up; any `2xx` when empty.
+    /// The answers that mean up, as the app protocol's transport numbers
+    /// them; what the transport takes for success when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expect_status: Vec<u16>,
     /// Seconds between checks, 15 to 3600; 60 when absent.
@@ -241,16 +242,6 @@ impl HealthCheck {
     #[must_use]
     pub fn timeout(&self) -> u32 {
         self.timeout_seconds.unwrap_or(5)
-    }
-
-    /// Whether `status` means the app is up.
-    #[must_use]
-    pub fn accepts(&self, status: u16) -> bool {
-        if self.expect_status.is_empty() {
-            (200..300).contains(&status)
-        } else {
-            self.expect_status.contains(&status)
-        }
     }
 }
 

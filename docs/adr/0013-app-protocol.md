@@ -49,6 +49,18 @@ The app reads back a capability with the same secret at
 What it does **not** defend against: an app that lies in its own data (the
 screens say what the app says), and a compromised host in the allowed list.
 
+### The port and the transport
+
+The core names no transport (AGENTS.md, premise 2). Its port, `AppClient`,
+speaks the protocol's terms: an `AppRequest` (the manifest, a screen, an
+action with its body, events after a cursor, a search) and an `AppCall`
+(the endpoint, the secret, the language, the person, the request's id), and
+`is_up(address, health check)`. The HTTP routes above, the headers, the
+status codes and `expect_status` are the adapter's
+(`paapeos_providers::app_protocol::HttpAppClient`). Another transport (a
+local socket, an in-process app) implements the same port without faking
+HTTP.
+
 ## Consequences
 
 - Installing an app opens no port and creates no route outside

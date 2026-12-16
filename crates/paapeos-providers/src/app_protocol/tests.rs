@@ -31,7 +31,12 @@ async fn hostile(
 ) -> AxumResponse {
     seen.hits.fetch_add(1, Ordering::SeqCst);
     seen.headers.lock().unwrap().push(headers);
-    match uri.path() {
+    // Every protocol route ends in the name the test asks for.
+    let name = uri
+        .path()
+        .trim_start_matches("/paapeos/v1/screens")
+        .trim_start_matches("/paapeos/v1/actions");
+    match name {
         "/ok" => json("{\"blocks\": []}"),
         "/html" => (
             [(header::CONTENT_TYPE, "text/html")],
@@ -53,11 +58,21 @@ async fn hostile(
             tokio::time::sleep(Duration::from_secs(5)).await;
             json("{}")
         }
-        "/same" => (Status::FOUND, [(header::LOCATION, "/ok")]).into_response(),
-        "/loop" => (Status::FOUND, [(header::LOCATION, "/loop")]).into_response(),
-        "/elsewhere" => {
-            (Status::FOUND, [(header::LOCATION, format!("{other}/ok"))]).into_response()
-        }
+        "/same" => (
+            Status::FOUND,
+            [(header::LOCATION, "/paapeos/v1/screens/ok")],
+        )
+            .into_response(),
+        "/loop" => (
+            Status::FOUND,
+            [(header::LOCATION, "/paapeos/v1/screens/loop")],
+        )
+            .into_response(),
+        "/elsewhere" => (
+            Status::FOUND,
+            [(header::LOCATION, format!("{other}/paapeos/v1/screens/ok"))],
+        )
+            .into_response(),
         "/denied" => Status::UNAUTHORIZED.into_response(),
         "/broken" => Status::INTERNAL_SERVER_ERROR.into_response(),
         "/teapot" => (
@@ -89,6 +104,10 @@ fn client() -> HttpAppClient {
     HttpAppClient::new(&settings, "0.10.0").unwrap()
 }
 
+fn screen(name: &str) -> AppRequest<'_> {
+    AppRequest::Screen { screen: name }
+}
+
 fn actor() -> Principal {
     Principal {
         name: "owner".into(),
@@ -110,7 +129,10 @@ fn call<'a>(endpoint: &'a str, actor: &'a Principal) -> AppCall<'a> {
 async fn sends_the_protocol_headers_and_reads_json() {
     let (endpoint, seen) = serve(String::new()).await;
     let actor = actor();
-    let body = client().get(call(&endpoint, &actor), "/ok").await.unwrap();
+    let body = client()
+        .ask(call(&endpoint, &actor), screen("ok"))
+        .await
+        .unwrap();
     assert_eq!(body, b"{\"blocks\": []}");
     let headers = seen.headers.lock().unwrap()[0].clone();
     assert_eq!(headers["authorization"], "Bearer paapeos_app_secret");
@@ -130,7 +152,13 @@ async fn refuses_what_is_not_json_or_too_large() {
     for path in [
         "/html", "/untyped", "/huge", "/stream", "/teapot", "/broken",
     ] {
-        let error = client.get(call(&endpoint, &actor), path).await.unwrap_err();
+        let error = client
+            .ask(
+                call(&endpoint, &actor),
+                screen(path.trim_start_matches('/')),
+            )
+            .await
+            .unwrap_err();
         assert!(
             matches!(error, ProviderError::Invalid(_)),
             "{path}: {error:?}"
@@ -138,14 +166,14 @@ async fn refuses_what_is_not_json_or_too_large() {
     }
     assert!(matches!(
         client
-            .get(call(&endpoint, &actor), "/denied")
+            .ask(call(&endpoint, &actor), screen("denied"))
             .await
             .unwrap_err(),
         ProviderError::Unauthorized(_)
     ));
     assert!(matches!(
         client
-            .get(call(&endpoint, &actor), "/missing")
+            .ask(call(&endpoint, &actor), screen("missing"))
             .await
             .unwrap_err(),
         ProviderError::NotFound(_)
@@ -158,7 +186,7 @@ async fn a_slow_app_times_out() {
     let actor = actor();
     let started = std::time::Instant::now();
     let error = client()
-        .get(call(&endpoint, &actor), "/slow")
+        .ask(call(&endpoint, &actor), screen("slow"))
         .await
         .unwrap_err();
     assert!(matches!(error, ProviderError::Timeout(_)), "{error:?}");
@@ -171,10 +199,13 @@ async fn redirects_stay_on_the_same_origin_and_the_secret_with_them() {
     let (endpoint, _) = serve(other).await;
     let actor = actor();
     let client = client();
-    let body = client.get(call(&endpoint, &actor), "/same").await.unwrap();
+    let body = client
+        .ask(call(&endpoint, &actor), screen("same"))
+        .await
+        .unwrap();
     assert_eq!(body, b"{\"blocks\": []}");
     let error = client
-        .get(call(&endpoint, &actor), "/elsewhere")
+        .ask(call(&endpoint, &actor), screen("elsewhere"))
         .await
         .unwrap_err();
     assert!(matches!(error, ProviderError::Invalid(_)), "{error:?}");
@@ -184,60 +215,79 @@ async fn redirects_stay_on_the_same_origin_and_the_secret_with_them() {
         "the other host was never asked"
     );
     let error = client
-        .get(call(&endpoint, &actor), "/loop")
+        .ask(call(&endpoint, &actor), screen("loop"))
         .await
         .unwrap_err();
     assert!(matches!(error, ProviderError::Invalid(_)), "{error:?}");
 }
 
 #[tokio::test]
-async fn paths_and_addresses_cannot_be_bent() {
+async fn names_and_addresses_cannot_be_bent() {
     let actor = actor();
     let client = client();
-    for (endpoint, path) in [
-        ("http://192.0.2.40:8080", "//evil.example.com/x"),
-        ("http://192.0.2.40:8080", "no-slash"),
-        ("file:///etc", "/passwd"),
-        ("not an address", "/x"),
-    ] {
-        let error = client.get(call(endpoint, &actor), path).await.unwrap_err();
-        assert!(
-            matches!(error, ProviderError::Invalid(_)),
-            "{endpoint}{path}"
-        );
+    for endpoint in ["file:///etc", "not an address"] {
+        let error = client
+            .ask(call(endpoint, &actor), screen("ok"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ProviderError::Invalid(_)), "{endpoint}");
     }
+    // A name is one path segment, whatever it holds.
+    let (endpoint, seen) = serve(String::new()).await;
+    let _ = client
+        .ask(call(&endpoint, &actor), screen("../../admin?x=1#y"))
+        .await;
+    let asked = seen.headers.lock().unwrap().len();
+    assert_eq!(asked, 1);
+    let search = AppRequest::Search {
+        query: "a b&c",
+        limit: 5,
+    };
+    assert_eq!(route(search).0, "/paapeos/v1/search?q=a%20b%26c&limit=5");
+    assert_eq!(
+        route(AppRequest::Screen { screen: "../x" }).0,
+        "/paapeos/v1/screens/..%2Fx"
+    );
 }
 
 #[tokio::test]
-async fn posts_json_and_checks_a_status_without_reading_it() {
+async fn posts_an_action_and_checks_health_without_reading_it() {
     let (endpoint, seen) = serve(String::new()).await;
     let actor = actor();
     let client = client();
-    let body = client
-        .post(call(&endpoint, &actor), "/ok", b"{\"params\": {}}".to_vec())
-        .await
-        .unwrap();
+    let action = AppRequest::Action {
+        action: "ok",
+        body: b"{\"params\": {}}",
+    };
+    let body = client.ask(call(&endpoint, &actor), action).await.unwrap();
     assert_eq!(body, b"{\"blocks\": []}");
     assert_eq!(
         seen.headers.lock().unwrap()[0]["content-type"],
         "application/json"
     );
-    assert_eq!(
-        client
-            .status(&format!("{endpoint}/huge"), Duration::from_secs(1))
-            .await
-            .unwrap(),
-        200
-    );
-    assert_eq!(
-        client
-            .status(&format!("{endpoint}/missing"), Duration::from_secs(1))
-            .await
-            .unwrap(),
-        404
-    );
+    let check = |expect: Vec<u16>| HealthCheck {
+        expect_status: expect,
+        timeout_seconds: Some(1),
+        ..HealthCheck::default()
+    };
     assert!(client
-        .status("http://127.0.0.1:1/", Duration::from_secs(1))
+        .is_up(&format!("{endpoint}/huge"), &check(vec![]))
+        .await
+        .unwrap());
+    assert!(!client
+        .is_up(&format!("{endpoint}/missing"), &check(vec![]))
+        .await
+        .unwrap());
+    assert!(client
+        .is_up(&format!("{endpoint}/missing"), &check(vec![404]))
+        .await
+        .unwrap());
+    assert!(!client
+        .is_up("http://127.0.0.1:1/", &check(vec![]))
+        .await
+        .unwrap());
+    assert!(client
+        .is_up("not an address", &check(vec![]))
         .await
         .is_err());
 }
