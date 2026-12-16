@@ -608,6 +608,39 @@ fn grants_never_exceed_the_manifest() {
     assert_eq!(notify.check(&link).unwrap_err().field, "grants.notify");
     // An update keeps only what the new manifest still asks for.
     let fewer = Manifest::from_toml(&edit(HTTP, "reads = [\"machines\"]", "reads = []")).unwrap();
-    let kept = all.kept_for(&fewer);
+    let kept = all.kept_for(&manifest, &fewer);
     assert!(kept.reads.is_empty() && kept.may_run("archive") && kept.notify);
+    // A new opt-in event, or a louder one, needs `notify` granted again.
+    let louder = Manifest::from_toml(&edit(
+        HTTP,
+        "severity = \"warning\"",
+        "severity = \"critical\"",
+    ))
+    .unwrap();
+    assert!(!all.kept_for(&manifest, &louder).notify);
+    let more = Manifest::from_toml(&format!(
+        "{HTTP}\n[[events]]\nid = \"new_event\"\ntitle = \"New\"\nseverity = \"critical\"\nnotify = \"opt_in\"\n"
+    ))
+    .unwrap();
+    assert!(!all.kept_for(&manifest, &more).notify);
+    // An action whose terms changed needs to be granted again; one whose
+    // labels changed does not.
+    let hidden = Manifest::from_toml(&edit(
+        HTTP,
+        "max_length = 64",
+        "max_length = 64\naudited = false",
+    ))
+    .unwrap();
+    let kept = all.kept_for(&manifest, &hidden);
+    assert!(!kept.may_run("mark_paid") && kept.may_run("archive"));
+    let relabelled =
+        Manifest::from_toml(&edit(HTTP, "label = \"Mark as paid\"", "label = \"Paid\"")).unwrap();
+    assert!(all.kept_for(&manifest, &relabelled).may_run("mark_paid"));
+    let dangerous = Manifest::from_toml(&edit(
+        HTTP,
+        "audit = { verb = \"bill.mark_paid\"",
+        "danger = true\naudit = { verb = \"bill.mark_paid\"",
+    ))
+    .unwrap();
+    assert!(!all.kept_for(&manifest, &dangerous).may_run("mark_paid"));
 }

@@ -813,7 +813,7 @@ impl Apps {
         let grants = request
             .grants
             .clone()
-            .unwrap_or_else(|| old.grants.kept_for(&manifest));
+            .unwrap_or_else(|| old.grants.kept_for(&old.manifest, &manifest));
         if let Err(refusal) =
             check.and_then(|()| self.admissible(&manifest, &grants, old.service.as_deref()))
         {

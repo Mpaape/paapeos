@@ -232,24 +232,51 @@ impl Grants {
         Ok(())
     }
 
-    /// The grants that a new manifest still asks for: an update never
-    /// grants more than before, and drops what is no longer asked.
+    /// The grants an update to `new` keeps without the operator saying so:
+    /// only what `new` still asks for **unchanged** from `old`. An update
+    /// never widens what a grant covers:
+    ///
+    /// - a read is kept while `new` still asks for it;
+    /// - an action is kept only when its role, parameters, audit name and
+    ///   `danger` are the same in both manifests;
+    /// - `notify` is kept only when every event `new` declares `opt_in` was
+    ///   declared `opt_in` in `old` with the same severity.
+    ///
+    /// Anything else needs the operator to grant it again.
     #[must_use]
-    pub fn kept_for(&self, manifest: &Manifest) -> Grants {
+    pub fn kept_for(&self, old: &Manifest, new: &Manifest) -> Grants {
+        let same_terms = |id: &LocalId| match (old.action(id.as_str()), new.action(id.as_str())) {
+            (Some(before), Some(after)) => {
+                before.role == after.role
+                    && before.params == after.params
+                    && before.audit == after.audit
+                    && before.danger == after.danger
+            }
+            _ => false,
+        };
+        let opt_in_kept = new
+            .events
+            .iter()
+            .filter(|event| event.notify == NotifyMode::OptIn)
+            .all(|event| {
+                old.event(event.id.as_str()).is_some_and(|before| {
+                    before.notify == NotifyMode::OptIn && before.severity == event.severity
+                })
+            });
         Grants {
             reads: self
                 .reads
                 .iter()
-                .filter(|c| manifest.permissions.reads.contains(c))
+                .filter(|c| new.permissions.reads.contains(c))
                 .copied()
                 .collect(),
             actions: self
                 .actions
                 .iter()
-                .filter(|a| manifest.action(a.as_str()).is_some())
+                .filter(|a| same_terms(a))
                 .cloned()
                 .collect(),
-            notify: self.notify && manifest.permissions.notify,
+            notify: self.notify && new.permissions.notify && opt_in_kept,
         }
     }
 
