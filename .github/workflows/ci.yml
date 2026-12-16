@@ -5,9 +5,12 @@ name: ci
 # toolchain comes from rust-toolchain.toml, the minimum one from
 # `rust-version` in Cargo.toml.
 
+# GitHub Flow: work happens on a short branch and reaches main through a pull
+# request. The checks run on the pull request and again on main after the
+# merge; a push to a branch without a pull request runs nothing.
 on:
   push:
-    branches: ['**']   # every branch, so main only receives commits that already passed
+    branches: [main]
   pull_request:
   workflow_call:       # the release workflow runs the same checks before it builds
 
