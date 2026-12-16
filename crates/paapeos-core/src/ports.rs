@@ -6,9 +6,9 @@
 //!
 //! The **read** ports ([`MachineProvider`] to [`AppProber`]) are what every
 //! screen is built from. The **write** ports ([`WorkloadControl`],
-//! [`StateStore`], [`AuditLog`], [`HealthHistory`]) carry out actions and
-//! keep paapeOS's own state; the use cases only reach them for a caller who
-//! may, and record every action (ADR 4). The pool's ports
+//! [`StateStore`], [`AuditLog`], [`SessionStore`], [`HealthHistory`]) carry
+//! out actions and keep paapeOS's own state; the use cases only reach them
+//! for a caller who may, and record every action (ADR 4). The pool's ports
 //! ([`MachineRegistry`], [`TaskStore`], [`TaskRunner`]) and the [`Clock`]
 //! serve the machine pool (ADR 9).
 //!
@@ -52,6 +52,7 @@ use crate::model::{
     WorkloadRef,
 };
 use crate::pool;
+use crate::session::SessionRecord;
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -296,6 +297,26 @@ pub trait ModelProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn models(&self) -> ProviderResult<Vec<Model>>;
+
+    /// Where people open the source in a browser, when it has pages of its
+    /// own: the address the service is registered with. `None` by default.
+    fn url(&self) -> Option<String> {
+        None
+    }
+
+    /// The model files the source is fetching, waits to fetch, or lately
+    /// fetched or failed to fetch, such as a hub's mirroring queue.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked;
+    /// [`ProviderError::Unsupported`] by default, for a source without a
+    /// queue, which the use cases show as "not configured".
+    async fn transfers(&self) -> ProviderResult<crate::model::ModelTransfers> {
+        Err(ProviderError::Unsupported(
+            "transfers are not supported".to_string(),
+        ))
+    }
 }
 
 /// A password vault. Only its status: paapeOS never reads secrets.
@@ -557,6 +578,98 @@ pub trait AuditLog: Send + Sync {
     ///
     /// When the log cannot be read.
     async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>>;
+}
+
+/// The sessions of people who signed in. A **write** port.
+///
+/// Holds [`SessionRecord`]s by id: digests and what a list needs, never a
+/// secret. Every write names the version it was based on, and the store
+/// refuses it when the stored session has moved on, in one transaction: two
+/// requests renewing the same session at once cannot both win, and the
+/// loser reads again (ADR 12).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::ports::{ProviderResult, SessionStore};
+/// use paapeos_core::session::SessionRecord;
+/// use std::collections::BTreeMap;
+/// use std::sync::Mutex;
+///
+/// #[derive(Default)]
+/// struct InMemory(Mutex<BTreeMap<String, SessionRecord>>);
+///
+/// #[async_trait]
+/// impl SessionStore for InMemory {
+///     async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>> {
+///         Ok(self.0.lock().unwrap().get(id).cloned())
+///     }
+///     async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
+///         Ok(self.0.lock().unwrap().values().cloned().collect())
+///     }
+///     async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
+///         let mut all = self.0.lock().unwrap();
+///         if all.get(&record.id).map(|stored| stored.version) != expected {
+///             return Ok(false);
+///         }
+///         let mut record = record.clone();
+///         record.version = expected.map_or(1, |version| version + 1);
+///         all.insert(record.id.clone(), record);
+///         Ok(true)
+///     }
+///     async fn remove(&self, id: &str) -> ProviderResult<bool> {
+///         Ok(self.0.lock().unwrap().remove(id).is_some())
+///     }
+///     async fn prune(&self, now: u64) -> ProviderResult<usize> {
+///         let mut all = self.0.lock().unwrap();
+///         let count = all.len();
+///         all.retain(|_, record| record.expires_at > now);
+///         Ok(count - all.len())
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait SessionStore: Send + Sync {
+    /// The session `id`, or `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read, or holds something it cannot read back.
+    async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>>;
+
+    /// Every session, in no particular order.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>>;
+
+    /// Writes `record` if the stored session with its id has the version
+    /// `expected` (`None`: there must be no such session yet). The written
+    /// copy gets the next version (1 for a new session), whatever
+    /// `record.version` says. Returns whether it was written; `false`
+    /// means another write came first, and nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool>;
+
+    /// Removes the session `id`. Returns whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn remove(&self, id: &str) -> ProviderResult<bool>;
+
+    /// Removes every session whose `expires_at` is at or before `now` (unix
+    /// seconds) and returns how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn prune(&self, now: u64) -> ProviderResult<usize>;
 }
 
 /// How each service was doing over time. A **write** port.

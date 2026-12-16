@@ -1,14 +1,16 @@
 # paapeos-store
 
-paapeOS's own state: the audit log of every action, the health history of
-every service, small key-value state, and the machine pool's records.
+paapeOS's own state: the audit log of every action, the browser sessions of
+people who signed in, the health history of every service, small key-value
+state, and the machine pool's records.
 
 ## Place in the architecture
 
 `paapeos-store` is an outbound adapter, like `paapeos-providers`, but for
 state that paapeOS keeps itself rather than reads from a service. It
-implements the ports `StateStore`, `AuditLog`, `HealthHistory`, and the
-pool's `MachineRegistry` and `TaskStore` (ADR 9), with two stores:
+implements the ports `StateStore`, `AuditLog`, `SessionStore`,
+`HealthHistory`, and the pool's `MachineRegistry` and `TaskStore` (ADR 9),
+with two stores:
 
 - `RedbStore` keeps everything in one [redb](https://www.redb.org) file, an
   embedded, crash-safe database written in Rust. It is what `[state] path`
@@ -18,11 +20,18 @@ pool's `MachineRegistry` and `TaskStore` (ADR 9), with two stores:
 
 `open` picks one from the `[state]` section (`StateSettings`).
 
+A session is kept as digests and what a list of sessions needs, never a
+secret (ADR 12). Every write of a session names the version it was based on
+and is refused, in the same transaction, when the stored session has moved
+on, so two requests renewing one session cannot both win. With a file,
+sessions survive a restart; in memory they end with it.
+
 The pool's logic (enrolment tokens spent once, one machine per physical
 identity, reservations written with a version check on the task, the
 attempt and the machine together, bounded task output) is written once and
-run by both stores, each call all or nothing. A file written before the
-pool existed gains the pool's tables when it is opened and keeps the rest;
+run by both stores, each call all or nothing. A file written by an earlier
+release gains the tables it lacks when it is opened and keeps the rest (one
+of 0.9.0 gains `sessions` and the pool's tables, one of 0.9.1 the pool's);
 a file from a newer paapeOS, whose pool records this build cannot read, is
 refused.
 

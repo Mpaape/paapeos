@@ -5,8 +5,21 @@
 //!   file with the token, for a Kubernetes Secret), each with a name and a
 //!   [`Role`]. Clients send them as `Authorization: Bearer <token>`.
 //! - **Sessions** are for people with a browser: the sign-in form exchanges
-//!   a token for an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, and
-//!   every form that changes something carries the session's CSRF token.
+//!   a token for an `HttpOnly`, `Secure`, `SameSite=Strict` cookie holding
+//!   the session's id and a random secret, `<id>.<secret>`. Only the
+//!   secret's digest is kept, by the sessions use case
+//!   ([`paapeos_app::sessions`]) in paapeOS's own store, so sessions survive
+//!   a restart when `[state] path` is set. A person may ask to stay signed
+//!   in on a device ("remember this device"): the session then renews
+//!   itself as it is used. The secret is replaced as the session is used,
+//!   and every form that changes something carries the session's CSRF
+//!   token. See ADR 12.
+//! - **Signing in from another device** ([`paapeos_app::device_login`]): a
+//!   new device asks for a code, a person approves it from a device that is
+//!   signed in, and the new device collects a remembered browser session,
+//!   or, for a program such as the command line, a credential of its own
+//!   (`paapeos_device_<id>_<secret>`), sent as a bearer token and listed
+//!   and revoked like any session.
 //! - **The policy** (`[auth] mode`): in `open` mode anyone may read, as
 //!   before; in `token` mode reading needs a token or a session too. Actions
 //!   always need a signed-in caller, and an operator (see ADR 4).
@@ -16,27 +29,47 @@
 //!   that machine. It never opens a browser session, and no
 //!   `[[auth.tokens]]` entry may have that role.
 //!
-//! Tokens, session cookies and CSRF tokens are compared in constant time.
+//! A session lasts only while the token it was opened with is still in the
+//! configuration with the same role: removing or replacing a token, or
+//! changing its role, ends its sessions at their next request.
+//!
+//! Tokens, session secrets and CSRF tokens are compared in constant time.
 
-use paapeos_core::model::{Principal, Role};
+use paapeos_app::device_login::{
+    self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, Poll, Waiting,
+};
+use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
+use paapeos_core::model::{time, AuditEvent, Principal, Role};
 use paapeos_core::pool::MachineId;
+use paapeos_core::ports::{AuditLog, SessionStore};
+use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 
 /// The cookie that holds a sign-in session.
 pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
+/// The cookie that holds a browser's device code while it waits for
+/// approval: only sent to the waiting page.
+pub(crate) const DEVICE_LOGIN_COOKIE: &str = "paapeos_device_login";
+/// The path the device-code cookie is sent to.
+pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
+/// What a program's credential starts with, so secret scanners and the
+/// server tell it from an API token.
+pub const DEVICE_CREDENTIAL_PREFIX: &str = "paapeos_device_";
 /// What every token `paaped token new` creates starts with, so secret
 /// scanners can recognise one.
 pub const TOKEN_PREFIX: &str = "paapeos_";
 /// The shortest token accepted from a token file.
 const MIN_TOKEN_LEN: usize = 24;
-/// The most sessions kept at once; the oldest is dropped beyond it.
-const MAX_SESSIONS: usize = 1024;
+/// The longest a remembered device may stay signed in, in days. Browsers
+/// cap a cookie's lifetime at 400 days.
+pub const MAX_REMEMBER_DAYS: u64 = 400;
+/// The longest a session that is not remembered may last, in hours.
+pub const MAX_SESSION_HOURS: u64 = 24 * MAX_REMEMBER_DAYS;
 
 /// Who may read without signing in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +102,8 @@ impl AuthMode {
 /// [auth]
 /// mode = "token"
 /// session_hours = 12
+/// remember_idle_days = 30
+/// remember_max_days = 90
 ///
 /// [[auth.tokens]]
 /// name = "phone"
@@ -85,8 +120,15 @@ impl AuthMode {
 pub struct AuthSettings {
     /// Who may read without signing in.
     pub mode: AuthMode,
-    /// How long a browser session lasts, in hours.
+    /// How long a browser session lasts when the device is not remembered,
+    /// in hours, from sign-in.
     pub session_hours: u64,
+    /// How long a remembered device stays signed in without being used, in
+    /// days.
+    pub remember_idle_days: u64,
+    /// The longest a remembered device stays signed in, used or not, in
+    /// days. At least `remember_idle_days`, at most 400.
+    pub remember_max_days: u64,
     /// The API tokens.
     pub tokens: Vec<TokenEntry>,
 }
@@ -96,8 +138,40 @@ impl Default for AuthSettings {
         AuthSettings {
             mode: AuthMode::Open,
             session_hours: 12,
+            remember_idle_days: 30,
+            remember_max_days: 90,
             tokens: Vec::new(),
         }
+    }
+}
+
+impl AuthSettings {
+    /// How long sessions last, as the sessions use case takes it.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the key when a duration is out of its range:
+    /// `session_hours` from 1 to 9600, `remember_idle_days` from 1 to
+    /// `remember_max_days`, and `remember_max_days` up to 400.
+    pub fn policy(&self) -> Result<Policy, String> {
+        if !(1..=MAX_SESSION_HOURS).contains(&self.session_hours) {
+            return Err(format!(
+                "auth.session_hours must be from 1 to {MAX_SESSION_HOURS}"
+            ));
+        }
+        if !(1..=MAX_REMEMBER_DAYS).contains(&self.remember_max_days) {
+            return Err(format!(
+                "auth.remember_max_days must be from 1 to {MAX_REMEMBER_DAYS} (browsers keep a cookie 400 days at most)"
+            ));
+        }
+        if !(1..=self.remember_max_days).contains(&self.remember_idle_days) {
+            return Err("auth.remember_idle_days must be from 1 to remember_max_days".to_string());
+        }
+        Ok(Policy {
+            short: Duration::from_secs(self.session_hours * 3600),
+            idle: Duration::from_secs(self.remember_idle_days * 86_400),
+            max: Duration::from_secs(self.remember_max_days * 86_400),
+        })
     }
 }
 
@@ -114,14 +188,6 @@ pub struct TokenEntry {
     pub sha256: Option<String>,
     /// A file whose content is the token itself, read once at start.
     pub token_file: Option<PathBuf>,
-}
-
-/// A signed-in browser session.
-#[derive(Debug, Clone)]
-pub(crate) struct Session {
-    pub(crate) principal: Principal,
-    pub(crate) csrf: String,
-    expires: Instant,
 }
 
 /// How the caller proved who they are.
@@ -145,6 +211,9 @@ pub struct Caller {
     pub via: Via,
     /// The session's CSRF token, for forms.
     pub csrf: Option<String>,
+    /// The id of the caller's session, when they came with one: a browser's
+    /// cookie or a program's credential.
+    pub session: Option<String>,
     /// The server's mode.
     pub mode: AuthMode,
     /// The machine of the pool the caller is, when it sent a machine
@@ -153,6 +222,19 @@ pub struct Caller {
 }
 
 impl Caller {
+    /// Nobody: no principal, no session, in `mode`.
+    #[must_use]
+    pub fn nobody(mode: AuthMode) -> Caller {
+        Caller {
+            principal: None,
+            via: Via::Nothing,
+            csrf: None,
+            session: None,
+            mode,
+            machine: None,
+        }
+    }
+
     /// Whether this caller may read the modules: a viewer or an operator,
     /// or anyone anonymous in open mode. A machine of the pool never.
     #[must_use]
@@ -181,22 +263,181 @@ impl Caller {
     }
 }
 
-/// The token holders and the open sessions.
+/// A configured token: the hash of the token, who holds it, and the
+/// fingerprint sessions opened with it carry.
+#[derive(Debug, Clone)]
+struct Token {
+    hash: [u8; 32],
+    principal: Principal,
+    origin: String,
+}
+
+/// A session found from its cookie, for one request.
+#[derive(Debug, Clone)]
+pub(crate) struct Resumed {
+    /// Who, with the role the configuration gives them now.
+    pub(crate) principal: Principal,
+    /// The session's id.
+    pub(crate) id: String,
+    /// The session's CSRF token.
+    pub(crate) csrf: String,
+    /// What holds the session.
+    pub(crate) kind: SessionKind,
+    /// Whether the device is remembered: its cookie then outlives the
+    /// browser.
+    pub(crate) remember: bool,
+    /// The digest of the secret the request presented.
+    presented: SecretDigest,
+}
+
+/// A cookie to send: its value, how many seconds the session lasts, and
+/// whether the browser keeps the cookie once it is closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionCookie {
+    pub(crate) value: String,
+    pub(crate) max_age: u64,
+    /// Whether the device is remembered. When it is not, the cookie has no
+    /// `Max-Age` and goes when the browser closes; the server still ends
+    /// the session after `max_age`.
+    pub(crate) persistent: bool,
+}
+
+impl SessionCookie {
+    /// The `Set-Cookie` header value.
+    pub(crate) fn header(&self) -> String {
+        let lifetime = if self.persistent {
+            format!("Max-Age={}; ", self.max_age)
+        } else {
+            String::new()
+        };
+        format!(
+            "{SESSION_COOKIE}={}; Path=/; {lifetime}HttpOnly; Secure; SameSite=Strict",
+            self.value
+        )
+    }
+
+    /// The `Set-Cookie` header value that removes the session cookie.
+    pub(crate) fn clear() -> String {
+        format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+    }
+
+    /// The `Set-Cookie` header value of a browser's device code, `value`,
+    /// sent only to the waiting page.
+    pub(crate) fn device_login(value: &str, max_age: u64) -> String {
+        format!(
+            "{DEVICE_LOGIN_COOKIE}={value}; Path={DEVICE_LOGIN_PATH}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+        )
+    }
+
+    /// The `Set-Cookie` header value that removes the device-code cookie.
+    pub(crate) fn clear_device_login() -> String {
+        format!(
+            "{DEVICE_LOGIN_COOKIE}=; Path={DEVICE_LOGIN_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+        )
+    }
+}
+
+/// What a device that asks to sign in is given, as the front end shows it.
+#[derive(Debug, Clone)]
+pub(crate) struct DeviceCode {
+    /// `<id>.<secret>`: for the device only.
+    pub(crate) device_code: String,
+    /// The user code, in two groups of four.
+    pub(crate) user_code: String,
+    /// Seconds until it expires.
+    pub(crate) expires_in: u64,
+    /// Seconds between two polls.
+    pub(crate) interval: u64,
+}
+
+/// What a device that polls collects.
+#[derive(Debug)]
+pub(crate) enum Collected {
+    /// Nobody decided yet; the request expires at `expires_at`.
+    Waiting {
+        /// Unix seconds.
+        expires_at: u64,
+    },
+    /// Polled too soon: wait `interval` seconds from now on.
+    SlowDown {
+        /// Seconds.
+        interval: u64,
+        /// Unix seconds.
+        expires_at: u64,
+    },
+    /// Denied by a person.
+    Denied,
+    /// Expired before anyone approved it, or was already collected.
+    Expired,
+    /// Not a device code this server handed out.
+    Invalid,
+    /// Approved: a browser's new session.
+    Cookie(SessionCookie),
+    /// Approved: a program's new credential.
+    Credential(DeviceCredential),
+}
+
+/// Why signing in from another device failed.
+#[derive(Debug)]
+pub(crate) enum DeviceLoginError {
+    /// Not available: no session store.
+    Unavailable,
+    /// The system has no randomness to give.
+    NoRandomness,
+    /// The device-login use case refused or failed.
+    Refused(DeviceError),
+    /// The session could not be opened.
+    Sessions(SessionError),
+}
+
+impl std::fmt::Display for DeviceLoginError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DeviceLoginError::Unavailable => {
+                f.write_str("signing in from another device needs a session store")
+            }
+            DeviceLoginError::NoRandomness => f.write_str("no randomness available"),
+            DeviceLoginError::Refused(error) => write!(f, "{error}"),
+            DeviceLoginError::Sessions(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Why a session could not be opened.
+#[derive(Debug)]
+pub(crate) enum OpenError {
+    /// Browser sessions are not available: no session store was given.
+    Unavailable,
+    /// The system has no randomness to give.
+    NoRandomness,
+    /// The sessions use case refused or failed.
+    Sessions(SessionError),
+}
+
+/// The token holders, the sessions and the access mode.
 pub struct Auth {
     mode: AuthMode,
-    session_ttl: Duration,
-    tokens: Vec<([u8; 32], Principal)>,
-    sessions: Mutex<HashMap<[u8; 32], Session>>,
+    policy: Policy,
+    tokens: Vec<Token>,
+    sessions: Option<Sessions>,
+    devices: Option<DeviceLogins>,
+    /// Made up once per process: CSRF tokens are derived from it and the
+    /// session id, so a form from before a restart is refused, and nothing
+    /// secret is stored for them.
+    csrf_key: OnceLock<Option<[u8; 32]>>,
 }
 
 impl Default for Auth {
-    /// Open mode with no token: what a configuration without `[auth]` gets.
+    /// Open mode with no token and no session store: what a configuration
+    /// without `[auth]` gets before the composition root adds the store.
     fn default() -> Self {
         Auth {
             mode: AuthMode::Open,
-            session_ttl: Duration::from_secs(12 * 3600),
+            policy: Policy::default(),
             tokens: Vec::new(),
-            sessions: Mutex::new(HashMap::new()),
+            sessions: None,
+            devices: None,
+            csrf_key: OnceLock::new(),
         }
     }
 }
@@ -204,18 +445,19 @@ impl Default for Auth {
 impl Auth {
     /// Checks `[auth]` and reads the token files.
     ///
+    /// Browser sessions need a store: add one with [`Auth::with_sessions`].
+    ///
     /// # Errors
     ///
     /// A name that is empty, repeated or has other characters; an entry with
     /// both or neither of `sha256` and `token_file`; a hash that is not 64
     /// hexadecimal digits; a token file that cannot be read or holds fewer
     /// than 24 characters; two entries with the same token; token mode with
-    /// no token at all; a session of 0 hours.
+    /// no token at all; a duration out of its range
+    /// ([`AuthSettings::policy`]).
     pub fn from_settings(settings: &AuthSettings) -> Result<Auth, String> {
-        if settings.session_hours == 0 {
-            return Err("auth.session_hours must be at least 1".to_string());
-        }
-        let mut tokens: Vec<([u8; 32], Principal)> = Vec::new();
+        let policy = settings.policy()?;
+        let mut tokens: Vec<Token> = Vec::new();
         for entry in &settings.tokens {
             let valid_name = !entry.name.is_empty()
                 && entry.name.len() <= 64
@@ -239,7 +481,10 @@ impl Auth {
                     entry.name
                 ));
             }
-            if tokens.iter().any(|(_, known)| known.name == entry.name) {
+            if tokens
+                .iter()
+                .any(|known| known.principal.name == entry.name)
+            {
                 return Err(format!("auth.tokens: \"{}\" is listed twice", entry.name));
             }
             let hash = match (&entry.sha256, &entry.token_file) {
@@ -274,19 +519,20 @@ impl Auth {
                     ))
                 }
             };
-            if tokens.iter().any(|(known, _)| known == &hash) {
+            if tokens.iter().any(|known| known.hash == hash) {
                 return Err(format!(
                     "auth.tokens \"{}\": the same token is listed twice",
                     entry.name
                 ));
             }
-            tokens.push((
+            tokens.push(Token {
                 hash,
-                Principal {
+                principal: Principal {
                     name: entry.name.clone(),
                     role: entry.role,
                 },
-            ));
+                origin: origin_of(&hash),
+            });
         }
         if settings.mode == AuthMode::Token && tokens.is_empty() {
             return Err(
@@ -296,10 +542,28 @@ impl Auth {
         }
         Ok(Auth {
             mode: settings.mode,
-            session_ttl: Duration::from_secs(settings.session_hours * 3600),
+            policy,
             tokens,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: None,
+            devices: None,
+            csrf_key: OnceLock::new(),
         })
+    }
+
+    /// Keeps browser sessions in `store`, recording sign-ins, sign-outs and
+    /// revocations in `audit`. `persistent` says whether the store survives
+    /// a restart; only then may a device be remembered. Signing in from
+    /// another device comes with it.
+    #[must_use]
+    pub fn with_sessions(
+        mut self,
+        store: Arc<dyn SessionStore>,
+        audit: Arc<dyn AuditLog>,
+        persistent: bool,
+    ) -> Auth {
+        self.devices = Some(DeviceLogins::new(audit.clone()));
+        self.sessions = Some(Sessions::new(store, audit, self.policy, persistent));
+        self
     }
 
     /// The configured mode.
@@ -314,77 +578,589 @@ impl Auth {
         self.tokens.len()
     }
 
-    /// How long a session lasts.
-    pub(crate) fn session_ttl(&self) -> Duration {
-        self.session_ttl
+    /// How long sessions last.
+    #[must_use]
+    pub fn policy(&self) -> Policy {
+        self.policy
+    }
+
+    /// Whether browsers can sign in: a session store was given.
+    #[must_use]
+    pub fn has_sessions(&self) -> bool {
+        self.sessions.is_some()
+    }
+
+    /// Whether a device can be remembered: sessions survive a restart.
+    #[must_use]
+    pub fn remembers(&self) -> bool {
+        self.sessions.as_ref().is_some_and(Sessions::persistent)
     }
 
     /// The holder of `token`, if it is one of the configured tokens. Every
     /// configured hash is compared, in constant time, whatever matches.
     #[must_use]
     pub fn verify(&self, token: &str) -> Option<Principal> {
+        self.token(token).map(|token| token.principal.clone())
+    }
+
+    fn token(&self, token: &str) -> Option<&Token> {
         let hash = digest(token.trim());
         let mut found = None;
-        for (known, principal) in &self.tokens {
-            if equal(known, &hash) {
-                found = Some(principal.clone());
+        for known in &self.tokens {
+            if equal(&known.hash, &hash) {
+                found = Some(known);
             }
         }
         found
     }
 
-    /// Opens a session for `principal`. Returns the cookie value.
-    ///
-    /// # Errors
-    ///
-    /// When the system has no randomness to give.
-    pub(crate) fn start_session(&self, principal: Principal) -> Result<String, getrandom::Error> {
-        let cookie = random_hex()?;
-        let session = Session {
-            principal,
-            csrf: random_hex()?,
-            expires: Instant::now() + self.session_ttl,
+    /// Opens a session for the holder of `token`, on the device a
+    /// `User-Agent` describes. Returns the holder and the cookie, or `None`
+    /// for a token that is not configured.
+    pub(crate) async fn open_session(
+        &self,
+        token: &str,
+        user_agent: &str,
+        remember: bool,
+    ) -> Result<Option<(Principal, SessionCookie)>, OpenError> {
+        let Some(token) = self.token(token) else {
+            return Ok(None);
         };
-        let mut sessions = self.lock();
-        let now = Instant::now();
-        sessions.retain(|_, session| session.expires > now);
-        if sessions.len() >= MAX_SESSIONS {
-            if let Some(oldest) = sessions
-                .iter()
-                .min_by_key(|(_, session)| session.expires)
-                .map(|(key, _)| *key)
-            {
-                sessions.remove(&oldest);
-            }
-        }
-        sessions.insert(digest(&cookie), session);
-        Ok(cookie)
+        let now = time::now_unix();
+        let (record, secret) = self
+            .open(
+                |id, secret| {
+                    NewSession::browser(
+                        id,
+                        secret,
+                        token.principal.clone(),
+                        token.origin.clone(),
+                        device_label(user_agent),
+                        remember,
+                    )
+                },
+                now,
+            )
+            .await?;
+        Ok(Some((
+            token.principal.clone(),
+            SessionCookie {
+                value: format!("{}.{secret}", record.id),
+                max_age: record.expires_at.saturating_sub(now),
+                persistent: record.remember,
+            },
+        )))
     }
 
-    /// The live session a cookie value names. Sessions are keyed by the
-    /// hash of the cookie, so looking one up reveals nothing about others.
-    pub(crate) fn session(&self, cookie: &str) -> Option<Session> {
-        let key = digest(cookie);
-        let mut sessions = self.lock();
-        match sessions.get(&key) {
-            Some(session) if session.expires > Instant::now() => Some(session.clone()),
-            Some(_) => {
-                sessions.remove(&key);
+    /// Opens the session `make` describes, given a fresh id and the digest
+    /// of a fresh secret. Returns the session and the secret.
+    async fn open(
+        &self,
+        make: impl FnOnce(String, SecretDigest) -> NewSession,
+        now: u64,
+    ) -> Result<(SessionRecord, String), OpenError> {
+        let sessions = self.sessions.as_ref().ok_or(OpenError::Unavailable)?;
+        let id = random_hex::<16>().map_err(|_| OpenError::NoRandomness)?;
+        let secret = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
+        let record = sessions
+            .open(make(id, SecretDigest(digest(&secret))), now)
+            .await
+            .map_err(OpenError::Sessions)?;
+        Ok((record, secret))
+    }
+
+    /// The live browser session a cookie value names, at `now`, with the
+    /// principal the configuration gives it today. A session whose token is
+    /// gone, was replaced or changed role is ended here, and recorded.
+    pub(crate) async fn resume(&self, cookie: &str, now: u64) -> Option<Resumed> {
+        let (id, secret) = split_cookie(cookie)?;
+        self.resume_parts(id, secret, SessionKind::Browser, now)
+            .await
+    }
+
+    /// The live session of a program's credential, sent as a bearer token,
+    /// at `now`; `None` for anything else.
+    pub(crate) async fn resume_credential(&self, token: &str, now: u64) -> Option<Resumed> {
+        let (id, secret) = split_credential(token)?;
+        self.resume_parts(id, secret, SessionKind::Device, now)
+            .await
+    }
+
+    async fn resume_parts(
+        &self,
+        id: &str,
+        secret: &str,
+        kind: SessionKind,
+        now: u64,
+    ) -> Option<Resumed> {
+        let sessions = self.sessions.as_ref()?;
+        let presented = SecretDigest(digest(secret));
+        let record = match sessions.check(id, &presented, now).await {
+            Ok(Checked::Valid(record)) => *record,
+            Ok(Checked::Invalid) => return None,
+            Err(error) => {
+                report(&error);
+                return None;
+            }
+        };
+        if record.kind != kind {
+            // A browser's secret sent as a credential, or the reverse.
+            return None;
+        }
+        let principal = match self.still_valid(&record) {
+            Ok(principal) => principal,
+            Err(reason) => {
+                if let Err(error) = sessions.refuse(&record, &reason, now).await {
+                    report(&error);
+                }
+                return None;
+            }
+        };
+        let csrf = self.csrf_for(&record.id)?;
+        Some(Resumed {
+            principal,
+            id: record.id,
+            csrf,
+            kind,
+            remember: record.remember,
+            presented,
+        })
+    }
+
+    /// Whether the session `id`, which a request already proved it holds,
+    /// is still live at `now` with its token still configured. Reads only:
+    /// no secret is presented, so none is renewed or retired.
+    pub(crate) async fn session_live(&self, id: &str, now: u64) -> bool {
+        let Some(sessions) = self.sessions.as_ref() else {
+            return false;
+        };
+        match sessions.live(id, now).await {
+            Ok(Some(record)) => self.still_valid(&record).is_ok(),
+            Ok(None) => false,
+            Err(error) => {
+                report(&error);
+                false
+            }
+        }
+    }
+
+    /// Whether the token `record` was opened with is still configured, with
+    /// the same role: the principal it gives now, or why not.
+    fn still_valid(&self, record: &SessionRecord) -> Result<Principal, String> {
+        let name = &record.principal.name;
+        let Some(token) = self
+            .tokens
+            .iter()
+            .find(|token| &token.principal.name == name)
+        else {
+            return Err(format!(
+                "the token \"{name}\" is no longer in the configuration: its sessions are ended"
+            ));
+        };
+        if token.origin != record.origin {
+            return Err(format!(
+                "the token \"{name}\" was replaced in the configuration: the sessions opened with the old one are ended"
+            ));
+        }
+        if token.principal.role != record.origin_role {
+            return Err(format!(
+                "the token \"{name}\" is now {}, not {}: its sessions are ended",
+                token.principal.role.slug(),
+                record.origin_role.slug()
+            ));
+        }
+        Ok(Principal {
+            name: token.principal.name.clone(),
+            role: record.principal.role.min(token.principal.role),
+        })
+    }
+
+    /// Records that `session` was used by a request that arrived at `now`,
+    /// and returns the cookie to send when its secret was replaced.
+    pub(crate) async fn renew(&self, session: &Resumed, now: u64) -> Option<SessionCookie> {
+        let sessions = self.sessions.as_ref()?;
+        let fresh = random_hex::<32>().ok()?;
+        let renewal = sessions
+            .renew(
+                &session.id,
+                &session.presented,
+                &SecretDigest(digest(&fresh)),
+                now,
+            )
+            .await;
+        match renewal {
+            // Only a browser's secret is replaced, and only it has a cookie.
+            Ok(Renewal::Issued { expires_at }) if session.kind == SessionKind::Browser => {
+                Some(SessionCookie {
+                    value: format!("{}.{fresh}", session.id),
+                    max_age: expires_at.saturating_sub(now),
+                    persistent: session.remember,
+                })
+            }
+            Ok(Renewal::Issued { .. } | Renewal::Recorded | Renewal::Unchanged) => None,
+            Err(error) => {
+                report(&error);
                 None
             }
-            None => None,
         }
     }
 
-    /// Closes the session a cookie value names.
-    pub(crate) fn end_session(&self, cookie: &str) {
-        self.lock().remove(&digest(cookie));
+    /// Ends the session `id`: its holder signed out.
+    pub(crate) async fn end_session(&self, id: &str) {
+        if let Some(sessions) = &self.sessions {
+            if let Err(error) = sessions.end(id, time::now_unix()).await {
+                report(&error);
+            }
+        }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Session>> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// The live sessions `viewer` may see.
+    pub(crate) async fn list(&self, viewer: &Principal) -> Result<Vec<SessionRecord>, String> {
+        match &self.sessions {
+            Some(sessions) => sessions
+                .list(viewer, time::now_unix())
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Revokes the session `id` for `by`; `Ok(None)` when `by` sees no such
+    /// session.
+    pub(crate) async fn revoke(
+        &self,
+        by: &Principal,
+        id: &str,
+    ) -> Result<Option<AuditEvent>, SessionError> {
+        match &self.sessions {
+            Some(sessions) => sessions.revoke(by, id, time::now_unix()).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Whether a device can sign in by being approved from another one.
+    #[must_use]
+    pub fn has_device_login(&self) -> bool {
+        self.devices.is_some() && self.sessions.is_some()
+    }
+
+    /// Records a device asking to sign in, at `now`: a browser waiting on
+    /// the sign-in page, or a program. `device` is its rough name, `from`
+    /// where the request came from as the approval screen shows it, and
+    /// `place` as the limits count it.
+    pub(crate) async fn request_device(
+        &self,
+        kind: SessionKind,
+        device: String,
+        from: String,
+        place: String,
+        now: u64,
+    ) -> Result<DeviceCode, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        if self.sessions.is_none() {
+            return Err(DeviceLoginError::Unavailable);
+        }
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).map_err(|_| DeviceLoginError::NoRandomness)?;
+        let user_code = device_login::user_code(&random).ok_or(DeviceLoginError::NoRandomness)?;
+        let id = random_hex::<16>().map_err(|_| DeviceLoginError::NoRandomness)?;
+        let secret = random_hex::<32>().map_err(|_| DeviceLoginError::NoRandomness)?;
+        let ticket = devices
+            .request(
+                DeviceRequest {
+                    id: id.clone(),
+                    secret: SecretDigest(digest(&secret)),
+                    user_code: user_code.clone(),
+                    kind,
+                    device,
+                    from,
+                    place,
+                },
+                now,
+            )
+            .await
+            .map_err(DeviceLoginError::Refused)?;
+        Ok(DeviceCode {
+            device_code: format!("{id}.{secret}"),
+            user_code: device_login::format_user_code(&user_code),
+            expires_in: ticket.expires_at.saturating_sub(now),
+            interval: ticket.interval,
+        })
+    }
+
+    /// The request waiting with the user code `code`, for `viewer` to
+    /// decide on.
+    pub(crate) async fn lookup_device(
+        &self,
+        viewer: &Principal,
+        code: &str,
+    ) -> Result<Option<Waiting>, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        devices
+            .lookup(viewer, code, time::now_unix())
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
+    /// Approves or denies the request waiting with `code`, for the browser
+    /// session `session` of `principal`. Granting a role that may act
+    /// (operator) needs `confirm`, the token the session was opened with,
+    /// typed again: a copy of the session's cookie alone is not enough.
+    pub(crate) async fn decide_device(
+        &self,
+        principal: &Principal,
+        session: &str,
+        code: &str,
+        decision: Decision,
+        confirm: &str,
+    ) -> Result<(), DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let sessions = self
+            .sessions
+            .as_ref()
+            .ok_or(DeviceLoginError::Unavailable)?;
+        let record = sessions
+            .session(session)
+            .await
+            .map_err(DeviceLoginError::Sessions)?
+            .ok_or(DeviceLoginError::Unavailable)?;
+        if let Decision::Approve { role, .. } = decision {
+            let confirmed = self
+                .token(confirm)
+                .is_some_and(|token| token.origin == record.origin);
+            if role.may_act() && !confirmed {
+                // Counted as a lookup, so the token cannot be guessed here.
+                devices
+                    .lookup(principal, code, time::now_unix())
+                    .await
+                    .map_err(DeviceLoginError::Refused)?;
+                return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                    "to grant a role that may act, type the token this device signed in with"
+                        .to_string(),
+                )));
+            }
+        }
+        let approver = Approver {
+            session: record.id.clone(),
+            principal: principal.clone(),
+            origin: record.origin,
+            origin_role: record.origin_role,
+            device: record.device,
+        };
+        devices
+            .decide(&approver, code, decision, time::now_unix())
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
+    /// What the device that holds `device_code` collects at `now`, as a
+    /// `kind` of holder: once approved, a new session of its own.
+    pub(crate) async fn collect_device(
+        &self,
+        device_code: &str,
+        kind: SessionKind,
+        now: u64,
+    ) -> Result<Collected, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let Some((id, secret)) = split_cookie(device_code) else {
+            return Ok(Collected::Invalid);
+        };
+        let polled = devices
+            .poll(id, &SecretDigest(digest(secret)), kind, now)
+            .await
+            .map_err(DeviceLoginError::Refused)?;
+        let collecting = id.to_string();
+        let grant = match polled {
+            Poll::Pending { expires_at } => return Ok(Collected::Waiting { expires_at }),
+            Poll::SlowDown {
+                interval,
+                expires_at,
+            } => {
+                return Ok(Collected::SlowDown {
+                    interval,
+                    expires_at,
+                })
+            }
+            Poll::Denied => return Ok(Collected::Denied),
+            Poll::Expired => return Ok(Collected::Expired),
+            Poll::Invalid => return Ok(Collected::Invalid),
+            Poll::Approved(grant) => grant,
+        };
+        let opened = self
+            .open(
+                |id, secret| NewSession {
+                    id,
+                    secret,
+                    principal: grant.principal.clone(),
+                    origin: grant.origin.clone(),
+                    origin_role: grant.origin_role,
+                    kind: grant.kind,
+                    device: grant.device.clone(),
+                    approved_from: Some(grant.approved_from.clone()),
+                    approved_by: Some(grant.approved_by.clone()),
+                    remember: grant.remember,
+                },
+                now,
+            )
+            .await;
+        let (record, secret) = match opened {
+            Ok(opened) => {
+                devices.collected(&collecting).await;
+                opened
+            }
+            Err(error) => {
+                // The approval is kept: the device collects it at its next
+                // poll, once the cause (a full table, a store or audit log
+                // that failed) is gone, or the request expires.
+                if let OpenError::Sessions(error) = &error {
+                    report(error);
+                }
+                return Ok(match devices.give_back(&collecting, now).await {
+                    Poll::SlowDown {
+                        interval,
+                        expires_at,
+                    } => Collected::SlowDown {
+                        interval,
+                        expires_at,
+                    },
+                    Poll::Expired => Collected::Expired,
+                    _ => Collected::Invalid,
+                });
+            }
+        };
+        let max_age = record.expires_at.saturating_sub(now);
+        Ok(match kind {
+            SessionKind::Device => Collected::Credential(DeviceCredential {
+                access_token: format!("{DEVICE_CREDENTIAL_PREFIX}{}_{secret}", record.id),
+                token_type: "Bearer".to_string(),
+                expires_in: max_age,
+                session: record.id,
+                name: record.principal.name,
+                role: record.principal.role,
+            }),
+            _ => Collected::Cookie(SessionCookie {
+                value: format!("{}.{secret}", record.id),
+                max_age,
+                persistent: record.remember,
+            }),
+        })
+    }
+
+    /// The CSRF token of the session `id`: a keyed digest of the id, with a
+    /// key made up once per process.
+    fn csrf_for(&self, id: &str) -> Option<String> {
+        let key = self
+            .csrf_key
+            .get_or_init(|| {
+                let mut key = [0u8; 32];
+                getrandom::fill(&mut key).ok().map(|()| key)
+            })
+            .as_ref()?;
+        let mut hasher = Sha256::new();
+        hasher.update(key);
+        hasher.update(b"paapeos csrf ");
+        hasher.update(id.as_bytes());
+        hasher.update(key);
+        Some(hex(&hasher.finalize()))
+    }
+}
+
+/// An error of the sessions use case met while serving a request is not the
+/// caller's business: the request goes on as if it carried no session. It
+/// goes to the standard error, which the service manager's log collects.
+fn report(error: &SessionError) {
+    eprintln!("paapeos-web: sessions: {error}");
+}
+
+/// The id and the secret of a cookie value `<id>.<secret>`.
+fn split_cookie(value: &str) -> Option<(&str, &str)> {
+    let (id, secret) = value.trim().split_once('.')?;
+    let hex_of =
+        |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
+    (hex_of(id, 32) && hex_of(secret, 64)).then_some((id, secret))
+}
+
+/// The id and the secret of a program's credential,
+/// `paapeos_device_<id>_<secret>`.
+fn split_credential(token: &str) -> Option<(&str, &str)> {
+    let (id, secret) = token
+        .trim()
+        .strip_prefix(DEVICE_CREDENTIAL_PREFIX)?
+        .split_once('_')?;
+    let hex_of =
+        |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit());
+    (hex_of(id, 32) && hex_of(secret, 64)).then_some((id, secret))
+}
+
+/// What sessions opened with the token whose hash is `hash` carry, to tell
+/// later whether the same token is still configured: `token:` and the first
+/// 16 hexadecimal digits of the SHA-256 of the hash. It reveals nothing a
+/// configuration file does not.
+fn origin_of(hash: &[u8; 32]) -> String {
+    let fingerprint = Sha256::digest(hash);
+    format!("token:{}", &hex(&fingerprint)[..16])
+}
+
+/// A device's own name for itself, as a program sends it when it asks to
+/// sign in, kept to 40 plain characters: letters, digits, spaces and
+/// `· - . _ ( ) /`. Empty when nothing is left.
+#[must_use]
+pub fn device_hint(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .filter(|c| {
+            c.is_alphanumeric() || matches!(c, ' ' | '·' | '-' | '.' | '_' | '(' | ')' | '/')
+        })
+        .take(40)
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A rough, human name for the device a `User-Agent` header describes, such
+/// as `Firefox · Android`: the browser and the system, nothing finer, so the
+/// stored name says little about who uses it. Empty when neither is known.
+#[must_use]
+pub fn device_label(user_agent: &str) -> String {
+    let ua = user_agent;
+    if ua.starts_with("paapeos-client/") {
+        return "paapeos".to_string();
+    }
+    let browser = if ua.contains("Edg/") || ua.contains("EdgA/") || ua.contains("EdgiOS/") {
+        Some("Edge")
+    } else if ua.contains("OPR/") || ua.contains("Opera") {
+        Some("Opera")
+    } else if ua.contains("SamsungBrowser/") {
+        Some("Samsung Internet")
+    } else if ua.contains("Firefox/") || ua.contains("FxiOS/") {
+        Some("Firefox")
+    } else if ua.contains("Chrome/") || ua.contains("CriOS/") || ua.contains("Chromium/") {
+        Some("Chrome")
+    } else if ua.contains("Safari/") && ua.contains("Version/") {
+        Some("Safari")
+    } else {
+        None
+    };
+    let system = if ua.contains("Android") {
+        Some("Android")
+    } else if ua.contains("iPhone") {
+        Some("iPhone")
+    } else if ua.contains("iPad") {
+        Some("iPad")
+    } else if ua.contains("Windows") {
+        Some("Windows")
+    } else if ua.contains("CrOS") {
+        Some("ChromeOS")
+    } else if ua.contains("Mac OS X") || ua.contains("Macintosh") {
+        Some("macOS")
+    } else if ua.contains("Linux") || ua.contains("X11") {
+        Some("Linux")
+    } else {
+        None
+    };
+    match (browser, system) {
+        (Some(browser), Some(system)) => format!("{browser} · {system}"),
+        (Some(one), None) | (None, Some(one)) => one.to_string(),
+        (None, None) => String::new(),
     }
 }
 
@@ -394,7 +1170,7 @@ impl Auth {
 ///
 /// When the system has no randomness to give.
 pub fn new_token() -> Result<String, getrandom::Error> {
-    Ok(format!("{TOKEN_PREFIX}{}", random_hex()?))
+    Ok(format!("{TOKEN_PREFIX}{}", random_hex::<32>()?))
 }
 
 /// The SHA-256 of a token as 64 lowercase hexadecimal digits: what goes in
@@ -415,9 +1191,9 @@ fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
 
-/// 256 random bits as hexadecimal.
-pub(crate) fn random_hex() -> Result<String, getrandom::Error> {
-    let mut bytes = [0u8; 32];
+/// `N` random bytes as `2 * N` hexadecimal digits.
+pub(crate) fn random_hex<const N: usize>() -> Result<String, getrandom::Error> {
+    let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes)?;
     Ok(hex(&bytes))
 }
@@ -451,6 +1227,7 @@ fn equal(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_store::MemoryStore;
 
     fn settings(raw: &str) -> AuthSettings {
         toml::from_str(raw).expect("valid [auth]")
@@ -460,6 +1237,16 @@ mod tests {
         format!(
             "[[tokens]]\nname = \"{name}\"\nrole = \"{role}\"\nsha256 = \"{}\"\n",
             hash_token(token)
+        )
+    }
+
+    const PHONE: &str = "token-phone-0123456789abcdef";
+
+    fn with_store(raw: &str, store: &Arc<MemoryStore>) -> Auth {
+        Auth::from_settings(&settings(raw)).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            true,
         )
     }
 
@@ -479,10 +1266,10 @@ mod tests {
 
     #[test]
     fn tokens_verify_to_their_holder_and_nothing_else() {
-        let raw = entry("phone", "operator", "token-phone-0123456789abcdef")
-            + &entry("tv", "viewer", "token-tv-0123456789abcdef");
+        let raw =
+            entry("phone", "operator", PHONE) + &entry("tv", "viewer", "token-tv-0123456789abcdef");
         let auth = Auth::from_settings(&settings(&raw)).unwrap();
-        let phone = auth.verify("token-phone-0123456789abcdef").unwrap();
+        let phone = auth.verify(PHONE).unwrap();
         assert_eq!(phone.name, "phone");
         assert_eq!(phone.role, Role::Operator);
         assert_eq!(
@@ -530,6 +1317,7 @@ mod tests {
         let refused = |raw: &str| Auth::from_settings(&settings(raw)).is_err();
         assert!(refused("mode = \"token\"\n"), "nobody could sign in");
         assert!(refused("session_hours = 0\n"));
+        assert!(refused("session_hours = 9601\n"));
         assert!(refused(
             "[[tokens]]\nname = \"x\"\nrole = \"viewer\"\nsha256 = \"abc\"\n"
         ));
@@ -556,43 +1344,246 @@ mod tests {
     }
 
     #[test]
-    fn sessions_hold_a_principal_and_a_csrf_token_until_closed() {
-        let auth = Auth::default();
-        let principal = Principal {
-            name: "phone".to_string(),
-            role: Role::Operator,
+    fn remembered_devices_have_sensible_limits() {
+        let policy = |raw: &str| settings(raw).policy();
+        let defaults = policy("").unwrap();
+        assert_eq!(defaults.short, Duration::from_secs(12 * 3600));
+        assert_eq!(defaults.idle, Duration::from_secs(30 * 86_400));
+        assert_eq!(defaults.max, Duration::from_secs(90 * 86_400));
+        let custom = policy("remember_idle_days = 7\nremember_max_days = 7\n").unwrap();
+        assert_eq!(custom.idle, custom.max);
+        for wrong in [
+            "remember_idle_days = 0\n",
+            "remember_max_days = 0\n",
+            "remember_max_days = 401\n",
+            "remember_idle_days = 91\n",
+            "remember_idle_days = 10\nremember_max_days = 9\n",
+        ] {
+            let error = policy(wrong).expect_err(wrong);
+            assert!(error.starts_with("auth.remember_"), "{error}");
+        }
+        assert!(policy("remember_max_days = 400\nremember_idle_days = 400\n").is_ok());
+    }
+
+    #[test]
+    fn devices_are_named_roughly() {
+        let cases = [
+            ("Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", "Firefox · Android"),
+            ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", "Chrome · Android"),
+            ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", "Safari · iPhone"),
+            ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0", "Edge · Windows"),
+            ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15", "Safari · macOS"),
+            ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0", "Firefox · Linux"),
+            ("Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36", "Samsung Internet · Android"),
+            ("curl/8.5.0", ""),
+            ("", ""),
+        ];
+        for (agent, label) in cases {
+            assert_eq!(device_label(agent), label, "{agent}");
+        }
+    }
+
+    #[test]
+    fn a_cookie_holds_a_32_digit_id_and_a_64_digit_secret() {
+        let id = "0".repeat(32);
+        let secret = "a".repeat(64);
+        assert_eq!(
+            split_cookie(&format!("{id}.{secret}")),
+            Some((id.as_str(), secret.as_str()))
+        );
+        for wrong in [
+            String::new(),
+            id.clone(),
+            format!("{id}.{}", "a".repeat(63)),
+            format!("{}.{secret}", "0".repeat(31)),
+            format!("{}.{secret}", "z".repeat(32)),
+        ] {
+            assert_eq!(split_cookie(&wrong), None, "{wrong}");
+        }
+        let cookie = SessionCookie {
+            value: format!("{id}.{secret}"),
+            max_age: 60,
+            persistent: true,
         };
-        let cookie = auth.start_session(principal.clone()).unwrap();
-        let session = auth.session(&cookie).expect("open");
+        let header = cookie.header();
+        for attribute in [
+            "HttpOnly",
+            "Secure",
+            "SameSite=Strict",
+            "Path=/",
+            "Max-Age=60",
+        ] {
+            assert!(header.contains(attribute), "{header}");
+        }
+        assert!(SessionCookie::clear().contains("Max-Age=0"));
+    }
+
+    #[tokio::test]
+    async fn sessions_hold_a_principal_and_a_csrf_token_until_closed() {
+        let store = Arc::new(MemoryStore::default());
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        assert!(auth.remembers());
+        let (principal, cookie) = auth
+            .open_session(PHONE, "Firefox/133.0 (Android 14)", true)
+            .await
+            .unwrap()
+            .expect("a configured token");
+        assert_eq!(principal.name, "phone");
+        assert_eq!(cookie.max_age, 30 * 86_400, "remembered: the idle limit");
+        assert!(auth
+            .open_session("wrong", "", false)
+            .await
+            .unwrap()
+            .is_none());
+        let now = time::now_unix();
+        let session = auth.resume(&cookie.value, now).await.expect("open");
         assert_eq!(session.principal, principal);
         assert_eq!(session.csrf.len(), 64);
-        assert!(auth.session("not-a-session").is_none());
+        assert_eq!(
+            auth.resume(&cookie.value, now).await.unwrap().csrf,
+            session.csrf,
+            "the CSRF token is stable"
+        );
+        assert!(auth.resume("not-a-session", now).await.is_none());
+        let stored = store.session(&session.id).await.unwrap().unwrap();
+        assert_eq!(stored.device, "Firefox · Android");
+        assert!(stored.origin.starts_with("token:"));
+        assert!(
+            !serde_json::to_string(&stored)
+                .unwrap()
+                .contains(cookie.value.split('.').nth(1).unwrap()),
+            "the secret is not stored"
+        );
         let caller = Caller {
             principal: Some(principal),
             via: Via::Session,
             csrf: Some(session.csrf.clone()),
+            session: Some(session.id.clone()),
             mode: AuthMode::Token,
             machine: None,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));
-        assert!(!caller.csrf_matches(&cookie));
-        auth.end_session(&cookie);
-        assert!(auth.session(&cookie).is_none());
+        assert!(!caller.csrf_matches(&cookie.value));
+        auth.end_session(&session.id).await;
+        assert!(auth.resume(&cookie.value, now).await.is_none());
     }
 
-    #[test]
-    fn expired_sessions_are_gone() {
-        let auth = Auth {
-            session_ttl: Duration::ZERO,
-            ..Auth::default()
-        };
-        let cookie = auth
-            .start_session(Principal {
-                name: "x".to_string(),
-                role: Role::Viewer,
-            })
+    #[tokio::test]
+    async fn a_session_not_remembered_ends_when_the_browser_closes() {
+        let store = Arc::new(MemoryStore::default());
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        let (_, cookie) = auth.open_session(PHONE, "", false).await.unwrap().unwrap();
+        let header = cookie.header();
+        assert!(!header.contains("Max-Age"), "{header}");
+        assert!(!header.contains("Expires"), "{header}");
+        // Its renewals are session cookies too.
+        let start = time::now_unix();
+        let session = auth.resume(&cookie.value, start).await.unwrap();
+        let later = start + paapeos_app::sessions::ROTATE_EVERY;
+        let renewed = auth.renew(&session, later).await.expect("a new secret");
+        assert!(
+            !renewed.header().contains("Max-Age"),
+            "{}",
+            renewed.header()
+        );
+        // The server still ends it after session_hours.
+        assert!(auth
+            .resume(&renewed.value, start + 12 * 3600)
+            .await
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn without_a_store_no_browser_signs_in() {
+        let auth = Auth::from_settings(&settings(&entry("phone", "operator", PHONE))).unwrap();
+        assert!(!auth.has_sessions() && !auth.remembers());
+        assert!(matches!(
+            auth.open_session(PHONE, "", false).await,
+            Err(OpenError::Unavailable)
+        ));
+        let in_memory = Auth::from_settings(&settings(&entry("phone", "operator", PHONE)))
+            .unwrap()
+            .with_sessions(
+                Arc::new(MemoryStore::default()),
+                Arc::new(MemoryStore::default()),
+                false,
+            );
+        assert!(in_memory.has_sessions() && !in_memory.remembers());
+        let (_, cookie) = in_memory
+            .open_session(PHONE, "", true)
+            .await
+            .unwrap()
             .unwrap();
-        assert!(auth.session(&cookie).is_none());
+        assert_eq!(cookie.max_age, 12 * 3600, "nothing is remembered in memory");
+        assert!(!cookie.persistent, "{}", cookie.header());
+    }
+
+    #[tokio::test]
+    async fn a_session_ends_when_its_token_leaves_is_replaced_or_changes_role() {
+        let store = Arc::new(MemoryStore::default());
+        let raw = entry("phone", "operator", PHONE);
+        let open = |auth: Auth| async move {
+            let (_, cookie) = auth.open_session(PHONE, "", true).await.unwrap().unwrap();
+            cookie.value
+        };
+        let now = time::now_unix();
+        let changes = [
+            // The token is gone.
+            entry("tv", "viewer", "token-tv-0123456789abcdef"),
+            // Same name and token, another role.
+            entry("phone", "viewer", PHONE),
+            // Same name and role, a new token.
+            entry("phone", "operator", "token-new-0123456789abcdef"),
+        ];
+        for changed in changes {
+            let cookie = open(with_store(&raw, &store)).await;
+            assert!(with_store(&raw, &store)
+                .resume(&cookie, now)
+                .await
+                .is_some());
+            // The server restarts with the changed configuration.
+            let after = with_store(&changed, &store);
+            assert!(after.resume(&cookie, now).await.is_none(), "{changed}");
+            // Ended for good, even if the old configuration came back.
+            assert!(with_store(&raw, &store)
+                .resume(&cookie, now)
+                .await
+                .is_none());
+        }
+        let log = AuditLog::recent(store.as_ref(), 100).await.unwrap();
+        let refusals: Vec<String> = log
+            .iter()
+            .filter(|event| event.action == "session.use")
+            .map(|event| match &event.outcome {
+                paapeos_core::model::AuditOutcome::Refused(why) => why.clone(),
+                other => other.slug().to_string(),
+            })
+            .collect();
+        assert_eq!(refusals.len(), 3, "{refusals:?}");
+        assert!(refusals
+            .iter()
+            .any(|why| why.contains("no longer in the configuration")));
+        assert!(refusals.iter().any(|why| why.contains("is now viewer")));
+        assert!(refusals.iter().any(|why| why.contains("was replaced")));
+    }
+
+    #[tokio::test]
+    async fn a_renewal_hands_out_a_new_secret_in_a_new_cookie() {
+        let store = Arc::new(MemoryStore::default());
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        let (_, cookie) = auth.open_session(PHONE, "", true).await.unwrap().unwrap();
+        let start = time::now_unix();
+        let session = auth.resume(&cookie.value, start).await.unwrap();
+        let later = start + paapeos_app::sessions::ROTATE_EVERY;
+        let renewed = auth.renew(&session, later).await.expect("a new secret");
+        assert_ne!(renewed.value, cookie.value);
+        assert!(renewed.value.starts_with(&format!("{}.", session.id)));
+        let next = auth.resume(&renewed.value, later + 1).await.expect("valid");
+        assert_eq!(next.csrf, session.csrf, "forms keep working");
+        assert!(
+            auth.renew(&next, later + 1).await.is_none(),
+            "confirmed, nothing to send"
+        );
     }
 }

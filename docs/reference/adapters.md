@@ -15,7 +15,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `vaultwarden` | vault | required | refused | – |
 | `openai` | models | required | optional, bearer (API key) | – |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` |
-| `hangar` | models | required | optional, bearer | – |
+| `hangar` | models (and its download queue) | required | optional, bearer | – |
 | `forgejo` | code | required | optional, `Authorization: token` | – |
 | `plex` | media | required | **required**, `X-Plex-Token` | – |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
@@ -111,11 +111,23 @@ A Hugging Face-compatible hub (huggingface.co, Hangar, KohakuHub, Olah...).
 
 ## hangar
 
-A Hangar hub through its own API, which says how much of each model is really stored.
+A Hangar hub through its own API, which says how much of each model is really stored and what the hub is downloading.
 
 | | |
 |---|---|
 | Reads | `GET /api/hangar/v1/repos?limit=200`, following `next_cursor` when the answer has one, else `offset` while pages come back full, at most 10 pages |
+| Queue | `GET /api/hangar/v1/jobs?kind=pull.file&status=...`: every `running` and `pending` job (`limit=100` and `limit=500`, following `next_cursor`, at most 10 pages each), and the newest 100 `failed` and 100 `succeeded`, asked at the same time |
+| `token_file` | Optional. A read-only token is enough for both; it is sent as `Authorization: Bearer`, so anyone who may read paapeOS, a viewer included, sees the queue without signing in to Hangar |
+
+The queue on the Machine learning screen, in `GET /api/v1/ml` (`transfers` of each source) and in the MCP tool `machine_learning`:
+
+- **What counts.** File downloads only (`pull.file` jobs), each once. Whole pulls, scans and the hub's housekeeping are left out.
+- **States.** `running` is *running*; `pending` is *queued*, or *deferred* when it was tried before (`attempts` above 0) or may only start later (`run_after`); `failed` is *failed*; `succeeded` is *done*. Any other status is *unknown*, never an error.
+- **Failures** are shown only while they are the newest job of their file: a file queued, fetched or failed again since is no longer failed.
+- **Done** means finished in the last 24 hours. Cancelled jobs are left out.
+- **Limits.** At most 50 transfers are listed (running, failed, deferred, unknown, done, then queued, the next to run first); the counts cover every job read. When a list has more pages than paapeOS reads, `complete` is `false` and the screen says the numbers are a minimum.
+- **Errors.** When the job list fails, the queue alone shows the error and the models are listed as before. A Hangar without the job list (HTTP 404) says so (`not_found`).
+- **Open.** The card links to the service's `url`.
 
 ## forgejo
 

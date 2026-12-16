@@ -66,7 +66,11 @@ fn lab(mode: &str) -> Lab {
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings::default(),
-        auth: Auth::from_settings(&auth_settings).unwrap(),
+        auth: Auth::from_settings(&auth_settings).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            false,
+        ),
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",

@@ -11,6 +11,7 @@ pub mod presentation;
 pub mod section;
 pub mod sections;
 pub mod service;
+pub mod session;
 pub mod strict;
 
 pub use section::Section;

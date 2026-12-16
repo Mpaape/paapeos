@@ -44,6 +44,12 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
+| `GET` | `/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
+| `POST` | `/sessions/revoke` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/device` | none | Gap | a person approves in a browser, never a program |
+| `POST` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
 | `POST` | `/actions/command` | `paapeos restart`, `paapeos pool enroll`, `drain`, `resume`, `paapeos tasks run`, `cancel`, `retry` | Gap | the web interface's forms and buttons; the terminal interface restarts with its dialog and only reads the pool |
 | `GET` | `/api/v1/context` | `paapeos context` | Gap | a long Markdown document, for a pager |
@@ -51,6 +57,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/routes` | `paapeos routes` | Gap | a reference, not a state |
 | `GET` | `/api/v1/version` | `paapeos version` | TUI | header |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
+| `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/api/v1/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
+| `DELETE` | `/api/v1/sessions/{id}` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
 | `GET` | `/api/v1/audit` | `paapeos audit` | Gap | no screen yet; paapeos audit |
 | `GET` | `/api/v1/history/{service}` | `paapeos history` | Gap | no screen yet; paapeos history |
 | `POST` | `/api/v1/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |

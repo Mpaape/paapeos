@@ -44,6 +44,8 @@ comments, and a test parses it, so it always matches this page.
 | `default_lang` | `"en"`, `"es"`, `"pt"` | `"en"` | Language used when the browser asks for none of the supported ones. |
 | `refresh_seconds` | integer | `30` | Seconds between automatic page refreshes; `0` turns it off. Each reader can also turn it off. |
 | `deadline_seconds` | integer | `3` | Seconds a page waits for its data (at least 1). When they take longer, the page says it is still loading and asks again; the load goes on meanwhile. |
+| `public_url` | string | none | The address people use to reach paapeOS, such as `https://paapeos.example.org`: an `http://` or `https://` address, which may end with a path. Starts the links to approve a device that signs in from another one, and their QR code. Without it they start with the request's `Host`, and `X-Forwarded-Proto` when a reverse proxy sets it. |
+| `trusted_proxies` | list of IP addresses | `[]` | The reverse proxies in front of paapeOS, such as `["192.0.2.1"]`. Only a request from one of them may say in `X-Forwarded-For` where its client is (read from the right, skipping these addresses); any other request is taken to come from the address that opened the connection. Used by device sign-in to show where a request came from and to count its limits. |
 
 ## `[http]`
 
@@ -57,8 +59,20 @@ comments, and a test parses it, so it always matches this page.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mode` | `"open"`, `"token"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. |
-| `session_hours` | integer | `12` | How long a browser stays signed in (at least 1). Sessions live in memory and end on restart. |
+| `session_hours` | integer | `12` | How long a browser stays signed in when the device is not remembered, from 1 to 9600. |
+| `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. |
+| `remember_max_days` | integer | `90` | The longest a remembered device stays signed in, used or not, from 1 to 400 (browsers keep a cookie 400 days at most). Also how long a program signed in with `paapeos login` keeps its credential at most. |
 | `tokens` | list of tables | `[]` | The API tokens, as `[[auth.tokens]]` below. Token mode needs at least one. |
+
+Sessions are kept in the `[state]` file when `path` is set: they survive a
+restart, and "Remember this device" on the sign-in page lets a browser stay
+signed in up to `remember_max_days`, renewed as it is used. Without `path`
+they are kept in memory: every session lasts `session_hours` or until the
+server restarts, and the sign-in page offers nothing longer. A session ends
+when the token it was opened with leaves the configuration, gets another
+hash or another role. See [stay signed in on your
+devices](../how-to/stay-signed-in.md) and [ADR
+12](../adr/0012-remembered-devices.md).
 
 ### `[[auth.tokens]]`
 
@@ -83,7 +97,9 @@ See [allow the restart action](../how-to/allow-restart.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. Back it up and keep it private: it holds credentials. |
+| `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the browser sessions, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. Back it up and keep it private: it holds credentials. |
+| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health is sampled in the background only while this is above `0` or `[app_platform] enabled` is on (for the `health` events). |
+| `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
 may ask for at most 10 actions a minute, refusals included, and only the
@@ -92,8 +108,6 @@ minute (a few hundred bytes each). To start a new log, stop paaped and move
 the file away; the health history starts again with it. In memory the log
 keeps the latest 10 000 events, and a refusal is dropped before any event
 of an action that was requested, succeeded or failed.
-| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health is sampled in the background only while this is above `0` or `[app_platform] enabled` is on (for the `health` events). |
-| `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 ## `[pool]`
 

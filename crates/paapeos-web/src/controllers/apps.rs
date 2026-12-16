@@ -405,30 +405,35 @@ enum Credential {
     Nobody,
     /// A token of `[[auth.tokens]]`.
     Token(String),
-    /// A browser session.
+    /// A session, a browser's or a program's, by its id: asked again by id
+    /// alone, since presenting its secret again could retire it.
     Session(String),
 }
 
 impl Credential {
     fn of(caller: &Caller, headers: &HeaderMap) -> Credential {
+        if let Some(id) = &caller.session {
+            return Credential::Session(id.clone());
+        }
         match caller.via {
             crate::auth::Via::Token => {
                 crate::bearer_token(headers).map_or(Credential::Nobody, Credential::Token)
             }
-            crate::auth::Via::Session => crate::cookie_value(headers, crate::auth::SESSION_COOKIE)
-                .map_or(Credential::Nobody, |cookie| {
-                    Credential::Session(cookie.to_string())
-                }),
-            crate::auth::Via::Nothing => Credential::Nobody,
+            crate::auth::Via::Session | crate::auth::Via::Nothing => Credential::Nobody,
         }
     }
 
     /// Whether it still lets its holder read.
-    fn still_valid(&self, state: &Shared) -> bool {
+    async fn still_valid(&self, state: &Shared) -> bool {
         match self {
             Credential::Nobody => state.auth.mode() == crate::auth::AuthMode::Open,
             Credential::Token(token) => state.auth.verify(token).is_some(),
-            Credential::Session(cookie) => state.auth.session(cookie).is_some(),
+            Credential::Session(id) => {
+                state
+                    .auth
+                    .session_live(id, paapeos_core::model::time::now_unix())
+                    .await
+            }
         }
     }
 }
@@ -500,7 +505,7 @@ pub(crate) async fn stream(
                 // back with its Last-Event-ID and is asked again.
                 let next = tokio::time::timeout_at(until, subscription.next(50)).await;
                 let Ok(next) = next else { return None };
-                if !credential.still_valid(&state) {
+                if !credential.still_valid(&state).await {
                     return None;
                 }
                 match next {

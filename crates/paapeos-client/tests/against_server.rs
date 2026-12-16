@@ -2,7 +2,7 @@
 //! a loopback port: every typed method must read what the server writes.
 
 use paapeos_app::{Providers, Service};
-use paapeos_client::{Client, ClientConfig, ClientError};
+use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll};
 use paapeos_core::async_trait;
 use paapeos_core::config::{Actions, Config};
 use paapeos_core::model::{
@@ -10,6 +10,7 @@ use paapeos_core::model::{
 };
 use paapeos_core::ports::{ClusterProvider, ProviderResult, WorkloadControl};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::session::{DeviceRefusal, SessionKind};
 use paapeos_core::Section;
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
@@ -66,17 +67,20 @@ async fn serve() -> String {
         control: Some(Arc::new(Control)),
         ..Providers::default()
     };
+    let store = Arc::new(MemoryStore::default());
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_actions(Actions {
             restart_namespaces: vec!["web".into()],
         })
-        .with_audit(Arc::new(MemoryStore::default()));
+        .with_audit(store.clone());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings::default(),
-        auth: Auth::from_settings(&settings).unwrap(),
+        auth: Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(store.clone(), store, true),
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
@@ -244,4 +248,115 @@ async fn a_screen_comes_in_the_asked_language() {
     .await
     .unwrap();
     assert_ne!(screen.title, english.title);
+}
+
+/// Approves `user_code` from a browser signed in with `token`, as the
+/// approval page's form does; returns the HTTP status of the decision.
+async fn approve_in_a_browser(url: &str, token: &str, user_code: &str, role: &str) -> u16 {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .unwrap();
+    let signed_in = http
+        .post(format!("{url}/login"))
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (Android 14; Mobile) Firefox/133.0",
+        )
+        .form(&[("token", token), ("next", "/"), ("remember", "on")])
+        .send()
+        .await
+        .unwrap();
+    let cookie = signed_in.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let page = http
+        .get(format!("{url}/device?code={user_code}"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let marker = "name=\"csrf\" value=\"";
+    let start = page.find(marker).expect("the approval form") + marker.len();
+    let csrf = &page[start..start + 64];
+    http.post(format!("{url}/device"))
+        .header("cookie", &cookie)
+        .form(&[
+            ("code", user_code),
+            ("role", role),
+            ("decision", "approve"),
+            ("csrf", csrf),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test]
+async fn a_device_signs_in_when_another_approves_it_and_is_revoked() {
+    let url = serve().await;
+    let anonymous = client(&url, None);
+    let asked = anonymous.device_code("laptop").await.unwrap();
+    assert_eq!(asked.interval, 5);
+    assert!(asked.verification_uri.ends_with("/device"));
+    assert!(asked
+        .qr_svg
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("<svg"));
+    let first = anonymous.device_token(&asked.device_code).await.unwrap();
+    assert_eq!(first.refusal(), Some(DeviceRefusal::AuthorizationPending));
+    assert!(first.refusal().unwrap().keep_polling());
+    let forged = anonymous.device_token("nothing").await.unwrap();
+    assert_eq!(forged.refusal(), Some(DeviceRefusal::InvalidGrant));
+
+    assert_eq!(
+        approve_in_a_browser(&url, VIEWER, &asked.user_code, "viewer").await,
+        200
+    );
+    let DevicePoll::Approved(credential) =
+        anonymous.device_token(&asked.device_code).await.unwrap()
+    else {
+        panic!("approved");
+    };
+    assert_eq!(credential.name, "tv");
+    assert!(!format!("{credential:?}").contains(&credential.access_token));
+
+    let device = client(&url, Some(&credential.access_token));
+    let me = device.whoami().await.unwrap();
+    assert_eq!(
+        (me.name.as_deref(), me.role.as_deref()),
+        (Some("tv"), Some("viewer"))
+    );
+    let list = device.sessions().await.unwrap();
+    assert!(list.persistent);
+    let Section::Ready(sessions) = list.sessions else {
+        panic!("sessions");
+    };
+    let mine = sessions.iter().find(|session| session.current).unwrap();
+    assert_eq!(mine.kind, SessionKind::Device);
+    assert_eq!(mine.id, credential.session);
+
+    // An operator revokes it; the credential stops working.
+    let operator = client(&url, Some(OPERATOR));
+    let event = operator.revoke_session(&credential.session).await.unwrap();
+    assert_eq!(event.outcome, AuditOutcome::Succeeded);
+    assert!(matches!(
+        device.whoami().await,
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        operator.revoke_session(&credential.session).await,
+        Err(ClientError::NotFound(_))
+    ));
 }

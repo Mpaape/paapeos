@@ -66,8 +66,8 @@ fills them. A module shows data only when a provider supplies it.
 
 ## Machine learning: "Which models do I have?"
 
-- **Shows:** the models each configured server offers (any OpenAI-compatible server) and the public models of a Hugging Face account.
-- **Does not** run inference or download models.
+- **Shows:** the models each configured server offers (any OpenAI-compatible server) and the public models of a Hugging Face account. For a hub with a download queue: how many files are downloading, queued, deferred, failed and done recently, each file's progress and what went wrong, with a link to open the hub.
+- **Does not** run inference, download models, or start, pause or cancel a hub's downloads.
 
 ## Vault: "Is the password vault up?"
 

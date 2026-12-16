@@ -1,0 +1,607 @@
+//! Signing in on a new device without typing a token: the device asks for a
+//! code, a person approves it from a device that is already signed in, and
+//! the new device collects a session of its own. The steps and the names
+//! are those of the OAuth 2.0 device authorization grant (RFC 8628); the
+//! rules are in `paapeos_app::device_login` and ADR 12.
+//!
+//! - A program (the command line) asks with `POST /api/v1/device/code` and
+//!   polls `POST /api/v1/device/token` with its device code, which travels
+//!   only in request bodies, never in an address.
+//! - A browser asks with the button of `/login/device`; its device code is
+//!   kept in an `HttpOnly` cookie sent only to that page, which looks again
+//!   every few seconds and, once approved, sets the session cookie.
+//! - A signed-in person approves on `/device`: a `GET` only shows what asks;
+//!   approving or denying is a `POST` with the session's CSRF token.
+
+use crate::auth::{
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, SessionCookie, Via,
+    DEVICE_LOGIN_COOKIE,
+};
+use crate::views::{self, ApproveView, DeviceProblem};
+use crate::{cookie_value, page, qr, same_origin, Shared};
+use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::{Extension, Form, Json};
+use paapeos_app::device_login::{Decision, DeviceError};
+use paapeos_app::sessions::SessionError;
+use paapeos_core::model::{time, Role};
+use paapeos_core::session::{DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind};
+use serde::Deserialize;
+use std::net::{IpAddr, SocketAddr};
+
+/// The grant type a device sends to collect its credential (RFC 8628 §3.4).
+pub(crate) const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// Where a signed-in person approves a device.
+pub(crate) const APPROVE_PATH: &str = "/device";
+
+/// Seconds added to the poll interval of the waiting page, so a browser
+/// that reloads a little early is not slowed down.
+const PAGE_MARGIN: u64 = 1;
+
+/// The address people reach this server at: `[server] public_url`, else
+/// what the request says (its `Host`, and `X-Forwarded-Proto` from a
+/// reverse proxy, else `http`).
+pub(crate) fn base_url(state: &Shared, headers: &HeaderMap) -> String {
+    if let Ok(Some(base)) = state.server.public_base() {
+        return base;
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .filter(|host| !host.is_empty() && !host.contains(['/', '?', '#', ' ', '@']))
+        .unwrap_or("localhost");
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(',').next().unwrap_or_default().trim())
+        .filter(|scheme| scheme.eq_ignore_ascii_case("https"))
+        .map_or("http", |_| "https");
+    format!("{scheme}://{host}")
+}
+
+/// Where a request came from: what the approval screen shows, and the
+/// place the limits count. Both are the address of the peer, the program
+/// that opened the connection. Only when the peer is one of
+/// `[server] trusted_proxies` is `X-Forwarded-For` read, from the right,
+/// up to the first address that is not one of them: what a client writes
+/// in that header itself is never taken for where it is.
+fn origin_of(state: &Shared, request: &Request) -> (String, String) {
+    let Some(peer) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip().to_canonical())
+    else {
+        return (String::new(), String::new());
+    };
+    let proxies = &state.server.trusted_proxies;
+    if !proxies.contains(&peer) {
+        return (peer.to_string(), peer.to_string());
+    }
+    match forwarded_client(request.headers(), proxies) {
+        Some(client) => (format!("{client} (via {peer})"), client.to_string()),
+        None => (peer.to_string(), peer.to_string()),
+    }
+}
+
+/// The client a chain of trusted reverse proxies names in
+/// `X-Forwarded-For`: the rightmost address that is not one of `proxies`.
+/// `None` when there is none, or when an entry is not an address.
+fn forwarded_client(headers: &HeaderMap, proxies: &[IpAddr]) -> Option<IpAddr> {
+    let mut chain = Vec::new();
+    for value in headers.get_all("x-forwarded-for") {
+        let value = value.to_str().ok()?;
+        for entry in value.split(',') {
+            chain.push(entry.trim().parse::<IpAddr>().ok()?.to_canonical());
+        }
+    }
+    chain
+        .into_iter()
+        .rev()
+        .find(|address| !proxies.contains(address))
+}
+
+fn user_agent(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+}
+
+/// The approval link, with the user code in it for a link or a QR code.
+fn approval_links(base: &str, user_code: &str) -> (String, String) {
+    let uri = format!("{base}{APPROVE_PATH}");
+    let complete = format!("{uri}?code={user_code}");
+    (uri, complete)
+}
+
+// ---------------------------------------------------------------- the API
+
+/// What a program sends to ask for a code. A `client_id` (RFC 8628 §3.1)
+/// is accepted and ignored: every client is public.
+#[derive(Deserialize)]
+pub(crate) struct CodeForm {
+    /// The program's own short name for the device, such as
+    /// `paapeos 0.10 · linux`; kept to 40 plain characters.
+    #[serde(default)]
+    device_name: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TokenForm {
+    #[serde(default)]
+    grant_type: String,
+    #[serde(default)]
+    device_code: String,
+}
+
+/// A refusal as RFC 8628 and RFC 6749 §5.2 write it.
+fn refusal(status: StatusCode, error: DeviceRefusal, description: &str) -> Response {
+    (
+        status,
+        Json(DeviceRefusalBody {
+            error,
+            error_description: description.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+fn refusal_of(error: &DeviceLoginError) -> Response {
+    match error {
+        DeviceLoginError::Refused(DeviceError::TooMany { retry_after }) => {
+            let mut response = refusal(
+                StatusCode::TOO_MANY_REQUESTS,
+                DeviceRefusal::TooManyRequests,
+                &error.to_string(),
+            );
+            if let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string()) {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+            response
+        }
+        DeviceLoginError::Refused(DeviceError::Full)
+        | DeviceLoginError::Sessions(SessionError::TooMany { .. }) => refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            DeviceRefusal::TooManyRequests,
+            &error.to_string(),
+        ),
+        _ => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            DeviceRefusal::TemporarilyUnavailable,
+            &error.to_string(),
+        ),
+    }
+}
+
+/// `POST /api/v1/device/code`: a program asks to sign in.
+pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> Response {
+    let (from, place) = origin_of(&state, &request);
+    let headers = request.headers().clone();
+    let form = match Form::<CodeForm>::from_request(request, &state).await {
+        Ok(Form(form)) => form,
+        Err(rejection) => {
+            return refusal(
+                StatusCode::BAD_REQUEST,
+                DeviceRefusal::InvalidRequest,
+                &rejection.body_text(),
+            )
+        }
+    };
+    let mut device = device_hint(&form.device_name);
+    if device.is_empty() {
+        device = device_label(user_agent(&headers));
+    }
+    let now = time::now_unix();
+    let code = match state
+        .auth
+        .request_device(SessionKind::Device, device, from, place, now)
+        .await
+    {
+        Ok(code) => code,
+        Err(error) => return refusal_of(&error),
+    };
+    let (verification_uri, complete) = approval_links(&base_url(&state, &headers), &code.user_code);
+    let qr_svg = qr::svg(&complete, "QR code of the approval link");
+    Json(DeviceAuthorization {
+        device_code: code.device_code,
+        user_code: code.user_code,
+        verification_uri,
+        verification_uri_complete: complete,
+        expires_in: code.expires_in,
+        interval: code.interval,
+        qr_svg,
+    })
+    .into_response()
+}
+
+/// `POST /api/v1/device/token`: a program collects its credential once a
+/// person approved it.
+pub(crate) async fn api_token(
+    State(state): State<Shared>,
+    Form(form): Form<TokenForm>,
+) -> Response {
+    if form.grant_type != DEVICE_GRANT {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            DeviceRefusal::UnsupportedGrantType,
+            &format!("grant_type must be {DEVICE_GRANT}"),
+        );
+    }
+    if form.device_code.is_empty() {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            DeviceRefusal::InvalidRequest,
+            "device_code is missing",
+        );
+    }
+    let collected = state
+        .auth
+        .collect_device(&form.device_code, SessionKind::Device, time::now_unix())
+        .await;
+    let (error, description) = match collected {
+        Ok(Collected::Credential(credential)) => return Json(credential).into_response(),
+        Ok(Collected::Waiting { .. }) => (
+            DeviceRefusal::AuthorizationPending,
+            "nobody approved or denied the request yet",
+        ),
+        Ok(Collected::SlowDown { .. }) => (
+            DeviceRefusal::SlowDown,
+            "polled too soon: wait five seconds more between polls",
+        ),
+        Ok(Collected::Denied) => (DeviceRefusal::AccessDenied, "a person denied the request"),
+        Ok(Collected::Expired) => (
+            DeviceRefusal::ExpiredToken,
+            "the request expired: ask for a new code",
+        ),
+        Ok(Collected::Invalid | Collected::Cookie(_)) => (
+            DeviceRefusal::InvalidGrant,
+            "not a device code this server handed out, or already used",
+        ),
+        Err(error) => return refusal_of(&error),
+    };
+    refusal(StatusCode::BAD_REQUEST, error, description)
+}
+
+// ------------------------------------------ the new device, in a browser
+
+/// The waiting page's cookie: the device code and the user code, which the
+/// page shows again on every look.
+fn waiting_cookie(code: &DeviceCode) -> String {
+    format!("{}.{}", code.device_code, code.user_code.replace('-', ""))
+}
+
+/// The device code and the user code (in two groups) of a waiting cookie.
+fn read_waiting_cookie(value: &str) -> Option<(&str, String)> {
+    let (device_code, user_code) = value.rsplit_once('.')?;
+    let user_code = paapeos_app::device_login::normalize_user_code(user_code)?;
+    Some((
+        device_code,
+        paapeos_app::device_login::format_user_code(&user_code),
+    ))
+}
+
+fn with_cookie(mut response: Response, cookie: &str) -> Response {
+    if let Ok(value) = HeaderValue::from_str(cookie) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// `GET /login/device`: the page of a browser that signs in from another
+/// device. With a request under way it looks whether it was approved, and
+/// shows the code until it is; without one, a button to get a code.
+pub(crate) async fn waiting_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Some((device_code, user_code)) =
+        cookie_value(&headers, DEVICE_LOGIN_COOKIE).and_then(read_waiting_cookie)
+    else {
+        return page(views::device_start(&cx, &state.auth, DeviceProblem::None));
+    };
+    let now = time::now_unix();
+    let collected = state
+        .auth
+        .collect_device(device_code, SessionKind::Browser, now)
+        .await;
+    let ended = |problem| {
+        with_cookie(
+            page(views::device_start(&cx, &state.auth, problem)),
+            &SessionCookie::clear_device_login(),
+        )
+    };
+    match collected {
+        Ok(Collected::Cookie(session)) => {
+            // The session this browser had before, if any, ends: it would
+            // stay valid, out of the owner's sight, for whoever copied it.
+            if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+                state.auth.end_session(old).await;
+            }
+            let response = with_cookie(Redirect::to("/").into_response(), &session.header());
+            with_cookie(response, &SessionCookie::clear_device_login())
+        }
+        Ok(Collected::Waiting { expires_at }) => {
+            waiting(&state, &cx, &headers, &user_code, expires_at, None)
+        }
+        Ok(Collected::SlowDown {
+            interval,
+            expires_at,
+        }) => waiting(
+            &state,
+            &cx,
+            &headers,
+            &user_code,
+            expires_at,
+            Some(interval),
+        ),
+        Ok(Collected::Denied) => ended(DeviceProblem::Denied),
+        Ok(Collected::Expired | Collected::Invalid | Collected::Credential(_)) => {
+            ended(DeviceProblem::Expired)
+        }
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => {
+            ended(DeviceProblem::TooMany)
+        }
+        Err(_) => ended(DeviceProblem::Unavailable),
+    }
+}
+
+fn waiting(
+    state: &Shared,
+    cx: &views::Ctx,
+    headers: &HeaderMap,
+    user_code: &str,
+    expires_at: u64,
+    interval: Option<u64>,
+) -> Response {
+    let (uri, complete) = approval_links(&base_url(state, headers), user_code);
+    let qr = qr::svg(&complete, cx.t("device.qr_label"));
+    let refresh = interval.unwrap_or(paapeos_app::device_login::INTERVAL) + PAGE_MARGIN;
+    page(views::device_waiting(
+        cx,
+        &views::Waiting {
+            user_code,
+            uri: &uri,
+            complete: &complete,
+            qr: qr.as_deref(),
+            expires_at,
+            refresh,
+        },
+    ))
+}
+
+/// `POST /login/device`: a browser asks for a code. Only from this site.
+pub(crate) async fn start(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    let (from, place) = origin_of(&state, &request);
+    let device = device_label(user_agent(&headers));
+    let now = time::now_unix();
+    match state
+        .auth
+        .request_device(SessionKind::Browser, device, from, place, now)
+        .await
+    {
+        Ok(code) => {
+            let cookie = SessionCookie::device_login(&waiting_cookie(&code), code.expires_in);
+            with_cookie(
+                Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response(),
+                &cookie,
+            )
+        }
+        Err(error) => {
+            let (status, problem) = match error {
+                DeviceLoginError::Refused(DeviceError::TooMany { .. } | DeviceError::Full) => {
+                    (StatusCode::TOO_MANY_REQUESTS, DeviceProblem::TooMany)
+                }
+                _ => (StatusCode::SERVICE_UNAVAILABLE, DeviceProblem::Unavailable),
+            };
+            let cx = state.ctx(&headers, &caller, None);
+            (status, page(views::device_start(&cx, &state.auth, problem))).into_response()
+        }
+    }
+}
+
+// --------------------------------------------- the device that approves
+
+#[derive(Deserialize)]
+pub(crate) struct CodeQuery {
+    #[serde(default)]
+    code: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DecideForm {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    decision: String,
+    #[serde(default)]
+    csrf: String,
+    /// The approver's token, typed again: needed to grant operator.
+    #[serde(default)]
+    token: String,
+    /// Present when "Remember that device" is ticked (browsers only).
+    #[serde(default)]
+    remember: Option<String>,
+}
+
+/// `GET /device`: the approval page. Shows what asks with the code given,
+/// and the form to approve or deny it; changes nothing.
+pub(crate) async fn approve_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(query): Query<CodeQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let code = query.code.unwrap_or_default();
+    let Some(principal) = caller.principal.clone() else {
+        return Redirect::to("/login?next=/device").into_response();
+    };
+    if code.trim().is_empty() {
+        return page(views::device_approve(&cx, &ApproveView::Enter { code: "" }));
+    }
+    let (status, view) = match state.auth.lookup_device(&principal, &code).await {
+        Ok(Some(waiting)) => (
+            StatusCode::OK,
+            ApproveView::Confirm {
+                waiting,
+                approver: principal,
+                may_decide: caller.via == Via::Session,
+                remembers: state.auth.remembers(),
+            },
+        ),
+        Ok(None) => (StatusCode::NOT_FOUND, ApproveView::NotFound { code: &code }),
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            ApproveView::Problem("device.lookup_too_many"),
+        ),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            ApproveView::Problem("device.unavailable"),
+        ),
+    };
+    (status, page(views::device_approve(&cx, &view))).into_response()
+}
+
+/// `POST /device`: approves or denies, for a browser session that sends its
+/// CSRF token, from this site.
+pub(crate) async fn decide(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<DecideForm>,
+) -> Response {
+    let session_ok =
+        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
+    let (Some(principal), Some(session)) = (caller.principal.clone(), caller.session.clone())
+    else {
+        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+    };
+    if !session_ok {
+        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+    }
+    let remember = form.remember.is_some();
+    let decision = match (form.decision.as_str(), form.role.as_str()) {
+        ("deny", _) => Decision::Deny,
+        ("approve", "viewer") => Decision::Approve {
+            role: Role::Viewer,
+            remember,
+        },
+        ("approve", "operator") => Decision::Approve {
+            role: Role::Operator,
+            remember,
+        },
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "choose approve or deny, and a role",
+            )
+                .into_response()
+        }
+    };
+    let decided = state
+        .auth
+        .decide_device(&principal, &session, &form.code, decision, &form.token)
+        .await;
+    let (status, view) = match decided {
+        Ok(()) => (
+            StatusCode::OK,
+            ApproveView::Done {
+                approved: matches!(decision, Decision::Approve { .. }),
+            },
+        ),
+        Err(DeviceLoginError::Refused(DeviceError::NotFound)) => (
+            StatusCode::NOT_FOUND,
+            ApproveView::NotFound { code: &form.code },
+        ),
+        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => (
+            StatusCode::FORBIDDEN,
+            ApproveView::Problem("device.not_allowed"),
+        ),
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            ApproveView::Problem("device.lookup_too_many"),
+        ),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            ApproveView::Problem("device.unavailable"),
+        ),
+    };
+    let cx = state.ctx(&headers, &caller, None);
+    (status, page(views::device_approve(&cx, &view))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waiting_cookie_holds_both_codes() {
+        let code = DeviceCode {
+            device_code: format!("{}.{}", "0".repeat(32), "a".repeat(64)),
+            user_code: "BCDF-GHJK".to_string(),
+            expires_in: 600,
+            interval: 5,
+        };
+        let cookie = waiting_cookie(&code);
+        assert!(!cookie.contains('-'), "{cookie}");
+        let (device_code, user_code) = read_waiting_cookie(&cookie).unwrap();
+        assert_eq!(device_code, code.device_code);
+        assert_eq!(user_code, "BCDF-GHJK");
+        assert!(read_waiting_cookie("nothing").is_none());
+        assert!(read_waiting_cookie("a.b.AEIOUAEI").is_none());
+    }
+
+    #[test]
+    fn only_trusted_proxies_say_where_a_client_is() {
+        let proxy: IpAddr = "192.0.2.1".parse().unwrap();
+        let headers = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append("x-forwarded-for", value.parse().unwrap());
+            }
+            headers
+        };
+        // The client wrote an address of its own; the proxy appended the
+        // one it saw: the rightmost that is not a proxy is the client.
+        assert_eq!(
+            forwarded_client(&headers(&["192.0.2.50, 198.51.100.7"]), &[proxy]),
+            "198.51.100.7".parse().ok()
+        );
+        assert_eq!(
+            forwarded_client(&headers(&["198.51.100.7", "192.0.2.1"]), &[proxy]),
+            "198.51.100.7".parse().ok(),
+            "proxies in the chain are skipped"
+        );
+        assert_eq!(forwarded_client(&headers(&["192.0.2.1"]), &[proxy]), None);
+        assert_eq!(
+            forwarded_client(&headers(&["unknown, 198.51.100.7"]), &[proxy]),
+            None,
+            "a chain that is not all addresses is not trusted"
+        );
+        assert_eq!(forwarded_client(&headers(&[]), &[proxy]), None);
+    }
+
+    #[test]
+    fn links_name_the_approval_page_and_carry_only_the_user_code() {
+        let (uri, complete) = approval_links("https://paapeos.example.org", "BCDF-GHJK");
+        assert_eq!(uri, "https://paapeos.example.org/device");
+        assert_eq!(
+            complete,
+            "https://paapeos.example.org/device?code=BCDF-GHJK"
+        );
+    }
+}

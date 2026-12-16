@@ -49,7 +49,7 @@ the core.
 | `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the aggregates of the JSON API (`api`), the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit, reuses each module's data for a few seconds, and builds every screen as blocks (`screens`). | core |
 | `paapeos-providers` | Outbound adapters, one module per kind of service, and the registry that builds them from `[[services]]`. Reads `[http]`, and migrates the deprecated `[providers]` section. | core |
-| `paapeos-store` | paapeOS's own state: the audit log, the health history, the machine pool's machines, tasks, attempts and output, the installed apps and their manifests, the event log, notifications, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
+| `paapeos-store` | paapeOS's own state: the audit log, the health history, the browser sessions, the machine pool's machines, tasks, attempts and output, the installed apps and their manifests, the event log, notifications, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
 | `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, one renderer of screen blocks. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | The composition root: splits the configuration file between the layers, builds the configured adapters and the store, serves. | all |
 | `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types, all from `paapeos-core` (`model`, `api`, `presentation::ui`). | core |
@@ -136,14 +136,19 @@ misses a route or a tool, or when a text key is missing in a language.
 
 ## Access and actions
 
-The `identify` middleware of `paapeos-web` finds the caller (a bearer token,
-else a session cookie), and each route's guard applies its rule from the
-catalog: `public`, `read` (anyone in open mode, a signed-in caller in token
-mode) or `act` (a signed-in caller). Whether the caller may carry out an
-action is decided by the use case in `paapeos-app`, which also writes the
-audit log; the web layer never calls a write port itself. See
-[the security model](security.md) and
-[ADR 4](../adr/0004-actions-with-tokens-and-audit.md).
+The `identify` middleware of `paapeos-web` finds the caller (a bearer token:
+a configured token, a device credential, or a machine's credential when the
+pool is on; else a session cookie), and each route's guard applies its rule
+from the catalog: `public`, `read` (anyone in open mode, a person signed in
+in token mode), `act` (a person signed in) or `machine` (a machine of the
+pool, about itself). Sessions are records in the state store, behind the
+`SessionStore` port, and only a person (viewer or operator) ever holds one.
+Whether the caller may carry out an action is decided by the use case in
+`paapeos-app`, which also writes the audit log; the web layer never calls a
+write port itself. See [the security model](security.md),
+[ADR 4](../adr/0004-actions-with-tokens-and-audit.md),
+[ADR 10](../adr/0010-agent-protocol.md) and
+[ADR 12](../adr/0012-remembered-devices.md).
 
 ## Interface
 

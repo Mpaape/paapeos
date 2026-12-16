@@ -138,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
     let (providers, services) =
         registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
+    server.public_base().map_err(anyhow::Error::msg)?;
     let cluster_runner = if pool_kubernetes.enabled {
         let runner = KubernetesJobs::new(&pool_kubernetes, &http, config.pool.timing.lease_seconds)
             .map_err(|error| anyhow::anyhow!("[pool.kubernetes]: {error}"))?;
@@ -156,9 +157,14 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
     if !stores.persistent {
         tracing::warn!(
-            "[state] has no path: the audit log, the health history, the event log, notifications and their subscriptions are kept in memory and lost on restart"
+            "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
+    let auth = auth.with_sessions(
+        stores.sessions.clone(),
+        stores.audit.clone(),
+        stores.persistent,
+    );
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
@@ -302,7 +308,11 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!(%listen, version = env!("CARGO_PKG_VERSION"), "paapeOS is serving");
-    axum::serve(listener, paapeos_web::router(state))
+    // The peer's address tells a person approving a new device where the
+    // request came from.
+    let app =
+        paapeos_web::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

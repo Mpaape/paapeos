@@ -1,0 +1,51 @@
+{
+  "items": [
+    {
+      "attempts": 1,
+      "created_at": "2026-12-01T09:00:00Z",
+      "finished_at": "2026-12-01T12:30:00.5Z",
+      "id": "00000000-0000-7000-8000-000000000061",
+      "kind": "pull.file",
+      "max_attempts": 8,
+      "payload": {
+        "path": "Q8_0/big-model-Q8_0.gguf",
+        "repo": "example/big-model-GGUF",
+        "size": 60000000000,
+        "type": "model"
+      },
+      "progress": {
+        "bytes_done": 60000000000,
+        "bytes_total": 60000000000,
+        "files_done": 1,
+        "files_total": 1,
+        "rate": 0
+      },
+      "run_after": "2026-12-01T09:00:00Z",
+      "started_at": "2026-12-01T11:00:00Z",
+      "status": "succeeded"
+    },
+    {
+      "attempts": 1,
+      "created_at": "2026-11-01T09:00:00Z",
+      "finished_at": "2026-11-01T10:00:00Z",
+      "id": "00000000-0000-7000-8000-000000000060",
+      "kind": "pull.file",
+      "max_attempts": 8,
+      "payload": {
+        "path": "weights.bin",
+        "repo": "example/old-model",
+        "size": 1000,
+        "type": "model"
+      },
+      "progress": {
+        "bytes_done": 1000,
+        "bytes_total": 1000,
+        "files_done": 1,
+        "files_total": 1,
+        "rate": 0
+      },
+      "run_after": "2026-11-01T09:00:00Z",
+      "status": "succeeded"
+    }
+  ]
+}

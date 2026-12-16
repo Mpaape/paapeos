@@ -48,7 +48,7 @@ every read tool, and another checks that this table lists each of them.
 | `monitoring` | Monitoring | Alerts firing now and every health check. |
 | `media` | Media | Media libraries with their size and what is playing. |
 | `code` | Code | Repositories on the code host. |
-| `machine_learning` | Machine learning | Models served and published. |
+| `machine_learning` | Machine learning | Models served and published, and what each hub is downloading. |
 | `vault` | Vault | Whether the password vault answers. Never returns secrets. |
 | `services` | Service map | Every registered service: its adapter, what it provides, the modules it feeds, where it runs and whether it answers. |
 | `inventory` | Inventory | The machines and devices of the lab as the owner declared them: address, role, OS, hardware, what runs there and how to reach each. |
