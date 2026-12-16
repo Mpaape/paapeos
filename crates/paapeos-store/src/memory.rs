@@ -476,6 +476,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_append_does_not_grow_with_the_log() {
+        use paapeos_core::events::EventKind;
+        use paapeos_core::ports::EventLog;
+        let store = MemoryStore::default();
+        let started = std::time::Instant::now();
+        for n in 0..30_000 {
+            let kind = EventKind::TaskFinished {
+                task: n,
+                state: "succeeded".into(),
+            };
+            store.append(kind, n, 10_000).await.unwrap();
+        }
+        // Each append used to scan and copy the whole log while holding
+        // the store's lock: this took minutes.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "{:?}",
+            started.elapsed()
+        );
+        let page = store.read(0, 10).await.unwrap();
+        assert_eq!((page.events[0].seq, page.missed), (20_001, 20_000));
+        assert_eq!(store.last().await.unwrap(), 30_000);
+    }
+
+    #[tokio::test]
     async fn delivers_notifications_once() {
         let store = MemoryStore::default();
         crate::platform::contract::notifications(&store, &store).await;

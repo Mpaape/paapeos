@@ -6,7 +6,7 @@
 //! | `apps` | app id | the app and its secret as JSON |
 //! | `app_manifests` | app id, a zero byte, revision | the manifest revision as JSON |
 //! | `events` | sequence number | the event as JSON |
-//! | `event_meta` | `next` | the next sequence number |
+//! | `event_meta` | `next`, `first` | the next sequence number, the oldest kept |
 //! | `notify_subscriptions` | person | their topics as JSON |
 //! | `notifications` | person's length (2 bytes), person, sequence number | the notification as JSON |
 //! | `notify_meta` | `delivered` | the last event delivered |
@@ -22,6 +22,7 @@ use paapeos_core::ports::{ProviderError, ProviderResult};
 use std::ops::Bound;
 
 const NEXT_EVENT: &[u8] = b"next";
+const FIRST_EVENT: &[u8] = b"first";
 const DELIVERED: &[u8] = b"delivered";
 /// The most events one read returns.
 pub(crate) const READ_MAX: usize = 1000;
@@ -169,13 +170,18 @@ pub(crate) fn append(
     };
     tables.put(Table::Events, &number_key(seq), &encode(&event)?)?;
     tables.put(Table::EventMeta, NEXT_EVENT, &number_key(after))?;
+    // The oldest kept number is remembered, so an append costs the same
+    // however long the log is: no scan, only the removals it owes.
+    let mut first = match tables.get(Table::EventMeta, FIRST_EVENT)? {
+        Some(bytes) => number(&bytes, "the oldest event")?,
+        None => first_event(tables)?.unwrap_or(seq),
+    };
     let retention = retention.max(1);
-    while let Some(first) = first_event(tables)? {
-        if seq - first < retention {
-            break;
-        }
+    while seq - first >= retention {
         tables.remove(Table::Events, &number_key(first))?;
+        first += 1;
     }
+    tables.put(Table::EventMeta, FIRST_EVENT, &number_key(first))?;
     Ok(event)
 }
 
