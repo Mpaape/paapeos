@@ -50,9 +50,14 @@ pub const ROTATE_EVERY: u64 = 15 * 60;
 /// used; also how long a new secret may take to come back before it is
 /// taken as lost and handed out again.
 pub const GRACE: u64 = 60;
+/// The audit name of a session ended to make room for a newer one of the
+/// same holder.
+pub const EVICT_ACTION: &str = "session.evict";
 /// The most sessions kept at once; beyond it the one used least recently
 /// is ended.
 pub const MAX_SESSIONS: usize = 1024;
+/// The most sessions one holder (one token's name) keeps at once.
+pub const MAX_PER_HOLDER: usize = 32;
 /// How many times a renewal reads again after losing a race.
 const ATTEMPTS: usize = 3;
 
@@ -1255,6 +1260,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_approved_as_viewer_cannot_reach_its_approvers_operator_sessions() {
+        let lab = lab(true);
+        lab.sessions
+            .open(new("op", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        // A television approved from the phone, as a viewer only.
+        let delegated = Principal {
+            name: "phone".to_string(),
+            role: Role::Viewer,
+        };
+        let mut tv = new("tv", 2, delegated.clone(), true);
+        tv.origin_role = Role::Operator;
+        lab.sessions.open(tv, 0).await.unwrap();
+        let ids: Vec<String> = lab
+            .sessions
+            .list(&delegated, 1)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id)
+            .collect();
+        assert_eq!(ids, vec!["tv"], "only sessions with no more than its role");
+        assert_eq!(
+            lab.sessions.revoke(&delegated, "op", 1).await.unwrap(),
+            None
+        );
+        assert!(valid(
+            &lab.sessions.check("op", &digest(1), 2).await.unwrap()
+        ));
+        // It may still sign itself out of its own session.
+        assert!(lab
+            .sessions
+            .revoke(&delegated, "tv", 2)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
     async fn a_session_whose_credential_changed_is_ended_and_audited() {
         let lab = lab(true);
         let record = lab
@@ -1285,7 +1330,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn beyond_the_most_sessions_the_least_recently_used_goes() {
+    async fn one_token_opening_many_sessions_ends_only_its_own() {
+        let lab = lab(true);
+        let sessions = lab.sessions.with_limit(ActionLimit {
+            burst: u32::MAX,
+            window: Duration::from_secs(60),
+        });
+        // The owner's phone, remembered, used yesterday.
+        sessions
+            .open(new("phone", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        // A viewer token signs in again and again.
+        let total = MAX_PER_HOLDER + 5;
+        for index in 0..total {
+            sessions
+                .open(new(&format!("tv{index}"), 2, tv(), false), 10 + index as u64)
+                .await
+                .unwrap();
+        }
+        let all = lab.store.sessions().await.unwrap();
+        let tvs: Vec<&SessionRecord> = all
+            .iter()
+            .filter(|record| record.principal.name == "tv")
+            .collect();
+        assert_eq!(tvs.len(), MAX_PER_HOLDER);
+        assert!(
+            !tvs.iter().any(|record| record.id == "tv0"),
+            "its own least recently used went"
+        );
+        assert!(
+            all.iter().any(|record| record.id == "phone"),
+            "another token's session stays"
+        );
+        let evicted = actions(&lab.store)
+            .await
+            .into_iter()
+            .filter(|(action, _)| action == EVICT_ACTION)
+            .count();
+        assert_eq!(evicted, 5, "every eviction is recorded");
+    }
+
+    #[tokio::test]
+    async fn a_full_server_refuses_a_new_session_instead_of_ending_anothers() {
         let lab = lab(true);
         let sessions = lab.sessions.with_limit(ActionLimit {
             burst: u32::MAX,
@@ -1295,14 +1382,31 @@ mod tests {
             let record = record(&format!("old{index}"), index as u64, u64::MAX);
             assert!(lab.store.save(&record, None).await.unwrap());
         }
-        sessions
-            .open(new("new", 2, phone(), false), 5_000)
+        assert!(sessions
+            .open(new("new", 2, tv(), false), 5_000)
             .await
-            .unwrap();
+            .is_err());
         let all = lab.store.sessions().await.unwrap();
         assert_eq!(all.len(), MAX_SESSIONS);
-        assert!(!all.iter().any(|record| record.id == "old0"));
-        assert!(all.iter().any(|record| record.id == "new"));
+        assert!(all.iter().any(|record| record.id == "old0"), "nobody evicted");
+        assert!(!all.iter().any(|record| record.id == "new"));
+    }
+
+    #[tokio::test]
+    async fn a_session_refused_for_its_role_ends_nobody() {
+        let lab = lab(true);
+        let sessions = lab.sessions.with_limit(ActionLimit {
+            burst: u32::MAX,
+            window: Duration::from_secs(60),
+        });
+        for index in 0..MAX_SESSIONS {
+            let record = record(&format!("old{index}"), index as u64, u64::MAX);
+            assert!(lab.store.save(&record, None).await.unwrap());
+        }
+        let mut above = new("above", 2, phone(), false);
+        above.origin_role = Role::Viewer;
+        assert!(sessions.open(above, 5_000).await.is_err());
+        assert_eq!(lab.store.sessions().await.unwrap().len(), MAX_SESSIONS);
     }
 
     /// An audit log that cannot be written.

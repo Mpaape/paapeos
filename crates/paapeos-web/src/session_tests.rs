@@ -6,7 +6,8 @@ use super::*;
 use axum::body::Body;
 use axum::http::Request;
 use paapeos_app::Providers;
-use paapeos_core::ports::{AuditLog, SessionStore};
+use paapeos_core::ports::{AuditLog, ProviderResult, SessionStore};
+use paapeos_core::session::SessionRecord;
 use paapeos_store::{MemoryStore, RedbStore};
 use serde_json::Value;
 use std::time::Duration;
@@ -455,6 +456,19 @@ async fn decide(
     decision: &str,
     role: &str,
 ) -> Answer {
+    decide_with(server, cookie, user_code, decision, role, "").await
+}
+
+/// As [`decide`], with more fields for the form (`&name=value...`): the
+/// token typed again, or "remember this device".
+async fn decide_with(
+    server: &Router,
+    cookie: &str,
+    user_code: &str,
+    decision: &str,
+    role: &str,
+    more: &str,
+) -> Answer {
     let page = call(
         server,
         "GET",
@@ -470,7 +484,7 @@ async fn decide(
         "POST",
         "/device",
         &[("cookie", cookie), FORM],
-        &format!("code={user_code}&role={role}&decision={decision}&csrf={csrf}"),
+        &format!("code={user_code}&role={role}&decision={decision}&csrf={csrf}{more}"),
     )
     .await
 }
@@ -574,7 +588,15 @@ async fn a_program_signs_in_when_a_signed_in_phone_approves_it() {
         "a page form, for browser sessions only"
     );
 
-    let approved = decide(&server, &phone, &user_code, "approve", "operator").await;
+    let approved = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "operator",
+        &format!("&token={OPERATOR}"),
+    )
+    .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
     assert!(approved.body.contains("Approved"));
     let collected = poll(&server, &device_code).await;
@@ -763,7 +785,15 @@ async fn a_browser_signs_in_from_another_device_and_is_remembered() {
     );
 
     let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
-    let approved = decide(&server, &phone, &user_code, "approve", "viewer").await;
+    let approved = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "viewer",
+        "&remember=on",
+    )
+    .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
 
     let done = call(&server, "GET", "/login/device", &[("cookie", &waiting)], "").await;
@@ -830,6 +860,333 @@ async fn a_device_ends_when_the_token_that_approved_it_leaves() {
         2,
         "{log:?}"
     );
+}
+
+/// A program asks for a code and the person on `approver` approves it as
+/// `role`, with `more` fields in the form; returns the program's
+/// `Authorization` header.
+async fn approve_a_program(server: &Router, approver: &str, role: &str, more: &str) -> String {
+    let code = ask_for_a_code(server, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap().to_string();
+    let device_code = code["device_code"].as_str().unwrap().to_string();
+    let approved = decide_with(server, approver, &user_code, "approve", role, more).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let collected = poll(server, &device_code).await;
+    assert_eq!(collected.status, StatusCode::OK, "{}", collected.body);
+    format!(
+        "Bearer {}",
+        collected.json()["access_token"].as_str().unwrap()
+    )
+}
+
+/// The id of the session `cookie` signs in with.
+async fn session_id(server: &Router, cookie: &str) -> String {
+    let list = call(server, "GET", "/api/v1/sessions", &[("cookie", cookie)], "").await;
+    list.json()["sessions"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["current"] == true)
+        .expect("its own session")["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The user code a waiting page shows.
+fn user_code_in(page: &str) -> String {
+    let start = page.find("class=\"user-code\"").expect("a user code");
+    let start = start + page[start..].find('>').unwrap() + 1;
+    page[start..start + 9].to_string()
+}
+
+#[tokio::test]
+async fn granting_operator_needs_the_token_typed_again() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server(&store, true, &both_tokens());
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let code = ask_for_a_code(&server, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap().to_string();
+    let device_code = code["device_code"].as_str().unwrap().to_string();
+    let page = call(
+        &server,
+        "GET",
+        &format!("/device?code={user_code}"),
+        &[("cookie", &phone)],
+        "",
+    )
+    .await;
+    assert!(
+        page.body.contains("name=\"token\"") && page.body.contains("type=\"password\""),
+        "the form asks for the token"
+    );
+    // A copy of the phone's cookie alone does not make an operator.
+    let without = decide(&server, &phone, &user_code, "approve", "operator").await;
+    assert_eq!(without.status, StatusCode::FORBIDDEN, "{}", without.body);
+    let wrong = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "operator",
+        &format!("&token={VIEWER}"),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN, "another token");
+    assert_eq!(
+        refusal(&poll(&server, &device_code).await),
+        "authorization_pending"
+    );
+    let typed = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "operator",
+        &format!("&token={OPERATOR}"),
+    )
+    .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.body);
+    let credential = poll(&server, &device_code).await.json();
+    assert_eq!(credential["role"], "operator");
+}
+
+#[tokio::test]
+async fn revoking_a_device_ends_the_devices_it_approved() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server(&store, true, &both_tokens());
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let (laptop, _) = sign_in(&server, OPERATOR, TV, true).await;
+    let program = approve_a_program(&server, &phone, "viewer", "").await;
+    assert_eq!(
+        whoami(&server, ("authorization", &program)).await.status,
+        StatusCode::OK
+    );
+    // The phone is lost: the laptop revokes it, and what it approved.
+    let phone_id = session_id(&server, &phone).await;
+    let page = call(&server, "GET", "/sessions", &[("cookie", &laptop)], "").await;
+    let csrf = csrf_in(&page.body);
+    let revoked = call(
+        &server,
+        "DELETE",
+        &format!("/api/v1/sessions/{phone_id}"),
+        &[("cookie", &laptop), ("x-csrf-token", &csrf)],
+        "",
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::OK, "{}", revoked.body);
+    assert_eq!(
+        whoami(&server, ("authorization", &program)).await.status,
+        StatusCode::UNAUTHORIZED,
+        "the program the lost phone approved is out too"
+    );
+    assert_eq!(
+        whoami(&server, ("cookie", &laptop)).await.json()["signed_in"],
+        true,
+        "the laptop stays"
+    );
+    let log = actions(store.as_ref()).await;
+    assert!(log.iter().any(|a| a == "session.use refused"), "{log:?}");
+}
+
+#[tokio::test]
+async fn signing_in_again_ends_the_session_the_browser_had() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server(&store, true, &both_tokens());
+    let (first, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let again = call(
+        &server,
+        "POST",
+        "/login",
+        &[FORM, ("user-agent", PHONE), ("cookie", &first)],
+        &format!("token={VIEWER}&next=%2F&remember=on"),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::SEE_OTHER, "{}", again.body);
+    let (second, _) = again.cookie(auth::SESSION_COOKIE).expect("a new cookie");
+    assert_eq!(
+        whoami(&server, ("cookie", &first)).await.status,
+        StatusCode::UNAUTHORIZED,
+        "the old session is over, not left behind"
+    );
+    assert_eq!(whoami(&server, ("cookie", &second)).await.json()["name"], "tv");
+
+    // The same when the browser signs in from another device.
+    let asked = call(
+        &server,
+        "POST",
+        "/login/device",
+        &[("user-agent", TV), ("cookie", &second)],
+        "",
+    )
+    .await;
+    let (waiting, _) = asked.cookie("paapeos_device_login").unwrap();
+    let both = format!("{waiting}; {second}");
+    let page = call(&server, "GET", "/login/device", &[("cookie", &both)], "").await;
+    let user_code = user_code_in(&page.body);
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let approved = decide(&server, &phone, &user_code, "approve", "viewer").await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let done = call(&server, "GET", "/login/device", &[("cookie", &both)], "").await;
+    let (third, _) = done.cookie(auth::SESSION_COOKIE).expect("signed in");
+    assert_ne!(third, second);
+    assert_eq!(
+        whoami(&server, ("cookie", &second)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let log = actions(store.as_ref()).await;
+    assert_eq!(
+        log.iter().filter(|a| *a == "session.end succeeded").count(),
+        2,
+        "{log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_browser_approved_without_remembering_keeps_its_cookie_only_while_open() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server(&store, true, &both_tokens());
+    let asked = call(&server, "POST", "/login/device", &[("user-agent", TV)], "").await;
+    let (waiting, _) = asked.cookie("paapeos_device_login").unwrap();
+    let page = call(&server, "GET", "/login/device", &[("cookie", &waiting)], "").await;
+    let user_code = user_code_in(&page.body);
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let approval = call(
+        &server,
+        "GET",
+        &format!("/device?code={user_code}"),
+        &[("cookie", &phone)],
+        "",
+    )
+    .await;
+    assert!(
+        approval.body.contains("name=\"remember\""),
+        "the approver chooses"
+    );
+    let approved = decide(&server, &phone, &user_code, "approve", "viewer").await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let done = call(&server, "GET", "/login/device", &[("cookie", &waiting)], "").await;
+    let (session, header) = done.cookie(auth::SESSION_COOKIE).expect("signed in");
+    assert!(!header.contains("Max-Age"), "{header}");
+    let list = call(&server, "GET", "/api/v1/sessions", &[("cookie", &session)], "").await;
+    let mine = list.json()["sessions"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["current"] == true)
+        .cloned()
+        .unwrap();
+    assert_eq!(mine["remember"], false);
+}
+
+#[tokio::test]
+async fn where_a_request_came_from_is_not_taken_from_its_own_headers() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server(&store, true, &both_tokens());
+    let ask = |address: &'static str| {
+        let server = server.clone();
+        async move {
+            call(
+                &server,
+                "POST",
+                "/api/v1/device/code",
+                &[FORM, ("x-forwarded-for", address)],
+                "device_name=laptop",
+            )
+            .await
+        }
+    };
+    let first = ask("198.51.100.7").await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let user_code = first.json()["user_code"].as_str().unwrap().to_string();
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let page = call(
+        &server,
+        "GET",
+        &format!("/device?code={user_code}"),
+        &[("cookie", &phone)],
+        "",
+    )
+    .await;
+    assert!(
+        !page.body.contains("198.51.100.7"),
+        "an address the request wrote itself is not shown"
+    );
+    // A new address in the header is not a new place either.
+    for address in ["198.51.100.8", "198.51.100.9"] {
+        assert_eq!(ask(address).await.status, StatusCode::OK);
+    }
+    assert_eq!(
+        ask("198.51.100.10").await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+/// A store whose audit log cannot record a sign-in while `failing` is set.
+struct Flaky {
+    inner: MemoryStore,
+    failing: std::sync::atomic::AtomicBool,
+}
+
+#[paapeos_core::async_trait]
+impl SessionStore for Flaky {
+    async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>> {
+        self.inner.session(id).await
+    }
+    async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
+        self.inner.sessions().await
+    }
+    async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        self.inner.save(record, expected).await
+    }
+    async fn remove(&self, id: &str) -> ProviderResult<bool> {
+        self.inner.remove(id).await
+    }
+    async fn prune(&self, now: u64) -> ProviderResult<usize> {
+        SessionStore::prune(&self.inner, now).await
+    }
+}
+
+#[paapeos_core::async_trait]
+impl AuditLog for Flaky {
+    async fn record(&self, event: paapeos_core::model::AuditEvent) -> ProviderResult<()> {
+        let failing = self.failing.load(std::sync::atomic::Ordering::SeqCst);
+        if failing && event.action == "session.open" {
+            return Err(paapeos_core::ports::ProviderError::Unreachable(
+                "disk full".into(),
+            ));
+        }
+        self.inner.record(event).await
+    }
+    async fn recent(&self, limit: usize) -> ProviderResult<Vec<paapeos_core::model::AuditEvent>> {
+        self.inner.recent(limit).await
+    }
+}
+
+#[tokio::test]
+async fn an_approval_is_not_lost_when_the_session_cannot_be_opened_yet() {
+    let store = Arc::new(Flaky {
+        inner: MemoryStore::default(),
+        failing: std::sync::atomic::AtomicBool::new(false),
+    });
+    let server = server(&store, true, &both_tokens());
+    let code = ask_for_a_code(&server, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap().to_string();
+    let device_code = code["device_code"].as_str().unwrap().to_string();
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let approved = decide(&server, &phone, &user_code, "approve", "viewer").await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    store
+        .failing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = poll(&server, &device_code).await;
+    assert_eq!(refusal(&failed), "slow_down", "keep asking");
+    store
+        .failing
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let collected = poll(&server, &device_code).await;
+    assert_eq!(collected.status, StatusCode::OK, "{}", collected.body);
+    assert_eq!(collected.json()["role"], "viewer");
 }
 
 #[test]

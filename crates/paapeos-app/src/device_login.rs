@@ -52,6 +52,8 @@ pub const INTERVAL: u64 = 5;
 pub const SLOW_DOWN: u64 = 5;
 /// The most requests that wait at once.
 pub const MAX_PENDING: usize = 16;
+/// The most requests that wait at once from one place.
+pub const MAX_PENDING_PER_PLACE: usize = 3;
 /// The letters of a user code, as RFC 8628 suggests: consonants only, so
 /// no word is spelled, and neither `I` nor `O` is mistaken for a digit.
 pub const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
@@ -139,8 +141,14 @@ pub struct DeviceRequest {
     pub kind: SessionKind,
     /// A rough name for the device; may be empty.
     pub device: String,
-    /// Where the request came from, as the front end can tell; may be empty.
+    /// Where the request came from, as the approval screen shows it; may
+    /// be empty.
     pub from: String,
+    /// Where the request came from, as the limits count it: the client's
+    /// address as the front end can trust it, or a range of addresses one
+    /// client holds. Empty when it cannot be told, which counts as one
+    /// place.
+    pub place: String,
 }
 
 /// What a request was given.
@@ -352,6 +360,7 @@ impl Pending {
 ///     kind: SessionKind::Device,
 ///     device: "Command line · linux".into(),
 ///     from: "192.0.2.10".into(),
+///     place: "192.0.2.10".into(),
 /// }, 1_000).await.unwrap();
 /// let phone = Approver {
 ///     principal: Principal { name: "phone".into(), role: Role::Operator },
@@ -748,6 +757,7 @@ mod tests {
             kind,
             device: "Command line · linux".to_string(),
             from: "192.0.2.10".to_string(),
+            place: "192.0.2.10".to_string(),
         }
     }
 
@@ -1122,6 +1132,36 @@ mod tests {
         // Once they expire, there is room again.
         lab.logins.request(one_more, REQUEST_TTL).await.unwrap();
         assert_eq!(lab.logins.waiting(REQUEST_TTL).await, 1);
+    }
+
+    #[tokio::test]
+    async fn one_place_cannot_hold_every_waiting_request() {
+        let lab = lab();
+        for index in 0..MAX_PENDING_PER_PLACE {
+            lab.logins
+                .request(ask(&format!("r{index}"), 1, "BCDFGHJK", SessionKind::Device), 0)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            lab.logins
+                .request(ask("one-more", 1, "BCDFGHJK", SessionKind::Device), 1)
+                .await,
+            Err(DeviceError::Full),
+            "a place waits for {MAX_PENDING_PER_PLACE} at most"
+        );
+        let mut elsewhere = ask("elsewhere", 1, "BCDFGHJK", SessionKind::Device);
+        elsewhere.from = "198.51.100.1".to_string();
+        elsewhere.place = elsewhere.from.clone();
+        lab.logins.request(elsewhere, 1).await.unwrap();
+        // Once one of them expires, the place may ask again.
+        lab.logins
+            .request(
+                ask("later", 1, "BCDFGHJK", SessionKind::Device),
+                REQUEST_TTL,
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

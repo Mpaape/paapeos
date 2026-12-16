@@ -815,6 +815,7 @@ impl Auth {
                     user_code: user_code.clone(),
                     kind,
                     device,
+                    place: from.clone(),
                     from,
                 },
                 now,
@@ -1359,6 +1360,28 @@ mod tests {
         assert!(!caller.csrf_matches(&cookie.value));
         auth.end_session(&session.id).await;
         assert!(auth.resume(&cookie.value, now).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_session_not_remembered_ends_when_the_browser_closes() {
+        let store = Arc::new(MemoryStore::default());
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        let (_, cookie) = auth
+            .open_session(PHONE, "", false)
+            .await
+            .unwrap()
+            .unwrap();
+        let header = cookie.header();
+        assert!(!header.contains("Max-Age"), "{header}");
+        assert!(!header.contains("Expires"), "{header}");
+        // Its renewals are session cookies too.
+        let start = time::now_unix();
+        let session = auth.resume(&cookie.value, start).await.unwrap();
+        let later = start + paapeos_app::sessions::ROTATE_EVERY;
+        let renewed = auth.renew(&session, later).await.expect("a new secret");
+        assert!(!renewed.header().contains("Max-Age"), "{}", renewed.header());
+        // The server still ends it after session_hours.
+        assert!(auth.resume(&renewed.value, start + 12 * 3600).await.is_none());
     }
 
     #[tokio::test]
