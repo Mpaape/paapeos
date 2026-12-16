@@ -537,6 +537,9 @@ mod access_tests;
 mod session_tests;
 
 #[cfg(test)]
+mod machine_session_tests;
+
+#[cfg(test)]
 mod pool_tests;
 
 #[cfg(test)]
