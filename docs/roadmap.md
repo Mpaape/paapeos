@@ -43,11 +43,12 @@ The order of 0.10 is kept in [AGENTS.md](../AGENTS.md#next-010-in-this-order).
    machines and agents; the apps it lists sign in through the same
    provider, so nobody signs in again per app. Then reading logs and more
    actions.
-2. **Communications.** One outbound port with channel adapters (SMTP
-   e-mail, push, webhook, the in-app notification centre); a message has a
-   kind (alert, notice, transactional, digest) and policy routes kinds to
-   channels. Apps publish events and never talk to a mail server
-   themselves. Delivery is recorded and retried.
+2. **Communications.** In place ([ADR 18](adr/0018-communications.md)):
+   one outbound port with SMTP, push, webhook and notification-centre
+   channels, a policy of routes, quiet hours, rate limits and digests, and
+   a durable outbox that retries and never sends twice by itself. Next: a
+   retention for the outbox, a screen in the web and terminal interfaces,
+   and more channels behind the same port.
 3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.

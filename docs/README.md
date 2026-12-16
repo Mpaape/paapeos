@@ -13,6 +13,7 @@ crate documentation.
 - [Your first adapter](tutorials/first-adapter.md)
 - [Add a machine to the pool and run your first task](tutorials/add-a-machine-to-the-pool.md)
 - [Install your first app](tutorials/install-an-app.md)
+- [Send your first message](tutorials/send-your-first-message.md)
 
 ## How-to guides: get something done
 
@@ -28,6 +29,7 @@ crate documentation.
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
+- [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
@@ -48,6 +50,7 @@ crate documentation.
 - [The machine agent](reference/agent.md): `paapeos-agent`, its commands, files and runners
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
+- [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
 
 ## Explanation: understand

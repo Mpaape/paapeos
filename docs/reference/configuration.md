@@ -221,6 +221,90 @@ The event log ([ADR 15](../adr/0015-event-bus.md)), kept in the `[state]` store.
 |---|---|---|---|
 | `retention` | integer | `10000` | Events kept, from 100 to 1 000 000; the oldest are dropped beyond it. The audit log is separate and keeps everything. |
 
+## `[comms]`
+
+The communications layer ([ADR 18](../adr/0018-communications.md), [reference](comms.md)). Off by default: without it paapeOS sends nothing and behaves as before. `paaped --check` builds every channel, reading its secret file and checking its target.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether paapeOS sends messages at all. |
+| `dedup_seconds` | integer | `86400` | A message with the same recipient and `dedup_key` as one written this many seconds ago or less is not written again. |
+
+### `[comms.channels.<name>]`
+
+One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `adapter`; the other keys depend on it. A credential is never written here: a key `password`, `token`, `secret`, `key` or `api_key` is refused, and the `*_file` keys name a file that holds it (one line, at most 4 KiB).
+
+| Adapter | Key | Type | Default | Meaning |
+|---|---|---|---|---|
+| `smtp` | `host` | string | required | The mail server. |
+| | `port` | integer | 587, 465 or 25 | By `tls`. |
+| | `tls` | string | `"starttls"` | `starttls` (required, never skipped), `implicit` (TLS from the first byte) or `none` (only without credentials). |
+| | `from` | string | required | The sender's address; its domain names the `Message-ID`s. |
+| | `from_name` | string | none | The sender's name, one line, at most 100 characters. |
+| | `username` | string | none | With `password_file`, authenticates (`AUTH PLAIN` or `LOGIN`). |
+| | `password_file` | path | none | The password. |
+| | `helo_name` | string | `from`'s domain | The name given in `EHLO`. |
+| | `timeout_seconds` | integer | `30` | Each read; the whole conversation gets four times it. 1 to 600. |
+| | `ca_file` | path | none | A certificate authority (PEM) to trust besides the public ones and `[http] extra_ca_files`. |
+| `push` | `url` | string | required | The push server, `https` unless `allow_http`. |
+| | `topic` | string | none | The topic for recipients without a `push_topic`. |
+| | `token_file` | path | none | A bearer token. |
+| | `timeout_seconds` | integer | `10` | 1 to 300. |
+| | `allow_private` | boolean | `false` | Allow a private, loopback or link-local address. |
+| | `allow_http` | boolean | `false` | Allow `http`. |
+| | `ca_file` | path | none | As for `smtp`. |
+| `webhook` | `url` | string | required | Where to `POST`, `https` unless `allow_http`. |
+| | `secret_file` | path | required | The HMAC key, at least 16 characters. |
+| | `timeout_seconds`, `allow_private`, `allow_http`, `ca_file` | | | As for `push`. |
+| `centre` | | | | No options: the notification centre. |
+
+### `[[comms.routes]]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `kinds` | list of strings | `[]` (every kind) | `alert`, `notice`, `transactional`, `digest`. |
+| `min_priority` | string | `"low"` | The lowest priority it takes. |
+| `channels` | list of strings | required | Channels of `[comms.channels]`. |
+| `digest` | boolean | `false` | Collect into the next digest instead of sending at once. |
+
+### `[comms.users.<name>]`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `email` | string | Where e-mail for the user goes. |
+| `push_topic` | string | The topic their phone listens to, 1 to 64 letters, digits, `-` and `_`. |
+
+### `[comms.quiet_hours]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `start`, `end` | string | required | `HH:MM`; a window that ends before it starts runs over midnight. |
+| `utc_offset_minutes` | integer | `0` | The clock they are read on, minutes east of UTC (−180 for UTC−3). |
+| `bypass_priority` | string | `"urgent"` | The lowest priority sent anyway. Transactional messages are never held. |
+
+### `[comms.rate_limit]`, `[comms.digest]`, `[comms.retry]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `rate_limit.per_recipient` | integer | `30` | Deliveries to one address on one channel per window; `0` for no limit. |
+| `rate_limit.window_seconds` | integer | `3600` | The window. |
+| `digest.every_seconds` | integer | `86400` | How often digests go, at least 60. |
+| `digest.offset_seconds` | integer | `28800` | Seconds past each period's start (08:00 UTC). |
+| `retry.attempts` | integer | `8` | Attempts in all, 1 to 100. |
+| `retry.base_seconds` | integer | `30` | The wait after the first attempt. |
+| `retry.max_seconds` | integer | `3600` | The longest wait. |
+
+### `[[comms.events]]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
+| `kind` | string | `"notice"` | The messages' kind. |
+| `priority` | string | `"normal"` | Their priority. |
+| `to` | list of strings | required | User names, or e-mail addresses (with `@`). |
+
+How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
+
 ## `[[services]]`
 
 One block per service. See [add a service](../how-to/add-a-service.md).
