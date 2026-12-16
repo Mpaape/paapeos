@@ -186,6 +186,36 @@ pub enum Command {
         #[command(subcommand)]
         command: TasksCommand,
     },
+    /// Installed apps: list, install, update, remove, enable, disable,
+    /// their widgets and actions.
+    App {
+        /// What to do with apps.
+        #[command(subcommand)]
+        command: AppCommand,
+    },
+    /// The sections of the navigation; with an id, the apps placed in it.
+    Sections {
+        /// A section's id.
+        id: Option<String>,
+    },
+    /// The event log: what changed, newest last.
+    Events {
+        /// Only the events after this sequence number.
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        /// How many, at most.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        /// Keep printing events as they come.
+        #[arg(long, short = 'f')]
+        follow: bool,
+    },
+    /// Your notifications: the events of the topics you subscribed to.
+    Notifications {
+        /// What to do; nothing to list them.
+        #[command(subcommand)]
+        command: Option<NotificationsCommand>,
+    },
     /// The interactive terminal interface.
     Tui {
         /// Seconds between refreshes of the open module [default: 15].
@@ -265,6 +295,143 @@ pub enum PoolCommand {
         /// Do not ask for confirmation.
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+}
+
+/// What `paapeos app` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum AppCommand {
+    /// Every installed app: version, state, section, health.
+    #[command(visible_alias = "ls")]
+    List,
+    /// One app: its manifest, grants and every version installed.
+    Show {
+        /// The app's id.
+        id: String,
+    },
+    /// Install an app: one served over HTTP from its address, a link or
+    /// native app from its manifest file. Nothing is granted unless named
+    /// (operator; audited). Prints the app's secret once.
+    Install {
+        /// The address of an app served over HTTP.
+        #[arg(long, value_name = "URL", conflicts_with = "manifest")]
+        endpoint: Option<String>,
+        /// The manifest file (paapeos-app.toml) of a link or native app.
+        #[arg(long, value_name = "FILE", required_unless_present = "endpoint")]
+        manifest: Option<PathBuf>,
+        /// What is granted.
+        #[command(flatten)]
+        grants: GrantArgs,
+        /// For a native app: the [[services]] id it talks to.
+        #[arg(long, value_name = "ID")]
+        service: Option<String>,
+        /// Install it disabled.
+        #[arg(long)]
+        disabled: bool,
+    },
+    /// Update an app to a newer manifest (read again from an app served
+    /// over HTTP), or change its grants (operator; audited).
+    Update {
+        /// The app's id.
+        id: String,
+        /// The new manifest file of a link or native app.
+        #[arg(long, value_name = "FILE")]
+        manifest: Option<PathBuf>,
+        /// What is granted.
+        #[command(flatten)]
+        grants: GrantArgs,
+        /// Replace the grants with the ones named (none when none is).
+        #[arg(long)]
+        set_grants: bool,
+    },
+    /// Remove an app and its manifests. Asks first (operator; audited).
+    Remove {
+        /// The app's id.
+        id: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Enable an app (operator; audited).
+    Enable {
+        /// The app's id.
+        id: String,
+    },
+    /// Disable an app: kept, but never contacted nor shown (operator;
+    /// audited).
+    Disable {
+        /// The app's id.
+        id: String,
+    },
+    /// One widget of an app, drawn from the blocks it sends.
+    Screen {
+        /// The app's id.
+        id: String,
+        /// The widget's id, as the manifest declares it.
+        widget: String,
+    },
+    /// Run an action of an app that it was granted. Asks first (operator;
+    /// audited).
+    Run {
+        /// The app's id.
+        id: String,
+        /// The action's id, as the manifest declares it.
+        action: String,
+        /// A parameter, `NAME=VALUE`; VALUE is read as JSON when it can be
+        /// (`5`, `true`, `"5"`), as text otherwise.
+        #[arg(long = "param", value_name = "NAME=VALUE")]
+        params: Vec<String>,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Ask every app that offers search.
+    Search {
+        /// What to look for.
+        query: String,
+    },
+}
+
+/// What an operator grants an app. Nothing is granted unless named.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct GrantArgs {
+    /// A capability of the core the app may read back (repeat).
+    #[arg(long = "grant-read", value_name = "CAPABILITY")]
+    pub reads: Vec<String>,
+    /// An action of the app an operator may run (repeat).
+    #[arg(long = "grant-action", value_name = "ACTION")]
+    pub actions: Vec<String>,
+    /// Let the app's events become notifications.
+    #[arg(long = "grant-notify")]
+    pub notify: bool,
+    /// Everything the manifest asks for (with --manifest only: the manifest
+    /// of an app served over HTTP is read by the server).
+    #[arg(long = "grant-all")]
+    pub all: bool,
+}
+
+/// What `paapeos notifications` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum NotificationsCommand {
+    /// Your notifications, newest first.
+    #[command(visible_alias = "ls")]
+    List {
+        /// Only the unread ones.
+        #[arg(long)]
+        unread: bool,
+    },
+    /// Mark one notification read, or every one.
+    Read {
+        /// The notification's id; every one when absent.
+        id: Option<u64>,
+    },
+    /// The topics you subscribed to.
+    Subscriptions,
+    /// Subscribe to exactly these topics: health, actions, apps, tasks or
+    /// app:<id>. None to subscribe to nothing.
+    Subscribe {
+        /// The topics.
+        topics: Vec<String>,
     },
 }
 

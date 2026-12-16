@@ -236,6 +236,38 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
 - `paapeos tasks logs <id> [--follow]`: its output, attempt by attempt, with the agent's own lines marked `[agent]`. The server keeps a bounded amount of it per task, and redacts the sensitive values it knows of on a best-effort basis; control characters are removed before printing. `--follow` (`-f`) waits for more until the task ends or waits for an operator, and exits like `tasks run --follow`. `--json`: `{"chunks", "next"}`, or, with `--follow`, one JSON object per chunk.
 - `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
 
+### `paapeos app [list|show|install|update|remove|enable|disable|screen|run|search]`
+
+Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)). Installing is off unless the server's configuration turns it on (`[app_platform] enabled = true`). Reading needs a viewer token; everything that changes an app, or runs one of its actions, needs an operator token, and the server audits it. A first walk through: [install your first app](../tutorials/install-an-app.md).
+
+- `paapeos app list` (`ls`): every installed app: id, name, version, entry kind (`http`, `link`, `native`), section, enabled or disabled, health. `--json`: `/api/v1/apps/installed`.
+- `paapeos app show <id>`: the app, what it was granted (what it reads, which actions, whether it notifies) and every manifest it was installed with. `--json`: `/api/v1/apps/installed/{id}`.
+- `paapeos app install (--endpoint URL | --manifest FILE) [--grant-read CAP]... [--grant-action ID]... [--grant-notify] [--grant-all] [--service ID] [--disabled]`: an app served over HTTP is installed from its address, and the server reads the manifest the app serves; a link or native app from its manifest file. Nothing is granted unless named; `--grant-all` grants what a manifest file asks for. Prints the app's secret once: give it to the app, which checks it on every call of the server. `--json`: `{"app", "secret"}`.
+- `paapeos app update <id> [--manifest FILE] [--grant-...] [--set-grants]`: reads an HTTP app's manifest again (or takes the new file of a link or native app); a newer version replaces the installed one and keeps the grants it still asks for. With grants named (or `--set-grants` and none), the grants are replaced.
+- `paapeos app remove <id> [--yes]`: removes the app and its manifests; asks `[y/N]` first. `paapeos app enable <id>` and `paapeos app disable <id>`: a disabled app is kept, but never contacted nor shown.
+- `paapeos app screen <id> <widget>`: draws one widget from the blocks the app sends, after the server read them as untrusted data.
+- `paapeos app run <id> <action> [--param NAME=VALUE]... [--yes]`: runs an action the app was granted. A value is read as JSON when it can be (`5`, `true`, `"5"`), as text otherwise. Asks `[y/N]` first; exits with 6 unless the app says it succeeded.
+- `paapeos app search <query>`: asks every app that offers search; the apps that could not answer are listed after the results.
+
+A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
+
+### `paapeos sections [<id>]`
+
+Every section of the navigation, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the apps placed in that section and the widgets they put there. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/apps`.
+
+### `paapeos events [--after N] [--limit N] [--follow]`
+
+The event log, oldest first: health changes, actions that ran (refusals included), apps installed, updated, removed, enabled or disabled, tasks that finished, and apps' own events. `--follow` (`-f`) keeps printing them as they come. When the log's retention dropped events before they could be read, a line says how many. `--json`: one page of `/api/v1/events` per line.
+
+### `paapeos notifications [list|read|subscriptions|subscribe]`
+
+Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.
+
+- `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
+- `paapeos notifications read [<id>]`: marks one read, or every one.
+- `paapeos notifications subscriptions`: your topics.
+- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing.
+
 ### `paapeos ui <module>`
 
 Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.

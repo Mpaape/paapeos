@@ -120,6 +120,16 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Tasks { command } => {
             crate::pool::commands::tasks(&client, command, &mut ctx).await
         }
+        Command::App { command } => crate::apps::app(&client, command, &mut ctx).await,
+        Command::Sections { id } => crate::apps::sections(&client, id.as_deref(), &mut ctx).await,
+        Command::Events {
+            after,
+            limit,
+            follow,
+        } => crate::apps::events(&client, *after, *limit, *follow, &mut ctx).await,
+        Command::Notifications { command } => {
+            crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Tui {
             interval,
             mouse,

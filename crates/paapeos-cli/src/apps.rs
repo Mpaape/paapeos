@@ -1,0 +1,666 @@
+//! What `paapeos app`, `paapeos sections`, `paapeos events` and
+//! `paapeos notifications` do. Every rule is the server's: these commands
+//! send what was typed and print the answer.
+
+use crate::args::{AppCommand, GrantArgs, NotificationsCommand};
+use crate::commands::{confirm, Ctx};
+use crate::render::{self, Line, Role};
+use crate::text::clean;
+use crate::CliError;
+use paapeos_client::Client;
+use paapeos_core::api::apps::{ActionRequest, InstallRequest, UpdateRequest};
+use paapeos_core::apps::{Grants, InstalledApp, LocalId, Manifest};
+use paapeos_core::events::{Event, EventKind, Topic};
+use paapeos_core::model::Health;
+use paapeos_core::presentation::ui::{Block, Cell, Column, Screen};
+use paapeos_core::service::Capability;
+use serde_json::{json, Map, Value};
+use std::io::IsTerminal;
+use std::path::Path;
+use std::time::Duration;
+
+/// How often `paapeos events --follow` asks for more.
+const FOLLOW_EVERY: Duration = Duration::from_secs(2);
+
+fn table(ctx: &Ctx<'_>, title: &str, headings: &[&str], rows: Vec<Vec<Cell>>) -> Block {
+    Block::Table {
+        title: ctx.t(title),
+        note: None,
+        columns: headings
+            .iter()
+            .map(|key| Column::text(ctx.t(key)))
+            .collect(),
+        rows,
+    }
+}
+
+fn draw(ctx: &mut Ctx<'_>, blocks: Vec<Block>) -> Result<(), CliError> {
+    let screen = Screen {
+        module: paapeos_core::model::Module::Apps,
+        title: String::new(),
+        blocks,
+    };
+    ctx.lines(&render::screen(&screen))
+}
+
+fn json_of<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or_default()
+}
+
+fn read_manifest(path: &Path) -> Result<String, CliError> {
+    std::fs::read_to_string(path)
+        .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", path.display())))
+}
+
+/// The grants typed, checked only for their form: what may be granted is
+/// the server's to decide.
+fn grants(args: &GrantArgs, manifest: Option<&str>) -> Result<Grants, CliError> {
+    if args.all {
+        let Some(text) = manifest else {
+            return Err(CliError::Usage(
+                "--grant-all needs --manifest: name each grant of an app served over HTTP".into(),
+            ));
+        };
+        let manifest =
+            Manifest::from_toml(text).map_err(|error| CliError::Usage(error.to_string()))?;
+        return Ok(Grants::all(&manifest));
+    }
+    let reads = args
+        .reads
+        .iter()
+        .map(|text| {
+            serde_json::from_value::<Capability>(json!(text))
+                .ok()
+                .filter(|capability| *capability != Capability::Unknown)
+                .ok_or_else(|| CliError::Usage(format!("{text:?} is not a capability")))
+        })
+        .collect::<Result<_, _>>()?;
+    let actions = args
+        .actions
+        .iter()
+        .map(|text| {
+            LocalId::new(text).map_err(|_| CliError::Usage(format!("{text:?} is not an action id")))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Grants {
+        reads,
+        actions,
+        notify: args.notify,
+    })
+}
+
+fn named(args: &GrantArgs) -> bool {
+    args.all || args.notify || !args.reads.is_empty() || !args.actions.is_empty()
+}
+
+fn health_cell(ctx: &Ctx<'_>, health: Option<Health>) -> Cell {
+    match health {
+        Some(health) => Cell::Status {
+            health,
+            label: ctx.t(paapeos_core::presentation::i18n::TextKey::text_key(&health)),
+        },
+        None => Cell::Empty,
+    }
+}
+
+fn app_rows(ctx: &Ctx<'_>, apps: &[InstalledApp]) -> Vec<Vec<Cell>> {
+    apps.iter()
+        .map(|app| {
+            let info = &app.manifest.app;
+            vec![
+                Cell::code(info.id.as_str()),
+                Cell::text(info.names.pick(&info.name, ctx.texts.lang().code())),
+                Cell::text(info.version.to_string()),
+                Cell::text(app.manifest.entry.kind()),
+                Cell::text(info.section.as_str()),
+                Cell::text(ctx.t(if app.enabled() {
+                    "cli.app.enabled"
+                } else {
+                    "cli.app.disabled"
+                })),
+                health_cell(ctx, app.health),
+            ]
+        })
+        .collect()
+}
+
+const APP_HEADINGS: [&str; 7] = [
+    "cli.app.id",
+    "cli.app.name",
+    "cli.app.version",
+    "cli.app.entry",
+    "cli.app.section",
+    "cli.app.state",
+    "cli.app.health",
+];
+
+fn done(ctx: &mut Ctx<'_>, value: &Value, line: String) -> Result<(), CliError> {
+    if ctx.json {
+        ctx.json_value(value)
+    } else {
+        ctx.lines(&[Line::of(line, Role::Good)])
+    }
+}
+
+fn ask(ctx: &Ctx<'_>, yes: bool, question: String) -> Result<(), CliError> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(CliError::Usage(ctx.t("cli.confirm.needs_tty")));
+    }
+    if confirm(&question)? {
+        Ok(())
+    } else {
+        Err(CliError::Cancelled(ctx.t("cli.cancelled")))
+    }
+}
+
+/// Runs `paapeos app ...`.
+pub(crate) async fn app(
+    client: &Client,
+    command: &AppCommand,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    match command {
+        AppCommand::List => {
+            let list = client.installed_apps().await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&list));
+            }
+            if !list.enabled && list.apps.is_empty() {
+                return ctx.lines(&[Line::of(ctx.t("cli.app.off"), Role::Muted)]);
+            }
+            if list.apps.is_empty() {
+                return ctx.lines(&[Line::of(ctx.t("cli.app.none"), Role::Muted)]);
+            }
+            let rows = app_rows(ctx, &list.apps);
+            let block = table(ctx, "cli.app.title", &APP_HEADINGS, rows);
+            draw(ctx, vec![block])
+        }
+        AppCommand::Show { id } => {
+            let detail = client.installed_app(id).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&detail));
+            }
+            let mut blocks = vec![table(
+                ctx,
+                "cli.app.title",
+                &APP_HEADINGS,
+                app_rows(ctx, std::slice::from_ref(&detail.app)),
+            )];
+            let grants = &detail.app.grants;
+            let reads: Vec<String> = grants.reads.iter().map(|c| c.slug().to_string()).collect();
+            let actions: Vec<String> = grants.actions.iter().map(|a| a.to_string()).collect();
+            blocks.push(table(
+                ctx,
+                "cli.app.grants",
+                &["cli.app.reads", "cli.app.actions", "cli.app.notify"],
+                vec![vec![
+                    Cell::Tags { tags: reads },
+                    Cell::Tags { tags: actions },
+                    Cell::text(if grants.notify { "✓" } else { "–" }),
+                ]],
+            ));
+            let versions = detail
+                .manifests
+                .iter()
+                .map(|revision| {
+                    vec![
+                        Cell::text(revision.revision.to_string()),
+                        Cell::text(revision.version.to_string()),
+                        Cell::text(paapeos_core::model::time::rfc3339(revision.at)),
+                    ]
+                })
+                .collect();
+            blocks.push(table(
+                ctx,
+                "cli.app.versions",
+                &["cli.app.revision", "cli.app.version", "cli.app.at"],
+                versions,
+            ));
+            draw(ctx, blocks)
+        }
+        AppCommand::Install {
+            endpoint,
+            manifest,
+            grants: grant_args,
+            service,
+            disabled,
+        } => {
+            let manifest = manifest.as_deref().map(read_manifest).transpose()?;
+            let request = InstallRequest {
+                endpoint: endpoint.clone(),
+                grants: grants(grant_args, manifest.as_deref())?,
+                manifest,
+                service: service.clone(),
+                disabled: *disabled,
+            };
+            let installed = client.install_app(&request).await?;
+            let line = ctx.texts.fill(
+                "cli.app.installed",
+                &[
+                    ("id", installed.app.id().as_str()),
+                    ("secret", &installed.secret),
+                ],
+            );
+            done(ctx, &json_of(&installed), line)
+        }
+        AppCommand::Update {
+            id,
+            manifest,
+            grants: grant_args,
+            set_grants,
+        } => {
+            let manifest = manifest.as_deref().map(read_manifest).transpose()?;
+            let grants = if named(grant_args) || *set_grants {
+                Some(grants(grant_args, manifest.as_deref())?)
+            } else {
+                None
+            };
+            let app = client
+                .update_app(id, &UpdateRequest { manifest, grants })
+                .await?;
+            let line = ctx.texts.fill(
+                "cli.app.updated",
+                &[
+                    ("id", app.id().as_str()),
+                    ("version", &app.manifest.app.version.to_string()),
+                ],
+            );
+            done(ctx, &json_of(&app), line)
+        }
+        AppCommand::Remove { id, yes } => {
+            ask(
+                ctx,
+                *yes,
+                ctx.texts
+                    .fill("cli.confirm.app_remove", &[("id", &clean(id))]),
+            )?;
+            client.remove_app(id).await?;
+            let line = ctx.texts.fill("cli.app.removed", &[("id", &clean(id))]);
+            done(ctx, &json!({ "removed": id }), line)
+        }
+        AppCommand::Enable { id } | AppCommand::Disable { id } => {
+            let enable = matches!(command, AppCommand::Enable { .. });
+            let app = client.set_app_enabled(id, enable).await?;
+            let key = if enable {
+                "cli.app.now_enabled"
+            } else {
+                "cli.app.now_disabled"
+            };
+            let line = ctx.texts.fill(key, &[("id", app.id().as_str())]);
+            done(ctx, &json_of(&app), line)
+        }
+        AppCommand::Screen { id, widget } => {
+            let screen = client.app_screen(id, widget).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&screen));
+            }
+            ctx.lines(&render::screen(&screen))
+        }
+        AppCommand::Run {
+            id,
+            action,
+            params,
+            yes,
+        } => {
+            let mut values = Map::new();
+            for param in params {
+                let Some((name, value)) = param.split_once('=') else {
+                    return Err(CliError::Usage(format!("{param:?} is not NAME=VALUE")));
+                };
+                let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
+                values.insert(name.to_string(), value);
+            }
+            ask(
+                ctx,
+                *yes,
+                ctx.texts.fill(
+                    "cli.confirm.app_action",
+                    &[("id", &clean(id)), ("action", &clean(action))],
+                ),
+            )?;
+            let outcome = client
+                .run_app_action(id, action, &ActionRequest { params: values })
+                .await?;
+            if ctx.json {
+                ctx.json_value(&json_of(&outcome))?;
+            } else {
+                let line = format!(
+                    "{} {} · {}",
+                    outcome.event.action,
+                    outcome.event.outcome.slug(),
+                    clean(outcome.message.as_deref().unwrap_or(""))
+                );
+                let role = if outcome.event.outcome == paapeos_core::model::AuditOutcome::Succeeded
+                {
+                    Role::Good
+                } else {
+                    Role::Bad
+                };
+                ctx.lines(&[Line::of(line, role)])?;
+            }
+            if outcome.event.outcome == paapeos_core::model::AuditOutcome::Succeeded {
+                Ok(())
+            } else {
+                Err(CliError::NotDone(outcome.event.outcome.slug().to_string()))
+            }
+        }
+        AppCommand::Search { query } => {
+            let results = client.search_apps(query).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&results));
+            }
+            let rows = results
+                .hits
+                .iter()
+                .map(|hit| {
+                    vec![
+                        Cell::code(hit.app.as_str()),
+                        Cell::text(hit.kind.as_str()),
+                        Cell::link(hit.title.clone(), hit.url.as_deref()),
+                        Cell::optional(hit.subtitle.as_deref()),
+                    ]
+                })
+                .collect();
+            let mut blocks = vec![table(
+                ctx,
+                "cli.app.search",
+                &[
+                    "cli.app.id",
+                    "cli.app.kind",
+                    "cli.app.result",
+                    "cli.app.detail",
+                ],
+                rows,
+            )];
+            for failed in &results.failed {
+                blocks.push(Block::Notice {
+                    title: failed.app.to_string(),
+                    tone: paapeos_core::presentation::ui::Tone::Failed,
+                    text: failed.message.clone(),
+                    detail: None,
+                    code: None,
+                });
+            }
+            draw(ctx, blocks)
+        }
+    }
+}
+
+/// Runs `paapeos sections [ID]`.
+pub(crate) async fn sections(
+    client: &Client,
+    id: Option<&str>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if let Some(id) = id {
+        let screen = client.section_apps(id).await?;
+        if ctx.json {
+            return ctx.json_value(&json_of(&screen));
+        }
+        return ctx.lines(&render::screen(&screen));
+    }
+    let sections = client.sections().await?;
+    if ctx.json {
+        return ctx.json_value(&json_of(&sections));
+    }
+    let lang = ctx.texts.lang().code();
+    let rows = sections
+        .sections
+        .iter()
+        .map(|section| {
+            vec![
+                Cell::code(section.id.as_str()),
+                Cell::text(section.names.get(lang)),
+                Cell::text(section.icon.as_str()),
+                Cell::text(section.order.to_string()),
+                Cell::text(ctx.t(if section.module.is_some() {
+                    "cli.sections.builtin"
+                } else {
+                    "cli.sections.declared"
+                })),
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.sections.title",
+        &[
+            "cli.app.id",
+            "cli.app.name",
+            "cli.sections.icon",
+            "cli.sections.order",
+            "cli.sections.kind",
+        ],
+        rows,
+    );
+    draw(ctx, vec![block])
+}
+
+/// One line for an event.
+fn event_line(event: &Event) -> Line {
+    let (text, role) = match &event.kind {
+        EventKind::HealthChanged { subject, from, to } => (
+            format!("{subject}: {} → {}", from.slug(), to.slug()),
+            match to {
+                Health::Up => Role::Good,
+                Health::Degraded => Role::Warn,
+                Health::Down => Role::Bad,
+                Health::Unknown => Role::Muted,
+            },
+        ),
+        EventKind::ActionRan {
+            action,
+            target,
+            actor,
+            outcome,
+        } => (
+            format!("{action} {target} · {actor} · {}", outcome.slug()),
+            Role::Plain,
+        ),
+        EventKind::AppInstalled {
+            app,
+            version,
+            actor,
+        } => (format!("{app} {version} · {actor}"), Role::Plain),
+        EventKind::AppUpdated {
+            app,
+            from,
+            to,
+            actor,
+        } => (format!("{app} {from} → {to} · {actor}"), Role::Plain),
+        EventKind::AppRemoved { app, actor } | EventKind::AppStateChanged { app, actor, .. } => {
+            (format!("{app} · {actor}"), Role::Plain)
+        }
+        EventKind::TaskFinished { task, state } => (format!("task {task} · {state}"), Role::Plain),
+        EventKind::AppEvent {
+            app,
+            event,
+            text,
+            resolved,
+            ..
+        } => (
+            format!(
+                "{app}/{event}: {}{}",
+                clean(text),
+                if *resolved { " ✓" } else { "" }
+            ),
+            if *resolved { Role::Good } else { Role::Warn },
+        ),
+        _ => (String::new(), Role::Muted),
+    };
+    Line::of(
+        format!(
+            "{:>6}  {}  {:<18} {}",
+            event.seq,
+            event.at,
+            event.kind.slug(),
+            text
+        ),
+        role,
+    )
+}
+
+/// Runs `paapeos events`.
+pub(crate) async fn events(
+    client: &Client,
+    after: u64,
+    limit: usize,
+    follow: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let mut cursor = after;
+    loop {
+        let page = client.events(cursor, limit).await?;
+        if ctx.json {
+            ctx.json_value(&json_of(&page))?;
+        } else {
+            if page.missed > 0 {
+                let missed = page.missed.to_string();
+                ctx.lines(&[Line::of(
+                    ctx.texts.fill("cli.events.missed", &[("count", &missed)]),
+                    Role::Warn,
+                )])?;
+            }
+            let lines: Vec<Line> = page.events.iter().map(event_line).collect();
+            if !lines.is_empty() {
+                ctx.lines(&lines)?;
+            } else if !follow {
+                ctx.lines(&[Line::of(ctx.t("cli.events.none"), Role::Muted)])?;
+            }
+        }
+        cursor = page.next;
+        if !follow {
+            return Ok(());
+        }
+        if page.events.is_empty() {
+            tokio::time::sleep(FOLLOW_EVERY).await;
+        }
+    }
+}
+
+/// Runs `paapeos notifications ...`.
+pub(crate) async fn notifications(
+    client: &Client,
+    command: Option<&NotificationsCommand>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    match command.unwrap_or(&NotificationsCommand::List { unread: false }) {
+        NotificationsCommand::List { unread } => {
+            let list = client.notifications(*unread).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&list));
+            }
+            let unread_count = list.unread.to_string();
+            let mut lines = vec![Line::of(
+                ctx.texts
+                    .fill("cli.notifications.unread", &[("count", &unread_count)]),
+                Role::Heading,
+            )];
+            if list.notifications.is_empty() {
+                lines.push(Line::of(ctx.t("cli.notifications.none"), Role::Muted));
+            }
+            for notification in &list.notifications {
+                let mut line = event_line(&notification.event);
+                if notification.read {
+                    for span in &mut line.spans {
+                        span.role = Role::Muted;
+                    }
+                }
+                lines.push(line);
+            }
+            ctx.lines(&lines)
+        }
+        NotificationsCommand::Read { id } => {
+            let marked = client.mark_read(*id).await?;
+            let count = marked.marked.to_string();
+            let line = ctx
+                .texts
+                .fill("cli.notifications.marked", &[("count", &count)]);
+            done(ctx, &json_of(&marked), line)
+        }
+        NotificationsCommand::Subscriptions => {
+            let subscriptions = client.subscriptions().await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&subscriptions));
+            }
+            topics(ctx, &subscriptions.topics)
+        }
+        NotificationsCommand::Subscribe { topics: typed } => {
+            let parsed = typed
+                .iter()
+                .map(|text| {
+                    text.parse::<Topic>()
+                        .map_err(|error| CliError::Usage(error.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let subscriptions = client.subscribe(parsed).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&subscriptions));
+            }
+            topics(ctx, &subscriptions.topics)
+        }
+    }
+}
+
+fn topics(ctx: &mut Ctx<'_>, topics: &[Topic]) -> Result<(), CliError> {
+    if topics.is_empty() {
+        return ctx.lines(&[Line::of(ctx.t("cli.notifications.no_topics"), Role::Muted)]);
+    }
+    let lines: Vec<Line> = topics
+        .iter()
+        .map(|topic| Line::of(format!("● {topic}"), Role::Plain))
+        .collect();
+    ctx.lines(&lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grants_are_read_as_typed() {
+        let args = GrantArgs {
+            reads: vec!["machines".into()],
+            actions: vec!["mark_paid".into()],
+            notify: true,
+            all: false,
+        };
+        let grants = grants(&args, None).unwrap();
+        assert!(
+            grants.may_read(Capability::Machines) && grants.may_run("mark_paid") && grants.notify
+        );
+        let bad = GrantArgs {
+            reads: vec!["root".into()],
+            ..GrantArgs::default()
+        };
+        assert!(grants_err(&bad));
+        let all_without_manifest = GrantArgs {
+            all: true,
+            ..GrantArgs::default()
+        };
+        assert!(grants_err(&all_without_manifest));
+    }
+
+    fn grants_err(args: &GrantArgs) -> bool {
+        grants(args, None).is_err()
+    }
+
+    #[test]
+    fn an_event_is_one_line() {
+        let event = Event {
+            seq: 3,
+            at: "2026-12-15T10:00:00Z".into(),
+            kind: EventKind::HealthChanged {
+                subject: "wiki".into(),
+                from: Health::Up,
+                to: Health::Down,
+            },
+        };
+        let line = event_line(&event);
+        assert_eq!(line.spans[0].role, Role::Bad);
+        assert!(line.spans[0].text.contains("wiki: up → down"));
+    }
+}

@@ -6,7 +6,8 @@
 # carries out actions that paapeOS has already checked and audited. An
 # operator installs it with its address:
 #
-#     paapeos app install --url http://192.0.2.40:8080 --grant-all
+#     paapeos app install --endpoint http://192.0.2.40:8080 \
+#         --grant-action mark_paid --grant-notify
 #
 # The section `finance` must be declared in [[sections]] first.
 

@@ -48,6 +48,15 @@ const ACTS_ON_THE_POOL: &str =
 /// Why a route has no command: only a machine's agent calls it.
 const AGENT: &str = "called by paapeos-agent, with the machine's own credential";
 
+/// Why apps are a command only.
+const APPS: &str = "the interface draws the modules; apps are managed with the command, which asks first where it is destructive";
+/// Why events are a command only.
+const EVENTS: &str = "a feed to follow, for a terminal of its own: paapeos events --follow";
+/// Why notifications are a command only.
+const NOTIFICATIONS: &str = "a person's own list, with the command";
+/// Why a route has no command: only an installed app calls it.
+const APP_SECRET: &str = "called by an installed app, with its own secret";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -187,6 +196,126 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state"),
     ),
     entry("GET", "/api/v1/ui/{module}", "ui", Tui::Module("*")),
+    entry(
+        "GET",
+        "/sections/{id}",
+        "sections",
+        Tui::Gap("the interface draws the built-in modules; paapeos sections <id> draws a section's apps"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/sections",
+        "sections",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/sections/{id}/apps",
+        "sections",
+        Tui::Gap("the interface draws the built-in modules; paapeos sections <id> draws a section's apps"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/apps/installed",
+        "app list",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "POST",
+        "/api/v1/apps/installed",
+        "app install",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/apps/installed/{id}",
+        "app show",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "PUT",
+        "/api/v1/apps/installed/{id}",
+        "app update",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/apps/installed/{id}",
+        "app remove",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "POST",
+        "/api/v1/apps/installed/{id}/enable",
+        "app enable",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "POST",
+        "/api/v1/apps/installed/{id}/disable",
+        "app disable",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/apps/installed/{id}/screens/{widget}",
+        "app screen",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "POST",
+        "/api/v1/apps/installed/{id}/actions/{action}",
+        "app run",
+        Tui::Gap(APPS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/apps/search",
+        "app search",
+        Tui::Gap("no global search in the interface yet; its line filter (/) searches the open screen"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/apps/self/capabilities/{capability}",
+        "--",
+        Tui::Gap(APP_SECRET),
+    ),
+    entry(
+        "GET",
+        "/api/v1/events",
+        "events",
+        Tui::Gap(EVENTS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/events/stream",
+        "events --follow",
+        Tui::Gap(EVENTS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/notifications",
+        "notifications list",
+        Tui::Gap(NOTIFICATIONS),
+    ),
+    entry(
+        "POST",
+        "/api/v1/notifications/read",
+        "notifications read",
+        Tui::Gap(NOTIFICATIONS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/notifications/subscriptions",
+        "notifications subscriptions",
+        Tui::Gap(NOTIFICATIONS),
+    ),
+    entry(
+        "PUT",
+        "/api/v1/notifications/subscriptions",
+        "notifications subscribe",
+        Tui::Gap(NOTIFICATIONS),
+    ),
     entry(
         "POST",
         "/api/v1/pool/enrolments",
