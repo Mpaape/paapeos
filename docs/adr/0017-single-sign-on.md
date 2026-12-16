@@ -52,6 +52,7 @@ Because the callback is the end of a navigation that started at the provider, a 
 - **A forged back-channel logout.** Signed, with the event, recent, `jti` once, no `nonce`; anything else is refused with `400` and audited. Tested.
 - **A stolen session cookie.** As in ADR 12: rotation, revocation, `HttpOnly; Secure; SameSite=Strict`. Granting operator to a new device from it needs a fresh sign-in at the provider.
 - **The client secret.** Read from a file at start, never logged (its `Debug` is redacted), sent only to the token endpoint by HTTP Basic. Error messages from the provider keep only the OAuth error code.
+- **A provider that answers too much.** Every answer from the provider (metadata, keys, token, userinfo) is read up to 256 KiB and refused beyond, and a key set may hold at most 64 keys.
 - **A state flood.** At most 64 sign-ins in progress, ten minutes each; the oldest is dropped. A flood can make a sign-in in progress fail, which the person then starts again, but cannot grow memory.
 
 ## Consequences

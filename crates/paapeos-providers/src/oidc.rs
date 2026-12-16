@@ -19,6 +19,13 @@ use serde_json::Value;
 
 /// What errors name the provider as.
 const NAME: &str = "identity provider";
+/// The longest answer read from the provider, in bytes: far above any real
+/// metadata, key set, token or userinfo answer, and small enough that a
+/// misbehaving provider cannot make paapeOS hold much memory.
+pub const MAX_ANSWER: usize = 256 * 1024;
+/// The most keys a key set may publish. Providers publish a handful (the
+/// current key and the next, per algorithm).
+pub const MAX_KEYS: usize = 64;
 
 /// An identity provider reached with the shared HTTP client.
 ///
@@ -83,13 +90,21 @@ fn oauth_error(body: &str) -> Option<String> {
 #[async_trait]
 impl IdentityProvider for OidcHttp {
     async fn metadata(&self, issuer: &str) -> ProviderResult<ProviderMetadata> {
-        let body = http::json(self.client.get(discovery_url(issuer)), NAME).await?;
+        let body =
+            http::json_capped(self.client.get(discovery_url(issuer)), NAME, MAX_ANSWER).await?;
         read(body, "metadata")
     }
 
     async fn keys(&self, jwks_uri: &str) -> ProviderResult<JwkSet> {
-        let body = http::json(self.client.get(jwks_uri), NAME).await?;
-        read(body, "key set")
+        let body = http::json_capped(self.client.get(jwks_uri), NAME, MAX_ANSWER).await?;
+        let set: JwkSet = read(body, "key set")?;
+        if set.keys.len() > MAX_KEYS {
+            return Err(ProviderError::Invalid(format!(
+                "{NAME}: the key set has {} keys, more than {MAX_KEYS}",
+                set.keys.len()
+            )));
+        }
+        Ok(set)
     }
 
     async fn exchange(&self, request: &CodeExchange) -> ProviderResult<TokenResponse> {
@@ -120,10 +135,8 @@ impl IdentityProvider for OidcHttp {
             }
         })?;
         let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|_| ProviderError::Unreachable(format!("{NAME}: the token answer was cut")))?;
+        let body = http::capped_body(response, NAME, MAX_ANSWER).await?;
+        let body = String::from_utf8_lossy(&body);
         if !status.is_success() {
             return Err(match oauth_error(&body) {
                 Some(code) => ProviderError::Unauthorized(format!(
@@ -137,12 +150,13 @@ impl IdentityProvider for OidcHttp {
     }
 
     async fn userinfo(&self, endpoint: &str, access_token: &str) -> ProviderResult<Claims> {
-        let body = http::json(
+        let body = http::json_capped(
             self.client
                 .get(endpoint)
                 .bearer_auth(access_token)
                 .header(reqwest::header::ACCEPT, "application/json"),
             NAME,
+            MAX_ANSWER,
         )
         .await?;
         read(body, "userinfo answer")
@@ -261,6 +275,19 @@ mod over_http {
                 }),
             )
             .route(
+                "/huge",
+                get(|| async { huge() }).post(|| async { huge() }),
+            )
+            .route(
+                "/many-keys",
+                get(|| async {
+                    let keys: Vec<Value> = (0..=MAX_KEYS)
+                        .map(|n| json!({"kty": "OKP", "crv": "Ed25519", "kid": n.to_string(), "x": "AAAA"}))
+                        .collect();
+                    Json(json!({ "keys": keys }))
+                }),
+            )
+            .route(
                 "/userinfo",
                 get(|headers: HeaderMap| async move {
                     if headers.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer at") {
@@ -272,6 +299,14 @@ mod over_http {
             );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         base
+    }
+
+    /// A JSON answer of a few megabytes, sent in pieces without a length.
+    fn huge() -> axum::response::Response {
+        let pieces = std::iter::once(Ok::<_, std::io::Error>(b"{\"keys\": [\"".to_vec()))
+            .chain((0..64).map(|_| Ok(vec![b'a'; 64 * 1024])))
+            .chain(std::iter::once(Ok(b"\"]}".to_vec())));
+        axum::body::Body::from_stream(futures::stream::iter(pieces)).into_response()
     }
 
     fn exchange(base: &str, code: &str) -> CodeExchange {
@@ -319,5 +354,25 @@ mod over_http {
             .userinfo(&format!("{base}/userinfo"), "other")
             .await;
         assert_eq!(denied.unwrap_err().kind(), "unauthorized");
+    }
+
+    #[tokio::test]
+    async fn a_provider_cannot_make_paapeos_read_a_huge_answer() {
+        let base = serve().await;
+        let provider = OidcHttp::new(&HttpSettings::default()).unwrap();
+        let huge = format!("{base}/huge");
+        let too_long = |error: ProviderError| {
+            assert!(error.to_string().contains("longer than"), "{error}");
+        };
+        too_long(provider.keys(&huge).await.unwrap_err());
+        too_long(provider.userinfo(&huge, "at").await.unwrap_err());
+        let mut request = exchange(&base, "good-code");
+        request.token_endpoint = huge;
+        too_long(provider.exchange(&request).await.unwrap_err());
+        let many = provider
+            .keys(&format!("{base}/many-keys"))
+            .await
+            .unwrap_err();
+        assert!(many.to_string().contains("more than"), "{many}");
     }
 }
