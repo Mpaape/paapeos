@@ -13,4 +13,5 @@
 pub mod format;
 pub mod forms;
 pub mod i18n;
+pub mod palette;
 pub mod ui;
