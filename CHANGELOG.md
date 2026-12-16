@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-15
+
 ### Added
 
 - **Remember this device.** Browser sessions are kept in the state file (`[state] path`) behind a new `SessionStore` port, so they survive a restart. On `/login`, "Remember this device" makes a session renew itself as it is used, ending after `[auth] remember_idle_days` (30) without use and after `remember_max_days` (90, at most 400) in any case; unticked, a session lasts `session_hours` as before. With sessions in memory the page says so and offers nothing longer. Only SHA-256 digests of session secrets are stored. A browser's secret is replaced every 15 minutes of use; the replaced one is accepted 60 seconds more for other tabs, and coming back later ends the session (audited as `session.use`). A session ends when its token leaves the configuration, gets another hash or another role. A state file of 0.9.0 gains the sessions table when opened. [ADR 9](docs/adr/0009-remembered-devices.md), [how-to](docs/how-to/stay-signed-in.md).
@@ -14,11 +16,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sign in on a new device** by approving it from one already signed in, as in the OAuth 2.0 device authorization grant (RFC 8628): `POST /api/v1/device/code` and `POST /api/v1/device/token`, "Sign in from another device" on `/login` (`/login/device`) and "Approve a device" (`/device`), which shows the code, the device, where it asked from and when, and grants a role no higher than the approver's. The approval link comes with a QR code drawn as SVG on the server (crate `qrcodegen`, MIT). Codes last 10 minutes, work once and are kept as digests; requests are limited per address and per approver, and audited (`device.request`, `device.approve`, `device.deny`, `device.expire`). [How-to](docs/how-to/sign-in-on-a-new-device.md).
 - `paapeos login` without a token, in a terminal, or with `--device`, shows a code to approve on another device, waits, and saves a credential of this device (`paapeos_device_…`) in the configuration file; `--prompt` asks for a token instead. `paapeos-client` gains `device_code`, `device_token`, `sessions` and `revoke_session`.
 - `[server] public_url`, the address the approval links and their QR code start with; else the request's `Host` and `X-Forwarded-Proto`.
+- `[server] trusted_proxies`, the reverse proxies allowed to say in `X-Forwarded-For` where a client is.
 
 ### Changed
 
 - paaped serves with the peer's address (`into_make_service_with_connect_info`), so the approval page can say where a request came from.
 - The session renewal never runs on what the service worker keeps (`/offline`, `/sw.js`, the manifest, `/assets/`), and an answer that carries a new session secret is `no-store`.
+
+### Security
+
+Fixes from a review of the sessions and device sign-in before the release:
+
+- A copied session cookie could approve a "new device" and so leave behind a credential of its own that outlived the copied session. A session now records the session that approved it, and when that one is found copied or is revoked, the sessions it approved end with it (audited as `session.use`). Granting operator from `/device` needs the approver's token typed again.
+- With "Remember this device" off, the cookie still had a `Max-Age` and outlived the browser, now across restarts too. It is a session cookie now, also when renewed, and the server still ends the session after `session_hours`. A browser approved from another device is remembered only when the approver ticks "Remember that device" (off by default); it was always remembered.
+- One client could hold all 16 waiting device requests and keep device sign-in closed for everyone. At most 3 now wait from one address.
+- The address shown on the approval page, and the key of the per-address limit, came from `X-Forwarded-For`, which a client writes itself. It is now the peer's address; `X-Forwarded-For` is read, from the right, only from `[server] trusted_proxies` (new, empty by default).
+- Beyond 1024 sessions, any token signing in again and again (a viewer too) ended the least recently used sessions of everyone, without a trace. A token now keeps at most 32 sessions and ends only its own oldest, audited as `session.evict`; with 1024 open, a new session is refused. The role is checked before anything is removed.
+- A device approved as viewer listed and could revoke the operator sessions of the token that approved it. A viewer now sees and revokes only its own token's sessions of its own role.
+- `paapeos logout`, and a new `paapeos login`, removed the device credential from the file only; every copy of the file kept working on the server. They now revoke it with `DELETE /api/v1/sessions/{id}` first, and warn when they cannot.
+- Signing in again in a browser left its previous session valid, out of sight of reuse detection. It is ended now, by token and by device sign-in.
+
+### Fixed
+
+- An approval was lost when the new device's session could not be opened (a full table, a store or audit log that failed); the device had to ask for a new code. The grant is now kept until the session opens, and the device is told to slow down meanwhile.
 
 ## [0.9.0] - 2026-12-15
 
@@ -240,7 +260,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/Mpaape/paapeos/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Mpaape/paapeos/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Mpaape/paapeos/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Mpaape/paapeos/compare/v0.6.0...v0.7.0

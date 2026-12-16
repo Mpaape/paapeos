@@ -18,12 +18,15 @@ Not promises; the order the work makes sense in. What has shipped is in
 - **The Hangar adapter and the inventory** (0.8).
 - **Media managers** (Sonarr, Radarr, qBittorrent, Seerr), ZFS pools, SMART
   disks, scheduled jobs, claims, load balancers and ingresses
-  (0.9, unreleased).
+  (0.9).
 - **Sign-in and actions**: API tokens with roles, browser sessions, an
   audit log and the first action, restarting a workload
-  ([ADR 4](adr/0004-actions-with-tokens-and-audit.md)) (0.9, unreleased).
+  ([ADR 4](adr/0004-actions-with-tokens-and-audit.md)) (0.9).
 - **The `paapeos` command and terminal interface** for Linux, macOS and
-  Windows, and **the installable app** for phones (0.9, unreleased).
+  Windows, and **the installable app** for phones (0.9).
+- **Remembered devices and signing in from another device**: sessions that
+  survive a restart, a Devices page, and approving a new device with a
+  short code or a QR code ([ADR 9](adr/0009-remembered-devices.md)) (0.9.1).
 
 ## Next
 
