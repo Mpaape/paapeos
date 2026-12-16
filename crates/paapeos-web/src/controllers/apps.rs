@@ -91,7 +91,9 @@ fn notifier(state: &Shared) -> Result<&Notifier, Response> {
 
 fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Response> {
     let bytes: &[u8] = if bytes.is_empty() { b"{}" } else { bytes };
-    serde_json::from_slice(bytes).map_err(|error| {
+    // Strict: a key the body's types do not know is refused, even inside
+    // the types a client reads leniently.
+    paapeos_core::strict::json(bytes).map_err(|error| {
         refusal(AppRefusal::new(
             AppRefusalKind::Invalid,
             format!("the body is not what this route takes: {error}"),

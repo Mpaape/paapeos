@@ -471,7 +471,7 @@ fn arguments<T: serde::de::DeserializeOwned>(
         .cloned()
         .filter(|value| !value.is_null())
         .unwrap_or_else(|| json!({}));
-    serde_json::from_value(arguments).map_err(|error| {
+    paapeos_core::strict::json_value(arguments).map_err(|error| {
         (
             -32602,
             format!("{name}: the arguments are not valid: {error}"),

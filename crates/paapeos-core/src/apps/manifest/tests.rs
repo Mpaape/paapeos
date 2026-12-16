@@ -78,21 +78,25 @@ fn only_known_manifest_versions_are_read() {
 #[test]
 fn unknown_and_missing_keys_are_syntax_errors_that_name_the_key() {
     let unknown = edit(HTTP, "[permissions]", "[permissions]\nadmin = true");
-    let error = refused(&unknown);
-    assert_eq!(error.field, "manifest");
-    assert!(
-        matches!(&error.rule, ManifestRule::Syntax(m) if m.contains("admin")),
-        "{error}"
+    assert_refused(&unknown, "permissions.admin", &ManifestRule::UnknownKey);
+    let deep = edit(HTTP, "max_length = 64", "max_length = 64\nsecret = true");
+    assert_refused(
+        &deep,
+        "actions.0.params.0.secret",
+        &ManifestRule::UnknownKey,
     );
+    let json = br#"{"manifest_version": 1, "app": {}, "entry": {}, "extra": 1}"#;
+    assert!(Manifest::from_json(json).is_err());
     let missing = edit(LINK, "section = \"apps\"\n", "");
     assert!(matches!(refused(&missing).rule, ManifestRule::Syntax(m) if m.contains("section")));
     let unknown_capability = edit(HTTP, "reads = [\"machines\"]", "reads = [\"root\"]");
     assert_eq!(refused(&unknown_capability).field, "permissions.reads[0]");
     let unknown_level = edit(LINK, "\"health\"]", "\"health\", \"root\"]");
-    assert!(matches!(
-        refused(&unknown_level).rule,
-        ManifestRule::Syntax(_)
-    ));
+    assert_refused(
+        &unknown_level,
+        "app.levels[2]",
+        &ManifestRule::OneOf("a value this paapeOS knows"),
+    );
 }
 
 #[test]
@@ -369,7 +373,11 @@ fn widgets_are_bounded_and_unique() {
         "blocks = [\"hero\", \"table\", \"notice\"]",
         "blocks = [\"script\"]",
     );
-    assert!(matches!(refused(&script).rule, ManifestRule::Syntax(_)));
+    assert_refused(
+        &script,
+        "widgets[0].blocks[0]",
+        &ManifestRule::OneOf("a value this paapeOS knows"),
+    );
     let mut many = HTTP.to_string();
     for index in 0..WIDGETS_MAX {
         many.push_str(&format!(
@@ -491,10 +499,11 @@ fn an_event_may_notify_only_with_the_permission() {
         "events[0].notify",
         &ManifestRule::LevelNeeds("permissions.notify = true"),
     );
-    assert!(matches!(
-        refused(&edit(HTTP, "notify = \"opt_in\"", "notify = \"on\"")).rule,
-        ManifestRule::Syntax(_)
-    ));
+    assert_refused(
+        &edit(HTTP, "notify = \"opt_in\"", "notify = \"on\""),
+        "events[0].notify",
+        &ManifestRule::OneOf("a value this paapeOS knows"),
+    );
 }
 
 #[test]
@@ -652,4 +661,20 @@ fn grants_never_exceed_the_manifest() {
     ))
     .unwrap();
     assert!(!all.kept_for(&manifest, &dangerous).may_run("mark_paid"));
+}
+
+#[test]
+fn a_newer_server_s_manifest_still_reads_in_a_client() {
+    // What an older client reads from the API: optional keys and values it
+    // does not know are kept out of its way, not fatal.
+    let mut value = serde_json::to_value(Manifest::from_toml(HTTP).unwrap()).unwrap();
+    value["app"]["colour"] = serde_json::json!("teal");
+    value["app"]["levels"] = serde_json::json!(["shortcut", "voice"]);
+    value["entry"] = serde_json::json!({"kind": "socket", "path": "/run/app.sock"});
+    let read: Manifest = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(read.app.levels[1], Level::Unknown);
+    assert_eq!(read.entry, Entry::Unknown);
+    // The core itself refuses it, naming where.
+    let error = Manifest::from_json(&serde_json::to_vec(&value).unwrap()).unwrap_err();
+    assert_eq!(error.rule, ManifestRule::UnknownKey);
 }

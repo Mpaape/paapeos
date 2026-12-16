@@ -21,9 +21,14 @@ input.
    new default; a core refuses a version it does not read. The app's own
    version is Semantic Versioning 2.0; `app.paapeos` is a Cargo-style
    requirement (`>=0.10.0, <0.11`) checked at install and update.
-2. **Closed and bounded.** Every table is closed (an unknown key is an
-   error); every list has a maximum (16 widgets, 32 actions, 32 events, 8
-   parameters...); every text a length and no control characters; every
+2. **Closed and bounded.** Every table is closed for the core: a manifest,
+   a configuration file or a request body with a key no type knows is
+   refused, with the key's path (`permissions.admin`). The types themselves
+   read leniently (an unknown key is ignored, an unknown value of a closed
+   list reads as `Unknown`), so a client built for an older server keeps
+   reading the API of a newer one; the core refuses every `Unknown` value
+   in a manifest it is given. Every list has a maximum (16 widgets, 32
+   actions, 32 events, 8 parameters...); every text a length and no control characters; every
    address is `http` or `https` with a host and no credentials; a manifest is
    at most 64 KiB. Ids are slugs. Parsing and validation are pure functions
    of `paapeos-core` (`Manifest::from_toml`, `from_json`, `validate`,

@@ -18,9 +18,13 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// What happened.
+///
+/// Not `#[non_exhaustive]`: a new kind is a variant, and every `match` of
+/// the workspace must learn it. A kind a newer server or state file writes
+/// that this build does not know is read as [`EventKind::Unknown`], so one
+/// such event never stops a page, a stream or the notification centre.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum EventKind {
     /// A service or an app went from one health to another.
     HealthChanged {
@@ -104,13 +108,18 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
+    /// A kind this build does not know, read from a newer server or state
+    /// file. It is never published, and notifies nobody.
+    #[serde(other)]
+    Unknown,
 }
 
 impl EventKind {
-    /// The topic a person subscribes to in order to be notified of it.
+    /// The topic a person subscribes to in order to be notified of it;
+    /// `None` for a kind this build does not know.
     #[must_use]
-    pub fn topic(&self) -> Topic {
-        match self {
+    pub fn topic(&self) -> Option<Topic> {
+        Some(match self {
             EventKind::HealthChanged { .. } => Topic::Health,
             EventKind::ActionRan { .. } => Topic::Actions,
             EventKind::AppInstalled { .. }
@@ -119,7 +128,8 @@ impl EventKind {
             | EventKind::AppStateChanged { .. } => Topic::Apps,
             EventKind::TaskFinished { .. } => Topic::Tasks,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
-        }
+            EventKind::Unknown => return None,
+        })
     }
 
     /// The event's name in the API and in event streams, such as
@@ -135,6 +145,7 @@ impl EventKind {
             EventKind::AppStateChanged { .. } => "app_state_changed",
             EventKind::TaskFinished { .. } => "task_finished",
             EventKind::AppEvent { .. } => "app_event",
+            EventKind::Unknown => "unknown",
         }
     }
 }
@@ -178,6 +189,9 @@ pub enum Topic {
     Tasks,
     /// The events of one app, when it was granted `notify`.
     App(AppId),
+    /// A topic this build does not know, read from a newer server (at most
+    /// 64 characters of it). A person cannot subscribe to it here.
+    Unknown(String),
 }
 
 /// The topics that are not about one app.
@@ -214,6 +228,7 @@ impl fmt::Display for Topic {
             Topic::Apps => f.write_str("apps"),
             Topic::Tasks => f.write_str("tasks"),
             Topic::App(id) => write!(f, "app:{id}"),
+            Topic::Unknown(text) => f.write_str(text),
         }
     }
 }
@@ -227,7 +242,9 @@ impl Serialize for Topic {
 impl<'de> Deserialize<'de> for Topic {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Topic, D::Error> {
         let text = String::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
+        Ok(text
+            .parse()
+            .unwrap_or_else(|TopicError(cut)| Topic::Unknown(cut)))
     }
 }
 
@@ -280,8 +297,27 @@ mod tests {
         assert_eq!(json["to"], "down");
         let back: Event = serde_json::from_value(json).unwrap();
         assert_eq!(back, event);
-        assert_eq!(event.kind.topic(), Topic::Health);
+        assert_eq!(event.kind.topic(), Some(Topic::Health));
         assert_eq!(event.kind.slug(), "health_changed");
+    }
+
+    #[test]
+    fn what_a_newer_server_writes_still_reads() {
+        let page: EventPage = serde_json::from_str(
+            r#"{"events": [
+                {"seq": 1, "at": "2026-12-15T10:00:00Z", "kind": "task_finished", "task": 3, "state": "failed"},
+                {"seq": 2, "at": "2026-12-15T10:00:01Z", "kind": "backup_done", "size": 12}
+            ], "next": 2, "missed": 0, "cursor_hint": "x"}"#,
+        )
+        .unwrap();
+        assert_eq!(page.events[1].kind, EventKind::Unknown);
+        assert_eq!(page.events[1].kind.topic(), None);
+        let topics: Vec<Topic> = serde_json::from_str(r#"["health", "backups"]"#).unwrap();
+        assert_eq!(topics[1], Topic::Unknown("backups".into()));
+        assert!(
+            "backups".parse::<Topic>().is_err(),
+            "but nobody subscribes to it"
+        );
     }
 
     #[test]
@@ -308,6 +344,6 @@ mod tests {
             resolved: false,
             url: None,
         };
-        assert_eq!(kind.topic(), Topic::App(AppId::new("wiki").unwrap()));
+        assert_eq!(kind.topic(), Some(Topic::App(AppId::new("wiki").unwrap())));
     }
 }

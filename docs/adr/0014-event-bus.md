@@ -51,8 +51,13 @@ notification may cost an audit record.
 
 - A 0.9 installation gains an event log that fills to its retention, and
   notifies nobody.
-- Every new kind of event is a variant: the compiler points at every place
-  that must learn it.
+- Every new kind of event is a variant: `EventKind` is not
+  `#[non_exhaustive]`, so the compiler points at every match of the
+  workspace that must learn it. A kind this build does not know (from a
+  newer server, or a state file written by one) reads as
+  `EventKind::Unknown`, which notifies nobody, so one such event never stops
+  a page, a stream or the notification centre; an unknown topic reads as
+  `Topic::Unknown`, to which nobody can subscribe.
 - Delivery to channels other than the in-app list (e-mail, push, webhooks)
   is phase 4 of 0.10: one more subscriber of the same log.
 

@@ -253,7 +253,6 @@ pub struct NotificationList {
 
 /// `GET` and `PUT /api/v1/notifications/subscriptions`: the topics.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Subscriptions {
     /// The topics, such as `health` or `app:personal-finance`.
     pub topics: Vec<Topic>,

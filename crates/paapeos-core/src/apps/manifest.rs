@@ -42,7 +42,6 @@ pub const CAPABILITIES_MAX: usize = 16;
 /// A text in English with optional Spanish and Portuguese translations.
 /// The reader's language is used when present, English otherwise.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Translations {
     /// Spanish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +97,10 @@ pub enum Level {
     Notifications,
     /// Results in the search.
     Search,
+    /// One this build does not know, read from a newer server; refused in
+    /// a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Level {
@@ -112,13 +115,13 @@ impl Level {
             Level::Actions => "actions",
             Level::Notifications => "notifications",
             Level::Search => "search",
+            Level::Unknown => "unknown",
         }
     }
 }
 
 /// `[app]`: identity and placement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AppInfo {
     /// Unique in an installation, never reused for another app.
     pub id: AppId,
@@ -157,7 +160,7 @@ pub struct AppInfo {
 
 /// `[entry]`: how the core reaches the app — the service it talks to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Entry {
     /// An adapter compiled into paapeOS. Its data shows in the built-in
     /// modules; the manifest places it and names it.
@@ -176,6 +179,10 @@ pub enum Entry {
         /// The address, `http` or `https`.
         url: String,
     },
+    /// A kind this build does not know, read from a newer server; refused
+    /// in a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Entry {
@@ -186,6 +193,7 @@ impl Entry {
             Entry::Native { .. } => "native",
             Entry::Http { .. } => "http",
             Entry::Link { .. } => "link",
+            Entry::Unknown => "unknown",
         }
     }
 }
@@ -193,7 +201,6 @@ impl Entry {
 /// `[permissions]`: what the app asks for. Nothing is granted unless the
 /// operator grants it at install.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Permissions {
     /// Capabilities a `native` app fills: exactly its adapter's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -208,7 +215,6 @@ pub struct Permissions {
 
 /// `[health]`: how the core checks the app answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HealthCheck {
     /// The path asked, starting with `/`; the address itself when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,6 +264,10 @@ pub enum Placement {
     Section,
     /// A screen of its own, listed under the section.
     Screen,
+    /// One this build does not know, read from a newer server; refused in
+    /// a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The kinds of screen block a widget may return.
@@ -272,11 +282,14 @@ pub enum BlockKind {
     Cards,
     /// A sentence with a tone.
     Notice,
+    /// One this build does not know, read from a newer server; refused in
+    /// a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `[[widgets]]`: one thing the app shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Widget {
     /// Unique among the widgets.
     pub id: LocalId,
@@ -316,11 +329,14 @@ pub enum ParamKind {
     Boolean,
     /// One of `choices`.
     Choice,
+    /// One this build does not know, read from a newer server; refused in
+    /// a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `[[actions.params]]`: one parameter of an action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Param {
     /// Its name, unique in the action.
     pub name: LocalId,
@@ -367,7 +383,6 @@ impl Param {
 
 /// How an action is recorded in the audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AuditName {
     /// A dotted verb, such as `bill.mark_paid`. The audit log records
     /// `app.<app id>.<verb>`.
@@ -379,7 +394,6 @@ pub struct AuditName {
 
 /// `[[actions]]`: what a person can ask the app to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ActionDeclaration {
     /// Unique among the actions; the route is `POST /paapeos/v1/actions/{id}`.
     pub id: LocalId,
@@ -415,6 +429,10 @@ pub enum Severity {
     Warning,
     /// Needs action.
     Critical,
+    /// One this build does not know, read from a newer server; refused in
+    /// a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Whether an event may become a notification.
@@ -426,11 +444,14 @@ pub enum NotifyMode {
     Off,
     /// A person may subscribe to it.
     OptIn,
+    /// One this build does not know, read from a newer server; refused in
+    /// a manifest.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `[[events]]`: what the app reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EventDeclaration {
     /// Unique among the events.
     pub id: LocalId,
@@ -451,7 +472,6 @@ pub struct EventDeclaration {
 
 /// `[search]`: what the app answers in search.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SearchDeclaration {
     /// The kinds of result, such as `bill`.
     pub kinds: Vec<LocalId>,
@@ -504,7 +524,6 @@ impl SearchDeclaration {
 /// # Ok::<(), paapeos_core::apps::ManifestError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// The manifest format: only `1`.
     pub manifest_version: u32,
@@ -539,6 +558,8 @@ pub enum ManifestRule {
     /// Not TOML or JSON of the right shape: a syntax error, an unknown key,
     /// a missing key or a value of the wrong type. The text is the parser's.
     Syntax(String),
+    /// A key this format does not have; the field is its path.
+    UnknownKey,
     /// Larger than [`MANIFEST_MAX_BYTES`].
     TooLarge,
     /// A `manifest_version` this build does not read.
@@ -606,6 +627,7 @@ impl fmt::Display for ManifestRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ManifestRule::Syntax(message) => write!(f, "is not valid: {message}"),
+            ManifestRule::UnknownKey => f.write_str("is not a key of the manifest"),
             ManifestRule::TooLarge => {
                 write!(f, "is larger than {MANIFEST_MAX_BYTES} bytes")
             }
@@ -678,6 +700,17 @@ impl ManifestError {
         ManifestError {
             field: field.into(),
             rule,
+        }
+    }
+}
+
+fn strict_error(error: crate::strict::StrictError) -> ManifestError {
+    match error {
+        crate::strict::StrictError::Syntax(message) => {
+            ManifestError::new("manifest", ManifestRule::Syntax(message))
+        }
+        crate::strict::StrictError::UnknownKey(path) => {
+            ManifestError::new(path, ManifestRule::UnknownKey)
         }
     }
 }
@@ -817,17 +850,13 @@ impl Manifest {
     /// # Errors
     ///
     /// A [`ManifestError`]: [`ManifestRule::TooLarge`],
-    /// [`ManifestRule::Syntax`] (with the parser's message, which names an
-    /// unknown or missing key), or the first rule of
+    /// [`ManifestRule::UnknownKey`] at the path of a key the format does not
+    /// have, [`ManifestRule::Syntax`] (with the parser's message, which names
+    /// a missing key or a wrong type), or the first rule of
     /// [`validate`](Manifest::validate) broken.
     pub fn from_toml(text: &str) -> Result<Manifest, ManifestError> {
         Manifest::size(text.len())?;
-        let manifest: Manifest = toml::from_str(text).map_err(|error| {
-            ManifestError::new(
-                "manifest",
-                ManifestRule::Syntax(error.message().to_string()),
-            )
-        })?;
+        let manifest: Manifest = crate::strict::toml_text(text).map_err(strict_error)?;
         manifest.validate()?;
         Ok(manifest)
     }
@@ -839,9 +868,7 @@ impl Manifest {
     /// As [`from_toml`](Manifest::from_toml).
     pub fn from_json(bytes: &[u8]) -> Result<Manifest, ManifestError> {
         Manifest::size(bytes.len())?;
-        let manifest: Manifest = serde_json::from_slice(bytes).map_err(|error| {
-            ManifestError::new("manifest", ManifestRule::Syntax(error.to_string()))
-        })?;
+        let manifest: Manifest = crate::strict::json(bytes).map_err(strict_error)?;
         manifest.validate()?;
         Ok(manifest)
     }
@@ -893,6 +920,7 @@ impl Manifest {
                 },
             ));
         }
+        self.validate_known()?;
         self.validate_app()?;
         self.validate_entry()?;
         self.validate_permissions()?;
@@ -902,6 +930,50 @@ impl Manifest {
         self.validate_events()?;
         self.validate_search()?;
         self.validate_levels()
+    }
+
+    /// Refuses a value this build reads only to stay compatible with a
+    /// newer server: an unknown level, entry kind, placement, block,
+    /// parameter type, severity or notification mode.
+    fn validate_known(&self) -> Result<(), ManifestError> {
+        let unknown = |field: String| {
+            Err(ManifestError::new(
+                field,
+                ManifestRule::OneOf("a value this paapeOS knows"),
+            ))
+        };
+        if let Some(index) = self.app.levels.iter().position(|l| *l == Level::Unknown) {
+            return unknown(format!("app.levels[{index}]"));
+        }
+        if self.entry == Entry::Unknown {
+            return unknown("entry.kind".into());
+        }
+        for (index, widget) in self.widgets.iter().enumerate() {
+            if widget.placement == Placement::Unknown {
+                return unknown(format!("widgets[{index}].placement"));
+            }
+            if let Some(block) = widget.blocks.iter().position(|b| *b == BlockKind::Unknown) {
+                return unknown(format!("widgets[{index}].blocks[{block}]"));
+            }
+        }
+        for (index, action) in self.actions.iter().enumerate() {
+            if let Some(param) = action
+                .params
+                .iter()
+                .position(|p| p.kind == ParamKind::Unknown)
+            {
+                return unknown(format!("actions[{index}].params[{param}].type"));
+            }
+        }
+        for (index, event) in self.events.iter().enumerate() {
+            if event.severity == Severity::Unknown {
+                return unknown(format!("events[{index}].severity"));
+            }
+            if event.notify == NotifyMode::Unknown {
+                return unknown(format!("events[{index}].notify"));
+            }
+        }
+        Ok(())
     }
 
     fn validate_app(&self) -> Result<(), ManifestError> {
@@ -944,6 +1016,8 @@ impl Manifest {
 
     fn validate_entry(&self) -> Result<(), ManifestError> {
         match &self.entry {
+            // Refused by `validate_known` already.
+            Entry::Unknown => {}
             Entry::Native { adapter } => {
                 text_rule("entry.adapter", adapter, 1, 64)?;
                 let kind = "native";
@@ -1121,7 +1195,7 @@ impl Manifest {
             }
             let level = match widget.placement {
                 Placement::Overview => Level::Overview,
-                Placement::Section | Placement::Screen => Level::Screen,
+                Placement::Section | Placement::Screen | Placement::Unknown => Level::Screen,
             };
             if !self.offers(level) {
                 return Err(ManifestError::new(
@@ -1250,6 +1324,7 @@ impl Manifest {
                 Level::Actions => self.actions.is_empty().then_some("an [[actions]] entry"),
                 Level::Notifications => self.events.is_empty().then_some("an [[events]] entry"),
                 Level::Search => self.search.is_none().then_some("a [search] table"),
+                Level::Unknown => None,
             };
             if let Some(what) = missing {
                 return Err(ManifestError::new(field, ManifestRule::LevelNeeds(what)));

@@ -489,7 +489,7 @@ fn event_line(event: &Event) -> Line {
             ),
             if *resolved { Role::Good } else { Role::Warn },
         ),
-        _ => (String::new(), Role::Muted),
+        EventKind::Unknown => (String::new(), Role::Muted),
     };
     Line::of(
         format!(

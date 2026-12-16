@@ -495,9 +495,10 @@ impl Config {
     ///
     /// As [`Config::from_toml`].
     pub fn from_table(table: toml::Table) -> Result<Config, ConfigError> {
-        let config: Config = toml::Value::Table(table)
-            .try_into()
-            .map_err(|error: toml::de::Error| ConfigError::Parse(error.to_string()))?;
+        // Read strictly: a key no type knows is refused with its path, even
+        // in the types a client reads leniently from the API.
+        let config: Config = crate::strict::toml_value(toml::Value::Table(table))
+            .map_err(|error| ConfigError::Parse(error.to_string()))?;
         config.validate()?;
         Ok(config)
     }

@@ -153,6 +153,10 @@ pub enum AppState {
     Enabled,
     /// Kept, but never contacted nor shown.
     Disabled,
+    /// A state this build does not know, read from a newer server; taken as
+    /// not enabled.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What an operator granted an app. Denied by default: an empty grant lets
@@ -167,7 +171,6 @@ pub enum AppState {
 /// assert!(nothing.reads.is_empty() && nothing.actions.is_empty() && !nothing.notify);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Grants {
     /// Capabilities of the core the app may read back.
     #[serde(default)]
