@@ -1080,3 +1080,66 @@ async fn events_without_a_cursor_that_moves_are_not_published_again_and_again() 
     }
     assert_eq!(published(&w).await, 1);
 }
+
+/// An audit log that takes `requested` records and refuses outcomes.
+struct OutcomesFail(MemoryStore);
+
+#[async_trait]
+impl AuditLog for OutcomesFail {
+    async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+        if event.outcome == AuditOutcome::Requested {
+            self.0.record(event).await
+        } else {
+            Err(ProviderError::Unreachable("disk full".into()))
+        }
+    }
+    async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+        self.0.recent(limit).await
+    }
+}
+
+#[tokio::test]
+async fn a_change_whose_outcome_cannot_be_recorded_is_undone() {
+    let w = world().await;
+    let apps = Apps::new(
+        w.store.clone(),
+        Arc::new(OutcomesFail(MemoryStore::default())),
+        w.clock.clone(),
+        w.apps.settings.clone(),
+    );
+    let error = apps.install(&operator(), link_request()).await.unwrap_err();
+    assert!(
+        matches!(&error, AppError::Unavailable(m) if m.contains("undone")),
+        "{error:?}"
+    );
+    assert!(
+        w.apps.list().await.unwrap().is_empty(),
+        "nothing stays installed unaudited"
+    );
+    w.apps.install(&operator(), link_request()).await.unwrap();
+    let error = apps
+        .set_enabled(&operator(), "wiki", false)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, AppError::Unavailable(m) if m.contains("undone")),
+        "{error:?}"
+    );
+    assert!(w.apps.detail("wiki").await.unwrap().app.enabled());
+    let narrower = UpdateRequest {
+        grants: Some(Grants {
+            notify: false,
+            ..Grants::default()
+        }),
+        ..UpdateRequest::default()
+    };
+    // The link app has no grants to change: refused, recorded as refused
+    // (which this log cannot do), and nothing changed.
+    assert!(apps.update(&operator(), "wiki", narrower).await.is_err());
+    assert!(apps.remove(&operator(), "wiki").await.is_err());
+    assert_eq!(
+        w.apps.list().await.unwrap().len(),
+        1,
+        "the removal was undone"
+    );
+}

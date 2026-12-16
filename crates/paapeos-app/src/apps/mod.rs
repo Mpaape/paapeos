@@ -358,6 +358,34 @@ impl Apps {
         Ok(event)
     }
 
+    /// Undoes a change whose outcome could not be recorded, so that no
+    /// change stands unaudited, and says what happened.
+    async fn undone(
+        &self,
+        action: &str,
+        error: AppError,
+        undo: impl std::future::Future<Output = paapeos_core::ports::ProviderResult<bool>>,
+    ) -> AppError {
+        let cause = error.to_string();
+        AppError::Unavailable(match undo.await {
+            Ok(true) => format!("{action} was undone, because its result could not be recorded: {cause}"),
+            _ => format!(
+                "{action} was carried out, but neither its result could be recorded nor the change undone: {cause}"
+            ),
+        })
+    }
+
+    /// Writes `current` back over the revision `now`.
+    async fn restore(
+        &self,
+        current: &AppRecord,
+        now: u64,
+    ) -> paapeos_core::ports::ProviderResult<bool> {
+        let mut back = current.clone();
+        back.app.revision = now + 1;
+        self.store.put_app(back, Some(now)).await
+    }
+
     fn installation(&self) -> Installation<'_> {
         Installation {
             core: &self.settings.core,
@@ -703,8 +731,13 @@ impl Apps {
                 return Err(unavailable(error));
             }
         }
-        self.done(actor, actions::INSTALL, &target, AuditOutcome::Succeeded)
-            .await?;
+        if let Err(error) = self
+            .done(actor, actions::INSTALL, &target, AuditOutcome::Succeeded)
+            .await
+        {
+            let undo = self.store.remove_app(&id, record.app.revision);
+            return Err(self.undone(actions::INSTALL, error, undo).await);
+        }
         self.publish(EventKind::AppInstalled {
             app: id,
             version: record.app.manifest.app.version.clone(),
@@ -837,7 +870,13 @@ impl Apps {
             Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
             Err(error) => AuditOutcome::Failed(error.to_string()),
         };
-        self.done(actor, actions::UPDATE, &target, outcome).await?;
+        if let Err(error) = self.done(actor, actions::UPDATE, &target, outcome).await {
+            if matches!(written, Ok(true)) {
+                let undo = self.restore(&current, record.app.revision);
+                return Err(self.undone(actions::UPDATE, error, undo).await);
+            }
+            return Err(error);
+        }
         match written {
             Ok(true) => {}
             Ok(false) => {
@@ -908,7 +947,13 @@ impl Apps {
             Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
             Err(error) => AuditOutcome::Failed(error.to_string()),
         };
-        self.done(actor, actions::UPDATE, &target, outcome).await?;
+        if let Err(error) = self.done(actor, actions::UPDATE, &target, outcome).await {
+            if matches!(written, Ok(true)) {
+                let undo = self.restore(&current, record.app.revision);
+                return Err(self.undone(actions::UPDATE, error, undo).await);
+            }
+            return Err(error);
+        }
         match written {
             Ok(true) => {
                 self.forget(&id);
@@ -963,7 +1008,13 @@ impl Apps {
             Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
             Err(error) => AuditOutcome::Failed(error.to_string()),
         };
-        self.done(actor, actions::REMOVE, &target, outcome).await?;
+        if let Err(error) = self.done(actor, actions::REMOVE, &target, outcome).await {
+            if matches!(removed, Ok(true)) {
+                let undo = self.store.put_app(current.clone(), None);
+                return Err(self.undone(actions::REMOVE, error, undo).await);
+            }
+            return Err(error);
+        }
         match removed {
             Ok(true) => {
                 self.forget(current.app.id());
@@ -1042,7 +1093,13 @@ impl Apps {
             Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
             Err(error) => AuditOutcome::Failed(error.to_string()),
         };
-        self.done(actor, action, &target, outcome).await?;
+        if let Err(error) = self.done(actor, action, &target, outcome).await {
+            if matches!(written, Ok(true)) {
+                let undo = self.restore(&current, record.app.revision);
+                return Err(self.undone(action, error, undo).await);
+            }
+            return Err(error);
+        }
         match written {
             Ok(true) => {
                 self.forget(record.app.id());
