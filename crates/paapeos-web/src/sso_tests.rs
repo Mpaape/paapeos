@@ -26,6 +26,8 @@ use tower::ServiceExt;
 
 const ISSUER: &str = "https://id.example.com";
 const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+/// A configured token that happens to start as an app's secret does.
+const KIOSK: &str = "paapeos_app_kiosk-token-0123456789abcdef";
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
 const PHONE: &str = "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0";
 const SUBJECT: &str = "0b5e7a1c-0000-4000-8000-00000000000a";
@@ -128,6 +130,11 @@ name = "owner"
 role = "operator"
 sha256 = "HASH"
 
+[[tokens]]
+name = "kiosk"
+role = "viewer"
+sha256 = "KIOSK"
+
 [oidc]
 provider_name = "Example ID"
 issuer = "https://id.example.com"
@@ -139,7 +146,17 @@ viewer_groups = ["family"]
 /// A server with single sign-on through `fake`, its sessions and audit log
 /// in `store`; `with_sso` false builds the same server with it turned off.
 fn server(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool) -> Router {
-    let raw = OIDC.replace("HASH", &auth::hash_token(OPERATOR));
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone());
+    router(state(store, fake, with_sso, service))
+}
+
+/// The state of a server with single sign-on through `fake` (turned off
+/// when `with_sso` is false) and the use cases of `service`.
+fn state(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool, service: Service) -> AppState {
+    let raw = OIDC
+        .replace("HASH", &auth::hash_token(OPERATOR))
+        .replace("KIOSK", &auth::hash_token(KIOSK));
     let raw = if with_sso {
         raw
     } else {
@@ -150,8 +167,6 @@ fn server(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool) -> Router 
             .to_string()
     };
     let settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
-    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
-        .with_audit(store.clone());
     let mut auth =
         Auth::from_settings(&settings)
             .unwrap()
@@ -160,7 +175,7 @@ fn server(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool) -> Router 
         let config = oidc.config(Some("https://paapeos.example.com")).unwrap();
         auth = auth.with_sso(Sso::new(config, fake.clone(), store.clone()));
     }
-    router(AppState {
+    AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
@@ -169,7 +184,7 @@ fn server(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool) -> Router 
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
-    })
+    }
 }
 
 struct Answer {
@@ -527,14 +542,12 @@ async fn no_group_no_entry_and_a_token_name_cannot_be_taken() {
     assert!(back.set_cookie(auth::SESSION_COOKIE).is_none());
 }
 
-#[tokio::test]
-async fn a_session_opened_with_the_provider_approves_paapeos_login() {
-    let store = Arc::new(MemoryStore::default());
-    let fake = Arc::new(Fake::new());
-    let server = server(&store, &fake, true);
-    let browser = sign_in(&server, &fake, json!(["lab-admins"])).await;
+/// Asks for a device code as `paapeos login` does, approves it as an
+/// operator from the session `browser` (signed in with the provider just
+/// now) and collects the device's credential.
+async fn approve_device(server: &Router, browser: &str) -> Answer {
     let asked = call(
-        &server,
+        server,
         "POST",
         "/api/v1/device/code",
         &[FORM, ("host", "lab.test"), ("x-forwarded-proto", "https")],
@@ -545,10 +558,10 @@ async fn a_session_opened_with_the_provider_approves_paapeos_login() {
     let user_code = asked.json()["user_code"].as_str().unwrap().to_string();
     let device_code = asked.json()["device_code"].as_str().unwrap().to_string();
     let page = call(
-        &server,
+        server,
         "GET",
         &format!("/device?code={user_code}"),
-        &[("cookie", &browser)],
+        &[("cookie", browser)],
         "",
     )
     .await;
@@ -558,22 +571,31 @@ async fn a_session_opened_with_the_provider_approves_paapeos_login() {
     // Just signed in at the provider: operator may be granted without a
     // token to type.
     let approved = call(
-        &server,
+        server,
         "POST",
         "/device",
-        &[("cookie", &browser), FORM],
+        &[("cookie", browser), FORM],
         &format!("code={user_code}&role=operator&decision=approve&csrf={csrf}"),
     )
     .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
-    let collected = call(
-        &server,
+    call(
+        server,
         "POST",
         "/api/v1/device/token",
         &[FORM],
         &format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code={device_code}"),
     )
-    .await;
+    .await
+}
+
+#[tokio::test]
+async fn a_session_opened_with_the_provider_approves_paapeos_login() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let server = server(&store, &fake, true);
+    let browser = sign_in(&server, &fake, json!(["lab-admins"])).await;
+    let collected = approve_device(&server, &browser).await;
     assert_eq!(collected.status, StatusCode::OK, "{}", collected.body);
     assert_eq!(collected.json()["name"], "alex");
     assert_eq!(collected.json()["role"], "operator");
