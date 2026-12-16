@@ -329,3 +329,18 @@ async fn a_name_that_resolves_to_loopback_is_not_contacted() {
         .await
         .is_ok());
 }
+
+#[test]
+fn the_extra_certificate_authorities_of_http_are_read() {
+    let settings = HttpSettings {
+        extra_ca_files: vec![std::path::PathBuf::from("/nonexistent/paapeos-ca.pem")],
+        ..HttpSettings::default()
+    };
+    let error = HttpAppClient::new(&settings, "0.10.0")
+        .err()
+        .expect("refused");
+    assert!(
+        matches!(&error, ProviderError::Invalid(m) if m.contains("paapeos-ca.pem")),
+        "{error:?}"
+    );
+}

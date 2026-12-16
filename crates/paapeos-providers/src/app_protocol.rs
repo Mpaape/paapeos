@@ -86,12 +86,13 @@ pub struct HttpAppClient {
 }
 
 impl HttpAppClient {
-    /// A client with the time limit of `[http]`, announcing the core's
-    /// `version` to apps.
+    /// A client with the time limit and the extra certificate authorities
+    /// of `[http]`, announcing the core's `version` to apps.
     ///
     /// # Errors
     ///
-    /// [`ProviderError::Invalid`] when the client cannot be built.
+    /// [`ProviderError::Invalid`] when a certificate file cannot be read or
+    /// parsed, or the client cannot be built.
     ///
     /// # Examples
     ///
@@ -119,7 +120,10 @@ impl HttpAppClient {
             }
         });
         let timeout = Duration::from_secs(settings.timeout_seconds.max(1));
-        let client = Client::builder()
+        // The same extra certificate authorities as every adapter: an app
+        // on an internal CA is reached as a service on it is.
+        let builder = crate::http::trust_extra_cas(Client::builder(), &settings.extra_ca_files)?;
+        let client = builder
             .timeout(timeout)
             .connect_timeout(timeout)
             .redirect(policy)
