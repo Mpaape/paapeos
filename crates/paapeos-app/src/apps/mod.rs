@@ -1,0 +1,1834 @@
+//! Apps as installed things (ADR 12, ADR 13): install, update, remove,
+//! enable and disable, each audited; an app's screens, actions, search,
+//! health and events over the app protocol; and what each app was granted,
+//! enforced here and never in a client.
+//!
+//! - **Operators** install, update, remove, enable and disable apps and run
+//!   their actions. Every one of these is audited as the rest of paapeOS
+//!   is (ADR 4): a refusal once, an action as `requested` before anything
+//!   changes and then its outcome.
+//! - **Viewers** list apps, read their screens and search them.
+//! - **Apps** never act as a person. An app may read back only the
+//!   capabilities it was granted, with the secret it shares with the core.
+//! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
+//!   and reads the events of each app that declares them.
+//!
+//! Everything an app sends is untrusted data: see [`sanitize`].
+
+mod sanitize;
+#[cfg(test)]
+mod tests;
+
+pub use sanitize::{clean, clean_to, screen_blocks, Unreadable, SCREEN_MAX_BYTES};
+
+use crate::pool::hash_secret;
+use crate::screens::Texts;
+use crate::{ActionLimit, Admission, Throttle};
+use paapeos_core::api::apps::{
+    ActionDone, AppDetail, AppRefusal, AppRefusalKind, InstallRequest, Installed, SearchFailure,
+    SearchHit, SearchResults, UpdateRequest,
+};
+use paapeos_core::apps::{
+    is_web_url, ActionDeclaration, AppId, AppRecord, AppState, Entry, Grants, Installation,
+    InstalledApp, Level, LocalId, Manifest, ManifestError, ParamKind, Placement, Version,
+};
+use paapeos_core::config::AppPlatform;
+use paapeos_core::events::EventKind;
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal};
+use paapeos_core::ports::{
+    AppCall, AppClient, AppStore, AuditLog, Clock, EventSink, ProviderError,
+};
+use paapeos_core::presentation::i18n::TextKey;
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Screen, Status, Tone};
+use paapeos_core::sections::SectionCatalog;
+use paapeos_core::service::{AdapterInfo, Capability};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Audit names of the apps' life cycle. An app's own action is recorded as
+/// `app.<app id>.<verb>`.
+pub mod actions {
+    /// An operator installed an app.
+    pub const INSTALL: &str = "app.install";
+    /// An operator updated an app.
+    pub const UPDATE: &str = "app.update";
+    /// An operator removed an app.
+    pub const REMOVE: &str = "app.remove";
+    /// An operator enabled an app.
+    pub const ENABLE: &str = "app.enable";
+    /// An operator disabled an app.
+    pub const DISABLE: &str = "app.disable";
+}
+
+/// What every app secret starts with.
+pub const SECRET_PREFIX: &str = "paapeos_app_";
+/// The most bytes read of an action's answer, an events page or search
+/// results.
+pub const SMALL_ANSWER_MAX: usize = 64 * 1024;
+/// The most events read from an app in one call.
+pub const EVENTS_PER_CALL: usize = 100;
+/// Seconds between two reads of an app's events.
+pub const EVENTS_INTERVAL: u64 = 60;
+/// Longest target text written to the audit log.
+const TARGET_LIMIT: usize = 300;
+/// How many times a write is decided again after another writer won.
+const RETRIES: usize = 3;
+
+/// Why a call about apps did not do what it asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppError {
+    /// Refused, with a word a client can act on and the field at fault.
+    Refused(AppRefusal),
+    /// The store or the audit log could not be used. When the request
+    /// itself could not be recorded, nothing was done.
+    Unavailable(String),
+}
+
+impl AppError {
+    fn refused(kind: AppRefusalKind, message: impl Into<String>) -> AppError {
+        AppError::Refused(AppRefusal::new(kind, message))
+    }
+}
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AppError::Refused(refusal) => f.write_str(&refusal.message),
+            AppError::Unavailable(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for AppError {}
+
+fn invalid(error: &ManifestError) -> AppRefusal {
+    AppRefusal {
+        kind: AppRefusalKind::Invalid,
+        message: error.to_string(),
+        field: Some(error.field.clone()),
+    }
+}
+
+fn unavailable(error: impl std::fmt::Display) -> AppError {
+    AppError::Unavailable(error.to_string())
+}
+
+/// What the composition root gives the apps' use cases.
+#[derive(Clone)]
+pub struct AppsSettings {
+    /// `[app_platform]`: whether apps may be installed, and where.
+    pub platform: AppPlatform,
+    /// The sections of this installation.
+    pub sections: SectionCatalog,
+    /// The adapters of this build, for `native` entries.
+    pub adapters: Vec<AdapterInfo>,
+    /// The `[[services]]` ids, for `native` entries.
+    pub services: Vec<String>,
+    /// The core's version, for `app.paapeos`.
+    pub core: Version,
+    /// The time limit of every call to an app.
+    pub limit: Duration,
+    /// How many actions one caller may ask for in a window.
+    pub action_limit: ActionLimit,
+}
+
+/// What [`Apps::tick`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppsTick {
+    /// Health checks made.
+    pub checked: usize,
+    /// Apps whose health changed.
+    pub changed: usize,
+    /// Events read from apps and published.
+    pub events: usize,
+}
+
+/// The apps' use cases. Built by the composition root over the store, the
+/// audit log, the app protocol's transport and the event bus.
+pub struct Apps {
+    store: Arc<dyn AppStore>,
+    audit: Arc<dyn AuditLog>,
+    client: Option<Arc<dyn AppClient>>,
+    events: Option<Arc<dyn EventSink>>,
+    clock: Arc<dyn Clock>,
+    settings: AppsSettings,
+    throttle: Throttle,
+    /// Widget answers by app, widget and language, with when they expire.
+    screens: Mutex<HashMap<WidgetKey, (Instant, Vec<Block>)>>,
+    /// When each app is next checked, and its events next read.
+    due: Mutex<HashMap<AppId, (u64, u64)>>,
+}
+
+/// A widget's answer in one language: app, widget, language code.
+type WidgetKey = (AppId, LocalId, String);
+
+/// A refusal written to the audit log.
+struct Refusal {
+    action: String,
+    target: String,
+    refusal: AppRefusal,
+}
+
+impl Apps {
+    /// The use cases over `store` and `audit`. Without a `client`, apps
+    /// served over HTTP cannot be installed or asked; without `events`,
+    /// nothing is published.
+    #[must_use]
+    pub fn new(
+        store: Arc<dyn AppStore>,
+        audit: Arc<dyn AuditLog>,
+        clock: Arc<dyn Clock>,
+        settings: AppsSettings,
+    ) -> Apps {
+        Apps {
+            store,
+            audit,
+            client: None,
+            events: None,
+            clock,
+            settings,
+            throttle: Throttle::default(),
+            screens: Mutex::new(HashMap::new()),
+            due: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The transport of the app protocol.
+    #[must_use]
+    pub fn with_client(mut self, client: Arc<dyn AppClient>) -> Apps {
+        self.client = Some(client);
+        self
+    }
+
+    /// Where events are published.
+    #[must_use]
+    pub fn with_events(mut self, events: Arc<dyn EventSink>) -> Apps {
+        self.events = Some(events);
+        self
+    }
+
+    /// The sections of this installation.
+    #[must_use]
+    pub fn sections(&self) -> &SectionCatalog {
+        &self.settings.sections
+    }
+
+    /// Whether operators may install apps.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.settings.platform.enabled
+    }
+
+    async fn publish(&self, kind: EventKind) {
+        if let Some(events) = &self.events {
+            // A publish that fails is counted by the bus; the action it
+            // reports is already in the audit log.
+            let _ = events.publish(kind).await;
+        }
+    }
+
+    fn event(&self, actor: &str, action: &str, target: &str, outcome: AuditOutcome) -> AuditEvent {
+        let mut target = target.to_string();
+        if target.len() > TARGET_LIMIT {
+            target = clean_to(&target, TARGET_LIMIT);
+        }
+        AuditEvent {
+            at: time::rfc3339(self.clock.now_unix()),
+            actor: actor.to_string(),
+            action: action.to_string(),
+            target,
+            outcome,
+        }
+    }
+
+    /// Records a refusal and returns it as the error.
+    async fn refuse(&self, actor: &Principal, refusal: Refusal) -> AppError {
+        let event = self.event(
+            &actor.name,
+            &refusal.action,
+            &refusal.target,
+            AuditOutcome::Refused(refusal.refusal.message.clone()),
+        );
+        match self.audit.record(event).await {
+            Ok(()) => AppError::Refused(refusal.refusal),
+            Err(error) => {
+                AppError::Unavailable(format!("the refusal could not be recorded: {error}"))
+            }
+        }
+    }
+
+    /// The throttle and the role, for every operator action.
+    async fn admit(&self, actor: &Principal, action: &str, target: &str) -> Result<(), AppError> {
+        match self
+            .throttle
+            .admit(&actor.name, self.settings.action_limit, Instant::now())
+        {
+            Admission::Allowed => {}
+            Admission::FirstOver(_) => {
+                let refusal = AppRefusal::new(
+                    AppRefusalKind::TooMany,
+                    "too many actions in a short time: further attempts in this window are refused without being recorded",
+                );
+                return Err(self
+                    .refuse(
+                        actor,
+                        Refusal {
+                            action: action.to_string(),
+                            target: target.to_string(),
+                            refusal,
+                        },
+                    )
+                    .await);
+            }
+            Admission::Over(retry) => {
+                return Err(AppError::refused(
+                    AppRefusalKind::TooMany,
+                    format!(
+                        "too many actions in a short time: try again in {} s",
+                        retry.as_secs().max(1)
+                    ),
+                ))
+            }
+        }
+        if !actor.role.may_act() {
+            return Err(self
+                .refuse(
+                    actor,
+                    Refusal {
+                        action: action.to_string(),
+                        target: target.to_string(),
+                        refusal: AppRefusal::new(
+                            AppRefusalKind::Forbidden,
+                            "only an operator may change apps or run their actions",
+                        ),
+                    },
+                )
+                .await);
+        }
+        Ok(())
+    }
+
+    /// Writes `requested`; nothing may change when it cannot be written.
+    async fn requested(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+    ) -> Result<(), AppError> {
+        self.audit
+            .record(self.event(&actor.name, action, target, AuditOutcome::Requested))
+            .await
+            .map_err(|error| {
+                AppError::Unavailable(format!(
+                    "the request could not be recorded, so nothing was done: {error}"
+                ))
+            })
+    }
+
+    /// Writes the outcome and publishes that the action ran.
+    async fn done(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+        outcome: AuditOutcome,
+    ) -> Result<AuditEvent, AppError> {
+        let event = self.event(&actor.name, action, target, outcome);
+        self.audit.record(event.clone()).await.map_err(|error| {
+            AppError::Unavailable(format!(
+                "{action} {} but its result could not be recorded: {error}",
+                event.outcome.slug()
+            ))
+        })?;
+        self.publish(EventKind::ActionRan {
+            action: event.action.clone(),
+            target: event.target.clone(),
+            actor: event.actor.clone(),
+            outcome: event.outcome.clone(),
+        })
+        .await;
+        Ok(event)
+    }
+
+    fn installation(&self) -> Installation<'_> {
+        Installation {
+            core: &self.settings.core,
+            sections: &self.settings.sections,
+            adapters: &self.settings.adapters,
+        }
+    }
+
+    // ---------------------------------------------------------------- read
+
+    /// Every installed app, by id.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Unavailable`] when the store cannot be read.
+    pub async fn list(&self) -> Result<Vec<InstalledApp>, AppError> {
+        Ok(self
+            .store
+            .apps()
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .map(|record| record.app)
+            .collect())
+    }
+
+    async fn record(&self, id: &str) -> Result<AppRecord, AppError> {
+        let not_found = || {
+            AppError::refused(
+                AppRefusalKind::NotFound,
+                format!("no app \"{}\" is installed", clean_to(id, 64)),
+            )
+        };
+        let id = AppId::new(id).map_err(|_| not_found())?;
+        self.store
+            .app(&id)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(not_found)
+    }
+
+    /// One app and its manifest revisions.
+    ///
+    /// # Errors
+    ///
+    /// [`AppRefusalKind::NotFound`], or [`AppError::Unavailable`].
+    pub async fn detail(&self, id: &str) -> Result<AppDetail, AppError> {
+        let record = self.record(id).await?;
+        let manifests = self
+            .store
+            .manifests(record.app.id())
+            .await
+            .map_err(unavailable)?;
+        Ok(AppDetail {
+            app: record.app,
+            manifests,
+        })
+    }
+
+    // ------------------------------------------------------------- install
+
+    fn client(&self) -> Result<&Arc<dyn AppClient>, AppRefusal> {
+        self.client.as_ref().ok_or_else(|| {
+            AppRefusal::new(
+                AppRefusalKind::NotOffered,
+                "this server has no client for apps served over HTTP",
+            )
+        })
+    }
+
+    /// The endpoint, normalised, when it is an allowed `http` or `https`
+    /// address without a query or a fragment.
+    fn endpoint(&self, text: &str) -> Result<String, AppRefusal> {
+        let field = |kind, message: &str| AppRefusal {
+            kind,
+            message: message.to_string(),
+            field: Some("endpoint".to_string()),
+        };
+        if !is_web_url(text) || text.contains(['?', '#']) {
+            return Err(field(
+                AppRefusalKind::Invalid,
+                "the endpoint must be an http:// or https:// address without credentials, query or fragment",
+            ));
+        }
+        let endpoint = text.trim_end_matches('/').to_string();
+        self.allowed(&endpoint).map_err(|refusal| AppRefusal {
+            field: Some("endpoint".to_string()),
+            ..refusal
+        })?;
+        Ok(endpoint)
+    }
+
+    /// Whether the address's host is in `[app_platform] allowed_hosts`.
+    fn allowed(&self, url: &str) -> Result<(), AppRefusal> {
+        let authority = authority(url);
+        if self.settings.platform.allows_host(&authority) {
+            Ok(())
+        } else {
+            Err(AppRefusal::new(
+                AppRefusalKind::HostNotAllowed,
+                format!(
+                    "{} is not in [app_platform] allowed_hosts, so paapeOS does not contact it",
+                    clean_to(&authority, 255)
+                ),
+            ))
+        }
+    }
+
+    /// Reads the manifest an `http` app serves at `endpoint`.
+    async fn fetch_manifest(&self, endpoint: &str) -> Result<Manifest, AppRefusal> {
+        let client = self.client()?;
+        let id = request_id();
+        let call = AppCall {
+            endpoint,
+            secret: None,
+            lang: "en",
+            actor: None,
+            request_id: &id,
+        };
+        let bytes = tokio::time::timeout(
+            self.settings.limit,
+            client.get(call, "/.well-known/paapeos/manifest"),
+        )
+        .await
+        .map_err(|_| {
+            AppRefusal::new(
+                AppRefusalKind::Unreachable,
+                "the app did not answer in time",
+            )
+        })?
+        .map_err(|error| {
+            AppRefusal::new(
+                AppRefusalKind::Unreachable,
+                format!(
+                    "the app's manifest could not be read: {}",
+                    clean_to(error.message(), 300)
+                ),
+            )
+        })?;
+        let manifest = Manifest::from_json(&bytes).map_err(|error| invalid(&error))?;
+        if !matches!(manifest.entry, Entry::Http { .. }) {
+            return Err(AppRefusal {
+                kind: AppRefusalKind::Invalid,
+                message: "an app served over HTTP must declare entry.kind = \"http\"".into(),
+                field: Some("entry.kind".into()),
+            });
+        }
+        Ok(manifest)
+    }
+
+    /// Reads the manifest of an install or an update: from the app's
+    /// address for `http`, from the request for the others.
+    async fn manifest_of(
+        &self,
+        endpoint: Option<&str>,
+        text: Option<&str>,
+    ) -> Result<Manifest, AppRefusal> {
+        match (endpoint, text) {
+            (Some(endpoint), None) => self.fetch_manifest(endpoint).await,
+            (None, Some(text)) => {
+                let manifest = Manifest::from_toml(text).map_err(|error| invalid(&error))?;
+                if matches!(manifest.entry, Entry::Http { .. }) {
+                    return Err(AppRefusal {
+                        kind: AppRefusalKind::Invalid,
+                        message: "an app served over HTTP is installed from its address (endpoint), which serves its manifest".into(),
+                        field: Some("manifest".into()),
+                    });
+                }
+                Ok(manifest)
+            }
+            _ => Err(AppRefusal {
+                kind: AppRefusalKind::Invalid,
+                message: "give either the address of an app served over HTTP (endpoint) or the manifest of a link or native app (manifest)".into(),
+                field: Some("endpoint".into()),
+            }),
+        }
+    }
+
+    /// The checks a manifest passes before it is installed or updated.
+    fn admissible(
+        &self,
+        manifest: &Manifest,
+        grants: &Grants,
+        service: Option<&str>,
+    ) -> Result<(), AppRefusal> {
+        manifest
+            .check_against(self.installation())
+            .map_err(|error| invalid(&error))?;
+        grants.check(manifest).map_err(|error| invalid(&error))?;
+        match (&manifest.entry, service) {
+            (Entry::Native { .. }, Some(service)) => {
+                if !self.settings.services.iter().any(|known| known == service) {
+                    return Err(AppRefusal {
+                        kind: AppRefusalKind::Invalid,
+                        message: format!(
+                            "no [[services]] entry has the id \"{}\"",
+                            clean_to(service, 64)
+                        ),
+                        field: Some("service".into()),
+                    });
+                }
+            }
+            (_, Some(_)) => {
+                return Err(AppRefusal {
+                    kind: AppRefusalKind::Invalid,
+                    message: "only a native app talks to a [[services]] entry".into(),
+                    field: Some("service".into()),
+                })
+            }
+            _ => {}
+        }
+        if let (Entry::Link { url }, true) = (&manifest.entry, manifest.offers(Level::Health)) {
+            self.allowed(url).map_err(|refusal| AppRefusal {
+                field: Some("entry.url".into()),
+                ..refusal
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Installs an app for `actor`, an operator, and returns it with the
+    /// secret it shares with the core (shown this once).
+    ///
+    /// # Errors
+    ///
+    /// A refusal ([`AppRefusalKind::Forbidden`], [`AppRefusalKind::Off`],
+    /// [`AppRefusalKind::Invalid`] with the field, [`AppRefusalKind::HostNotAllowed`],
+    /// [`AppRefusalKind::Unreachable`], [`AppRefusalKind::Conflict`] when
+    /// the id is taken), recorded in the audit log; or
+    /// [`AppError::Unavailable`] when the store or the audit log failed.
+    pub async fn install(
+        &self,
+        actor: &Principal,
+        request: InstallRequest,
+    ) -> Result<Installed, AppError> {
+        let target = request
+            .endpoint
+            .as_deref()
+            .map_or_else(|| "manifest".to_string(), |e| clean_to(e, 200));
+        self.admit(actor, actions::INSTALL, &target).await?;
+        let refused = |refusal: AppRefusal| Refusal {
+            action: actions::INSTALL.to_string(),
+            target: target.clone(),
+            refusal,
+        };
+        if !self.settings.platform.enabled {
+            return Err(self
+                .refuse(
+                    actor,
+                    refused(AppRefusal::new(
+                        AppRefusalKind::Off,
+                        "installing apps is off: set [app_platform] enabled = true",
+                    )),
+                )
+                .await);
+        }
+        let endpoint = match request
+            .endpoint
+            .as_deref()
+            .map(|e| self.endpoint(e))
+            .transpose()
+        {
+            Ok(endpoint) => endpoint,
+            Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
+        };
+        let manifest = match self
+            .manifest_of(endpoint.as_deref(), request.manifest.as_deref())
+            .await
+            .and_then(|manifest| {
+                self.admissible(&manifest, &request.grants, request.service.as_deref())
+                    .map(|()| manifest)
+            }) {
+            Ok(manifest) => manifest,
+            Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
+        };
+        let id = manifest.app.id.clone();
+        let target = format!("{id} {}", manifest.app.version);
+        if self.store.app(&id).await.map_err(unavailable)?.is_some() {
+            return Err(self
+                .refuse(
+                    actor,
+                    Refusal {
+                        action: actions::INSTALL.into(),
+                        target,
+                        refusal: AppRefusal {
+                            kind: AppRefusalKind::Conflict,
+                            message: format!("an app with the id \"{id}\" is installed already: update it instead"),
+                            field: Some("app.id".into()),
+                        },
+                    },
+                )
+                .await);
+        }
+        self.requested(actor, actions::INSTALL, &target).await?;
+        let now = self.clock.now_unix();
+        let secret = new_secret().map_err(AppError::Unavailable)?;
+        let record = AppRecord {
+            app: InstalledApp {
+                manifest,
+                state: if request.disabled {
+                    AppState::Disabled
+                } else {
+                    AppState::Enabled
+                },
+                grants: request.grants,
+                endpoint,
+                service: request.service,
+                installed_by: actor.name.clone(),
+                installed_at: now,
+                updated_at: now,
+                revision: 1,
+                health: None,
+                events_cursor: None,
+            },
+            secret,
+        };
+        match self.store.put_app(record.clone(), None).await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.done(
+                    actor,
+                    actions::INSTALL,
+                    &target,
+                    AuditOutcome::Failed("another operator installed it first".into()),
+                )
+                .await?;
+                return Err(AppError::refused(
+                    AppRefusalKind::Conflict,
+                    "another operator installed this app first",
+                ));
+            }
+            Err(error) => {
+                self.done(
+                    actor,
+                    actions::INSTALL,
+                    &target,
+                    AuditOutcome::Failed(error.to_string()),
+                )
+                .await?;
+                return Err(unavailable(error));
+            }
+        }
+        self.done(actor, actions::INSTALL, &target, AuditOutcome::Succeeded)
+            .await?;
+        self.publish(EventKind::AppInstalled {
+            app: id,
+            version: record.app.manifest.app.version.clone(),
+            actor: actor.name.clone(),
+        })
+        .await;
+        Ok(Installed {
+            app: record.app,
+            secret: record.secret,
+        })
+    }
+
+    // -------------------------------------------------------------- change
+
+    /// Updates an app: a newer manifest replaces the installed one; the
+    /// same version only changes the grants. An update never grants more
+    /// than the operator gives in the request, and without `grants` keeps
+    /// what was granted and is still asked for.
+    ///
+    /// # Errors
+    ///
+    /// As [`install`](Apps::install), and [`AppRefusalKind::Conflict`] for
+    /// an older version, an unchanged one without new grants, or when
+    /// another operator changed the app first.
+    pub async fn update(
+        &self,
+        actor: &Principal,
+        id: &str,
+        request: UpdateRequest,
+    ) -> Result<InstalledApp, AppError> {
+        let target = clean_to(id, 64);
+        self.admit(actor, actions::UPDATE, &target).await?;
+        let refused = |refusal: AppRefusal| Refusal {
+            action: actions::UPDATE.to_string(),
+            target: target.clone(),
+            refusal,
+        };
+        if !self.settings.platform.enabled {
+            return Err(self
+                .refuse(
+                    actor,
+                    refused(AppRefusal::new(
+                        AppRefusalKind::Off,
+                        "installing apps is off: set [app_platform] enabled = true",
+                    )),
+                )
+                .await);
+        }
+        let current = match self.record(id).await {
+            Ok(record) => record,
+            Err(AppError::Refused(refusal)) => {
+                return Err(self.refuse(actor, refused(refusal)).await)
+            }
+            Err(error) => return Err(error),
+        };
+        let old = &current.app;
+        let manifest = match self
+            .manifest_of(old.endpoint.as_deref(), request.manifest.as_deref())
+            .await
+        {
+            Ok(manifest) => manifest,
+            Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
+        };
+        let from = old.manifest.app.version.clone();
+        let to = manifest.app.version.clone();
+        let check = if manifest.app.id != old.manifest.app.id {
+            Err(AppRefusal {
+                kind: AppRefusalKind::Invalid,
+                message: format!("the manifest is of another app ({})", manifest.app.id),
+                field: Some("app.id".into()),
+            })
+        } else if manifest.entry.kind() != old.manifest.entry.kind() {
+            Err(AppRefusal {
+                kind: AppRefusalKind::Invalid,
+                message:
+                    "an update cannot change the entry kind: remove the app and install it again"
+                        .into(),
+                field: Some("entry.kind".into()),
+            })
+        } else if to < from {
+            Err(AppRefusal {
+                kind: AppRefusalKind::Conflict,
+                message: format!("{to} is older than the installed {from}"),
+                field: Some("app.version".into()),
+            })
+        } else if to == from && manifest != old.manifest {
+            Err(AppRefusal {
+                kind: AppRefusalKind::Conflict,
+                message: format!("the manifest changed but its version is still {to}: a new manifest needs a new version"),
+                field: Some("app.version".into()),
+            })
+        } else if to == from && request.grants.as_ref().is_none_or(|g| *g == old.grants) {
+            Err(AppRefusal::new(
+                AppRefusalKind::Conflict,
+                format!("{id} {to} is installed already, with these grants"),
+            ))
+        } else {
+            Ok(())
+        };
+        let grants = request
+            .grants
+            .clone()
+            .unwrap_or_else(|| old.grants.kept_for(&manifest));
+        if let Err(refusal) =
+            check.and_then(|()| self.admissible(&manifest, &grants, old.service.as_deref()))
+        {
+            return Err(self.refuse(actor, refused(refusal)).await);
+        }
+        let target = format!("{id} {from} -> {to}");
+        self.requested(actor, actions::UPDATE, &target).await?;
+        let mut record = current.clone();
+        record.app.manifest = manifest;
+        record.app.grants = grants;
+        record.app.updated_at = self.clock.now_unix();
+        record.app.revision += 1;
+        let written = self
+            .store
+            .put_app(record.clone(), Some(current.app.revision))
+            .await;
+        let outcome = match &written {
+            Ok(true) => AuditOutcome::Succeeded,
+            Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
+            Err(error) => AuditOutcome::Failed(error.to_string()),
+        };
+        self.done(actor, actions::UPDATE, &target, outcome).await?;
+        match written {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(AppError::refused(
+                    AppRefusalKind::Conflict,
+                    "another operator changed the app first: ask again",
+                ))
+            }
+            Err(error) => return Err(unavailable(error)),
+        }
+        self.forget(record.app.id());
+        if from != to {
+            self.publish(EventKind::AppUpdated {
+                app: record.app.id().clone(),
+                from,
+                to,
+                actor: actor.name.clone(),
+            })
+            .await;
+        }
+        Ok(record.app)
+    }
+
+    /// Drops what is remembered of an app's answers.
+    fn forget(&self, id: &AppId) {
+        lock(&self.screens).retain(|(app, _, _), _| app != id);
+        lock(&self.due).remove(id);
+    }
+
+    /// Removes an app and its manifests. Its events stay in the log.
+    ///
+    /// # Errors
+    ///
+    /// A refusal ([`AppRefusalKind::Forbidden`], [`AppRefusalKind::NotFound`],
+    /// [`AppRefusalKind::Conflict`]), recorded; or [`AppError::Unavailable`].
+    pub async fn remove(&self, actor: &Principal, id: &str) -> Result<(), AppError> {
+        let target = clean_to(id, 64);
+        self.admit(actor, actions::REMOVE, &target).await?;
+        let current = match self.record(id).await {
+            Ok(record) => record,
+            Err(AppError::Refused(refusal)) => {
+                return Err(self
+                    .refuse(
+                        actor,
+                        Refusal {
+                            action: actions::REMOVE.into(),
+                            target,
+                            refusal,
+                        },
+                    )
+                    .await)
+            }
+            Err(error) => return Err(error),
+        };
+        self.requested(actor, actions::REMOVE, &target).await?;
+        let removed = self
+            .store
+            .remove_app(current.app.id(), current.app.revision)
+            .await;
+        let outcome = match &removed {
+            Ok(true) => AuditOutcome::Succeeded,
+            Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
+            Err(error) => AuditOutcome::Failed(error.to_string()),
+        };
+        self.done(actor, actions::REMOVE, &target, outcome).await?;
+        match removed {
+            Ok(true) => {
+                self.forget(current.app.id());
+                self.publish(EventKind::AppRemoved {
+                    app: current.app.id().clone(),
+                    actor: actor.name.clone(),
+                })
+                .await;
+                Ok(())
+            }
+            Ok(false) => Err(AppError::refused(
+                AppRefusalKind::Conflict,
+                "another operator changed the app first: ask again",
+            )),
+            Err(error) => Err(unavailable(error)),
+        }
+    }
+
+    /// Enables or disables an app. A disabled app is kept but never
+    /// contacted nor shown, and its events do not notify.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove`](Apps::remove), and [`AppRefusalKind::Conflict`] when
+    /// it already is so.
+    pub async fn set_enabled(
+        &self,
+        actor: &Principal,
+        id: &str,
+        enabled: bool,
+    ) -> Result<InstalledApp, AppError> {
+        let action = if enabled {
+            actions::ENABLE
+        } else {
+            actions::DISABLE
+        };
+        let target = clean_to(id, 64);
+        self.admit(actor, action, &target).await?;
+        let refused = |refusal| Refusal {
+            action: action.into(),
+            target: target.clone(),
+            refusal,
+        };
+        let current = match self.record(id).await {
+            Ok(record) => record,
+            Err(AppError::Refused(refusal)) => {
+                return Err(self.refuse(actor, refused(refusal)).await)
+            }
+            Err(error) => return Err(error),
+        };
+        if current.app.enabled() == enabled {
+            let refusal = AppRefusal::new(
+                AppRefusalKind::Conflict,
+                format!(
+                    "{id} is {} already",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+            );
+            return Err(self.refuse(actor, refused(refusal)).await);
+        }
+        self.requested(actor, action, &target).await?;
+        let mut record = current.clone();
+        record.app.state = if enabled {
+            AppState::Enabled
+        } else {
+            AppState::Disabled
+        };
+        record.app.updated_at = self.clock.now_unix();
+        record.app.revision += 1;
+        let written = self
+            .store
+            .put_app(record.clone(), Some(current.app.revision))
+            .await;
+        let outcome = match &written {
+            Ok(true) => AuditOutcome::Succeeded,
+            Ok(false) => AuditOutcome::Failed("another operator changed the app first".into()),
+            Err(error) => AuditOutcome::Failed(error.to_string()),
+        };
+        self.done(actor, action, &target, outcome).await?;
+        match written {
+            Ok(true) => {
+                self.forget(record.app.id());
+                self.publish(EventKind::AppStateChanged {
+                    app: record.app.id().clone(),
+                    enabled,
+                    actor: actor.name.clone(),
+                })
+                .await;
+                Ok(record.app)
+            }
+            Ok(false) => Err(AppError::refused(
+                AppRefusalKind::Conflict,
+                "another operator changed the app first: ask again",
+            )),
+            Err(error) => Err(unavailable(error)),
+        }
+    }
+
+    // ------------------------------------------------------------- screens
+
+    /// An enabled `http` app and the call to make to it.
+    fn usable(&self, record: &AppRecord) -> Result<(), AppError> {
+        if !record.app.enabled() {
+            return Err(AppError::refused(
+                AppRefusalKind::Disabled,
+                format!("{} is disabled", record.app.id()),
+            ));
+        }
+        if !self.settings.platform.enabled {
+            return Err(AppError::refused(
+                AppRefusalKind::Off,
+                "apps are off: set [app_platform] enabled = true",
+            ));
+        }
+        if record.app.endpoint.is_none() || !matches!(record.app.manifest.entry, Entry::Http { .. })
+        {
+            return Err(AppError::refused(
+                AppRefusalKind::NotOffered,
+                format!("{} is not served over HTTP", record.app.id()),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn call(
+        &self,
+        record: &AppRecord,
+        lang: &str,
+        actor: Option<&Principal>,
+        request_id: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, ProviderError> {
+        let client = self.client.as_ref().ok_or_else(|| {
+            ProviderError::Unsupported("this server has no client for apps served over HTTP".into())
+        })?;
+        let endpoint = record.app.endpoint.as_deref().unwrap_or_default();
+        // The allowed hosts are checked on every call, so an address that
+        // was taken out of the list is not contacted any more.
+        self.allowed(endpoint)
+            .map_err(|refusal| ProviderError::Invalid(refusal.message))?;
+        let call = AppCall {
+            endpoint,
+            secret: Some(&record.secret),
+            lang,
+            actor,
+            request_id,
+        };
+        let answer = match body {
+            None => tokio::time::timeout(self.settings.limit, client.get(call, path)).await,
+            Some(body) => {
+                tokio::time::timeout(self.settings.limit, client.post(call, path, body)).await
+            }
+        };
+        answer.unwrap_or_else(|_| {
+            Err(ProviderError::Timeout(
+                "the app did not answer in time".into(),
+            ))
+        })
+    }
+
+    /// The cleaned blocks of one widget, reused for its `refresh_seconds`.
+    async fn widget_blocks(
+        &self,
+        record: &AppRecord,
+        widget: &paapeos_core::apps::Widget,
+        tx: &Texts<'_>,
+    ) -> Result<Vec<Block>, AppError> {
+        let key = (
+            record.app.id().clone(),
+            widget.id.clone(),
+            tx.lang.code().to_string(),
+        );
+        if let Some((until, blocks)) = lock(&self.screens).get(&key) {
+            if *until > Instant::now() {
+                return Ok(blocks.clone());
+            }
+        }
+        let path = format!("/paapeos/v1/screens/{}", widget.screen);
+        let bytes = self
+            .call(
+                record,
+                tx.lang.code(),
+                tx.caller,
+                &request_id(),
+                &path,
+                None,
+            )
+            .await
+            .map_err(|error| {
+                AppError::refused(
+                    AppRefusalKind::Unreachable,
+                    format!("{}: {}", record.app.id(), clean_to(error.message(), 300)),
+                )
+            })?;
+        let blocks = screen_blocks(&bytes, &widget.blocks, &tx.t("apps.block_broken")).map_err(
+            |Unreadable(message)| {
+                AppError::refused(
+                    AppRefusalKind::Unreachable,
+                    format!("{}: {message}", record.app.id()),
+                )
+            },
+        )?;
+        let blocks: Vec<Block> = if widget.placement == Placement::Overview {
+            blocks.into_iter().take(1).collect()
+        } else {
+            blocks
+        };
+        let until = Instant::now() + Duration::from_secs(u64::from(widget.refresh()));
+        let mut screens = lock(&self.screens);
+        if screens.len() > 1024 {
+            screens.clear();
+        }
+        screens.insert(key, (until, blocks.clone()));
+        Ok(blocks)
+    }
+
+    fn module_of(&self, section: &str) -> Module {
+        self.settings
+            .sections
+            .get(section)
+            .and_then(|declaration| declaration.module)
+            .unwrap_or(Module::Apps)
+    }
+
+    /// One widget of an enabled app, as a screen: the app's answer, read as
+    /// untrusted data.
+    ///
+    /// # Errors
+    ///
+    /// [`AppRefusalKind::NotFound`] for an unknown app or widget,
+    /// [`AppRefusalKind::Disabled`], [`AppRefusalKind::NotOffered`] for an
+    /// app not served over HTTP, [`AppRefusalKind::Unreachable`] when the
+    /// app's answer could not be had or read.
+    pub async fn screen(&self, id: &str, widget: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
+        let record = self.record(id).await?;
+        self.usable(&record)?;
+        let Some(widget) = record.app.manifest.widget(widget) else {
+            return Err(AppError::refused(
+                AppRefusalKind::NotFound,
+                format!("{id} declares no widget \"{}\"", clean_to(widget, 64)),
+            ));
+        };
+        let blocks = self.widget_blocks(&record, widget, tx).await?;
+        Ok(Screen {
+            module: self.module_of(record.app.manifest.app.section.as_str()),
+            title: widget
+                .titles
+                .pick(&widget.title, tx.lang.code())
+                .to_string(),
+            blocks,
+        })
+    }
+
+    /// The apps of a section, as a screen: a card per enabled app, then the
+    /// blocks of every widget placed in the section. An app that fails says
+    /// so in a notice; the others still show.
+    ///
+    /// # Errors
+    ///
+    /// [`AppRefusalKind::NotFound`] for an unknown section, or
+    /// [`AppError::Unavailable`] when the store cannot be read.
+    pub async fn section_screen(&self, section: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
+        let Some(declaration) = self.settings.sections.get(section) else {
+            return Err(AppError::refused(
+                AppRefusalKind::NotFound,
+                format!("no section \"{}\"", clean_to(section, 64)),
+            ));
+        };
+        let lang = tx.lang.code();
+        let records: Vec<AppRecord> = self
+            .store
+            .apps()
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|record| {
+                record.app.enabled() && record.app.manifest.app.section == declaration.id
+            })
+            .collect();
+        let mut blocks = Vec::new();
+        if records.is_empty() {
+            blocks.push(Block::Notice {
+                title: String::new(),
+                tone: Tone::Empty,
+                text: tx.t("apps.section_empty"),
+                detail: None,
+                code: None,
+            });
+        } else {
+            let cards = records
+                .iter()
+                .map(|record| {
+                    let info = &record.app.manifest.app;
+                    Card {
+                        title: info.names.pick(&info.name, lang).to_string(),
+                        subtitle: info
+                            .summary
+                            .as_deref()
+                            .map(|summary| info.summaries.pick(summary, lang).to_string()),
+                        status: record.app.health.map(|health| Status {
+                            health,
+                            label: tx.t(health.text_key()),
+                        }),
+                        url: match &record.app.manifest.entry {
+                            Entry::Link { url } => Some(url.clone()),
+                            _ => info.homepage.clone(),
+                        },
+                        ..Card::default()
+                    }
+                })
+                .collect();
+            blocks.push(Block::Cards {
+                title: tx.t("apps.installed"),
+                style: CardStyle::Panel,
+                cards,
+            });
+        }
+        for record in &records {
+            if !matches!(record.app.manifest.entry, Entry::Http { .. })
+                || !self.settings.platform.enabled
+            {
+                continue;
+            }
+            for widget in record
+                .app
+                .manifest
+                .widgets
+                .iter()
+                .filter(|widget| widget.placement == Placement::Section)
+            {
+                match self.widget_blocks(record, widget, tx).await {
+                    Ok(found) => blocks.extend(found),
+                    Err(error) => blocks.push(Block::Notice {
+                        title: widget.titles.pick(&widget.title, lang).to_string(),
+                        tone: Tone::Failed,
+                        text: tx.t("apps.widget_failed"),
+                        detail: Some(error.to_string()),
+                        code: None,
+                    }),
+                }
+            }
+        }
+        Ok(Screen {
+            module: declaration.module.unwrap_or(Module::Apps),
+            title: declaration.names.get(lang).to_string(),
+            blocks,
+        })
+    }
+
+    // ------------------------------------------------------------- actions
+
+    /// Runs the action `action` of the app `id` for `actor`: an operator,
+    /// an enabled app, a declared action the operator granted, and
+    /// parameters that match their declaration. Audited as
+    /// `app.<id>.<verb>`: `requested` before the app is called, then the
+    /// outcome the app answered, or the reason it could not.
+    ///
+    /// # Errors
+    ///
+    /// A refusal, recorded: [`AppRefusalKind::Forbidden`],
+    /// [`AppRefusalKind::NotFound`], [`AppRefusalKind::Disabled`],
+    /// [`AppRefusalKind::NotGranted`], [`AppRefusalKind::Invalid`] (with
+    /// the parameter), [`AppRefusalKind::TooMany`]; or
+    /// [`AppError::Unavailable`] when the audit log cannot be written.
+    pub async fn run_action(
+        &self,
+        actor: &Principal,
+        id: &str,
+        action: &str,
+        params: Map<String, Value>,
+        lang: &str,
+    ) -> Result<ActionDone, AppError> {
+        let fallback = format!("app.{}.{}", clean_to(id, 32), clean_to(action, 32));
+        self.admit(actor, &fallback, &fallback).await?;
+        let record = match self.record(id).await {
+            Ok(record) => record,
+            Err(AppError::Refused(refusal)) => {
+                return Err(self
+                    .refuse(
+                        actor,
+                        Refusal {
+                            action: fallback.clone(),
+                            target: fallback,
+                            refusal,
+                        },
+                    )
+                    .await)
+            }
+            Err(error) => return Err(error),
+        };
+        let declared = record.app.manifest.action(action).cloned();
+        let audit_name = declared
+            .as_ref()
+            .map_or(fallback.clone(), |d| format!("app.{id}.{}", d.audit.verb));
+        let refused = |refusal: AppRefusal| Refusal {
+            action: audit_name.clone(),
+            target: id.to_string(),
+            refusal,
+        };
+        if let Err(AppError::Refused(refusal)) = self.usable(&record) {
+            return Err(self.refuse(actor, refused(refusal)).await);
+        }
+        let Some(declared) = declared else {
+            let refusal = AppRefusal::new(
+                AppRefusalKind::NotFound,
+                format!("{id} declares no action \"{}\"", clean_to(action, 64)),
+            );
+            return Err(self.refuse(actor, refused(refusal)).await);
+        };
+        if !record.app.grants.may_run(action) {
+            let refusal = AppRefusal::new(
+                AppRefusalKind::NotGranted,
+                format!("{id} was not granted the action \"{action}\": update it with that grant"),
+            );
+            return Err(self.refuse(actor, refused(refusal)).await);
+        }
+        let params = match check_params(&declared, params) {
+            Ok(params) => params,
+            Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
+        };
+        let target = audit_target(&declared, &params, id);
+        self.requested(actor, &audit_name, &target).await?;
+        let request = request_id();
+        let body =
+            serde_json::to_vec(&serde_json::json!({ "request_id": request, "params": params }))
+                .map_err(unavailable)?;
+        let path = format!("/paapeos/v1/actions/{}", declared.id);
+        let (outcome, message) = match self
+            .call(&record, lang, Some(actor), &request, &path, Some(body))
+            .await
+        {
+            Ok(bytes) => read_outcome(&bytes),
+            Err(error) => (AuditOutcome::Failed(clean_to(error.message(), 300)), None),
+        };
+        let event = self.done(actor, &audit_name, &target, outcome).await?;
+        lock(&self.screens).retain(|(app, _, _), _| app != record.app.id());
+        Ok(ActionDone { event, message })
+    }
+
+    // -------------------------------------------------------------- search
+
+    /// Asks every enabled app that offers search for `query`, at most
+    /// `max_results` results each, as each declares them.
+    ///
+    /// # Errors
+    ///
+    /// [`AppRefusalKind::Invalid`] for an empty or too long query, or
+    /// [`AppError::Unavailable`] when the store cannot be read.
+    pub async fn search(&self, query: &str, tx: &Texts<'_>) -> Result<SearchResults, AppError> {
+        let query = query.trim();
+        let length = query.chars().count();
+        if length == 0 || length > 100 || query.chars().any(char::is_control) {
+            return Err(AppError::Refused(AppRefusal {
+                kind: AppRefusalKind::Invalid,
+                message: "a search has from 1 to 100 characters".into(),
+                field: Some("q".into()),
+            }));
+        }
+        let mut results = SearchResults {
+            hits: Vec::new(),
+            failed: Vec::new(),
+        };
+        for record in self.store.apps().await.map_err(unavailable)? {
+            let Some(declared) = record.app.manifest.search.clone() else {
+                continue;
+            };
+            if self.usable(&record).is_err() || length < declared.min_query() as usize {
+                continue;
+            }
+            let path = format!(
+                "/paapeos/v1/search?q={}&limit={}",
+                encode(query),
+                declared.max_results()
+            );
+            match self
+                .call(
+                    &record,
+                    tx.lang.code(),
+                    tx.caller,
+                    &request_id(),
+                    &path,
+                    None,
+                )
+                .await
+            {
+                Ok(bytes) => results
+                    .hits
+                    .extend(read_hits(&record.app, &bytes, &declared)),
+                Err(error) => results.failed.push(SearchFailure {
+                    app: record.app.id().clone(),
+                    message: clean_to(error.message(), 300),
+                }),
+            }
+        }
+        Ok(results)
+    }
+
+    // ------------------------------------------------------------ app read
+
+    /// Which app holds `secret`, when it may read `capability`: enabled,
+    /// served over HTTP, and granted that capability.
+    ///
+    /// # Errors
+    ///
+    /// [`AppRefusalKind::Forbidden`] for a secret of no app (which app is
+    /// not said), [`AppRefusalKind::Disabled`], or
+    /// [`AppRefusalKind::NotGranted`].
+    pub async fn authorize_read(
+        &self,
+        secret: &str,
+        capability: Capability,
+    ) -> Result<AppId, AppError> {
+        let given = hash_secret(secret);
+        let record = self
+            .store
+            .apps()
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .find(|record| hash_secret(&record.secret) == given)
+            .ok_or_else(|| AppError::refused(AppRefusalKind::Forbidden, "not an app's secret"))?;
+        self.usable(&record)?;
+        if !record.app.grants.may_read(capability) {
+            return Err(AppError::refused(
+                AppRefusalKind::NotGranted,
+                format!(
+                    "{} was not granted to read {}",
+                    record.app.id(),
+                    capability.slug()
+                ),
+            ));
+        }
+        Ok(record.app.id().clone())
+    }
+
+    // ---------------------------------------------------------------- time
+
+    /// Checks the health of every enabled app that offers it, when due, and
+    /// reads the events of every enabled app that declares them, at most
+    /// once a minute. A change of health and every event read are
+    /// published.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Unavailable`] when the store cannot be read.
+    pub async fn tick(&self) -> Result<AppsTick, AppError> {
+        let mut report = AppsTick::default();
+        if !self.settings.platform.enabled {
+            return Ok(report);
+        }
+        let now = self.clock.now_unix();
+        for record in self.store.apps().await.map_err(unavailable)? {
+            if !record.app.enabled() {
+                continue;
+            }
+            let (health_due, events_due) = lock(&self.due)
+                .get(record.app.id())
+                .copied()
+                .unwrap_or((0, 0));
+            if record.app.manifest.offers(Level::Health) && now >= health_due {
+                let interval = record
+                    .app
+                    .manifest
+                    .health
+                    .as_ref()
+                    .map_or(60, |h| h.interval());
+                lock(&self.due)
+                    .entry(record.app.id().clone())
+                    .or_default()
+                    .0 = now + u64::from(interval);
+                report.checked += 1;
+                if self.check_health(&record).await? {
+                    report.changed += 1;
+                }
+            }
+            if record.app.manifest.offers(Level::Notifications)
+                && self.usable(&record).is_ok()
+                && now >= events_due
+            {
+                lock(&self.due)
+                    .entry(record.app.id().clone())
+                    .or_default()
+                    .1 = now + EVENTS_INTERVAL;
+                report.events += self.read_events(record.app.id()).await?;
+            }
+        }
+        Ok(report)
+    }
+
+    /// Checks one app's health and keeps it; whether it changed.
+    async fn check_health(&self, record: &AppRecord) -> Result<bool, AppError> {
+        let Some(check) = &record.app.manifest.health else {
+            return Ok(false);
+        };
+        let base = match &record.app.manifest.entry {
+            Entry::Link { url } => url.trim_end_matches('/').to_string(),
+            _ => record.app.endpoint.clone().unwrap_or_default(),
+        };
+        let url = format!("{base}{}", check.path.as_deref().unwrap_or(""));
+        let health = match (&self.client, self.allowed(&url)) {
+            (Some(client), Ok(())) => {
+                let timeout = Duration::from_secs(u64::from(check.timeout()));
+                match tokio::time::timeout(timeout, client.status(&url, timeout)).await {
+                    Ok(Ok(status)) if check.accepts(status) => Health::Up,
+                    _ => Health::Down,
+                }
+            }
+            _ => Health::Unknown,
+        };
+        let from = record.app.health.unwrap_or(Health::Unknown);
+        if record.app.health == Some(health) {
+            return Ok(false);
+        }
+        let id = record.app.id().clone();
+        self.change(&id, |app| app.health = Some(health)).await?;
+        self.publish(EventKind::HealthChanged {
+            subject: format!("app:{id}"),
+            from,
+            to: health,
+        })
+        .await;
+        Ok(true)
+    }
+
+    /// Changes an app's record by `change`, deciding again when another
+    /// writer won. Returns the app as written, `None` when it is gone.
+    async fn change(
+        &self,
+        id: &AppId,
+        change: impl Fn(&mut InstalledApp),
+    ) -> Result<Option<AppRecord>, AppError> {
+        for _ in 0..RETRIES {
+            let Some(current) = self.store.app(id).await.map_err(unavailable)? else {
+                return Ok(None);
+            };
+            let mut record = current.clone();
+            change(&mut record.app);
+            record.app.revision += 1;
+            if self
+                .store
+                .put_app(record.clone(), Some(current.app.revision))
+                .await
+                .map_err(unavailable)?
+            {
+                return Ok(Some(record));
+            }
+        }
+        Err(AppError::Unavailable(format!(
+            "{id} changed too often to be written"
+        )))
+    }
+
+    /// Reads one page of an app's events and publishes them.
+    async fn read_events(&self, id: &AppId) -> Result<usize, AppError> {
+        let Some(record) = self.store.app(id).await.map_err(unavailable)? else {
+            return Ok(0);
+        };
+        let path = format!(
+            "/paapeos/v1/events?after={}",
+            encode(record.app.events_cursor.as_deref().unwrap_or(""))
+        );
+        let Ok(bytes) = self
+            .call(&record, "en", None, &request_id(), &path, None)
+            .await
+        else {
+            return Ok(0);
+        };
+        let Some((events, next)) = read_app_events(&record.app, &bytes) else {
+            return Ok(0);
+        };
+        let count = events.len();
+        // The cursor moves first: an event is published at most once, and
+        // a page that cannot be kept is asked again.
+        if next != record.app.events_cursor {
+            self.change(id, |app| app.events_cursor.clone_from(&next))
+                .await?;
+        }
+        for event in events {
+            self.publish(event).await;
+        }
+        Ok(count)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `host` or `host:port` of an address, lowercase.
+fn authority(url: &str) -> String {
+    url.split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// A random id for one call.
+fn request_id() -> String {
+    let mut bytes = [0u8; 16];
+    // Without randomness the id is only less unique: it is for logs.
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A new app secret: the prefix and 256 random bits.
+fn new_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| format!("the system gave no randomness: {error}"))?;
+    Ok(format!(
+        "{SECRET_PREFIX}{}",
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ))
+}
+
+/// Percent-encodes everything but unreserved characters.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The parameters, checked against their declaration: no unknown name,
+/// every required one, each of its type and within its bounds.
+fn check_params(
+    declared: &ActionDeclaration,
+    mut given: Map<String, Value>,
+) -> Result<Map<String, Value>, AppRefusal> {
+    let bad = |name: &str, message: String| AppRefusal {
+        kind: AppRefusalKind::Invalid,
+        message,
+        field: Some(format!("params.{}", clean_to(name, 64))),
+    };
+    if let Some(unknown) = given.keys().find(|name| {
+        !declared
+            .params
+            .iter()
+            .any(|p| p.name.as_str() == name.as_str())
+    }) {
+        return Err(bad(
+            unknown,
+            format!("the action has no parameter \"{}\"", clean_to(unknown, 64)),
+        ));
+    }
+    let mut checked = Map::new();
+    for param in &declared.params {
+        let name = param.name.as_str();
+        let Some(value) = given.remove(name).filter(|v| !v.is_null()) else {
+            if param.required {
+                return Err(bad(name, format!("{name} is required")));
+            }
+            continue;
+        };
+        let valid = match param.kind {
+            ParamKind::String => value.as_str().is_some_and(|text| {
+                text.chars().count() <= param.max_length() as usize
+                    && !text.chars().any(char::is_control)
+            }),
+            ParamKind::Integer => value.as_i64().is_some_and(|number| {
+                param.minimum.is_none_or(|min| number >= min)
+                    && param.maximum.is_none_or(|max| number <= max)
+            }),
+            ParamKind::Boolean => value.is_boolean(),
+            ParamKind::Choice => value
+                .as_str()
+                .is_some_and(|text| param.choices.iter().any(|choice| choice.as_str() == text)),
+        };
+        if !valid {
+            return Err(bad(
+                name,
+                format!("{name} is not a valid value for its type"),
+            ));
+        }
+        checked.insert(name.to_string(), value);
+    }
+    Ok(checked)
+}
+
+/// The audit target: `audit.target` with every `{param}` filled, the
+/// values that must not be stored left out.
+fn audit_target(declared: &ActionDeclaration, params: &Map<String, Value>, id: &str) -> String {
+    let Some(template) = &declared.audit.target else {
+        return id.to_string();
+    };
+    let mut target = template.clone();
+    for param in &declared.params {
+        let value = if param.audited {
+            match params.get(param.name.as_str()) {
+                Some(Value::String(text)) => clean_to(text, 100),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            }
+        } else {
+            "(not recorded)".to_string()
+        };
+        target = target.replace(&format!("{{{}}}", param.name), &value);
+    }
+    target
+}
+
+#[derive(Deserialize)]
+struct Outcome {
+    outcome: String,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// The app's answer to an action, read as untrusted data.
+fn read_outcome(bytes: &[u8]) -> (AuditOutcome, Option<String>) {
+    let unreadable = || {
+        (
+            AuditOutcome::Failed("the app's answer could not be read".into()),
+            None,
+        )
+    };
+    if bytes.len() > SMALL_ANSWER_MAX {
+        return unreadable();
+    }
+    let Ok(answer) = serde_json::from_slice::<Outcome>(bytes) else {
+        return unreadable();
+    };
+    let message = answer.message.as_deref().map(|m| clean_to(m, 500));
+    match answer.outcome.as_str() {
+        "succeeded" => (AuditOutcome::Succeeded, message),
+        "failed" => (
+            AuditOutcome::Failed(
+                message
+                    .clone()
+                    .unwrap_or_else(|| "the app says it failed".into()),
+            ),
+            message,
+        ),
+        _ => unreadable(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Hits {
+    results: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct Hit {
+    kind: LocalId,
+    title: String,
+    #[serde(default)]
+    subtitle: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    screen: Option<LocalId>,
+}
+
+/// An app's search results, read as untrusted data: declared kinds only,
+/// at most `max_results`, an address only when `http` or `https`, a screen
+/// only when the app declares it.
+fn read_hits(
+    app: &InstalledApp,
+    bytes: &[u8],
+    declared: &paapeos_core::apps::SearchDeclaration,
+) -> Vec<SearchHit> {
+    if bytes.len() > SMALL_ANSWER_MAX {
+        return Vec::new();
+    }
+    let Ok(hits) = serde_json::from_slice::<Hits>(bytes) else {
+        return Vec::new();
+    };
+    hits.results
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<Hit>(value).ok())
+        .filter(|hit| declared.kinds.contains(&hit.kind))
+        .take(declared.max_results() as usize)
+        .map(|hit| SearchHit {
+            app: app.id().clone(),
+            kind: hit.kind,
+            title: clean_to(&hit.title, 200),
+            subtitle: hit.subtitle.as_deref().map(|s| clean_to(s, 200)),
+            url: hit.url.filter(|url| is_web_url(url)),
+            screen: hit
+                .screen
+                .filter(|screen| app.manifest.widgets.iter().any(|w| &w.screen == screen)),
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct AppEvents {
+    events: Vec<Value>,
+    #[serde(default)]
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AppEventIn {
+    id: LocalId,
+    key: String,
+    text: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    resolved: bool,
+}
+
+/// An app's events page, read as untrusted data: declared ids only, at
+/// most [`EVENTS_PER_CALL`], texts cut, addresses only when `http` or
+/// `https`, and the next cursor when it is short printable text.
+fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, Option<String>)> {
+    if bytes.len() > SMALL_ANSWER_MAX {
+        return None;
+    }
+    let page: AppEvents = serde_json::from_slice(bytes).ok()?;
+    let next = page
+        .next
+        .filter(|next| next.len() <= 128 && !next.chars().any(char::is_control));
+    let events = page
+        .events
+        .into_iter()
+        .take(EVENTS_PER_CALL)
+        .filter_map(|value| serde_json::from_value::<AppEventIn>(value).ok())
+        .filter_map(|event| {
+            let declared = app.manifest.event(event.id.as_str())?;
+            Some(EventKind::AppEvent {
+                app: app.id().clone(),
+                event: event.id,
+                key: clean_to(&event.key, 128),
+                text: clean_to(&event.text, 500),
+                severity: declared.severity,
+                resolved: event.resolved,
+                url: event.url.filter(|url| is_web_url(url)),
+            })
+        })
+        .collect();
+    Some((events, next.or_else(|| app.events_cursor.clone())))
+}

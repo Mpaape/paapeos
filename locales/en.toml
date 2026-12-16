@@ -758,3 +758,7 @@
 "action.confirm_resume" = "Let {target} take work again?"
 "action.confirm_resume_hint" = "The scheduler may place new tasks on it. The action is recorded in the audit log."
 "action.confirm_resume_yes" = "Yes, let it"
+"apps.installed" = "Installed apps"
+"apps.section_empty" = "No app is installed in this section."
+"apps.widget_failed" = "This app's widget could not be loaded."
+"apps.block_broken" = "The app sent a block that could not be read."

@@ -758,3 +758,7 @@
 "action.confirm_resume" = "Deixar {target} aceitar trabalho de novo?"
 "action.confirm_resume_hint" = "O agendador pode colocar tarefas novas nela. A ação fica no registro de auditoria."
 "action.confirm_resume_yes" = "Sim, deixar"
+"apps.installed" = "Aplicativos instalados"
+"apps.section_empty" = "Nenhum aplicativo está instalado nesta seção."
+"apps.widget_failed" = "Não foi possível carregar o widget deste aplicativo."
+"apps.block_broken" = "O aplicativo enviou um bloco que não pôde ser lido."

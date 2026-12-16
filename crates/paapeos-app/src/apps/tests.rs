@@ -1,0 +1,926 @@
+use super::*;
+use crate::events::Bus;
+use paapeos_core::api::apps::ActionRequest;
+use paapeos_core::async_trait;
+use paapeos_core::events::EventPage;
+use paapeos_core::model::Role;
+use paapeos_core::ports::{EventLog, ManualClock, ProviderResult};
+use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::presentation::ui::Cell;
+use paapeos_core::sections::SectionDeclaration;
+use paapeos_store::MemoryStore;
+use serde_json::json;
+
+const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
+const HTTP: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
+const ENDPOINT: &str = "http://192.0.2.40:8080";
+
+/// One call the fake app received.
+#[derive(Debug, Clone)]
+struct Seen {
+    path: String,
+    secret: Option<String>,
+    actor: Option<String>,
+    body: Option<Value>,
+}
+
+/// An app server that answers what the test scripts, by path prefix, and
+/// remembers every call.
+#[derive(Default)]
+struct FakeApp {
+    answers: Mutex<Vec<(String, ProviderResult<Vec<u8>>)>>,
+    statuses: Mutex<HashMap<String, u16>>,
+    seen: Mutex<Vec<Seen>>,
+}
+
+impl FakeApp {
+    fn answer(&self, prefix: &str, answer: ProviderResult<Vec<u8>>) {
+        let mut answers = lock(&self.answers);
+        answers.retain(|(known, _)| known != prefix);
+        answers.push((prefix.to_string(), answer));
+    }
+
+    fn json(&self, prefix: &str, value: Value) {
+        self.answer(prefix, Ok(serde_json::to_vec(&value).unwrap()));
+    }
+
+    fn manifest(&self, text: &str) {
+        let manifest = Manifest::from_toml(text).unwrap();
+        self.answer(
+            "/.well-known/paapeos/manifest",
+            Ok(serde_json::to_vec(&manifest).unwrap()),
+        );
+    }
+
+    fn seen(&self, prefix: &str) -> Vec<Seen> {
+        lock(&self.seen)
+            .iter()
+            .filter(|seen| seen.path.starts_with(prefix))
+            .cloned()
+            .collect()
+    }
+
+    fn reply(
+        &self,
+        call: AppCall<'_>,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> ProviderResult<Vec<u8>> {
+        assert_eq!(call.endpoint, ENDPOINT);
+        lock(&self.seen).push(Seen {
+            path: path.to_string(),
+            secret: call.secret.map(str::to_string),
+            actor: call.actor.map(|a| a.name.clone()),
+            body: body.map(|b| serde_json::from_slice(&b).unwrap()),
+        });
+        lock(&self.answers)
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix.as_str()))
+            .map_or_else(
+                || Err(ProviderError::NotFound(format!("{path}: HTTP 404"))),
+                |(_, answer)| answer.clone(),
+            )
+    }
+}
+
+#[async_trait]
+impl AppClient for FakeApp {
+    async fn get(&self, call: AppCall<'_>, path: &str) -> ProviderResult<Vec<u8>> {
+        self.reply(call, path, None)
+    }
+    async fn post(&self, call: AppCall<'_>, path: &str, body: Vec<u8>) -> ProviderResult<Vec<u8>> {
+        self.reply(call, path, Some(body))
+    }
+    async fn status(&self, url: &str, _: Duration) -> ProviderResult<u16> {
+        lock(&self.statuses)
+            .get(url)
+            .copied()
+            .ok_or_else(|| ProviderError::Unreachable("connection refused".into()))
+    }
+}
+
+struct World {
+    store: Arc<MemoryStore>,
+    app: Arc<FakeApp>,
+    apps: Apps,
+    i18n: I18n,
+    clock: Arc<ManualClock>,
+}
+
+fn operator() -> Principal {
+    Principal {
+        name: "owner".into(),
+        role: Role::Operator,
+    }
+}
+
+fn viewer() -> Principal {
+    Principal {
+        name: "guest".into(),
+        role: Role::Viewer,
+    }
+}
+
+async fn world_with(enabled: bool, hosts: &[&str]) -> World {
+    let store = Arc::new(MemoryStore::default());
+    let app = Arc::new(FakeApp::default());
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let finance: SectionDeclaration = toml::from_str(
+        "id = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n",
+    )
+    .unwrap();
+    let settings = AppsSettings {
+        platform: AppPlatform {
+            enabled,
+            allowed_hosts: hosts.iter().map(|h| (*h).to_string()).collect(),
+        },
+        sections: SectionCatalog::new(vec![finance]).unwrap(),
+        adapters: Vec::new(),
+        services: Vec::new(),
+        core: "0.10.0".parse().unwrap(),
+        limit: Duration::from_secs(2),
+        action_limit: ActionLimit {
+            burst: 1000,
+            window: Duration::from_secs(60),
+        },
+    };
+    let bus = Bus::new(store.clone(), clock.clone(), 1000, 8)
+        .await
+        .unwrap();
+    let apps = Apps::new(store.clone(), store.clone(), clock.clone(), settings)
+        .with_client(app.clone())
+        .with_events(Arc::new(bus));
+    World {
+        store,
+        app,
+        apps,
+        i18n: I18n::load().unwrap(),
+        clock,
+    }
+}
+
+async fn world() -> World {
+    world_with(true, &["192.0.2.40:8080", "wiki.example.com"]).await
+}
+
+impl World {
+    fn tx(&self) -> Texts<'_> {
+        Texts {
+            i18n: &self.i18n,
+            lang: Lang::En,
+            site: "",
+            adapters: &[],
+            caller: None,
+        }
+    }
+
+    async fn audit(&self) -> Vec<(String, String)> {
+        let mut events = self.store.recent(1000).await.unwrap();
+        events.reverse();
+        events
+            .into_iter()
+            .map(|e| (e.action, e.outcome.slug().to_string()))
+            .collect()
+    }
+
+    async fn events(&self) -> Vec<&'static str> {
+        let page: EventPage = self.store.read(0, 1000).await.unwrap();
+        page.events.iter().map(|e| e.kind.slug()).collect()
+    }
+
+    async fn install_http(&self, grants: Grants) -> Installed {
+        self.app.manifest(HTTP);
+        self.apps
+            .install(
+                &operator(),
+                InstallRequest {
+                    endpoint: Some(format!("{ENDPOINT}/")),
+                    grants,
+                    ..InstallRequest::default()
+                },
+            )
+            .await
+            .unwrap()
+    }
+}
+
+fn refusal(error: AppError) -> AppRefusal {
+    match error {
+        AppError::Refused(refusal) => refusal,
+        AppError::Unavailable(message) => panic!("unavailable: {message}"),
+    }
+}
+
+fn link_request() -> InstallRequest {
+    InstallRequest {
+        manifest: Some(LINK.to_string()),
+        ..InstallRequest::default()
+    }
+}
+
+#[tokio::test]
+async fn an_operator_installs_a_link_app_audited_and_published() {
+    let w = world().await;
+    let installed = w.apps.install(&operator(), link_request()).await.unwrap();
+    assert!(installed.secret.starts_with(SECRET_PREFIX));
+    assert_eq!(installed.secret.len(), SECRET_PREFIX.len() + 64);
+    assert!(installed.app.enabled());
+    assert_eq!(
+        installed.app.grants,
+        Grants::default(),
+        "nothing is granted unasked"
+    );
+    assert_eq!(installed.app.installed_by, "owner");
+    assert_eq!(
+        w.audit().await,
+        [
+            ("app.install".into(), "requested".into()),
+            ("app.install".into(), "succeeded".into())
+        ]
+    );
+    assert_eq!(w.events().await, ["action_ran", "app_installed"]);
+    assert_eq!(w.apps.list().await.unwrap().len(), 1);
+    let detail = w.apps.detail("wiki").await.unwrap();
+    assert_eq!(detail.manifests.len(), 1);
+    // The same id twice is a conflict, recorded.
+    let again = refusal(
+        w.apps
+            .install(&operator(), link_request())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(
+        (again.kind, again.field.as_deref()),
+        (AppRefusalKind::Conflict, Some("app.id"))
+    );
+    assert_eq!(w.audit().await.last().unwrap().1, "refused");
+}
+
+#[tokio::test]
+async fn only_an_operator_installs_and_only_when_the_platform_is_on() {
+    let w = world().await;
+    let refused = refusal(w.apps.install(&viewer(), link_request()).await.unwrap_err());
+    assert_eq!(refused.kind, AppRefusalKind::Forbidden);
+    assert_eq!(w.audit().await, [("app.install".into(), "refused".into())]);
+    let off = world_with(false, &[]).await;
+    let refused = refusal(
+        off.apps
+            .install(&operator(), link_request())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.kind, AppRefusalKind::Off);
+    assert!(off.apps.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_link_with_a_health_check_needs_its_host_allowed() {
+    let w = world_with(true, &["192.0.2.40:8080"]).await;
+    let refused = refusal(
+        w.apps
+            .install(&operator(), link_request())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.kind, AppRefusalKind::HostNotAllowed);
+    assert_eq!(refused.field.as_deref(), Some("entry.url"));
+}
+
+#[tokio::test]
+async fn an_http_app_is_installed_from_the_manifest_it_serves() {
+    let w = world().await;
+    let installed = w.install_http(Grants::default()).await;
+    assert_eq!(
+        installed.app.endpoint.as_deref(),
+        Some(ENDPOINT),
+        "normalised"
+    );
+    let fetched = w.app.seen("/.well-known/paapeos/manifest");
+    assert_eq!(fetched.len(), 1);
+    assert_eq!(
+        fetched[0].secret, None,
+        "the manifest is asked for without the secret"
+    );
+}
+
+#[tokio::test]
+async fn hostile_install_requests_are_refused_with_the_field() {
+    let w = world().await;
+    let install = |endpoint: &str, manifest: Option<&str>| InstallRequest {
+        endpoint: Some(endpoint.to_string()),
+        manifest: manifest.map(str::to_string),
+        ..InstallRequest::default()
+    };
+    let cases = [
+        (
+            install("http://192.0.2.99:8080", None),
+            AppRefusalKind::HostNotAllowed,
+            "endpoint",
+        ),
+        (
+            install("file:///etc/passwd", None),
+            AppRefusalKind::Invalid,
+            "endpoint",
+        ),
+        (
+            install("http://192.0.2.40:8080/?x=1", None),
+            AppRefusalKind::Invalid,
+            "endpoint",
+        ),
+        (
+            install(ENDPOINT, Some(LINK)),
+            AppRefusalKind::Invalid,
+            "endpoint",
+        ),
+    ];
+    for (request, kind, field) in cases {
+        let refused = refusal(w.apps.install(&operator(), request).await.unwrap_err());
+        assert_eq!(
+            (refused.kind, refused.field.as_deref()),
+            (kind, Some(field))
+        );
+    }
+    // An http manifest given as text is refused: it comes from the app.
+    let text = InstallRequest {
+        manifest: Some(HTTP.into()),
+        ..InstallRequest::default()
+    };
+    let refused = refusal(w.apps.install(&operator(), text).await.unwrap_err());
+    assert_eq!(refused.field.as_deref(), Some("manifest"));
+    // A served manifest that breaks a rule names the field.
+    let bad = serde_json::to_vec(&json!({"manifest_version": 1, "app": {}})).unwrap();
+    w.app.answer("/.well-known/paapeos/manifest", Ok(bad));
+    let refused = refusal(
+        w.apps
+            .install(&operator(), install(ENDPOINT, None))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(
+        (refused.kind, refused.field.as_deref()),
+        (AppRefusalKind::Invalid, Some("manifest"))
+    );
+    // A served manifest for another kind of entry is refused.
+    w.app.manifest(LINK);
+    let refused = refusal(
+        w.apps
+            .install(&operator(), install(ENDPOINT, None))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.field.as_deref(), Some("entry.kind"));
+    // An app that does not answer.
+    w.app.answer(
+        "/.well-known/paapeos/manifest",
+        Err(ProviderError::Unreachable("connection refused".into())),
+    );
+    let refused = refusal(
+        w.apps
+            .install(&operator(), install(ENDPOINT, None))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.kind, AppRefusalKind::Unreachable);
+    // A grant the manifest does not ask for.
+    w.app.manifest(HTTP);
+    let greedy = InstallRequest {
+        endpoint: Some(ENDPOINT.into()),
+        grants: Grants {
+            reads: vec![Capability::Vault],
+            ..Grants::default()
+        },
+        ..InstallRequest::default()
+    };
+    let refused = refusal(w.apps.install(&operator(), greedy).await.unwrap_err());
+    assert_eq!(refused.field.as_deref(), Some("grants.reads[0]"));
+    // A section this installation does not have.
+    w.app
+        .manifest(&HTTP.replace("section = \"finance\"", "section = \"games\""));
+    let refused = refusal(
+        w.apps
+            .install(&operator(), install(ENDPOINT, None))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.field.as_deref(), Some("app.section"));
+    assert!(w.apps.list().await.unwrap().is_empty());
+    assert!(w
+        .audit()
+        .await
+        .iter()
+        .all(|(_, outcome)| outcome == "refused"));
+}
+
+#[tokio::test]
+async fn updates_move_forward_and_never_grant_more() {
+    let w = world().await;
+    w.install_http(Grants::all(&Manifest::from_toml(HTTP).unwrap()))
+        .await;
+    let same = refusal(
+        w.apps
+            .update(&operator(), "personal-finance", UpdateRequest::default())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(same.kind, AppRefusalKind::Conflict);
+    w.app
+        .manifest(&HTTP.replace("version = \"1.2.0\"", "version = \"1.1.0\""));
+    let older = refusal(
+        w.apps
+            .update(&operator(), "personal-finance", UpdateRequest::default())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(older.field.as_deref(), Some("app.version"));
+    w.app
+        .manifest(&HTTP.replace("Personal finance\"", "Finance\""));
+    let changed = refusal(
+        w.apps
+            .update(&operator(), "personal-finance", UpdateRequest::default())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(changed.field.as_deref(), Some("app.version"));
+    // 1.3.0 no longer asks to read machines: that grant is dropped.
+    w.app.manifest(
+        &HTTP
+            .replace("version = \"1.2.0\"", "version = \"1.3.0\"")
+            .replace("reads = [\"machines\"]", ""),
+    );
+    let updated = w
+        .apps
+        .update(&operator(), "personal-finance", UpdateRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(updated.manifest.app.version.to_string(), "1.3.0");
+    assert!(updated.grants.reads.is_empty());
+    assert!(updated.grants.may_run("mark_paid") && updated.grants.notify);
+    assert_eq!(updated.revision, 2);
+    // The same version with fewer grants changes only the grants.
+    let fewer = UpdateRequest {
+        grants: Some(Grants::default()),
+        ..UpdateRequest::default()
+    };
+    let narrowed = w
+        .apps
+        .update(&operator(), "personal-finance", fewer)
+        .await
+        .unwrap();
+    assert_eq!(narrowed.grants, Grants::default());
+    assert_eq!(
+        w.apps
+            .detail("personal-finance")
+            .await
+            .unwrap()
+            .manifests
+            .len(),
+        2
+    );
+    assert!(w.events().await.contains(&"app_updated"));
+    let viewer_update = refusal(
+        w.apps
+            .update(&viewer(), "personal-finance", UpdateRequest::default())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(viewer_update.kind, AppRefusalKind::Forbidden);
+}
+
+#[tokio::test]
+async fn enable_disable_and_remove_are_audited_and_published() {
+    let w = world().await;
+    w.apps.install(&operator(), link_request()).await.unwrap();
+    let again = refusal(
+        w.apps
+            .set_enabled(&operator(), "wiki", true)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(again.kind, AppRefusalKind::Conflict);
+    let disabled = w
+        .apps
+        .set_enabled(&operator(), "wiki", false)
+        .await
+        .unwrap();
+    assert!(!disabled.enabled());
+    w.apps.set_enabled(&operator(), "wiki", true).await.unwrap();
+    w.apps.remove(&operator(), "wiki").await.unwrap();
+    let gone = refusal(w.apps.remove(&operator(), "wiki").await.unwrap_err());
+    assert_eq!(gone.kind, AppRefusalKind::NotFound);
+    let hostile = refusal(
+        w.apps
+            .remove(&operator(), "../../etc/passwd")
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(hostile.kind, AppRefusalKind::NotFound);
+    let actions: Vec<String> = w
+        .audit()
+        .await
+        .into_iter()
+        .map(|(a, o)| format!("{a} {o}"))
+        .collect();
+    assert!(actions.contains(&"app.disable succeeded".to_string()));
+    assert!(actions.contains(&"app.enable succeeded".to_string()));
+    assert!(actions.contains(&"app.remove succeeded".to_string()));
+    let events = w.events().await;
+    assert_eq!(
+        events.iter().filter(|e| **e == "app_state_changed").count(),
+        2
+    );
+    assert!(events.contains(&"app_removed"));
+}
+
+fn bills_screen() -> Value {
+    json!({"module": "vault", "title": "ignored", "blocks": [
+        {"type": "hero", "eyebrow": "Dec", "headline": "Two bills", "health": "degraded", "facts": []},
+        {"type": "cards", "title": "c", "style": "panel", "cards": []},
+        {"type": "table", "title": "Due", "note": null,
+         "columns": [{"label": "Bill", "numeric": false}],
+         "rows": [[{"type": "link", "text": "Power", "url": "javascript:alert(1)"}]]}
+    ]})
+}
+
+#[tokio::test]
+async fn an_app_screen_is_read_as_untrusted_data() {
+    let w = world().await;
+    let installed = w.install_http(Grants::default()).await;
+    w.app.json("/paapeos/v1/screens/bills", bills_screen());
+    let screen = w
+        .apps
+        .screen("personal-finance", "bills", &w.tx())
+        .await
+        .unwrap();
+    assert_eq!(screen.module, Module::Apps, "the core sets the module");
+    assert_eq!(screen.title, "Bills", "the manifest's title, not the app's");
+    assert_eq!(
+        screen.blocks.len(),
+        2,
+        "cards are not declared for this widget"
+    );
+    let Block::Table { rows, .. } = &screen.blocks[1] else {
+        panic!("a table")
+    };
+    assert_eq!(rows[0][0], Cell::text("Power"));
+    let call = &w.app.seen("/paapeos/v1/screens/bills")[0];
+    assert_eq!(call.secret.as_deref(), Some(installed.secret.as_str()));
+    // Reused for the widget's refresh_seconds.
+    w.apps
+        .screen("personal-finance", "bills", &w.tx())
+        .await
+        .unwrap();
+    assert_eq!(w.app.seen("/paapeos/v1/screens/bills").len(), 1);
+    let unknown = refusal(
+        w.apps
+            .screen("personal-finance", "secrets", &w.tx())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(unknown.kind, AppRefusalKind::NotFound);
+    // Garbage from the app is a failure of that widget only.
+    w.app.answer(
+        "/paapeos/v1/screens/budget",
+        Ok(b"<html>pwned</html>".to_vec()),
+    );
+    let broken = refusal(
+        w.apps
+            .screen("personal-finance", "budget", &w.tx())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(broken.kind, AppRefusalKind::Unreachable);
+    w.apps
+        .set_enabled(&operator(), "personal-finance", false)
+        .await
+        .unwrap();
+    let disabled = refusal(
+        w.apps
+            .screen("personal-finance", "bills", &w.tx())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(disabled.kind, AppRefusalKind::Disabled);
+}
+
+#[tokio::test]
+async fn a_host_taken_out_of_the_list_is_not_contacted_again() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    let narrowed = world_with(true, &[]).await;
+    // The same records, read by a server whose list no longer has the host.
+    let record = w
+        .store
+        .app(&AppId::new("personal-finance").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    narrowed.store.put_app(record, None).await.unwrap();
+    narrowed
+        .app
+        .json("/paapeos/v1/screens/bills", bills_screen());
+    let refused = refusal(
+        narrowed
+            .apps
+            .screen("personal-finance", "bills", &narrowed.tx())
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(refused.kind, AppRefusalKind::Unreachable);
+    assert!(narrowed.app.seen("/").is_empty());
+}
+
+#[tokio::test]
+async fn a_section_lists_its_apps_and_survives_a_failing_widget() {
+    let w = world().await;
+    let empty = w.apps.section_screen("finance", &w.tx()).await.unwrap();
+    assert!(
+        matches!(&empty.blocks[0], Block::Notice { text, .. } if text == "No app is installed in this section.")
+    );
+    w.install_http(Grants::default()).await;
+    w.app.answer(
+        "/paapeos/v1/screens/budget",
+        Err(ProviderError::Timeout("slow".into())),
+    );
+    let screen = w.apps.section_screen("finance", &w.tx()).await.unwrap();
+    assert_eq!(screen.title, "Finance");
+    let Block::Cards { cards, .. } = &screen.blocks[0] else {
+        panic!("cards")
+    };
+    assert_eq!(cards[0].title, "Personal finance");
+    assert!(matches!(
+        &screen.blocks[1],
+        Block::Notice {
+            tone: Tone::Failed,
+            ..
+        }
+    ));
+    let pt = Texts {
+        lang: Lang::Pt,
+        ..w.tx()
+    };
+    assert_eq!(
+        w.apps.section_screen("finance", &pt).await.unwrap().title,
+        "Finanças"
+    );
+    assert!(w.apps.section_screen("nowhere", &w.tx()).await.is_err());
+    let media = w.apps.section_screen("media", &w.tx()).await.unwrap();
+    assert_eq!(media.module, Module::Media);
+}
+
+fn params(value: Value) -> Map<String, Value> {
+    serde_json::from_value::<ActionRequest>(json!({ "params": value }))
+        .unwrap()
+        .params
+}
+
+#[tokio::test]
+async fn actions_need_a_grant_valid_params_and_are_audited_around_the_call() {
+    let w = world().await;
+    w.install_http(Grants {
+        actions: vec![LocalId::new("archive").unwrap()],
+        ..Grants::default()
+    })
+    .await;
+    let run = |action: &'static str, value: Value| {
+        let apps = &w.apps;
+        async move {
+            apps.run_action(&operator(), "personal-finance", action, params(value), "en")
+                .await
+        }
+    };
+    let not_granted = refusal(
+        run("mark_paid", json!({"bill": "power"}))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(not_granted.kind, AppRefusalKind::NotGranted);
+    let unknown = refusal(run("drop_tables", json!({})).await.unwrap_err());
+    assert_eq!(unknown.kind, AppRefusalKind::NotFound);
+    for (value, field) in [
+        (json!({}), "params.month"),
+        (json!({"month": "next"}), "params.month"),
+        (json!({"month": "current", "admin": true}), "params.admin"),
+        (json!({"month": 3}), "params.month"),
+        (
+            json!({"month": "current", "note": "x\u{0000}"}),
+            "params.note",
+        ),
+    ] {
+        let refused = refusal(run("archive", value).await.unwrap_err());
+        assert_eq!(
+            (refused.kind, refused.field.as_deref()),
+            (AppRefusalKind::Invalid, Some(field))
+        );
+    }
+    assert!(
+        w.app.seen("/paapeos/v1/actions").is_empty(),
+        "nothing refused reached the app"
+    );
+    w.app.json(
+        "/paapeos/v1/actions/archive",
+        json!({"outcome": "succeeded", "message": "Archived.\u{1b}[2J"}),
+    );
+    let done = run(
+        "archive",
+        json!({"month": "current", "note": "card number 1234"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done.event.outcome, AuditOutcome::Succeeded);
+    assert_eq!(done.event.action, "app.personal-finance.month.archive");
+    assert_eq!(done.event.target, "current");
+    assert_eq!(done.message.as_deref(), Some("Archived. [2J"));
+    let call = &w.app.seen("/paapeos/v1/actions/archive")[0];
+    assert_eq!(call.actor.as_deref(), Some("owner"));
+    assert_eq!(
+        call.body.as_ref().unwrap()["params"]["note"],
+        "card number 1234"
+    );
+    let audit = w.audit().await;
+    let tail: Vec<&str> = audit[audit.len() - 2..]
+        .iter()
+        .map(|(_, o)| o.as_str())
+        .collect();
+    assert_eq!(tail, ["requested", "succeeded"]);
+    assert!(
+        !format!("{:?}", w.store.recent(100).await.unwrap()).contains("1234"),
+        "a param marked audited = false is not stored"
+    );
+    // An answer that is not an outcome is a failure, recorded as such.
+    w.app.answer(
+        "/paapeos/v1/actions/archive",
+        Ok(b"{\"outcome\": \"maybe\"}".to_vec()),
+    );
+    let failed = run("archive", json!({"month": "previous"})).await.unwrap();
+    assert!(matches!(failed.event.outcome, AuditOutcome::Failed(_)));
+    w.app.answer(
+        "/paapeos/v1/actions/archive",
+        Err(ProviderError::Timeout("slow".into())),
+    );
+    let failed = run("archive", json!({"month": "previous"})).await.unwrap();
+    assert!(matches!(failed.event.outcome, AuditOutcome::Failed(_)));
+    let as_viewer = w
+        .apps
+        .run_action(
+            &viewer(),
+            "personal-finance",
+            "archive",
+            params(json!({"month": "current"})),
+            "en",
+        )
+        .await;
+    assert_eq!(
+        refusal(as_viewer.unwrap_err()).kind,
+        AppRefusalKind::Forbidden
+    );
+}
+
+#[tokio::test]
+async fn an_app_reads_back_only_what_it_was_granted() {
+    let w = world().await;
+    let installed = w
+        .install_http(Grants {
+            reads: vec![Capability::Machines],
+            ..Grants::default()
+        })
+        .await;
+    let id = w
+        .apps
+        .authorize_read(&installed.secret, Capability::Machines)
+        .await
+        .unwrap();
+    assert_eq!(id.as_str(), "personal-finance");
+    let other = refusal(
+        w.apps
+            .authorize_read(&installed.secret, Capability::Vault)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(other.kind, AppRefusalKind::NotGranted);
+    let stranger = refusal(
+        w.apps
+            .authorize_read("paapeos_app_guess", Capability::Machines)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(stranger.kind, AppRefusalKind::Forbidden);
+    w.apps
+        .set_enabled(&operator(), "personal-finance", false)
+        .await
+        .unwrap();
+    let disabled = refusal(
+        w.apps
+            .authorize_read(&installed.secret, Capability::Machines)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(disabled.kind, AppRefusalKind::Disabled);
+}
+
+#[tokio::test]
+async fn time_checks_health_and_reads_declared_events_once() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    lock(&w.app.statuses).insert(format!("{ENDPOINT}/paapeos/v1/health"), 200);
+    w.app.json("/paapeos/v1/events", json!({"events": [
+        {"id": "bill_due", "key": "power", "text": "Power is due.", "url": "https://finance.example.com/b", "resolved": false},
+        {"id": "undeclared", "key": "x", "text": "dropped"},
+        {"id": "bill_due", "key": "gas", "text": "Gas", "url": "javascript:alert(1)"},
+        "garbage"
+    ], "next": "c-2"}));
+    let tick = w.apps.tick().await.unwrap();
+    assert_eq!((tick.checked, tick.changed, tick.events), (1, 1, 2));
+    let app = w.apps.detail("personal-finance").await.unwrap().app;
+    assert_eq!(app.health, Some(Health::Up));
+    assert_eq!(app.events_cursor.as_deref(), Some("c-2"));
+    let page = w.store.read(0, 100).await.unwrap();
+    let app_events: Vec<&EventKind> = page
+        .events
+        .iter()
+        .map(|e| &e.kind)
+        .filter(|k| matches!(k, EventKind::AppEvent { .. }))
+        .collect();
+    assert!(
+        matches!(app_events[1], EventKind::AppEvent { url: None, .. }),
+        "a script address is dropped"
+    );
+    // Not due yet: nothing is asked.
+    let calls = w.app.seen("/paapeos/v1/events").len();
+    assert_eq!(w.apps.tick().await.unwrap(), AppsTick::default());
+    assert_eq!(w.app.seen("/paapeos/v1/events").len(), calls);
+    // A minute later the app is down and the cursor is sent back.
+    w.clock.advance(61);
+    lock(&w.app.statuses).clear();
+    let tick = w.apps.tick().await.unwrap();
+    assert_eq!(tick.changed, 1);
+    let asked = w.app.seen("/paapeos/v1/events");
+    assert_eq!(asked.last().unwrap().path, "/paapeos/v1/events?after=c-2");
+    assert!(
+        w.events()
+            .await
+            .iter()
+            .filter(|e| **e == "health_changed")
+            .count()
+            == 2
+    );
+}
+
+#[tokio::test]
+async fn search_keeps_only_declared_and_safe_results() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    w.app.json(
+        "/paapeos/v1/search",
+        json!({"results": [
+            {"kind": "bill", "title": "Power", "url": "https://finance.example.com/p"},
+            {"kind": "bill", "title": "Gas", "url": "javascript:x", "screen": "bills"},
+            {"kind": "password", "title": "nope"},
+            {"kind": "account", "title": "Checking", "screen": "not_a_screen"}
+        ]}),
+    );
+    let results = w.apps.search("po wer&x", &w.tx()).await.unwrap();
+    assert_eq!(results.hits.len(), 3);
+    assert_eq!(results.hits[1].url, None);
+    assert_eq!(
+        results.hits[1].screen.as_ref().map(LocalId::as_str),
+        Some("bills")
+    );
+    assert_eq!(results.hits[2].screen, None);
+    assert_eq!(
+        w.app.seen("/paapeos/v1/search")[0].path,
+        "/paapeos/v1/search?q=po%20wer%26x&limit=10"
+    );
+    assert!(
+        w.apps.search("x", &w.tx()).await.unwrap().hits.is_empty(),
+        "shorter than min_query"
+    );
+    assert!(w.apps.search("", &w.tx()).await.is_err());
+    assert!(w.apps.search(&"x".repeat(101), &w.tx()).await.is_err());
+}
+
+/// An audit log that cannot be written.
+struct NoAudit;
+
+#[async_trait]
+impl AuditLog for NoAudit {
+    async fn record(&self, _: AuditEvent) -> ProviderResult<()> {
+        Err(ProviderError::Unreachable("disk full".into()))
+    }
+    async fn recent(&self, _: usize) -> ProviderResult<Vec<AuditEvent>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_installed_when_the_request_cannot_be_audited() {
+    let w = world().await;
+    let apps = Apps::new(
+        w.store.clone(),
+        Arc::new(NoAudit),
+        w.clock.clone(),
+        w.apps.settings.clone(),
+    );
+    let error = apps.install(&operator(), link_request()).await.unwrap_err();
+    assert!(matches!(error, AppError::Unavailable(_)));
+    assert!(apps.list().await.unwrap().is_empty());
+}
