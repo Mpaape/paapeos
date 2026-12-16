@@ -239,7 +239,6 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         }
         let principal = match &session {
             Some(device) => Some(device.principal.clone()),
-            None if device => None,
             None => state.auth.verify(&token),
         };
         if let Some(principal) = principal {
@@ -252,6 +251,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 machine: None,
             }
         } else {
+            // A device credential is never a machine's.
             let machine = match state.pool() {
                 Some(pool) if !device => match pool.authenticate(&token).await {
                     Ok(machine) => machine,
