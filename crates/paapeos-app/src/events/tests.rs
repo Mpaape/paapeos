@@ -1,0 +1,322 @@
+use super::*;
+use paapeos_core::apps::{AppRecord, AppState, Grants, InstalledApp, LocalId, Manifest, Severity};
+use paapeos_core::model::Health;
+use paapeos_core::ports::ManualClock;
+use paapeos_store::MemoryStore;
+use std::time::Duration;
+use tokio::sync::Notify;
+
+fn task(n: u64) -> EventKind {
+    EventKind::TaskFinished {
+        task: n,
+        state: "succeeded".into(),
+    }
+}
+
+async fn bus(store: &Arc<MemoryStore>, retention: u64, capacity: usize) -> Arc<Bus> {
+    Arc::new(
+        Bus::new(
+            store.clone(),
+            Arc::new(ManualClock::new(1000)),
+            retention,
+            capacity,
+        )
+        .await
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn subscribers_read_every_event_in_order_at_their_own_pace() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let mut fast = bus.subscribe(0);
+    for n in 1..=5 {
+        bus.publish(task(n)).await.unwrap();
+    }
+    // A subscriber that joins late, from its cursor, still sees everything.
+    let mut late = bus.subscribe(2);
+    let page = fast.next(100).await.unwrap().unwrap();
+    assert_eq!(
+        page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5]
+    );
+    let page = late.next(2).await.unwrap().unwrap();
+    assert_eq!(
+        page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        [3, 4]
+    );
+    let page = late.next(2).await.unwrap().unwrap();
+    assert_eq!(page.events.iter().map(|e| e.seq).collect::<Vec<_>>(), [5]);
+    assert_eq!(late.cursor(), 5);
+    // Nothing new: next waits until something is published.
+    let waiting = tokio::time::timeout(Duration::from_millis(50), fast.next(10)).await;
+    assert!(waiting.is_err());
+    bus.publish(task(6)).await.unwrap();
+    let page = fast.next(10).await.unwrap().unwrap();
+    assert_eq!(page.events[0].seq, 6);
+    assert_eq!(bus.last(), 6);
+}
+
+#[tokio::test]
+async fn a_subscriber_behind_the_retention_is_told_how_many_it_missed() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 3, 4).await;
+    let mut slow = bus.subscribe(0);
+    for n in 1..=10 {
+        bus.publish(task(n)).await.unwrap();
+    }
+    let page = slow.next(100).await.unwrap().unwrap();
+    assert_eq!(page.missed, 7);
+    assert_eq!(
+        page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        [8, 9, 10]
+    );
+}
+
+/// A log whose appends wait for a gate, to see publishers wait.
+struct GatedLog {
+    inner: MemoryStore,
+    gate: Notify,
+    appending: AtomicU64,
+}
+
+#[async_trait]
+impl EventLog for GatedLog {
+    async fn append(&self, kind: EventKind, unix: u64, retention: u64) -> ProviderResult<Event> {
+        self.appending.fetch_add(1, Ordering::SeqCst);
+        self.gate.notified().await;
+        self.inner.append(kind, unix, retention).await
+    }
+    async fn read(&self, after: u64, limit: usize) -> ProviderResult<EventPage> {
+        self.inner.read(after, limit).await
+    }
+    async fn last(&self) -> ProviderResult<u64> {
+        self.inner.last().await
+    }
+}
+
+#[tokio::test]
+async fn publishers_wait_when_the_bus_is_full() {
+    let log = Arc::new(GatedLog {
+        inner: MemoryStore::default(),
+        gate: Notify::new(),
+        appending: AtomicU64::new(0),
+    });
+    let bus = Arc::new(
+        Bus::new(log.clone(), Arc::new(ManualClock::new(1)), 100, 1)
+            .await
+            .unwrap(),
+    );
+    let first = tokio::spawn({
+        let bus = bus.clone();
+        async move { bus.publish(task(1)).await }
+    });
+    let second = tokio::spawn({
+        let bus = bus.clone();
+        async move { bus.publish(task(2)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        log.appending.load(Ordering::SeqCst),
+        1,
+        "the second publisher waits for a place instead of queueing"
+    );
+    log.gate.notify_one();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(log.appending.load(Ordering::SeqCst), 2);
+    log.gate.notify_one();
+    assert_eq!(first.await.unwrap().unwrap().seq, 1);
+    assert_eq!(second.await.unwrap().unwrap().seq, 2);
+}
+
+struct BrokenLog;
+
+#[async_trait]
+impl EventLog for BrokenLog {
+    async fn append(&self, _: EventKind, _: u64, _: u64) -> ProviderResult<Event> {
+        Err(ProviderError::Unreachable("state store: disk full".into()))
+    }
+    async fn read(&self, after: u64, _: usize) -> ProviderResult<EventPage> {
+        Ok(EventPage {
+            events: Vec::new(),
+            next: after,
+            missed: 0,
+        })
+    }
+    async fn last(&self) -> ProviderResult<u64> {
+        Ok(0)
+    }
+}
+
+#[tokio::test]
+async fn a_publish_the_log_refuses_is_an_error_and_moves_nothing() {
+    let bus = Bus::new(Arc::new(BrokenLog), Arc::new(ManualClock::new(1)), 100, 2)
+        .await
+        .unwrap();
+    assert!(bus.publish(task(1)).await.is_err());
+    assert_eq!(bus.failures(), 1);
+    assert_eq!(bus.last(), 0);
+}
+
+const APP: &str = "manifest_version = 1\n[app]\nid = \"finance\"\nversion = \"1.0.0\"\nname = \"Finance\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\", \"notifications\"]\n[entry]\nkind = \"http\"\nprotocol = \"paapeos-app/1\"\n[permissions]\nnotify = true\n[[events]]\nid = \"bill_due\"\ntitle = \"Bill due\"\nseverity = \"warning\"\nnotify = \"opt_in\"\n[[events]]\nid = \"quiet\"\ntitle = \"Quiet\"\nseverity = \"info\"\n";
+
+fn installed(notify: bool, state: AppState) -> AppRecord {
+    AppRecord {
+        app: InstalledApp {
+            manifest: Manifest::from_toml(APP).unwrap(),
+            state,
+            grants: Grants {
+                notify,
+                ..Grants::default()
+            },
+            endpoint: Some("http://192.0.2.40:8080".into()),
+            service: None,
+            installed_by: "owner".into(),
+            installed_at: 1,
+            updated_at: 1,
+            revision: 1,
+            health: None,
+            events_cursor: None,
+        },
+        secret: "s".into(),
+    }
+}
+
+fn app_event(id: &str) -> EventKind {
+    EventKind::AppEvent {
+        app: AppId::new("finance").unwrap(),
+        event: LocalId::new(id).unwrap(),
+        key: "electricity".into(),
+        text: "Electricity is due.".into(),
+        severity: Severity::Warning,
+        resolved: false,
+        url: None,
+    }
+}
+
+async fn unread_ids(notifier: &Notifier, user: &str) -> Vec<u64> {
+    notifier
+        .list(user, true, 100)
+        .await
+        .unwrap()
+        .0
+        .iter()
+        .map(|n| n.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn people_get_only_the_topics_they_asked_for() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = Notifier::new(bus.clone(), store.clone(), Some(store.clone()));
+    notifier.subscribe("ana", vec![Topic::Tasks]).await.unwrap();
+    notifier.subscribe("bo", vec![Topic::Health]).await.unwrap();
+    bus.publish(task(1)).await.unwrap();
+    bus.publish(EventKind::HealthChanged {
+        subject: "metrics".into(),
+        from: Health::Up,
+        to: Health::Down,
+    })
+    .await
+    .unwrap();
+    assert_eq!(notifier.catch_up().await.unwrap(), 2);
+    assert_eq!(unread_ids(&notifier, "ana").await, [1]);
+    assert_eq!(unread_ids(&notifier, "bo").await, [2]);
+    assert!(unread_ids(&notifier, "nobody").await.is_empty());
+    // Catching up again delivers nothing twice.
+    assert_eq!(notifier.catch_up().await.unwrap(), 0);
+    assert_eq!(notifier.list("ana", false, 10).await.unwrap().1, 1);
+    assert_eq!(notifier.mark_read("ana", None).await.unwrap(), 1);
+    assert_eq!(notifier.list("ana", false, 10).await.unwrap().1, 0);
+}
+
+#[tokio::test]
+async fn an_app_notifies_only_when_granted_enabled_and_declared_opt_in() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = Notifier::new(bus.clone(), store.clone(), Some(store.clone()));
+    let topic = Topic::App(AppId::new("finance").unwrap());
+    notifier.subscribe("ana", vec![topic]).await.unwrap();
+    // Not installed: nothing.
+    bus.publish(app_event("bill_due")).await.unwrap();
+    // Installed without the grant: nothing.
+    store
+        .put_app(installed(false, AppState::Enabled), None)
+        .await
+        .unwrap();
+    bus.publish(app_event("bill_due")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert!(unread_ids(&notifier, "ana").await.is_empty());
+    // Granted and enabled: an opt-in event notifies, an `off` one does not.
+    let mut granted = installed(true, AppState::Enabled);
+    granted.app.revision = 2;
+    store.put_app(granted, Some(1)).await.unwrap();
+    bus.publish(app_event("bill_due")).await.unwrap();
+    bus.publish(app_event("quiet")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "ana").await, [3]);
+    // Disabled: nothing again.
+    let mut disabled = installed(true, AppState::Disabled);
+    disabled.app.revision = 3;
+    store.put_app(disabled, Some(2)).await.unwrap();
+    bus.publish(app_event("bill_due")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "ana").await, [3]);
+}
+
+#[tokio::test]
+async fn the_running_centre_delivers_as_events_come() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = Arc::new(Notifier::new(bus.clone(), store.clone(), None));
+    notifier.subscribe("ana", vec![Topic::Tasks]).await.unwrap();
+    let running = tokio::spawn(notifier.clone().run(Duration::from_millis(10)));
+    bus.publish(task(1)).await.unwrap();
+    bus.publish(task(2)).await.unwrap();
+    for _ in 0..100 {
+        if notifier.list("ana", true, 10).await.unwrap().1 == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(unread_ids(&notifier, "ana").await, [2, 1]);
+    running.abort();
+}
+
+#[tokio::test]
+async fn subscriptions_are_bounded_and_unique() {
+    let store = Arc::new(MemoryStore::default());
+    let notifier = Notifier::new(bus(&store, 100, 1).await, store.clone(), None);
+    let twice = notifier
+        .subscribe("ana", vec![Topic::Tasks, Topic::Tasks])
+        .await
+        .unwrap_err();
+    assert!(matches!(twice, SubscriptionError::Invalid(_)));
+    let many: Vec<Topic> = (0..=SUBSCRIPTIONS_MAX)
+        .map(|n| Topic::App(AppId::new(&format!("app-{n}")).unwrap()))
+        .collect();
+    assert!(notifier.subscribe("ana", many).await.is_err());
+    assert!(notifier.subscriptions("ana").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_cursor_past_the_end_of_the_log_hears_what_comes_next() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    // A client that saw event 500 of a log that started again empty.
+    let mut ahead = bus.subscribe(500);
+    for n in 1..=3 {
+        bus.publish(task(n)).await.unwrap();
+    }
+    let page = tokio::time::timeout(Duration::from_secs(2), ahead.next(10))
+        .await
+        .expect("the events come")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+}

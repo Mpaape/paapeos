@@ -331,6 +331,20 @@ impl Sessions {
         self.store.session(id).await.map_err(store_error)
     }
 
+    /// The session `id` if it is still live at `now`, without a secret:
+    /// for something that already proved it holds the session and asks
+    /// again while it lasts (an event stream). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn live(&self, id: &str, now: u64) -> Result<Option<SessionRecord>, SessionError> {
+        Ok(self
+            .session(id)
+            .await?
+            .filter(|record| now < self.policy.ends_at(record)))
+    }
+
     /// Opens a session at `now` (unix seconds) and records the sign-in.
     ///
     /// Expired sessions are dropped first. When the holder already has

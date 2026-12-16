@@ -1,8 +1,12 @@
-# DRAFT manifest, target paapeOS 0.10. paapeOS 0.9 does not read this file.
+# An app manifest (manifest_version 1, read by paapeOS 0.10 and later).
 #
-# A link: a tile on the network section that opens the router's admin page,
-# with a health check. No code, no permissions. In 0.9 the same tile is an
-# [[apps]] entry (name, url, category) in the configuration file.
+# A link: a tile in the network section that opens the router's admin page,
+# with a health check. No code, no permissions. Install it with
+#
+#     paapeos app install --manifest examples/widgets/router-admin/paapeos-app.toml
+#
+# and add the router's host to [app_platform] allowed_hosts so its health
+# can be checked.
 
 manifest_version = 1
 
@@ -12,13 +16,14 @@ version = "1.0.0"
 name = "Router"
 names = { es = "Router", pt = "Roteador" }
 summary = "The router's admin page."
+summaries = { es = "La página de administración del router.", pt = "A página de administração do roteador." }
 section = "network"
-icon = "icon.svg"
+icon = "network"
 levels = ["shortcut", "health"]
 
 [entry]
 kind = "link"
-url = "https://10.0.0.1"
+url = "https://192.0.2.1"
 
 [health]
 expect_status = [200, 401]

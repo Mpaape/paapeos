@@ -1,0 +1,16 @@
+manifest_version = 1
+
+[app]
+id = "metrics"
+version = "0.1.0"
+name = "Metrics"
+section = "monitoring"
+icon = "monitoring"
+levels = ["shortcut"]
+
+[entry]
+kind = "native"
+adapter = "prometheus"
+
+[permissions]
+provides = ["machines"]

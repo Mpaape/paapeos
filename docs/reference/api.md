@@ -16,7 +16,8 @@ paapeOS answers four kinds of client from one process:
 | AI agents | `/api/v1/context` and `/mcp` | Markdown, Model Context Protocol ([MCP reference](mcp.md)) |
 
 Reading is open by default; `[auth] mode = "token"` puts every route that is
-not `public` behind a token. One route changes something: the restart action.
+not `public` behind a token. Routes that change something (`act`) always
+need a token or a session, and the use case checks the role and audits.
 
 ## Routes
 
@@ -28,11 +29,16 @@ not `public` behind a token. One route changes something: the restart action.
 | `read` | anyone | a token or a session |
 | `act` | a token or a session | a token or a session |
 | `machine` | nobody (the pool is off) | a machine of the pool, with its own credential |
+| `app` | an installed app, with its own secret | an installed app, with its own secret |
 
 Whether the caller may carry out an action (the `operator` role) is decided
 by the action itself, which records the refusal. A machine's credential
 reaches only the `machine` routes, about that machine (see
-[Machine pool](#machine-pool)).
+[Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
+only the `app` route, and the use case decides what the app may read (see
+[Apps](#apps)); on any other route, and on every route while
+`[app_platform] enabled` is off, it is a bearer token that is not valid
+(401 `invalid_token`), even where reading is open.
 
 ### Pages (HTML for people)
 
@@ -54,6 +60,7 @@ reaches only the `machine` routes, about that machine (see
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
+| `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
@@ -127,6 +134,30 @@ reaches only the `machine` routes, about that machine (see
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
+
+### Apps, sections, events and notifications
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/sections` | api | read | Every section of the navigation, built-in and declared, in order |
+| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks |
+| `GET` | `/api/v1/apps/installed` | api | read | Every installed app: its manifest, state, grants and health |
+| `POST` | `/api/v1/apps/installed` | api | act | Install an app (endpoint or manifest, grants); operators; audited; answers its secret once |
+| `GET` | `/api/v1/apps/installed/{id}` | api | read | One installed app and every manifest it was installed with |
+| `PUT` | `/api/v1/apps/installed/{id}` | api | act | Update an app to a newer manifest, or change its grants; operators; audited |
+| `DELETE` | `/api/v1/apps/installed/{id}` | api | act | Remove an app; operators; audited |
+| `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
+| `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
+| `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
+| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params); operators; audited |
+| `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
+| `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
+| `GET` | `/api/v1/events` | api | read | A page of the event log (after, limit) |
+| `GET` | `/api/v1/events/stream` | api | read | The events as they happen, as server-sent events (Last-Event-ID or after) |
+| `GET` | `/api/v1/notifications` | api | act | The caller's notifications, newest first, and how many are unread (unread, limit) |
+| `POST` | `/api/v1/notifications/read` | api | act | Mark one of the caller's notifications read (id), or all of them |
+| `GET` | `/api/v1/notifications/subscriptions` | api | act | The topics the caller subscribed to |
+| `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics); nothing by default |
 
 ### MCP (AI agents)
 
@@ -371,6 +402,72 @@ and a failed section without `kind` (servers before 0.9), as `other`.
 
 An empty list inside `ready` means the provider answered and has nothing. It is never used to hide a failure.
 
+
+## Apps
+
+Apps are installed things, described by a manifest
+([manifest reference](app-manifest.md), [ADR 13](../adr/0013-app-manifest.md)).
+Installing is off until `[app_platform] enabled = true`; then only an
+operator installs, updates, removes, enables or disables an app, and each of
+these is audited as `app.install`, `app.update`, `app.remove`, `app.enable`
+or `app.disable`.
+
+**Install.** An app served over HTTP is installed from its address; the
+server reads the manifest the app serves at
+`/.well-known/paapeos/manifest`. A link or native app is installed from its
+manifest (TOML). Nothing is granted that the request does not name:
+
+```json
+POST /api/v1/apps/installed
+{ "endpoint": "http://192.0.2.40:8080",
+  "grants": { "reads": [], "actions": ["mark_paid"], "notify": true } }
+```
+
+The answer (`201`) holds the app and its `secret`, shown this once: the app
+checks it on every call of the server, and sends it to read back what it
+was granted.
+
+**Update.** `PUT /api/v1/apps/installed/{id}` with only `grants` changes
+the grants and nothing else: the app is not asked, so an operator can always
+narrow what an app may do, even when it is down or no longer fits the
+installation. With `{}` it reads an HTTP app's manifest again (or takes
+`manifest` for the others): a newer version replaces the installed one and
+keeps only the grants the new manifest still asks for unchanged; an older
+version, or a changed manifest under the same version, is refused.
+
+**Refusals** are `{"error", "kind", "message", "field"}`:
+
+| `kind` | Status | When |
+|---|---|---|
+| `forbidden` | 403 | not an operator, or not an app's secret |
+| `not_granted` | 403 | the operator did not grant this to the app |
+| `off` | 404 | `[app_platform] enabled = false` |
+| `not_found` | 404 | no such app, widget, action, section or capability |
+| `conflict` | 409 | installed already, not newer, or changed by someone else first |
+| `disabled` | 409 | the app is disabled |
+| `invalid` | 400 | the request or the manifest breaks a rule; `field` names which, such as `app.section` or `grants.actions[0]` |
+| `host_not_allowed` | 400 | the address is not in `[app_platform] allowed_hosts` |
+| `not_offered` | 400 | the app does not offer this (its entry kind or levels) |
+| `unreachable` | 502 | the app did not answer, or answered something that is not valid |
+| `too_many` | 429 | too many actions in a short time |
+
+**Events** (`GET /api/v1/events`) come in pages of `{events, next,
+missed}`: ask again with `after=<next>`. `missed` counts the events the
+log's retention dropped before they could be read. The stream
+(`GET /api/v1/events/stream`) sends each event as a server-sent event whose
+`id` is its sequence number and whose `event` is its kind; a client that
+reconnects with `Last-Event-ID` misses nothing the log still keeps, and a
+`missed` event says how many it did. A stream checks the caller's token or
+session again before it sends anything, ends once they no longer let the
+caller read, and ends anyway after ten minutes: an `EventSource` comes back
+by itself with its `Last-Event-ID`. At most 64 streams are open at once,
+and at most 8 for one caller (callers without a name, in open mode, share
+one share), so no caller can take them all.
+
+**Notifications** belong to the caller (a token or a session): nobody is
+subscribed to anything until they `PUT` their topics: `health`, `actions`,
+`apps`, `tasks` or `app:<id>`. An app's events notify only while it is
+enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors
 

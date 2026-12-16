@@ -50,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         server: ServerSettings::default(),
         auth: Auth::default(),
         i18n: I18n::load()?,
+        sections: paapeos_core::sections::SectionCatalog::default(),
         version: env!("CARGO_PKG_VERSION"),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;

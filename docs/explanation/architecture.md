@@ -49,7 +49,7 @@ the core.
 | `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the aggregates of the JSON API (`api`), the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit, reuses each module's data for a few seconds, and builds every screen as blocks (`screens`). | core |
 | `paapeos-providers` | Outbound adapters, one module per kind of service, and the registry that builds them from `[[services]]`. Reads `[http]`, and migrates the deprecated `[providers]` section. | core |
-| `paapeos-store` | paapeOS's own state: the audit log, the health history, the browser sessions, the machine pool's machines, tasks, attempts and output, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
+| `paapeos-store` | paapeOS's own state: the audit log, the health history, the browser sessions, the machine pool's machines, tasks, attempts and output, the installed apps and their manifests, the event log, notifications, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
 | `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, one renderer of screen blocks. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | The composition root: splits the configuration file between the layers, builds the configured adapters and the store, serves. | all |
 | `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types, all from `paapeos-core` (`model`, `api`, `presentation::ui`). | core |
@@ -164,6 +164,19 @@ The look is one stylesheet of design tokens (CSS custom properties) with a
 light and a dark theme, system fonts and inline SVG icons; phones get a
 bottom tab bar and tables that become cards. See
 `crates/paapeos-web/assets/app.css` and [UI in blocks](ui-blocks.md).
+
+## Apps and events
+
+Installed apps are use cases too (`paapeos_app::apps`): an operator
+installs, updates, removes, enables and disables them, each audited; their
+grants are enforced there; what an app sends over the app protocol
+(`paapeos_providers::app_protocol`, behind the `AppClient` port) is read as
+untrusted data. Built-in modules and apps publish typed events on a bus
+(`paapeos_app::events::Bus`, the `EventSink` port) over a durable log in the
+store; the notification centre and the event stream follow that log from
+their own cursors. Sections are data: the built-in modules plus
+`[[sections]]`. See [widgets and apps](widgets-and-apps.md) and ADR 13 to
+ADR 16.
 
 ## Decisions
 

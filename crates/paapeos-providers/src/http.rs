@@ -68,7 +68,23 @@ pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResu
         .timeout(Duration::from_secs(config.timeout_seconds.max(1)))
         .redirect(policy)
         .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
-    for path in config.extra_ca_files.iter().chain(extra_ca) {
+    builder = trust_extra_cas(builder, config.extra_ca_files.iter().chain(extra_ca))?;
+    builder
+        .build()
+        .map_err(|error| ProviderError::Invalid(format!("cannot build HTTP client: {error}")))
+}
+
+/// `builder`, trusting the certificate authorities in the PEM files of
+/// `paths` too.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when a file cannot be read or parsed.
+pub(crate) fn trust_extra_cas<'a>(
+    mut builder: reqwest::ClientBuilder,
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+) -> ProviderResult<reqwest::ClientBuilder> {
+    for path in paths {
         let pem = std::fs::read(path).map_err(|error| {
             ProviderError::Invalid(format!("cannot read CA file {}: {error}", path.display()))
         })?;
@@ -79,9 +95,7 @@ pub fn client(config: &HttpSettings, extra_ca: Option<&PathBuf>) -> ProviderResu
             builder = builder.add_root_certificate(certificate);
         }
     }
-    builder
-        .build()
-        .map_err(|error| ProviderError::Invalid(format!("cannot build HTTP client: {error}")))
+    Ok(builder)
 }
 
 /// Whether a redirect from `from` to `to` may be followed: same host, and

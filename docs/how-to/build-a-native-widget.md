@@ -1140,8 +1140,9 @@ of the steps above, expect these files:
 | `docs/reference/api.md`, `mcp.md`, `cli.md`, `cli-tui-parity.md` | Rows that tests check. |
 
 Run `cargo build --workspace` after adding the variant and follow the
-errors. In 0.10, sections by manifest are planned to replace this list; see
-[the widget manifest draft](../reference/widget-manifest.md).
+errors. Since 0.10 a section needs no code: declare it in `[[sections]]`
+([ADR 16](../adr/0016-sections-as-data.md)). A module of its own still
+does, because it has a use case and a screen.
 
 ## Next
 
@@ -1149,6 +1150,6 @@ errors. In 0.10, sections by manifest are planned to replace this list; see
   build.
 - [Widgets and apps](../explanation/widgets-and-apps.md): the levels a widget
   can reach, now and in 0.10.
-- [Widget manifest (draft)](../reference/widget-manifest.md): the 0.10 format
-  for this same widget, in
+- [App manifest](../reference/app-manifest.md): the 0.10 format that places
+  this same adapter as an installed app, in
   [`examples/widgets/rss-reader/paapeos-app.toml`](../../examples/widgets/rss-reader/paapeos-app.toml).

@@ -111,8 +111,12 @@ operating systems). Update `CHANGELOG.md` and the docs in the same change.
    tokens for machines and agents. Roles come from provider groups. The
    apps it lists should sign in through the same provider, so nobody
    re-authenticates per app. Nothing downstream may invent its own login.
-3. App and section manifests, per-app permissions, event bus
-   (draft: [docs/reference/widget-manifest.md](docs/reference/widget-manifest.md)).
+3. App and section manifests, per-app permissions, event bus: in place
+   (sections as data, the manifest contract, install and the app protocol,
+   grants, the event bus and the notification centre). See
+   [docs/reference/app-manifest.md](docs/reference/app-manifest.md) and
+   ADR 13 to 16; the hostile-app end-to-end test is
+   `crates/paaped/tests/apps_end_to_end.rs`.
 4. Communications: one outbound port with channel adapters (SMTP e-mail,
    push, webhook, the in-app notification centre). A message has a kind
    (alert, notice, transactional, digest) and policy routes kinds to

@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod apps;
 pub mod args;
 pub mod commands;
 pub mod config;
@@ -34,6 +35,12 @@ impl Texts {
             i18n: Arc::new(I18n::load().expect("the built-in locale files are valid")),
             lang,
         }
+    }
+
+    /// The language the texts are in.
+    #[must_use]
+    pub fn lang(&self) -> Lang {
+        self.lang
     }
 
     /// One text.

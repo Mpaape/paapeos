@@ -16,6 +16,8 @@ Each row is classified for the terminal interface:
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
 
+Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
+
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
 
 | Method | Path | Command | TUI | How |
@@ -80,6 +82,26 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/inventory` | `paapeos inventory` | Gap | no screen yet; paapeos inventory |
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
+| `GET` | `/sections/{id}` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/api/v1/sections` | `paapeos sections` | Gap | a reference, not a state |
+| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/api/v1/apps/installed` | `paapeos app list` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `POST` | `/api/v1/apps/installed` | `paapeos app install` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `GET` | `/api/v1/apps/installed/{id}` | `paapeos app show` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `PUT` | `/api/v1/apps/installed/{id}` | `paapeos app update` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `DELETE` | `/api/v1/apps/installed/{id}` | `paapeos app remove` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `POST` | `/api/v1/apps/installed/{id}/enable` | `paapeos app enable` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `POST` | `/api/v1/apps/installed/{id}/disable` | `paapeos app disable` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | `paapeos app screen` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | `paapeos app run` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `GET` | `/api/v1/apps/search` | `paapeos app search` | Gap | no global search in the interface yet; its line filter (/) searches the open screen |
+| `GET` | `/api/v1/apps/self/capabilities/{capability}` | none | Gap | called by an installed app, with its own secret |
+| `GET` | `/api/v1/events` | `paapeos events` | Gap | a feed to follow, for a terminal of its own: paapeos events --follow |
+| `GET` | `/api/v1/events/stream` | `paapeos events --follow` | Gap | a feed to follow, for a terminal of its own: paapeos events --follow |
+| `GET` | `/api/v1/notifications` | `paapeos notifications list` | Gap | a person's own list, with the command |
+| `POST` | `/api/v1/notifications/read` | `paapeos notifications read` | Gap | a person's own list, with the command |
+| `GET` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscriptions` | Gap | a person's own list, with the command |
+| `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
 | `POST` | `/api/v1/pool/enrolments` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/api/v1/pool/machines` | `paapeos pool machines` | TUI | tab **pool**: the machines, with CPU and memory meters |
 | `GET` | `/api/v1/pool/machines/{id}` | `paapeos pool show` | TUI | tab **pool**: Enter on a machine |

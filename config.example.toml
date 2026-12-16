@@ -67,9 +67,10 @@ remember_max_days = 90
 restart_namespaces = []    # e.g. ["apps", "media"]
 
 # ---- State --------------------------------------------------------------------
-# paapeOS's own database: the audit log, the health history of every
-# service and the browser sessions. Without `path` they are kept in memory
-# and lost on restart.
+# paapeOS's own database: the audit log, the health history, the browser
+# sessions, events, notifications and, when they are on, the machine pool and
+# installed apps with their secrets. Without `path` all of it is kept in
+# memory and lost on restart.
 [state]
 # path = "/var/lib/paapeos/state.redb"
 history_days = 7           # 0 keeps no history
@@ -279,6 +280,24 @@ machine_labels = { trust = "builds" }
 # key = "example.org/gpu"
 # operator = "Exists"
 # effect = "NoSchedule"
+
+# Installed apps (ADR 13, ADR 14): off by default. Only an operator installs
+# an app, and paapeOS contacts an app only at a host listed here.
+# [app_platform]
+# enabled = true
+# allowed_hosts = ["192.0.2.40:8080", "wiki.example.com"]
+
+# Sections of the navigation besides the built-in ones (ADR 16). Apps name
+# the section they show in.
+# [[sections]]
+# id = "finance"
+# icon = "wallet"
+# order = 35                      # built-in sections are 10, 20, 30...
+# names = { en = "Finance", es = "Finanzas", pt = "Finanças" }
+
+# The event log (ADR 15): how many events it keeps.
+# [events]
+# retention = 10000
 
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.

@@ -1,5 +1,6 @@
 //! What can go wrong when talking to a paapeOS server.
 
+use paapeos_core::api::apps::AppRefusal;
 use paapeos_core::api::pool::{PoolRefusal, PoolRefusalKind};
 
 /// An error from [`Client`](crate::Client).
@@ -54,6 +55,15 @@ pub enum ClientError {
         /// The server's refusal.
         refusal: PoolRefusal,
     },
+    /// A call about apps, sections, events or notifications was refused,
+    /// with a word a client can act on and the field at fault.
+    #[error("refused ({}): {}", refusal.kind.slug(), refusal.message)]
+    AppRefused {
+        /// The HTTP status code.
+        status: u16,
+        /// The server's refusal.
+        refusal: AppRefusal,
+    },
     /// The MCP endpoint answered with a JSON-RPC error.
     #[error("MCP error {code}: {message}")]
     Mcp {
@@ -79,7 +89,7 @@ impl ClientError {
             ClientError::NotFound(_) => "not_found",
             ClientError::Status { .. } => "status",
             ClientError::Decode { .. } => "decode",
-            ClientError::Refused { .. } => "refused",
+            ClientError::Refused { .. } | ClientError::AppRefused { .. } => "refused",
             ClientError::Mcp { .. } => "mcp",
         }
     }
@@ -98,6 +108,14 @@ impl ClientError {
     /// (`{"kind": ..., "message": ...}`) gives [`ClientError::Refused`]
     /// whatever the status, because its kind says more than the status.
     pub(crate) fn from_status(status: u16, path: &str, body: &str) -> ClientError {
+        let about_apps = ["/apps/", "/apps?", "/sections", "/events", "/notifications"]
+            .iter()
+            .any(|part| path.contains(part));
+        if about_apps {
+            if let Ok(refusal) = serde_json::from_str::<AppRefusal>(body) {
+                return ClientError::AppRefused { status, refusal };
+            }
+        }
         if let Ok(refusal) = serde_json::from_str::<PoolRefusal>(body) {
             return ClientError::Refused { status, refusal };
         }
@@ -154,5 +172,20 @@ mod tests {
         let newer = ClientError::from_status(429, "/x", r#"{"kind": "slow_down", "message": "m"}"#);
         assert_eq!(newer.refusal(), Some(PoolRefusalKind::Unknown));
         assert_eq!(ClientError::Unauthorized("x".into()).refusal(), None);
+    }
+
+    #[test]
+    fn an_app_refusal_keeps_its_kind_and_field() {
+        let body = r#"{"error": "e", "kind": "invalid", "message": "manifest field app.section is wrong", "field": "app.section"}"#;
+        let error = ClientError::from_status(400, "api/v1/apps/installed", body);
+        let ClientError::AppRefused { refusal, .. } = &error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(refusal.field.as_deref(), Some("app.section"));
+        assert_eq!(error.kind(), "refused");
+        assert_eq!(
+            error.to_string(),
+            "refused (invalid): manifest field app.section is wrong"
+        );
     }
 }

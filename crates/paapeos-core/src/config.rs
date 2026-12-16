@@ -28,6 +28,7 @@
 
 use crate::model::WorkloadRef;
 use crate::pool::PoolSettings;
+use crate::sections::{SectionCatalog, SectionDeclaration};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -79,6 +80,84 @@ pub struct Config {
     /// default.
     #[serde(default)]
     pub pool: PoolSettings,
+    /// `[[sections]]`: sections of the navigation besides the built-in ones.
+    /// None by default.
+    #[serde(default)]
+    pub sections: Vec<SectionDeclaration>,
+    /// `[app_platform]`: whether apps may be installed, and where an app
+    /// served over HTTP may live. Off by default.
+    #[serde(default)]
+    pub app_platform: AppPlatform,
+    /// `[events]`: how many events the event log keeps.
+    #[serde(default)]
+    pub events: Events,
+}
+
+/// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
+/// installation from before 0.10 behaves the same.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::config::Config;
+///
+/// let config = Config::from_toml(
+///     "[app_platform]\nenabled = true\nallowed_hosts = [\"192.0.2.40:8080\"]\n",
+/// ).unwrap();
+/// assert!(config.app_platform.enabled);
+/// assert!(config.app_platform.allows_host("192.0.2.40:8080"));
+/// assert!(!config.app_platform.allows_host("192.0.2.41:8080"));
+/// assert!(!Config::default().app_platform.enabled);
+/// ```
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppPlatform {
+    /// Whether operators may install apps. `false` (the default) refuses
+    /// every install; apps installed before keep their records but are not
+    /// contacted.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The only places an app served over HTTP may live, as `host` or
+    /// `host:port` (`192.0.2.40:8080`, `finance.example.com`). paapeOS
+    /// contacts no other address for an app, so installing one cannot point
+    /// the server at an arbitrary host. Empty refuses every app served over
+    /// HTTP.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+}
+
+impl AppPlatform {
+    /// Whether `authority` (`host` or `host:port`, lowercase) is one of
+    /// [`allowed_hosts`](AppPlatform::allowed_hosts).
+    #[must_use]
+    pub fn allows_host(&self, authority: &str) -> bool {
+        self.allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(authority))
+    }
+}
+
+/// `[events]`: the event log (ADR 15).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Events {
+    /// How many events the log keeps; the oldest are dropped beyond it. From
+    /// 100 to 1 000 000, 10 000 by default. The audit log is separate and
+    /// keeps everything.
+    #[serde(default = "default_retention")]
+    pub retention: u64,
+}
+
+impl Default for Events {
+    fn default() -> Events {
+        Events {
+            retention: default_retention(),
+        }
+    }
+}
+
+fn default_retention() -> u64 {
+    10_000
 }
 
 /// `[actions]`: what an operator may do. Everything is off by default.
@@ -416,9 +495,10 @@ impl Config {
     ///
     /// As [`Config::from_toml`].
     pub fn from_table(table: toml::Table) -> Result<Config, ConfigError> {
-        let config: Config = toml::Value::Table(table)
-            .try_into()
-            .map_err(|error: toml::de::Error| ConfigError::Parse(error.to_string()))?;
+        // Read strictly: a key no type knows is refused with its path, even
+        // in the types a client reads leniently from the API.
+        let config: Config = crate::strict::toml_value(toml::Value::Table(table))
+            .map_err(|error| ConfigError::Parse(error.to_string()))?;
         config.validate()?;
         Ok(config)
     }
@@ -435,6 +515,25 @@ impl Config {
     ///
     /// [`ConfigError::Invalid`] naming the first key that breaks a rule.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        SectionCatalog::new(self.sections.clone())
+            .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        if !(100..=1_000_000).contains(&self.events.retention) {
+            return Err(ConfigError::Invalid(
+                "events.retention must be from 100 to 1000000".to_string(),
+            ));
+        }
+        for (index, host) in self.app_platform.allowed_hosts.iter().enumerate() {
+            let valid = !host.is_empty()
+                && host.len() <= 255
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+            if !valid {
+                return Err(ConfigError::Invalid(format!(
+                    "app_platform.allowed_hosts[{index}] must be a host or host:port, without a scheme or a path"
+                )));
+            }
+        }
         let mut urls: Vec<(&str, &str)> = Vec::new();
         for app in &self.apps {
             urls.push(("apps.url", app.url.as_str()));
@@ -614,5 +713,38 @@ mod tests {
         )
         .is_err());
         assert!(Config::from_toml("[pool]\nenable = true\n").is_err());
+    }
+
+    #[test]
+    fn new_sections_are_off_and_empty_by_default() {
+        let config = Config::from_toml("").unwrap();
+        assert!(config.sections.is_empty());
+        assert!(!config.app_platform.enabled && config.app_platform.allowed_hosts.is_empty());
+        assert_eq!(config.events.retention, 10_000);
+    }
+
+    #[test]
+    fn sections_apps_and_events_are_checked() {
+        let section = "[[sections]]\nid = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n";
+        assert_eq!(Config::from_toml(section).unwrap().sections.len(), 1);
+        let twice = format!("{section}{section}");
+        let error = Config::from_toml(&twice).unwrap_err().to_string();
+        assert!(error.contains("sections[1].id"), "{error}");
+        let builtin = section.replace("finance", "vault");
+        assert!(Config::from_toml(&builtin).is_err());
+        assert!(Config::from_toml("[events]\nretention = 5\n").is_err());
+        for bad in ["http://192.0.2.1", "192.0.2.1/x", "", "a b"] {
+            let text = format!("[app_platform]\nallowed_hosts = [{bad:?}]\n");
+            let error = Config::from_toml(&text).unwrap_err().to_string();
+            assert!(
+                error.contains("app_platform.allowed_hosts[0]"),
+                "{bad}: {error}"
+            );
+        }
+        let hosts =
+            Config::from_toml("[app_platform]\nallowed_hosts = [\"Finance.Example.com\"]\n")
+                .unwrap();
+        assert!(hosts.app_platform.allows_host("finance.example.com"));
+        assert!(Config::from_toml("[app_platform]\nroot = true\n").is_err());
     }
 }

@@ -20,6 +20,10 @@ a new status.
 | [10](0010-agent-protocol.md) | The agent protocol: pull only, single-use enrolment, fenced attempts | 2026-12-15 | Proposed |
 | [11](0011-copy-buttons.md) | Copy buttons, revealed by the page's one script | 2026-12-15 | Proposed |
 | [12](0012-remembered-devices.md) | Remembered devices, and signing in from another device | 2026-12-15 | Proposed |
+| [13](0013-app-manifest.md) | The app manifest is a versioned, closed contract | 2026-12-15 | Proposed |
+| [14](0014-app-protocol.md) | The app protocol over HTTP, and its threat model | 2026-12-15 | Proposed |
+| [15](0015-event-bus.md) | A typed event bus over a durable log | 2026-12-15 | Proposed |
+| [16](0016-sections-as-data.md) | Sections are declared values | 2026-12-15 | Proposed |
 | [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed |
 
 ## Writing a new record

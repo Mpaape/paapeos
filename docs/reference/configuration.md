@@ -126,7 +126,9 @@ See [allow the restart action](../how-to/allow-restart.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `path` | path | none | The redb file for the audit log, the health history and the browser sessions. Without it they are kept in memory and lost on restart. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. |
+| `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the browser sessions, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. Back it up and keep it private: it holds credentials. |
+| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health is sampled in the background only while this is above `0` or `[app_platform] enabled` is on (for the `health` events). |
+| `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
 may ask for at most 10 actions a minute, refusals included, and only the
@@ -135,8 +137,6 @@ minute (a few hundred bytes each). To start a new log, stop paaped and move
 the file away; the health history starts again with it. In memory the log
 keeps the latest 10 000 events, and a refusal is dropped before any event
 of an action that was requested, succeeded or failed.
-| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. |
-| `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 ## `[pool]`
 
@@ -219,6 +219,36 @@ the permissions in `deploy/kubernetes/pool-jobs.yaml`; see
 | `url` | string | in-cluster | The API server's URL. |
 | `token_file` | path | the pod's service account token | The token to send. |
 | `ca_file` | path | the pod's CA in the cluster, the system's with `url` | The API server's certificate authority. |
+
+## `[app_platform]`
+
+Installed apps ([ADR 13](../adr/0013-app-manifest.md), [ADR 14](../adr/0014-app-protocol.md)). Off by default: a server from before 0.10 behaves the same. Installing, updating, removing, enabling and disabling an app needs an operator's token and is audited.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether operators may install apps, and whether installed apps are asked, checked and shown. Off, installed apps keep their records and are contacted by nothing. |
+| `allowed_hosts` | list of strings | `[]` | The only places paapeOS contacts for an app, as `host` or `host:port` (`192.0.2.40:8080`, `finance.example.com`), compared without case: an app served over HTTP, and the health check of a link app. Checked at install and on every call, so taking a host out stops its app at once. A name is resolved by paapeOS, which refuses one that resolves to loopback, link-local or multicast addresses; list names only from a DNS zone you trust, or list addresses. Empty refuses every app served over HTTP. |
+
+How to: [install your first app](../tutorials/install-an-app.md), [build an app served over HTTP](../how-to/build-an-http-app.md).
+
+## `[[sections]]`
+
+Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-sections-as-data.md)). None by default. Apps are placed in a section by their manifest (`app.section`).
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | string | yes | A lowercase letter, then lowercase letters, digits and `-`, 2 to 32 characters. Not the id of a built-in section (`overview`, `apps`, `media`, `code`, `agents`, `infra`, `pool`, `storage`, `network`, `monitoring`, `ml`, `vault`, `services`) nor a reserved one (`actions`, `admin`, `api`, `assets`, `healthz`, `lang`, `login`, `logout`, `mcp`, `refresh`, `sections`, `settings`, `theme`, `well-known`). |
+| `names` | table | yes | `{ en = "...", es = "...", pt = "..." }`, each 1 to 60 characters. |
+| `icon` | string | yes | A name of the interface's icon set (`apps`, `media`, `code`...); an unknown name is drawn as a neutral shape. |
+| `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
+
+## `[events]`
+
+The event log ([ADR 15](../adr/0015-event-bus.md)), kept in the `[state]` store.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `retention` | integer | `10000` | Events kept, from 100 to 1 000 000; the oldest are dropped beyond it. The audit log is separate and keeps everything. |
 
 ## `[[services]]`
 

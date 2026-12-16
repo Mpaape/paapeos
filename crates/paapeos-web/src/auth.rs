@@ -767,6 +767,23 @@ impl Auth {
         })
     }
 
+    /// Whether the session `id`, which a request already proved it holds,
+    /// is still live at `now` with its token still configured. Reads only:
+    /// no secret is presented, so none is renewed or retired.
+    pub(crate) async fn session_live(&self, id: &str, now: u64) -> bool {
+        let Some(sessions) = self.sessions.as_ref() else {
+            return false;
+        };
+        match sessions.live(id, now).await {
+            Ok(Some(record)) => self.still_valid(&record).is_ok(),
+            Ok(None) => false,
+            Err(error) => {
+                report(&error);
+                false
+            }
+        }
+    }
+
     /// Whether the token `record` was opened with is still configured, with
     /// the same role: the principal it gives now, or why not.
     fn still_valid(&self, record: &SessionRecord) -> Result<Principal, String> {

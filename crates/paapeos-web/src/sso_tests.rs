@@ -167,6 +167,7 @@ fn server(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool) -> Router 
         server: ServerSettings::default(),
         auth,
         i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
     })
 }

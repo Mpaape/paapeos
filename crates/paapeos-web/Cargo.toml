@@ -17,6 +17,7 @@ axum.workspace = true
 maud.workspace = true
 paapeos-app.workspace = true
 paapeos-core.workspace = true
+futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

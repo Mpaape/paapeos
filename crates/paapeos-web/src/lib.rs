@@ -26,6 +26,7 @@ use paapeos_app::Service;
 use paapeos_core::config::Config;
 use paapeos_core::model::{time, Module, Principal, Role};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::AdapterInfo;
 use routes::{Access, Kind};
 pub use settings::ServerSettings;
@@ -56,6 +57,8 @@ pub struct AppState {
     pub auth: Auth,
     /// The interface texts in every language.
     pub i18n: I18n,
+    /// The sections of the navigation, built-in and declared (`[[sections]]`).
+    pub sections: SectionCatalog,
     /// The version shown in the footer and served by `/api/v1/version`.
     pub version: &'static str,
 }
@@ -78,6 +81,7 @@ impl AppState {
             prefs: prefs::Prefs::from_headers(headers),
             active,
             caller,
+            sections: &self.sections,
         }
     }
 
@@ -155,6 +159,7 @@ impl AppState {
 ///     server: ServerSettings::default(),
 ///     auth: Auth::default(),
 ///     i18n: I18n::load()?,
+///     sections: paapeos_core::sections::SectionCatalog::default(),
 ///     version: env!("CARGO_PKG_VERSION"),
 /// };
 /// let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
@@ -207,7 +212,7 @@ async fn secure_headers(request: Request, next: Next) -> Response {
 /// that scheme. The scheme is compared without regard to case (RFC 9110
 /// §11.1); any other scheme (`Basic` from a reverse proxy, say) is not ours
 /// and gives `None`.
-fn bearer_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
     let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
     scheme
@@ -221,7 +226,9 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 /// machine's credential (the role `machine`, which never has a session). A
 /// bearer token that is not valid is refused here, whatever the route, so a
 /// client with a wrong token learns it at once. An `Authorization` header
-/// with another scheme is ignored.
+/// with another scheme is ignored. A bearer token with the prefix of an
+/// app's secret that is none of these is passed on as one only while the
+/// app platform is on, for the routes of apps alone.
 ///
 /// After the answer is made, the session's use is recorded, and when its
 /// secret was replaced the new cookie goes with the answer (ADR 12): only on
@@ -242,7 +249,29 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
             Some(device) => Some(device.principal.clone()),
             None => state.auth.verify(&token),
         };
-        if let Some(principal) = principal {
+        if principal.is_none()
+            && !device
+            && token.starts_with(paapeos_app::apps::SECRET_PREFIX)
+            && state
+                .service
+                .installed_apps()
+                .is_some_and(|apps| apps.enabled())
+        {
+            // An app's secret, while apps may be installed: only the routes
+            // for apps read it (`guard` refuses it on every other route),
+            // and the use case decides what it may do.
+            request
+                .extensions_mut()
+                .insert(controllers::apps::AppSecret(token));
+            Caller {
+                principal: None,
+                via: Via::Nothing,
+                csrf: None,
+                session: None,
+                mode,
+                machine: None,
+            }
+        } else if let Some(principal) = principal {
             Caller {
                 principal: Some(principal),
                 via: Via::Token,
@@ -349,12 +378,26 @@ fn may_carry_a_session(response: &Response) -> bool {
 /// caller who is known but may not use the route (a machine on any other
 /// route, a person on a machine's route) is refused with 403.
 async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Response {
+    if access != Access::App
+        && request
+            .extensions()
+            .get::<controllers::apps::AppSecret>()
+            .is_some()
+    {
+        // An app's secret is no one's token: elsewhere it is a bearer
+        // token that is not valid, refused as any other.
+        return unauthorized("invalid_token", "the bearer token is not valid");
+    }
     let caller = request.extensions().get::<Caller>().cloned();
     let allowed = match (access, &caller) {
         (Access::Public, _) => true,
         (Access::Read, Some(caller)) => caller.may_read(),
         (Access::Act, Some(caller)) => caller.is_person(),
         (Access::Machine, Some(caller)) => caller.machine.is_some(),
+        (Access::App, _) => request
+            .extensions()
+            .get::<controllers::apps::AppSecret>()
+            .is_some(),
         _ => false,
     };
     if allowed {
@@ -550,6 +593,9 @@ mod pool_tests;
 mod pool_page_tests;
 
 #[cfg(test)]
+mod apps_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -571,6 +617,7 @@ mod tests {
             server: ServerSettings::default(),
             auth: Auth::default(),
             i18n: I18n::load().expect("locales"),
+            sections: SectionCatalog::default(),
             version: "test",
         })
     }
@@ -608,7 +655,15 @@ mod tests {
     #[tokio::test]
     async fn every_route_in_the_catalog_is_served() {
         for route in routes::catalog() {
-            if route.method != "GET" || route.path.contains('{') {
+            // Without apps or a bus built, their routes say they are off;
+            // a person's routes need a token, an app's its secret; the
+            // stream never ends. Each is tested in `apps_tests`.
+            if route.method != "GET"
+                || route.path.contains('{')
+                || matches!(route.access, Access::Act | Access::App)
+                || route.path.starts_with("/api/v1/events")
+                || route.path == "/api/v1/apps/search"
+            {
                 continue;
             }
             let (status, _) = get_page(route.path, "accept-language", "en").await;
@@ -661,7 +716,7 @@ mod tests {
     async fn mcp_lists_every_tool_and_each_one_answers() {
         let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#).await;
         let tools = json["result"]["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), mcp::TOOLS.len() + 1);
+        assert_eq!(tools.len(), mcp::TOOLS.len() + 1 + mcp::PERSON_TOOLS.len());
         let restart = tools
             .iter()
             .find(|tool| tool["name"] == mcp::RESTART_TOOL)
@@ -1066,6 +1121,7 @@ mod tests {
             },
             auth: Auth::default(),
             i18n: I18n::load().expect("locales"),
+            sections: SectionCatalog::default(),
             version: "test",
         });
         let started = std::time::Instant::now();
