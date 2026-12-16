@@ -550,3 +550,21 @@ async fn one_caller_cannot_take_every_event_stream() {
     drop(held.pop());
     assert_eq!(open_stream(&lab, VIEWER).await.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn mcp_marks_what_apps_wrote_as_untrusted() {
+    let lab = lab().await;
+    lab.install().await;
+    for tool in ["events", "installed_apps"] {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}});
+        let (status, answer) = lab.call("POST", "/mcp", Some(VIEWER), Some(body)).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = &answer["result"]["structuredContent"];
+        assert_eq!(data["untrusted"], crate::mcp::UNTRUSTED, "{tool}");
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(crate::mcp::UNTRUSTED),
+            "{tool}: the text carries the warning"
+        );
+    }
+}
