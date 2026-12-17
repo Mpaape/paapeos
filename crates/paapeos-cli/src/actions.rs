@@ -111,11 +111,11 @@ async fn list(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     ctx.blocks(&[table(ctx, "cli.actions", &headings, rows)])
 }
 
-struct RunOptions<'a> {
-    dry_run: bool,
-    key: Option<&'a str>,
-    yes: bool,
-    wait: bool,
+pub(crate) struct RunOptions<'a> {
+    pub(crate) dry_run: bool,
+    pub(crate) key: Option<&'a str>,
+    pub(crate) yes: bool,
+    pub(crate) wait: bool,
 }
 
 /// `NAME=VALUE` read by the type the catalog gives the parameter: a whole
@@ -177,7 +177,7 @@ fn question(confirm: &str, arguments: &Map<String, Value>) -> String {
     format!("{text} [y/N] ")
 }
 
-async fn call(
+pub(crate) async fn call(
     client: &Client,
     id: &str,
     values: &[String],

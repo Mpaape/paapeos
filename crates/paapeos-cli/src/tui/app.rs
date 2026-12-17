@@ -40,6 +40,8 @@ pub enum Tab {
     Place(Place),
     /// The Studio (ADR 29): the caller's photos, images, videos and builds.
     Studio,
+    /// The settings (ADR 30): every part, one after the other.
+    Settings,
 }
 
 /// A place with a screen of its own that is not a module: what a declared
@@ -105,6 +107,7 @@ impl Tab {
         }
         tabs.extend(Place::ALL.iter().map(|place| Tab::Place(*place)));
         tabs.push(Tab::Studio);
+        tabs.push(Tab::Settings);
         tabs
     }
 
@@ -129,6 +132,8 @@ impl Tab {
             Some(Tab::Place(*place))
         } else if slug == STUDIO {
             Some(Tab::Studio)
+        } else if slug == SETTINGS {
+            Some(Tab::Settings)
         } else {
             Module::from_slug(slug).map(Tab::of)
         }
@@ -143,6 +148,7 @@ impl Tab {
             Tab::Section(_) => "sections",
             Tab::Place(place) => place.slug(),
             Tab::Studio => STUDIO,
+            Tab::Settings => SETTINGS,
         }
     }
 
@@ -155,6 +161,7 @@ impl Tab {
             Tab::Section(_) => "cli.sections.title".into(),
             Tab::Place(place) => place.name_key().into(),
             Tab::Studio => "studio.title".into(),
+            Tab::Settings => "settings.title".into(),
         }
     }
 
@@ -167,6 +174,7 @@ impl Tab {
             Tab::Section(index) => View::Section(index),
             Tab::Place(place) => View::Place(place),
             Tab::Studio => View::Studio,
+            Tab::Settings => View::Settings,
         }
     }
 }
@@ -175,6 +183,8 @@ impl Tab {
 const POOL: &str = "pool";
 /// The slug of the Studio's tab.
 const STUDIO: &str = "studio";
+/// The slug of the settings' tab.
+const SETTINGS: &str = "settings";
 
 /// What the panel shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,6 +195,8 @@ pub enum View {
     Pool,
     /// The Studio's screen.
     Studio,
+    /// The settings' parts.
+    Settings,
     /// One task, its attempts, why, and the end of its output.
     Task(TaskId),
     /// One machine of the pool.
@@ -203,6 +215,7 @@ impl View {
             View::Module(module) => format!("paapeos {}", module_command(module)),
             View::Pool => "paapeos pool".into(),
             View::Studio => "paapeos studio".into(),
+            View::Settings => "paapeos settings show".into(),
             View::Task(id) => format!("paapeos tasks show {id}"),
             View::Machine(id) => format!("paapeos pool show {id}"),
             View::Section(_) => "paapeos sections".into(),
@@ -234,6 +247,17 @@ pub struct Page {
 }
 
 /// A restart waiting for a yes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    /// The button's words.
+    pub label: String,
+    /// The action's id.
+    pub id: String,
+    /// Its arguments.
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A restart the person is asked to confirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
     /// The workload's kind.
@@ -279,6 +303,10 @@ pub enum Msg {
     Pool(Result<PoolData, String>),
     /// The Studio's screen arrived, or failed.
     Studio(Result<Screen, String>),
+    /// The settings' screens arrived, or failed.
+    Settings(Result<Screen, String>),
+    /// An action of the catalog ended: its words, and what it answered.
+    Called(String, Result<String, String>),
     /// A task arrived, or failed.
     Task(TaskId, Result<Box<TaskData>, String>),
     /// A machine arrived, with when it was read (seconds since 1970, by
@@ -307,6 +335,8 @@ pub enum Effect {
     Sections,
     /// Restart a workload; the person already said yes.
     Restart(Dialog),
+    /// Run an action of the catalog; the person already said yes.
+    Call(Asked),
     /// Put this text on the clipboard.
     Copy(String),
     /// Keep the theme of this name.
@@ -353,6 +383,8 @@ pub struct App {
     pub help: bool,
     /// The restart waiting for a yes.
     pub dialog: Option<Dialog>,
+    /// The action of the catalog asked for, waiting for a yes.
+    pub asked: Option<Asked>,
     /// Every theme, paapeOS's own look first.
     pub themes: Vec<crate::themes::Entry>,
     /// The theme drawn now, as an index of `themes`.
@@ -392,6 +424,7 @@ impl App {
             editing_filter: false,
             help: false,
             dialog: None,
+            asked: None,
             themes: Vec::new(),
             theme: 0,
             choosing_theme: None,
@@ -484,6 +517,7 @@ impl App {
                 format!("paapeos restart {}", Dialog { kind, workload }.cli_target())
             }
             Some(LineAction::Open(module)) => View::Module(module).command(),
+            Some(LineAction::Call { id, .. }) => format!("paapeos actions run {id}"),
             Some(LineAction::Task(id)) => View::Task(id).command(),
             Some(LineAction::Machine(id)) => View::Machine(id).command(),
             None => match self.section_id(self.view()) {
@@ -641,6 +675,19 @@ impl App {
                 self.loaded(View::Studio, result);
                 Vec::new()
             }
+            Msg::Settings(result) => {
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Settings, result);
+                Vec::new()
+            }
+            Msg::Called(label, result) => {
+                self.status = Some(match result {
+                    Ok(done) => (format!("● {label} · {}", clean(&done)), Role::Good),
+                    Err(error) => (format!("✖ {label} · {}", clean(&error)), Role::Bad),
+                });
+                self.load(self.view())
+            }
             Msg::Pool(result) => {
                 let result = result.map(|data| {
                     (
@@ -706,6 +753,21 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c' | 'C')) {
             return vec![Effect::Quit];
+        }
+        if let Some(asked) = self.asked.clone() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
+                    self.asked = None;
+                    self.status = Some((format!("… {}", asked.label), Role::Muted));
+                    return vec![Effect::Call(asked)];
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
+                    self.asked = None;
+                    self.status = Some((self.texts.t("cli.cancelled"), Role::Muted));
+                }
+                _ => {}
+            }
+            return Vec::new();
         }
         if let Some(dialog) = self.dialog.clone() {
             match key.code {
@@ -839,6 +901,18 @@ impl App {
         match action {
             Some(LineAction::Restart { kind, workload }) => {
                 self.dialog = Some(Dialog { kind, workload });
+                Vec::new()
+            }
+            Some(LineAction::Call {
+                label,
+                id,
+                arguments,
+            }) => {
+                self.asked = Some(Asked {
+                    label,
+                    id,
+                    arguments,
+                });
                 Vec::new()
             }
             Some(LineAction::Open(module)) => {
