@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- paapeOS as a launchd daemon (macOS). `paaped install` puts this file at
+     /Library/LaunchDaemons/paapeos.plist (root:wheel, 0644), with the hidden
+     account _paapeos, its configuration and its data directory. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>paapeos</string>
+  <key>UserName</key>
+  <string>_paapeos</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/paaped</string>
+    <string>--config</string>
+    <string>/Library/Application Support/paapeos/config.toml</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Library/Application Support/paapeos/data</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
+  <key>StandardOutPath</key>
+  <string>/Library/Application Support/paapeos/data/paaped.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Application Support/paapeos/data/paaped.log</string>
+</dict>
+</plist>
