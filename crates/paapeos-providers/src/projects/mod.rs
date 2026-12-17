@@ -1,0 +1,392 @@
+//! Projects on a code host (ADR 37): the adapters behind
+//! [`ProjectSource`], and what they share.
+//!
+//! A host ([`github`], [`forgejo`]) only knows its API: which addresses to
+//! ask and how to read each answer into the core's neutral types. This
+//! module does the rest for both: page limits, a deadline for one whole
+//! reading, keeping a reading for a few minutes, refreshing it in a task
+//! of its own so a screen that gave up waiting does not lose the work, and
+//! serving the last reading, marked as older, when the host cannot be
+//! asked or limits the rate. Nothing is written to disk and nothing is
+//! ever written to a host.
+
+pub mod fetch;
+pub mod forgejo;
+pub mod github;
+
+use crate::http::secret;
+use async_trait::async_trait;
+use fetch::{Auth, Fetch, Page};
+use paapeos_core::model::time;
+use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::projects::{is_repository, Listed, ProjectRead, ProjectSource};
+use reqwest::Url;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The longest one whole reading of a repository may take.
+const DEADLINE: Duration = Duration::from_secs(45);
+/// How long a failed reading is not tried again.
+const RETRY: Duration = Duration::from_secs(30);
+/// Most repositories one service reads.
+pub const MAX_REPOSITORIES: usize = 20;
+/// The longest decision label.
+const MAX_LABEL: usize = 50;
+
+/// What a service's options ask for: which repositories, and which label
+/// marks what waits for the owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    /// `owner/name`, in configuration order.
+    pub repositories: Vec<String>,
+    /// The decision label.
+    pub decision_label: String,
+}
+
+impl Chosen {
+    /// Checks `options.repositories` and `options.decision_label`.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the option: no repository, too many, one that is
+    /// not `owner/name`, one named twice, or a label that is empty, too
+    /// long or holds a control character.
+    pub fn new(
+        repositories: Vec<String>,
+        decision_label: Option<String>,
+    ) -> Result<Chosen, String> {
+        if repositories.is_empty() {
+            return Err(
+                "options.repositories must name at least one repository, as \"owner/name\"".into(),
+            );
+        }
+        if repositories.len() > MAX_REPOSITORIES {
+            return Err(format!(
+                "options.repositories names more than {MAX_REPOSITORIES} repositories"
+            ));
+        }
+        for (at, repository) in repositories.iter().enumerate() {
+            if !is_repository(repository) {
+                return Err(format!(
+                    "options.repositories: \"{repository}\" is not \"owner/name\""
+                ));
+            }
+            if repositories[..at]
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(repository))
+            {
+                return Err(format!("options.repositories names \"{repository}\" twice"));
+            }
+        }
+        let decision_label = decision_label
+            .unwrap_or_else(|| paapeos_core::projects::DECISION_LABEL.to_string())
+            .trim()
+            .to_string();
+        if decision_label.is_empty()
+            || decision_label.chars().count() > MAX_LABEL
+            || decision_label.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "options.decision_label must be a label's name, 1 to {MAX_LABEL} characters"
+            ));
+        }
+        Ok(Chosen {
+            repositories,
+            decision_label,
+        })
+    }
+}
+
+/// One code host's API, as the shared part needs it.
+#[async_trait]
+pub(crate) trait Host: Send + Sync + 'static {
+    /// The host's name in errors.
+    fn provider(&self) -> &'static str;
+
+    /// How it sends `token`.
+    fn auth(&self, token: String) -> Auth;
+
+    /// How long a reading is served again, with and without a token.
+    fn fresh(&self, with_token: bool) -> Duration;
+
+    /// Reads one repository, whole, within the page limits.
+    async fn read(
+        &self,
+        fetch: &Fetch,
+        auth: &Auth,
+        repository: &str,
+        decision_label: &str,
+    ) -> ProviderResult<ProjectRead>;
+}
+
+/// What is kept of one repository between readings.
+#[derive(Clone)]
+struct Kept {
+    /// The last reading that worked.
+    read: Option<ProjectRead>,
+    /// Why the last try failed, when it did.
+    error: Option<ProviderError>,
+    /// Until when this is served without asking the host.
+    until: Instant,
+}
+
+struct Inner<H> {
+    host: H,
+    fetch: Fetch,
+    name: String,
+    chosen: Chosen,
+    token_file: Option<PathBuf>,
+    /// Replaces [`Host::fresh`]; the tests set it.
+    fresh: Option<Duration>,
+    kept: Mutex<HashMap<String, Kept>>,
+    /// One reading of a repository at a time.
+    reading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// A code host's projects, read through `H` and kept between readings.
+pub(crate) struct Projects<H> {
+    inner: Arc<Inner<H>>,
+}
+
+impl<H: Host> Projects<H> {
+    pub(crate) fn new(
+        host: H,
+        fetch: Fetch,
+        name: String,
+        chosen: Chosen,
+        token_file: Option<PathBuf>,
+    ) -> Projects<H> {
+        Projects {
+            inner: Arc::new(Inner {
+                host,
+                fetch,
+                name,
+                chosen,
+                token_file,
+                fresh: None,
+                kept: Mutex::default(),
+                reading: Mutex::default(),
+            }),
+        }
+    }
+
+    /// The same, serving a reading again for `fresh` only.
+    #[cfg(test)]
+    pub(crate) fn with_fresh(mut self, fresh: Duration) -> Projects<H> {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.fresh = Some(fresh);
+        }
+        self
+    }
+}
+
+impl<H: Host> Inner<H> {
+    /// What is kept of `repository`, while it may still be served.
+    fn served(&self, repository: &str) -> Option<ProviderResult<ProjectRead>> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = kept.get(repository)?;
+        if kept.until <= Instant::now() {
+            return None;
+        }
+        Some(match (&kept.read, &kept.error) {
+            (Some(read), None) => Ok(read.clone()),
+            (Some(read), Some(error)) => Ok(ProjectRead {
+                stale: Some(error.message().to_string()),
+                ..read.clone()
+            }),
+            (None, Some(error)) => Err(error.clone()),
+            (None, None) => return None,
+        })
+    }
+
+    async fn ask(&self, repository: &str) -> ProviderResult<(ProjectRead, bool)> {
+        let token = match &self.token_file {
+            Some(path) => Some(secret(path, "code host token").await?),
+            None => None,
+        };
+        let with_token = token.is_some();
+        let auth = token.map_or(Auth::Anonymous, |token| self.host.auth(token));
+        let read = self
+            .host
+            .read(&self.fetch, &auth, repository, &self.chosen.decision_label);
+        match tokio::time::timeout(DEADLINE, read).await {
+            Ok(read) => read.map(|read| (read, with_token)),
+            Err(_) => Err(ProviderError::Timeout(format!(
+                "{}: reading {repository} took longer than {} s",
+                self.host.provider(),
+                DEADLINE.as_secs()
+            ))),
+        }
+    }
+
+    /// Reads `repository` unless someone just did, and keeps the outcome.
+    async fn refresh(&self, repository: &str) -> ProviderResult<ProjectRead> {
+        let turn = self
+            .reading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(repository.to_string())
+            .or_default()
+            .clone();
+        let _turn = turn.lock().await;
+        if let Some(served) = self.served(repository) {
+            return served;
+        }
+        let outcome = self.ask(repository).await;
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = kept.remove(repository).and_then(|kept| kept.read);
+        let now = match outcome {
+            Ok((mut read, with_token)) => {
+                read.read_at = time::now_unix();
+                read.stale = None;
+                Kept {
+                    read: Some(read),
+                    error: None,
+                    until: Instant::now()
+                        + self.fresh.unwrap_or_else(|| self.host.fresh(with_token)),
+                }
+            }
+            Err(error) => Kept {
+                read: before,
+                error: Some(error),
+                // A host that limits the rate is not asked before its time.
+                until: Instant::now() + self.fetch.paused().map_or(RETRY, |left| left.max(RETRY)),
+            },
+        };
+        kept.insert(repository.to_string(), now);
+        drop(kept);
+        self.served(repository).unwrap_or_else(|| {
+            Err(ProviderError::Unreachable(format!(
+                "{}: {repository} could not be read",
+                self.host.provider()
+            )))
+        })
+    }
+}
+
+#[async_trait]
+impl<H: Host> ProjectSource for Projects<H> {
+    fn name(&self) -> String {
+        self.inner.name.clone()
+    }
+
+    fn repositories(&self) -> Vec<String> {
+        self.inner.chosen.repositories.clone()
+    }
+
+    fn decision_label(&self) -> String {
+        self.inner.chosen.decision_label.clone()
+    }
+
+    async fn project(&self, repository: &str) -> ProviderResult<ProjectRead> {
+        let inner = &self.inner;
+        if !inner
+            .chosen
+            .repositories
+            .iter()
+            .any(|own| own == repository)
+        {
+            return Err(ProviderError::NotFound(format!(
+                "{}: {repository} is not one of this service's repositories",
+                inner.host.provider()
+            )));
+        }
+        if let Some(served) = inner.served(repository) {
+            return served;
+        }
+        // In a task of its own: whoever asked may stop waiting, and the
+        // reading still ends and is kept for the next one who asks.
+        let inner = self.inner.clone();
+        let repository = repository.to_string();
+        tokio::spawn(async move { inner.refresh(&repository).await })
+            .await
+            .unwrap_or_else(|_| {
+                Err(ProviderError::Unreachable(
+                    "the reading of a project stopped before its end".into(),
+                ))
+            })
+    }
+}
+
+/// How a host's lists are paged.
+#[derive(Clone, Copy)]
+pub(crate) struct Paging {
+    /// The name of the page size parameter (`per_page`, `limit`).
+    pub(crate) size_key: &'static str,
+    /// The page size asked for.
+    pub(crate) size: usize,
+    /// Whether the `Link` header alone says there is a next page.
+    pub(crate) link_only: bool,
+}
+
+/// Reads a list page by page, up to `max_pages`: the items, and whether
+/// the list ended within the limit. `what` names the list in an error.
+pub(crate) async fn pages(
+    fetch: &Fetch,
+    auth: &Auth,
+    provider: &str,
+    url: &Url,
+    paging: Paging,
+    max_pages: usize,
+    what: &str,
+) -> ProviderResult<Listed<Value>> {
+    let mut items: Vec<Value> = Vec::new();
+    for page in 1..=max_pages {
+        let mut url = url.clone();
+        url.query_pairs_mut()
+            .append_pair(paging.size_key, &paging.size.to_string())
+            .append_pair("page", &page.to_string());
+        let answer: Page = fetch.get(url, auth).await?;
+        let listed = answer.body.as_array().ok_or_else(|| {
+            ProviderError::Invalid(format!("{provider}: unexpected response, no {what} list"))
+        })?;
+        items.extend(listed.iter().cloned());
+        let more = if listed.is_empty() {
+            false
+        } else if paging.link_only {
+            answer.next.is_some()
+        } else {
+            match answer.total {
+                Some(total) => (items.len() as u64) < total,
+                None => answer.next.is_some() || listed.len() >= paging.size,
+            }
+        };
+        if !more {
+            return Ok(Listed::whole(items));
+        }
+    }
+    Ok(Listed::cut(items))
+}
+
+/// `base` followed by `path` (which starts with `/`), as an address.
+pub(crate) fn address(provider: &str, base: &str, path: &str) -> ProviderResult<Url> {
+    Url::parse(&format!("{base}{path}")).map_err(|_| {
+        ProviderError::Invalid(format!("{provider}: the service's url is not an address"))
+    })
+}
+
+/// Whether `text` is a commit id: 7 to 64 hexadecimal digits.
+pub(crate) fn is_commit(text: &str) -> bool {
+    (7..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The string at `key`, when it is one and not blank.
+pub(crate) fn text(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// The address at `key`, kept only when it is `http` or `https`: a link a
+/// front end may draw.
+pub(crate) fn link(value: &Value, key: &str) -> Option<String> {
+    text(value, key).filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+}
+
+#[cfg(test)]
+mod tests;

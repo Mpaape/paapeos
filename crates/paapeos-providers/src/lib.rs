@@ -26,6 +26,7 @@ pub mod network;
 pub mod oidc;
 pub mod plex;
 pub mod probe;
+pub mod projects;
 pub mod prometheus;
 pub mod qbittorrent;
 pub mod registry;
