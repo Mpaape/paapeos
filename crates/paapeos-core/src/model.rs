@@ -1053,6 +1053,10 @@ pub struct AuditEvent {
     pub target: String,
     /// How it ended.
     pub outcome: AuditOutcome,
+    /// The operation it belongs to, when it ran through the action catalog
+    /// (`op-...`, ADR 23): every event of one run carries the same id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
 }
 
 /// How an audited action ended.

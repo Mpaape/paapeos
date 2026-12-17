@@ -802,6 +802,7 @@ impl Sessions {
             action: action.to_string(),
             target,
             outcome,
+            operation: None,
         }
     }
 }

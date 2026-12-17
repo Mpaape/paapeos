@@ -246,6 +246,7 @@ impl Apps {
             action: action.to_string(),
             target,
             outcome,
+            operation: None,
         }
     }
 
@@ -1831,7 +1832,7 @@ fn check_params(
                 .as_str()
                 .is_some_and(|text| param.choices.iter().any(|choice| choice.as_str() == text)),
             // An installed manifest never has one: validation refuses it.
-            ParamKind::Unknown => false,
+            ParamKind::Object | ParamKind::Unknown => false,
         };
         if !valid {
             return Err(bad(

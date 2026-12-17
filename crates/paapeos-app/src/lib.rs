@@ -624,6 +624,7 @@ impl Service {
             action: RESTART_ACTION.to_string(),
             target: target.clone(),
             outcome,
+            operation: None,
         };
         match self
             .throttle

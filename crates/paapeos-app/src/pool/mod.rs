@@ -366,6 +366,7 @@ impl Pool {
             action: action.to_string(),
             target: printable(target, TARGET_LIMIT),
             outcome,
+            operation: None,
         };
         self.audit.record(event).await.map_err(|error| {
             PoolError::Unavailable(format!("the audit log cannot be written: {error}"))

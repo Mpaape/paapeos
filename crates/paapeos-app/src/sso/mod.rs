@@ -1008,6 +1008,7 @@ impl Sso {
             action: action.to_string(),
             target: format!("{} from {place}", self.config.issuer),
             outcome: AuditOutcome::Refused(reason),
+            operation: None,
         };
         // A refusal changes nothing, so it goes ahead even unrecorded.
         let _ = self.audit.record(event).await;

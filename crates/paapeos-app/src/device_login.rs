@@ -828,6 +828,7 @@ fn event(actor: &str, action: &str, target: String, outcome: AuditOutcome, now: 
         action: action.to_string(),
         target,
         outcome,
+        operation: None,
     }
 }
 

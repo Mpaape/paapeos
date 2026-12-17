@@ -312,6 +312,17 @@ pub enum Command {
         /// `true` to drain it, `false` to let it take work again.
         drain: bool,
     },
+    /// Run an action of the catalog (`GET /api/v1/actions`) by its id,
+    /// with these arguments and a form's fields (ADR 23). Every action a
+    /// server offers tomorrow reaches a front end built today this way.
+    Call {
+        /// The action's id; `id` in JSON, since `action` names the command.
+        #[serde(rename = "id")]
+        action: String,
+        /// Arguments fixed by the screen; a form's fields are added.
+        #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+        arguments: serde_json::Map<String, serde_json::Value>,
+    },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
     /// one.

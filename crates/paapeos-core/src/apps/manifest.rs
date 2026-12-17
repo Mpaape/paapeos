@@ -320,6 +320,9 @@ pub enum ParamKind {
     Boolean,
     /// One of `choices`.
     Choice,
+    /// A JSON object, described by its schema. Only the native actions of
+    /// the catalog take one (ADR 23); refused in a manifest.
+    Object,
     /// One this build does not know, read from a newer server; refused in
     /// a manifest.
     #[serde(other)]
@@ -951,7 +954,7 @@ impl Manifest {
             if let Some(param) = action
                 .params
                 .iter()
-                .position(|p| p.kind == ParamKind::Unknown)
+                .position(|p| matches!(p.kind, ParamKind::Unknown | ParamKind::Object))
             {
                 return unknown(format!("actions[{index}].params[{param}].type"));
             }
