@@ -1149,6 +1149,21 @@ mod tests {
         assert!(page.contains("Topologia do lab"));
         assert!(page.contains("node=A%26B"));
         assert!(page.contains("isolated"));
+        assert!(page.contains("?view=physical"));
+        let (_, _, logical) =
+            get_full(app.clone(), "/api/v1/infra/topology?view=logical", pt).await;
+        let projected: paapeos_core::topology::Topology = serde_json::from_str(&logical).unwrap();
+        assert!(projected.devices.is_empty() && projected.links.is_empty());
+        let (_, _, filtered) =
+            get_full(app.clone(), "/infra/topology?view=physical&node=A%26B", pt).await;
+        assert!(filtered.contains("node=B&amp;view=physical"));
+        assert!(filtered.contains("svg=true&amp;view=physical&amp;node=A%26B"));
+        assert_eq!(
+            get_full(app.clone(), "/api/v1/infra/topology?view=other", pt)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
         for path in [
             "/infra/topology?svg=true",
             "/infra/topology?node=A%26B&svg=true",

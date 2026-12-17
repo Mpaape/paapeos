@@ -38,6 +38,36 @@ async fn online(lab: &Lab, machine: paapeos_core::pool::MachineId) {
     .await;
 }
 
+/// A real heartbeat supplies the map. No credentials, machine identity
+/// or labels are required by the read-only topology API.
+#[tokio::test(flavor = "multi_thread")]
+async fn topology_reads_a_real_agent_without_inventory() {
+    let lab = Lab::start("topology").await;
+    let agent = RealAgent::join(&lab, &lab.url(), "map-machine", |_| {}).await;
+    online(&lab, agent.machine()).await;
+    let snapshot = lab.machine(agent.machine()).await;
+    let map: paapeos_core::topology::Topology =
+        lab.viewer.get("api/v1/infra/topology").await.unwrap();
+    let machine = map
+        .devices
+        .iter()
+        .find(|d| d.name == "map-machine")
+        .unwrap();
+    assert!(machine.sources.contains("pool"));
+    assert_eq!(machine.health, paapeos_core::model::Health::Up);
+    for nic in snapshot.machine.sample.unwrap().interfaces {
+        assert!(map
+            .devices
+            .iter()
+            .any(|d| d.kind == "interface" && d.caption == nic.name));
+        assert!(map
+            .devices
+            .iter()
+            .any(|d| d.kind == "address" && d.caption == nic.address.to_string()));
+    }
+    agent.stop().await.unwrap();
+}
+
 // ------------------------------------------------------------ first proofs
 
 /// A machine joins with a single-use token, an operator submits a task, the

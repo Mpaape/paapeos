@@ -558,6 +558,108 @@ mod tests {
     use paapeos_core::{model::ClusterNode, section::SourceOutcome, Section};
 
     #[test]
+    fn equal_names_stay_scoped_and_link_filters_do_not_leave_dangling_ends() {
+        let mut g = Graph::default();
+        for source in ["a", "b"] {
+            for scope in ["dev", "prod"] {
+                let relation = Relation::new(
+                    Layer::Compute,
+                    Entity::host("server"),
+                    Entity::new("unit", scope, "web"),
+                    "runs",
+                );
+                g.edge(source, relation.clone());
+                g.edge(source, relation);
+            }
+        }
+        g.edge(
+            "a",
+            Relation::new(
+                Layer::Storage,
+                Entity::new("unit", "dev", "web"),
+                Entity::new("volume", "", "photos"),
+                "mount",
+            ),
+        );
+        let mut map = g.finish();
+        assert_eq!(map.devices.len(), 6);
+        assert_eq!(map.links.len(), 5);
+        map.select(Layer::Compute);
+        assert_eq!(map.devices.len(), 5);
+        assert_eq!(map.links.len(), 4);
+        assert!(map.focus("unit:a/dev/web"));
+        assert_eq!(map.links.len(), 1);
+        assert_eq!(map.devices.len(), 2);
+    }
+
+    #[test]
+    fn subnets_follow_the_actual_prefix_and_leases_do_not_assert_health() {
+        let mut g = Graph::default();
+        for (addr, prefix) in [("192.0.2.78", 26), ("2001:db8::b", 64), ("192.0.2.89", 33)] {
+            g.interface(
+                "node",
+                &InterfaceAddress {
+                    name: "eth0".into(),
+                    address: addr.parse().unwrap(),
+                    prefix,
+                },
+            );
+        }
+        let lease = |expires| Lease {
+            address: "192.0.2.78".into(),
+            host: Some("node".into()),
+            hardware: Some("excluded".into()),
+            expires,
+        };
+        g.batch(lease_batch(
+            "server",
+            Section::Ready(vec![lease(Some(1)), lease(None)]),
+        ));
+        g.batch(Batch {
+            id: "other".into(),
+            part: "placement",
+            rows: Section::Failed("offline".into()),
+        });
+        let map = g.finish();
+        assert_eq!(
+            map.links
+                .iter()
+                .filter(|l| l.label.as_deref() == Some("DHCP"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            map.devices.iter().filter(|d| d.kind == "address").count(),
+            2
+        );
+        assert!(map.devices.iter().any(|d| d.caption == "192.0.2.64/26"));
+        assert!(map.devices.iter().any(|d| d.caption == "2001:db8::/64"));
+        assert!(map.devices.iter().all(|d| d.health == Health::Unknown));
+        assert_eq!(map.sources[1].section.error(), Some("offline"));
+        assert!(!serde_json::to_string(&map).unwrap().contains("excluded"));
+    }
+
+    #[test]
+    fn application_links_only_expose_the_host_and_converge_with_dns() {
+        let mut g = Graph::default();
+        g.application(&App {
+            name: "Web".into(),
+            category: "".into(),
+            source: paapeos_core::model::AppSource::Declared,
+            url: "https://private@WWW.example.org:443/private?private".into(),
+            health: Health::Up,
+        });
+        g.edge(
+            "resolver",
+            resolve("www.example.org.", "192.0.2.1".parse().unwrap()),
+        );
+        let map = g.finish();
+        assert_eq!(map.devices.len(), 3);
+        assert_eq!(map.links[0].to, map.links[1].from);
+        assert!(!serde_json::to_string(&map).unwrap().contains("private"));
+    }
+
+    #[test]
     fn observations_do_not_create_links_or_hide_failures() {
         let config = Config::from_toml(
             r#"
