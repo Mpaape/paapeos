@@ -163,5 +163,10 @@ merge can leave an entry under the wrong group.
    (ADR 25), the smart home, messages, games, study (ADR 26) and the Studio
    (ADR 29): in place, each behind a neutral port. Who may read one is
    decided in the use case, never in a front end.
+7. Projects ([ADR 37](docs/adr/0037-projects.md)): milestones, issues, pull
+   requests with their checks and releases, read from the code host
+   behind a neutral port. paapeOS keeps no tasks, and what was not read is
+   never shown as done; `crates/paapeos-core/src/projects/tests.rs` holds
+   that rule.
 
 What comes next, in order, is in [docs/roadmap.md](docs/roadmap.md#next).

@@ -547,6 +547,11 @@
           "type": "string"
         },
         {
+          "const": "projects",
+          "description": "Projects on a code host (ADR 37): milestones, issues, pull requests\nwith their checks, and releases of the repositories the owner named.",
+          "type": "string"
+        },
+        {
           "const": "photos",
           "description": "A person's own photo library (ADR 29): shown only to that person,\nnever read by an app.",
           "type": "string"
@@ -2821,6 +2826,24 @@
           "required": [
             "kind",
             "service"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One project in detail (ADR 37): what waits for the owner, its\nroadmap, what is in progress, its pull requests and releases.",
+          "properties": {
+            "kind": {
+              "const": "project",
+              "type": "string"
+            },
+            "project": {
+              "description": "The project, `service/owner/name`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "project"
           ],
           "type": "object"
         },
