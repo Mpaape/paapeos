@@ -4,7 +4,7 @@
 
 use crate::controllers::{
     actions, api, apps, comms, device, games, home, mcp, messages, pages, pool, session, sso,
-    system,
+    study, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -891,6 +891,86 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content",
             || post(messages::reply),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study",
+            Api,
+            "The caller's own study decks: cards, how many are due and new, the next review (ADR 26)",
+            || get(study::study),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/ui",
+            Api,
+            "The caller's study decks as a screen of generic blocks, translated",
+            || get(study::study_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/decks",
+            Api,
+            "Make a study deck ({name}) for the caller",
+            || post(study::create_deck),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/study/decks/{id}",
+            Api,
+            "Remove one of the caller's decks and its cards",
+            || delete(study::delete_deck),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/cards",
+            Api,
+            "Every card of one of the caller's decks, with its schedule",
+            || get(study::cards),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/decks/{id}/cards",
+            Api,
+            "Add a card ({front, back}) to one of the caller's decks",
+            || post(study::add_card),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/due",
+            Api,
+            "The cards of one of the caller's decks due now, longest overdue first, at most 50",
+            || get(study::due),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/due/ui",
+            Api,
+            "The due cards of one of the caller's decks as a screen, fronts only",
+            || get(study::due_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/cards/{id}/review",
+            Api,
+            "Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back",
+            || post(study::review),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/study/cards/{id}",
+            Api,
+            "Remove one of the caller's cards",
+            || delete(study::delete_card),
         )
         .with(Access::Act),
         route(

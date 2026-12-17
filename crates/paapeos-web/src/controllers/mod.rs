@@ -14,4 +14,5 @@ pub(crate) mod pages;
 pub(crate) mod pool;
 pub(crate) mod session;
 pub(crate) mod sso;
+pub(crate) mod study;
 pub(crate) mod system;

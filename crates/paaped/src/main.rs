@@ -225,6 +225,7 @@ async fn main() -> anyhow::Result<()> {
         .with_services(services)
         .with_actions(config.actions.clone())
         .with_home(config.home.clone())
+        .with_study(stores.study.clone())
         .with_audit(stores.audit.clone())
         .with_history(stores.history.clone(), state_settings.retention());
     // The event bus and the notification centre are always there; nobody is

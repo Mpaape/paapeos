@@ -220,6 +220,23 @@ A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-mess
 | `POST` | `/api/v1/messages/{inbox}/read` | api | act | Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content |
 | `POST` | `/api/v1/messages/{inbox}/reply` | api | act | Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content |
 
+### Study
+
+A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md), [the algorithm](../../crates/paapeos-core/src/study.rs)); kept in paapeOS's own database, with no outside service. Every route needs a person's token or session in every mode and reaches only that person's decks, operators included; a declared section with the id `study` shows them before its apps. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`), `400` (`invalid`), `409` (`full`: 100 decks a person, 10 000 cards a deck), `503` (`unavailable`).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, the next review (ADR 26) |
+| `GET` | `/api/v1/study/ui` | api | act | The caller's study decks as a screen of generic blocks, translated |
+| `POST` | `/api/v1/study/decks` | api | act | Make a study deck ({name}) for the caller |
+| `DELETE` | `/api/v1/study/decks/{id}` | api | act | Remove one of the caller's decks and its cards |
+| `GET` | `/api/v1/study/decks/{id}/cards` | api | act | Every card of one of the caller's decks, with its schedule |
+| `POST` | `/api/v1/study/decks/{id}/cards` | api | act | Add a card ({front, back}) to one of the caller's decks |
+| `GET` | `/api/v1/study/decks/{id}/due` | api | act | The cards of one of the caller's decks due now, longest overdue first, at most 50 |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | api | act | The due cards of one of the caller's decks as a screen, fronts only |
+| `POST` | `/api/v1/study/cards/{id}/review` | api | act | Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back |
+| `DELETE` | `/api/v1/study/cards/{id}` | api | act | Remove one of the caller's cards |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |

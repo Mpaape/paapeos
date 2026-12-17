@@ -105,6 +105,11 @@ own notifications.
 | `messages_thread` | Read a conversation | `GET /api/v1/messages/{inbox}/thread`: `inbox`, `conversation`. Marked untrusted; nothing of an encrypted conversation. |
 | `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
 | `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
+| `study` | My study decks | `GET /api/v1/study`: the token's own person's decks only. |
+| `study_due` | Cards due in a deck | `GET /api/v1/study/decks/{id}/due`: `deck`. Marked untrusted. |
+| `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
+| `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
+| `study_add` | Add a card | `POST /api/v1/study/decks/{id}/cards`: `deck`, `front`, `back`. |
 | `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
 
 Running an app's own action is not an MCP tool: an action changes something
