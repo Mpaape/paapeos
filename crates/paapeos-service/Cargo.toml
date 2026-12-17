@@ -1,0 +1,20 @@
+[package]
+name = "paapeos-service"
+description = "paapeOS service installer: puts a paapeOS binary in place as a service of the system it runs on (systemd, OpenRC, launchd, Windows services)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+# A real Windows service: the service control manager and the dispatcher.
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
