@@ -29,5 +29,6 @@ pub mod qbittorrent;
 pub mod registry;
 pub mod romm;
 pub mod seerr;
+pub mod updates;
 pub mod vaultwarden;
 pub mod wger;
