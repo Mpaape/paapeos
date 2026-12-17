@@ -219,14 +219,14 @@ pub(crate) async fn form_restart(
     };
     let session_ok =
         caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
-    let Some(principal) = caller.principal.clone().filter(|_| session_ok) else {
+    if caller.principal.is_none() || !session_ok {
         return notice(
             StatusCode::FORBIDDEN,
             Tone::Failed,
             tx.t("action.expired"),
             None,
         );
-    };
+    }
     let request = RestartRequest {
         source: form.source,
         scope: form.scope,
@@ -244,7 +244,7 @@ pub(crate) async fn form_restart(
             )
         }
     };
-    restart(&state, &cx, &tx, &principal, kind, workload).await
+    restart(&state, &cx, &tx, kind, workload).await
 }
 
 /// Restarts a workload for a browser session, and says how it ended.
@@ -252,7 +252,6 @@ async fn restart(
     state: &Shared,
     cx: &crate::views::Ctx<'_>,
     tx: &Texts<'_>,
-    principal: &Principal,
     kind: WorkloadKind,
     workload: WorkloadRef,
 ) -> Response {
@@ -260,7 +259,6 @@ async fn restart(
         let screen = notice(tx, Module::Infra, tone, key, detail);
         (status, page(render::still_screen(cx, &screen))).into_response()
     };
-    let _ = principal;
     let (status, tone, key, detail) = restart_notice(state, tx.asker, kind, workload).await;
     answer(status, tone, key, detail)
 }

@@ -368,7 +368,7 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
 /// use paapeos_core::Section;
 ///
 /// let i18n = I18n::load()?;
-/// let tx = Texts { i18n: &i18n, lang: Lang::En, site: "homelab", adapters: &[], caller: None asker: &paapeos_core::people::NOBODY };
+/// let tx = Texts { i18n: &i18n, lang: Lang::En, site: "homelab", adapters: &[], caller: None, asker: &paapeos_core::people::NOBODY };
 /// let data = Overview {
 ///     health: Health::Up,
 ///     attention: Vec::new(),
