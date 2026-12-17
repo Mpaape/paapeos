@@ -42,6 +42,7 @@ a new status.
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed |
 | [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
+| [37](0037-projects.md) | Projects: progress read from where the work already lives | 2026-12-17 | Proposed |
 
 ## Writing a new record
 
