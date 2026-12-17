@@ -2,7 +2,7 @@
 
 `paapeos tui` is a front end like the web pages: it draws the screens the kernel builds (`/api/v1/ui/{module}`) and knows nothing about the services behind them. This document is the contract the code keeps; tests in `crates/paapeos-cli/src/tui/` check most of it with ratatui's `TestBackend`.
 
-It is built on [ratatui](https://ratatui.rs) 0.30 with the crossterm backend, so one code path serves Linux, macOS and Windows, and its colours are the semantic tokens of [ratatui-bubbletea-theme](https://crates.io/crates/ratatui-bubbletea-theme) (the Charm palette).
+It is built on [ratatui](https://ratatui.rs) 0.30 with the crossterm backend, so one code path serves Linux, macOS and Windows, and its colours are the semantic tokens of [ratatui-bubbletea-theme](https://crates.io/crates/ratatui-bubbletea-theme) (the Charm palette), or those of [a theme](../reference/terminal-theme.md).
 
 ## Layout
 

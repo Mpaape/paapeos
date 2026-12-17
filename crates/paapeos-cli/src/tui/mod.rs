@@ -3,8 +3,8 @@
 //! Keys: `q` `Esc` `Ctrl-C` quit · `↑↓` `j k` move · `←→` `h l` focus ·
 //! `Tab` `Shift-Tab` module · `Enter` open or act · `Esc` `Backspace` back
 //! from a task or a machine · `PgUp` `PgDn` `g` `G` scroll · `r` refresh ·
-//! `R` refresh all · `/` filter · `y` copy the equivalent command · `?`
-//! help. See `docs/explanation/tui-design.md`.
+//! `R` refresh all · `/` filter · `y` copy the equivalent command · `t`
+//! themes · `?` help. See `docs/explanation/tui-design.md`.
 //!
 //! The interface never waits on the network: every request runs in its own
 //! task and comes back as a message on a channel, and keys are read on a
@@ -14,12 +14,14 @@ pub mod app;
 pub mod theme;
 pub mod view;
 
+use crate::themes::{self, Depth};
 use crate::{CliError, Texts};
 use app::{App, Effect, Msg, Tab, View};
 use paapeos_client::Client;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +40,10 @@ pub struct Options {
     pub color: bool,
     /// The tab to open first.
     pub first: Tab,
+    /// The name of the theme in use.
+    pub theme: String,
+    /// The configuration file, where a theme chosen here is kept.
+    pub config: PathBuf,
 }
 
 /// Whether this terminal can hold the interface: a terminal on both ends,
@@ -67,6 +73,11 @@ pub async fn run(client: Client, texts: Texts, options: Options) -> Result<(), C
         let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
     }
     ratatui::restore();
+    if options.color && Depth::detect() == Depth::Console {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(themes::restore_terminal(Depth::Console).as_bytes());
+        let _ = out.flush();
+    }
     result
 }
 
@@ -132,8 +143,16 @@ async fn event_loop(
     let (sender, mut receiver) = unbounded_channel::<Msg>();
     let stop = Arc::new(AtomicBool::new(false));
     read_input(sender.clone(), stop.clone());
-    let theme = theme::Theme::new(options.color);
     let mut app = App::new(texts, options.server.clone(), options.first);
+    app.themes = themes::all(&themes::directory(&options.config));
+    app.theme = app
+        .themes
+        .iter()
+        .position(|entry| entry.name == options.theme)
+        .unwrap_or(0);
+    let depth = Depth::detect();
+    let mut drawn = None;
+    let mut theme = theme::Theme::new(options.color);
     let mut pending: Vec<Effect> = app.start();
     let mut refresh = tokio::time::interval(options.interval);
     refresh.tick().await;
@@ -166,6 +185,15 @@ async fn event_loop(
                         let _ = sender.send(Msg::Restarted(dialog, result));
                     });
                 }
+                Effect::SaveTheme(name) => {
+                    app.status = Some(match themes::save(&options.config, &name) {
+                        Ok(()) => (
+                            app.texts.fill("cli.theme.used", &[("name", &name)]),
+                            crate::render::Role::Good,
+                        ),
+                        Err(error) => (error.to_string(), crate::render::Role::Bad),
+                    });
+                }
                 Effect::Copy(command) => {
                     let copied = execute!(
                         std::io::stdout(),
@@ -181,6 +209,19 @@ async fn event_loop(
         }
         if quit {
             break Ok(());
+        }
+        if options.color && drawn != Some(app.theme) {
+            drawn = Some(app.theme);
+            let palette = app.themes.get(app.theme).and_then(|entry| entry.palette);
+            theme = theme::Theme::of(palette.as_ref(), depth);
+            if depth == Depth::Console {
+                let text = palette.map_or_else(
+                    || themes::restore_terminal(depth).to_string(),
+                    |palette| themes::paint_terminal(&palette, depth),
+                );
+                std::io::stdout().write_all(text.as_bytes())?;
+                terminal.clear()?;
+            }
         }
         if let Err(error) = terminal.draw(|frame| view::draw(frame, &mut app, &theme)) {
             break Err(CliError::from(error));

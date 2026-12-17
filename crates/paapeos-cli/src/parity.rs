@@ -89,8 +89,8 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/theme/{mode}",
-        "--no-color",
-        Tui::Gap("the terminal's own colours"),
+        "theme use",
+        Tui::Gap("the terminal's own themes, with t"),
     ),
     entry(
         "GET",

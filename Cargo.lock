@@ -1525,6 +1525,7 @@ dependencies = [
  "paapeos-web",
  "ratatui",
  "ratatui-bubbletea-theme",
+ "reqwest",
  "rpassword",
  "serde",
  "serde_json",
