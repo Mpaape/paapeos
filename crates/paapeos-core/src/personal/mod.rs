@@ -2,7 +2,7 @@
 //! reading, news), shown by a section the owner declares (ADR 25).
 //!
 //! A personal module is not a [`Module`](crate::model::Module): the list of
-//! modules stays closed (ADR 3). It is a [`Capability`](crate::service::Capability)
+//! modules stays closed (ADR 3). It is a [`Capability`]
 //! that feeds no built-in module, read through its port by an adapter, and
 //! shown by a declared section whose `shows` names it. Who may see such a
 //! section is decided per section ([`audience`]); the sensitive ones
