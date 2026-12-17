@@ -26,6 +26,7 @@ crate documentation.
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
+- [See and run the lab's network services](how-to/see-and-run-network-services.md): DNS filters, ways in from outside, firewalls
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
 - [Run a task on the pool](how-to/run-a-task.md)
 - [Build Rust code with the pool](how-to/build-with-the-pool.md), with a shared compiler cache
