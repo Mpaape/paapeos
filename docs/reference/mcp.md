@@ -2,7 +2,7 @@
 
 `POST /mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io)
 over HTTP, so an AI agent can read the homelab through tools and, with an
-operator's token, carry out the one action. How to connect a client is in
+operator's token, carry out the actions of the catalog. How to connect a client is in
 [Connect an agent over MCP](../how-to/connect-an-agent-mcp.md).
 
 ## Transport
