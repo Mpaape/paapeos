@@ -109,6 +109,14 @@ pub(crate) async fn run(
                         Role::Good,
                     ));
                 }
+                let cut_off: Vec<&String> = answer.iter().flat_map(|a| &a.plan.cut_off).collect();
+                if !cut_off.is_empty() {
+                    lines.push(Line::blank());
+                    lines.push(Line::of(ctx.t("cli.security.cut_off"), Role::Warn));
+                    for who in cut_off {
+                        lines.push(Line::of(format!("  {}", clean(who)), Role::Plain));
+                    }
+                }
                 ctx.lines(&lines)?;
             }
             if !dry.would_run {

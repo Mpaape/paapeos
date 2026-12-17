@@ -2104,3 +2104,5 @@
 "security.apply_confirm" = "Write this change to {service}? It is checked afterwards and undone by itself if something stops answering."
 "cli.trust.no_records" = "This system has no data directory to remember what paapeos trust installed."
 "cli.trust.none_recorded" = "paapeos trust installed nothing on this machine: nothing to remove."
+"security.unknown.declarations_unreadable" = "The declarations could not be read, so what is declared is not known."
+"cli.security.cut_off" = "Loses access:"

@@ -1096,6 +1096,7 @@ mod tests {
                 "route_reach",
                 "no_address",
                 "not_probed",
+                "declarations_unreadable",
             ],
         ));
         let served = [
