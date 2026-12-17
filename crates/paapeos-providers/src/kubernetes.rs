@@ -103,7 +103,7 @@ impl Kubernetes {
 
     /// Every object of a list, `PAGE_SIZE` at a time, following the
     /// `continue` token the API server hands out, at most `MAX_PAGES` pages.
-    async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
+    pub(crate) async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
         let token = self.token().await?;
         let mut items: Vec<Value> = Vec::new();
         let mut next: Option<String> = None;
@@ -128,6 +128,30 @@ impl Kubernetes {
             }
         }
         Ok(items)
+    }
+}
+
+impl Kubernetes {
+    /// Writes with `method` (`POST`, `PUT`, `PATCH` with `content_type`,
+    /// `DELETE` without a body).
+    pub(crate) async fn write(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        content_type: &str,
+        body: Option<&Value>,
+    ) -> ProviderResult<()> {
+        let token = self.token().await?;
+        let mut request = self
+            .client
+            .request(method, format!("{}{path}", self.url))
+            .bearer_auth(token);
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(body.to_string());
+        }
+        json(request, "kubernetes").await.map(|_| ())
     }
 }
 

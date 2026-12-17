@@ -4,6 +4,9 @@
 //!
 //! None of them reads, keeps or returns a private key.
 
+pub mod cluster;
+pub mod issuers;
+pub mod probe;
 pub mod served;
 pub mod x509;
 

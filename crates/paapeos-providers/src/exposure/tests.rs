@@ -20,7 +20,7 @@ fn house() -> House {
     }
 }
 
-fn authority_params(constraints: Option<NameConstraints>) -> CertificateParams {
+pub(super) fn authority_params(constraints: Option<NameConstraints>) -> CertificateParams {
     let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
     params
         .distinguished_name
@@ -283,4 +283,175 @@ async fn a_live_address_is_read_with_the_house_authority() {
         watch.check("http://192.0.2.1/", &[]).await.state,
         ServedState::NoTls
     );
+}
+
+mod reading {
+    use crate::exposure::cluster::{parse_published, ALLOW_LIST, PROXY_PROTOCOL};
+    use crate::exposure::issuers::{
+        parse_certificates, parse_issuers, read_certificate_file, AuthoritySource, CertificateFiles,
+    };
+    use crate::exposure::probe::read_page;
+    use paapeos_core::exposure::certs::{CertificateIssuer, Challenge, IssuerKind};
+    use paapeos_core::exposure::reach::RouteKind;
+    use serde_json::json;
+
+    fn ingress(name: &str, class: &str, annotations: serde_json::Value) -> serde_json::Value {
+        json!({
+            "metadata": {"namespace": "media", "name": name, "annotations": annotations},
+            "spec": {"ingressClassName": class, "rules": [{"host": format!("{name}.home.example.org"),
+                "http": {"paths": [{"backend": {"service": {"name": name}}}]}}]},
+            "status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.30"}]}}
+        })
+    }
+
+    fn controller(policy: &str, annotations: serde_json::Value) -> serde_json::Value {
+        json!({
+            "metadata": {"namespace": "ingress", "name": "controller", "annotations": annotations},
+            "spec": {"type": "LoadBalancer", "externalTrafficPolicy": policy,
+                "ports": [{"port": 443, "protocol": "TCP"}]},
+            "status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.30"}]}}
+        })
+    }
+
+    #[test]
+    fn ingresses_become_routes_with_what_is_in_front() {
+        let ingresses = [
+            ingress("player", "nginx", json!({ALLOW_LIST: "192.0.2.0/24"})),
+            ingress(
+                "wiki",
+                "nginx",
+                json!({"nginx.ingress.kubernetes.io/auth-url": "http://auth"}),
+            ),
+            ingress("share", "cloudflare-tunnel", json!({})),
+        ];
+        let services = [
+            controller("Cluster", json!({})),
+            json!({"metadata": {"namespace": "tools", "name": "router"},
+                "spec": {"type": "NodePort", "ports": [{"port": 8080}]}}),
+        ];
+        let published = parse_published(&ingresses, &services);
+        let names: Vec<&str> = published.routes.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["media/player", "media/share", "media/wiki"]);
+        let player = &published.routes[0];
+        assert_eq!(player.allow_list.len(), 1);
+        assert_eq!(player.client_address, Some(false));
+        assert_eq!(player.sign_in, Some(false));
+        assert_eq!(published.routes[1].kind, RouteKind::Tunnel);
+        assert_eq!(published.routes[2].sign_in, Some(true));
+        // The controller is not a listener of its own; the node port is.
+        assert_eq!(published.listeners.len(), 1);
+        assert_eq!(published.listeners[0].name, "tools/router");
+        assert_eq!(published.listeners[0].ports, ["8080/TCP"]);
+
+        let local = parse_published(&ingresses, &[controller("Local", json!({}))]);
+        assert_eq!(local.routes[0].client_address, Some(true));
+        let proxied = parse_published(
+            &ingresses,
+            &[controller("Cluster", json!({PROXY_PROTOCOL: "true"}))],
+        );
+        assert_eq!(proxied.routes[0].client_address, Some(true));
+        let alone = parse_published(&ingresses, &[]);
+        assert_eq!(alone.routes[0].client_address, None);
+    }
+
+    #[test]
+    fn cert_manager_issuers_and_certificates_are_read() {
+        let issuers = parse_issuers(&[
+            json!({"metadata": {"name": "house"}, "spec": {"ca": {"secretName": "house-ca"}},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]}}),
+            json!({"metadata": {"name": "public"}, "spec": {"acme": {
+                "server": "https://acme.example.org/directory",
+                "solvers": [{"dns01": {}}]}}}),
+            json!({"metadata": {"name": "test", "namespace": "lab"}, "spec": {"acme": {
+                "server": "https://acme-staging.example.org/directory",
+                "solvers": [{"http01": {}}]}}}),
+        ]);
+        assert_eq!(issuers[0].kind, IssuerKind::Internal);
+        assert_eq!(issuers[0].ready, Some(true));
+        assert_eq!(issuers[1].name, "lab/test");
+        assert!(issuers[1].acme.as_ref().unwrap().staging);
+        assert_eq!(issuers[2].acme.as_ref().unwrap().challenge, Challenge::Dns);
+        let issued = parse_certificates(&[json!({
+            "metadata": {"name": "wiki", "namespace": "docs"},
+            "spec": {"dnsNames": ["wiki.home.example.org"], "ipAddresses": ["192.0.2.31"],
+                "issuerRef": {"name": "house"}},
+            "status": {"notAfter": "2027-01-01T00:00:00Z", "renewalTime": "2026-12-01T00:00:00Z",
+                "conditions": [{"type": "Ready", "status": "False"}]}
+        })]);
+        assert_eq!(issued[0].hosts, ["wiki.home.example.org", "192.0.2.31"]);
+        assert_eq!(issued[0].not_after, Some(1_798_761_600));
+        assert_eq!(issued[0].ready, Some(false));
+        assert!(AuthoritySource::config_map("trust/house-bundle/ca.crt").is_some());
+        assert!(AuthoritySource::config_map("trust/../x").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_files_adapter_reads_certificates_and_skips_keys() {
+        let dir = std::env::temp_dir().join(format!("paapeos-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("issued")).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let ca = rcgen::CertifiedIssuer::self_signed(super::authority_params(None), key).unwrap();
+        std::fs::write(dir.join("ca.pem"), ca.pem()).unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["nas.home.example.org".to_string()])
+            .unwrap()
+            .signed_by(&rcgen::KeyPair::generate().unwrap(), &ca)
+            .unwrap();
+        std::fs::write(dir.join("issued/nas.pem"), leaf.pem()).unwrap();
+        let secret = rcgen::KeyPair::generate().unwrap().serialize_pem();
+        std::fs::write(dir.join("issued/nas-key.pem"), &secret).unwrap();
+        let files = CertificateFiles::new("house", dir.join("ca.pem"), Some(dir.join("issued")));
+        let view = files.view().await.unwrap();
+        assert!(view.issuers[0].authority.is_some());
+        assert_eq!(view.issued.len(), 1);
+        assert_eq!(view.issued[0].hosts, ["nas.home.example.org"]);
+        let shown = serde_json::to_string(&view).unwrap();
+        assert!(!shown.contains("PRIVATE"));
+        // An authority file with its key is refused.
+        std::fs::write(dir.join("both.pem"), format!("{}{secret}", ca.pem())).unwrap();
+        let refused = CertificateFiles::new("house", dir.join("both.pem"), None);
+        let view = refused.view().await.unwrap();
+        assert!(view.issuers[0].authority.is_none());
+        assert!(view.issuers[0]
+            .authority_error
+            .as_deref()
+            .unwrap()
+            .contains("private key"));
+        assert!(read_certificate_file(&dir.join("issued/nas-key.pem")).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_page_says_whether_it_asks_for_sign_in() {
+        let open = read_page(
+            "http://192.0.2.40/admin",
+            200,
+            None,
+            "<title>Router</title>",
+        );
+        assert_eq!(open.asks_sign_in, Some(false));
+        assert!(open.admin && open.plain_http);
+        let form = read_page(
+            "http://192.0.2.40/",
+            200,
+            None,
+            "<TITLE>Dashboard</TITLE><input type=\"password\">",
+        );
+        assert_eq!(form.asks_sign_in, Some(true));
+        assert!(form.password_field && form.admin);
+        let redirect = read_page(
+            "https://wiki.home.example.org/",
+            302,
+            Some("/login?next=/"),
+            "",
+        );
+        assert_eq!(redirect.asks_sign_in, Some(true));
+        assert_eq!(
+            read_page("https://x.example.org/", 401, None, "").asks_sign_in,
+            Some(true)
+        );
+        assert_eq!(
+            read_page("https://x.example.org/", 500, None, "").asks_sign_in,
+            None
+        );
+    }
 }
