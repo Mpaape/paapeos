@@ -455,16 +455,21 @@ pub(crate) enum OpenError {
 }
 
 /// The token holders, the sessions and the access mode.
+///
+/// A clone shares the sessions, the devices waiting for approval and the
+/// CSRF key: settings applied live (ADR 30) hand the same `Auth` to the
+/// new state.
+#[derive(Clone)]
 pub struct Auth {
     mode: AuthMode,
     policy: Policy,
     tokens: Vec<Token>,
-    sessions: Option<Sessions>,
-    devices: Option<DeviceLogins>,
+    sessions: Option<Arc<Sessions>>,
+    devices: Option<Arc<DeviceLogins>>,
     /// Made up once per process: CSRF tokens are derived from it and the
     /// session id, so a form from before a restart is refused, and nothing
     /// secret is stored for them.
-    csrf_key: OnceLock<Option<[u8; 32]>>,
+    csrf_key: Arc<OnceLock<Option<[u8; 32]>>>,
     /// Single sign-on, once the composition root adds it.
     sso: Option<Arc<Sso>>,
     /// The provider's name on the sign-in button.
@@ -483,7 +488,7 @@ impl Default for Auth {
             tokens: Vec::new(),
             sessions: None,
             devices: None,
-            csrf_key: OnceLock::new(),
+            csrf_key: Arc::new(OnceLock::new()),
             sso: None,
             sso_name: None,
             credentials: None,
@@ -609,7 +614,7 @@ impl Auth {
             tokens,
             sessions: None,
             devices: None,
-            csrf_key: OnceLock::new(),
+            csrf_key: Arc::new(OnceLock::new()),
             sso: None,
             sso_name: settings
                 .oidc
@@ -630,8 +635,13 @@ impl Auth {
         audit: Arc<dyn AuditLog>,
         persistent: bool,
     ) -> Auth {
-        self.devices = Some(DeviceLogins::new(audit.clone()));
-        self.sessions = Some(Sessions::new(store, audit, self.policy, persistent));
+        self.devices = Some(Arc::new(DeviceLogins::new(audit.clone())));
+        self.sessions = Some(Arc::new(Sessions::new(
+            store,
+            audit,
+            self.policy,
+            persistent,
+        )));
         self
     }
 
@@ -751,7 +761,9 @@ impl Auth {
     /// Whether a device can be remembered: sessions survive a restart.
     #[must_use]
     pub fn remembers(&self) -> bool {
-        self.sessions.as_ref().is_some_and(Sessions::persistent)
+        self.sessions
+            .as_ref()
+            .is_some_and(|sessions| sessions.persistent())
     }
 
     /// The holder of `token`, if it is one of the configured tokens. Every

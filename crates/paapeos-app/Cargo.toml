@@ -20,6 +20,8 @@ paapeos-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# The settings overlay is merged over the file's TOML (ADR 30).
+toml.workspace = true
 tokio.workspace = true
 # OpenID Connect: ID token signatures, all RustCrypto (pure Rust).
 base64 = "0.23"

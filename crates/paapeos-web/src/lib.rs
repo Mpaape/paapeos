@@ -432,7 +432,7 @@ fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::Audi
     let reason = headers
         .get(REASON_HEADER)
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
-    paapeos_app::audit::AuditContext::new(via, reason.as_deref())
+    paapeos_app::audit::AuditContext::new(via, reason.as_deref()).with_kind(caller.kind)
 }
 
 /// Whether the installed app's service worker keeps a copy of what `path`

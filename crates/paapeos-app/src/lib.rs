@@ -39,6 +39,7 @@ pub mod personal;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
+pub mod settings;
 pub mod shell;
 pub mod sso;
 pub mod studio;

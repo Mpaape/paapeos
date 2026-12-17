@@ -1,0 +1,704 @@
+//! Settings changed from paapeOS itself (ADR 30): the use cases.
+//!
+//! The overlay ([`paapeos_core::settings::Overlay`]) is kept in the state
+//! store, under `settings/current` and, for each earlier version,
+//! `settings/history/<version>`. A save is one path, whoever asks:
+//!
+//! 1. the caller is checked: an operator, a person or a client a person
+//!    approved; an agent's or an app's credential only when `[settings]
+//!    agents` names it;
+//! 2. the new overlay is built from the request, and what it may not hold
+//!    is refused ([`paapeos_core::settings::ServiceRequest::entry`],
+//!    [`paapeos_core::settings::check_files`]);
+//! 3. the file and the new overlay are merged and the whole result is built
+//!    by the composition root ([`Apply::prepare`]), exactly as at start; a
+//!    dry run stops here;
+//! 4. the version the caller read is compared with the current one;
+//! 5. the request is audited, the version written, the result swapped in,
+//!    and each changed key audited with its old and new value.
+//!
+//! Saves are serialised, so the comparison and the write cannot
+//! interleave; one process opens the store.
+
+use paapeos_core::async_trait;
+use paapeos_core::config::{ResolverEntry, ServiceEntry};
+use paapeos_core::credentials::ActorKind;
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal};
+use paapeos_core::ports::{AuditLog, StateStore};
+use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::settings::{
+    self, changes, check_files, merge, service_key, Change, Overlay, Policy, Refusal,
+    SectionLayout, ServiceChange, ServiceRequest, Version, HISTORY_KEPT,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+
+/// Where the current version is kept.
+pub const CURRENT_KEY: &str = "settings/current";
+/// The prefix of earlier versions.
+pub const HISTORY_PREFIX: &str = "settings/history/";
+/// What the audit log calls a change of settings.
+pub const CHANGE_ACTION: &str = "settings.change";
+
+/// A result built and ready to be swapped in.
+pub trait Prepared: Send {
+    /// What the screen should say about it: what needs a restart.
+    fn notes(&self) -> Vec<String>;
+    /// Puts it in place of the running one.
+    fn swap(self: Box<Self>);
+}
+
+/// What the composition root does with a merged configuration: build all
+/// of it, as at start, without serving it yet; and try one service.
+#[async_trait]
+pub trait Apply: Send + Sync {
+    /// Reads and checks `merged` as `paaped --check` reads the file, and
+    /// builds every adapter, channel and workflow.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong, naming the key.
+    async fn prepare(&self, merged: &toml::Table) -> Result<Box<dyn Prepared>, String>;
+
+    /// Whether the service `id` of `merged` answers.
+    ///
+    /// # Errors
+    ///
+    /// When `merged` cannot be built or has no such service.
+    async fn probe(&self, merged: &toml::Table, id: &str) -> Result<Probe, String>;
+}
+
+/// Whether a service answered when it was tried.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Probe {
+    /// Up, down or unknown.
+    pub health: Health,
+    /// What it said, when it did not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Why a change was not made.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum SettingsError {
+    /// The caller may not change settings.
+    Forbidden(String),
+    /// `[settings] enabled = false`.
+    Off,
+    /// A field of the request is refused.
+    Refused(Refusal),
+    /// The result does not pass the checks of the file, or changes nothing.
+    Invalid(String),
+    /// Another save came first: the version read is not the current one.
+    Conflict {
+        /// The current version.
+        current: u64,
+    },
+    /// No such version or key.
+    NotFound(String),
+    /// The store failed.
+    Store(String),
+    /// The audit log could not record the request, so nothing was done.
+    NotAudited(String),
+}
+
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SettingsError::Forbidden(why) => f.write_str(why),
+            SettingsError::Off => {
+                f.write_str("settings are read only here: [settings] enabled = false")
+            }
+            SettingsError::Refused(refusal) => refusal.fmt(f),
+            SettingsError::Invalid(why) | SettingsError::NotFound(why) => f.write_str(why),
+            SettingsError::Conflict { current } => write!(
+                f,
+                "the settings changed since they were read: version {current} is current; read them again"
+            ),
+            SettingsError::Store(why) => write!(f, "the settings could not be kept: {why}"),
+            SettingsError::NotAudited(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+impl From<Refusal> for SettingsError {
+    fn from(refusal: Refusal) -> SettingsError {
+        SettingsError::Refused(refusal)
+    }
+}
+
+/// One change asked for.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Edit {
+    /// Add a service, or change one (field by field).
+    Service(ServiceRequest),
+    /// Leave a service out, or take it back.
+    Disable {
+        /// The service.
+        id: String,
+        /// Out (`true`) or back (`false`).
+        disabled: bool,
+    },
+    /// Remove a service added here.
+    Remove {
+        /// The service.
+        id: String,
+    },
+    /// Back to the file's value.
+    Reset {
+        /// The key ([`settings::known_key`]).
+        key: String,
+    },
+    /// The DNS servers and names compared.
+    Network {
+        /// The DNS servers, whole, when given.
+        resolvers: Option<Vec<ResolverEntry>>,
+        /// The names, whole, when given.
+        names: Option<Vec<String>>,
+    },
+    /// The interface everyone starts from.
+    Interface {
+        /// The default language.
+        default_lang: Option<String>,
+        /// The default theme.
+        theme: Option<String>,
+        /// The shell on or off.
+        shell: Option<bool>,
+        /// Sections' order and visibility, field by field.
+        sections: BTreeMap<String, SectionLayout>,
+    },
+    /// The overlay as it was at an earlier version.
+    Restore {
+        /// That version.
+        version: u64,
+    },
+}
+
+/// What a save, or its dry run, answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Saved {
+    /// The version now current (the one read, for a dry run).
+    pub version: u64,
+    /// What changes (or would change).
+    pub changes: Vec<Change>,
+    /// What still needs a restart, in plain words.
+    pub notes: Vec<String>,
+    /// For a service, whether it answered when tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<Probe>,
+    /// Whether nothing was written.
+    pub dry_run: bool,
+}
+
+struct Live {
+    version: Version,
+    /// Why the overlay is not what runs, when it is not.
+    ignored: Option<String>,
+}
+
+/// The settings use cases.
+pub struct Settings {
+    store: Arc<dyn StateStore>,
+    audit: Arc<dyn AuditLog>,
+    file: toml::Table,
+    policy: Policy,
+    apply: Arc<dyn Apply>,
+    saving: tokio::sync::Mutex<()>,
+    live: RwLock<Live>,
+}
+
+fn store_error(error: impl std::fmt::Display) -> SettingsError {
+    SettingsError::Store(error.to_string())
+}
+
+fn history_key(version: u64) -> String {
+    format!("{HISTORY_PREFIX}{version:020}")
+}
+
+/// The current version kept in `store`; version 0, empty, when there is
+/// none.
+///
+/// # Errors
+///
+/// When the store cannot be read, or holds something that is not a
+/// version (written by hand or by a newer release).
+pub async fn load(store: &dyn StateStore) -> Result<Version, String> {
+    match store.get(CURRENT_KEY).await.map_err(|e| e.to_string())? {
+        None => Ok(Version::empty()),
+        Some(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("the saved settings cannot be read: {error}")),
+    }
+}
+
+/// Saves an empty overlay as a new version, keeping the history: what
+/// `paaped settings reset` does with the server stopped. Answers the new
+/// version, or `None` when the overlay was already empty.
+///
+/// # Errors
+///
+/// When the store cannot be read or written.
+pub async fn reset(store: &dyn StateStore, by: &str) -> Result<Option<u64>, String> {
+    let (version, empty) = match load(store).await {
+        Ok(current) => (current.version, current.overlay.is_empty()),
+        // Unreadable: start again from nothing, after the highest version
+        // the history knows.
+        Err(_) => {
+            let keys = store
+                .keys(HISTORY_PREFIX)
+                .await
+                .map_err(|e| e.to_string())?;
+            let last = keys
+                .iter()
+                .filter_map(|k| k.strip_prefix(HISTORY_PREFIX)?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0);
+            (last, false)
+        }
+    };
+    if empty {
+        return Ok(None);
+    }
+    let next = Version {
+        version: version + 1,
+        at: time::now_unix(),
+        by: by.to_string(),
+        keys: vec!["*".to_string()],
+        overlay: Overlay::default(),
+    };
+    write(store, &next).await?;
+    Ok(Some(next.version))
+}
+
+async fn write(store: &dyn StateStore, version: &Version) -> Result<(), String> {
+    let bytes = serde_json::to_vec(version).map_err(|e| e.to_string())?;
+    store
+        .put(&history_key(version.version), bytes.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    store
+        .put(CURRENT_KEY, bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    // The oldest versions beyond what is kept.
+    if version.version > HISTORY_KEPT as u64 {
+        let keys = store
+            .keys(HISTORY_PREFIX)
+            .await
+            .map_err(|e| e.to_string())?;
+        let floor = version.version - HISTORY_KEPT as u64;
+        for key in keys {
+            let old = key
+                .strip_prefix(HISTORY_PREFIX)
+                .and_then(|v| v.parse::<u64>().ok());
+            if old.is_some_and(|old| old <= floor) {
+                store.delete(&key).await.map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The `[[services]]` entry `id` of `table`, read as an entry.
+#[must_use]
+pub fn service_in(table: &toml::Table, id: &str) -> Option<ServiceEntry> {
+    table
+        .get("services")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("id").and_then(toml::Value::as_str) == Some(id))
+        .and_then(|entry| entry.clone().try_into().ok())
+}
+
+/// Resolves a path as the system does; `None` when it does not exist.
+fn resolve(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+impl Settings {
+    /// The use cases over `store`, for the file read as `file`, with the
+    /// version `loaded` and, when the server could not run it, why.
+    #[must_use]
+    pub fn new(
+        store: Arc<dyn StateStore>,
+        audit: Arc<dyn AuditLog>,
+        file: toml::Table,
+        policy: Policy,
+        apply: Arc<dyn Apply>,
+        loaded: Version,
+        ignored: Option<String>,
+    ) -> Settings {
+        Settings {
+            store,
+            audit,
+            file,
+            policy,
+            apply,
+            saving: tokio::sync::Mutex::new(()),
+            live: RwLock::new(Live {
+                version: loaded,
+                ignored,
+            }),
+        }
+    }
+
+    /// The version current now.
+    #[must_use]
+    pub fn current(&self) -> Version {
+        self.live
+            .read()
+            .map(|live| live.version.clone())
+            .unwrap_or_else(|_| Version::empty())
+    }
+
+    /// Why the server runs on the file alone, when it does although the
+    /// overlay holds something.
+    #[must_use]
+    pub fn ignored(&self) -> Option<String> {
+        self.live.read().ok().and_then(|live| live.ignored.clone())
+    }
+
+    /// The file's table, as read at start.
+    #[must_use]
+    pub fn file(&self) -> &toml::Table {
+        &self.file
+    }
+
+    /// `[settings]`.
+    #[must_use]
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// What runs: the file with the overlay over it, or the file alone when
+    /// the overlay is ignored.
+    #[must_use]
+    pub fn merged(&self) -> toml::Table {
+        if self.ignored().is_some() || !self.policy.enabled {
+            return self.file.clone();
+        }
+        merge(&self.file, &self.current().overlay).unwrap_or_else(|_| self.file.clone())
+    }
+
+    /// The earlier versions, newest first, the current one included.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Store`].
+    pub async fn history(&self) -> Result<Vec<Version>, SettingsError> {
+        let mut keys = self.store.keys(HISTORY_PREFIX).await.map_err(store_error)?;
+        keys.reverse();
+        let mut versions = Vec::new();
+        for key in keys {
+            if let Some(bytes) = self.store.get(&key).await.map_err(store_error)? {
+                if let Ok(version) = serde_json::from_slice::<Version>(&bytes) {
+                    versions.push(version);
+                }
+            }
+        }
+        Ok(versions)
+    }
+
+    /// Whether `actor` may change settings: an operator who is a person,
+    /// a client a person approved, or a program `[settings] agents` names.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Forbidden`] or [`SettingsError::Off`].
+    pub fn may_change(&self, actor: &Principal) -> Result<(), SettingsError> {
+        if !actor.role.may_act() {
+            return Err(SettingsError::Forbidden(
+                "only an operator changes settings".to_string(),
+            ));
+        }
+        let kind = crate::audit::current().and_then(|context| context.kind);
+        let program = matches!(
+            kind,
+            Some(ActorKind::Agent | ActorKind::App | ActorKind::Machine | ActorKind::Unknown)
+        );
+        if program && !self.policy.agents.contains(&actor.name) {
+            return Err(SettingsError::Forbidden(
+                "an agent's or an app's credential reads settings but changes them only when [settings] agents names it".to_string(),
+            ));
+        }
+        if !self.policy.enabled {
+            return Err(SettingsError::Off);
+        }
+        Ok(())
+    }
+
+    /// Makes the change `edit` for `actor`, on top of `expected`, the
+    /// version the caller read. A dry run checks and builds everything,
+    /// tries the service when the change is one, and writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// A [`SettingsError`]; nothing is written or applied then.
+    pub async fn save(
+        &self,
+        actor: &Principal,
+        expected: u64,
+        edit: Edit,
+        dry_run: bool,
+    ) -> Result<Saved, SettingsError> {
+        self.may_change(actor)?;
+        let _saving = self.saving.lock().await;
+        let current = self.current();
+        if !dry_run && expected != current.version {
+            return Err(SettingsError::Conflict {
+                current: current.version,
+            });
+        }
+        let before = self.merged();
+        let probe_id = match &edit {
+            Edit::Service(request) => Some(request.id.clone()),
+            _ => None,
+        };
+        let overlay = self.edited(&current.overlay, &before, edit).await?;
+        let after = merge(&self.file, &overlay).map_err(SettingsError::Invalid)?;
+        let changed = changes(&before, &after);
+        if changed.is_empty() && !dry_run {
+            return Err(SettingsError::Invalid("this changes nothing".to_string()));
+        }
+        let prepared = self
+            .apply
+            .prepare(&after)
+            .await
+            .map_err(SettingsError::Invalid)?;
+        let notes = prepared.notes();
+        if dry_run {
+            let probe = match probe_id {
+                Some(id) => {
+                    Some(
+                        self.apply
+                            .probe(&after, &id)
+                            .await
+                            .unwrap_or_else(|error| Probe {
+                                health: Health::Unknown,
+                                detail: Some(error),
+                            }),
+                    )
+                }
+                None => None,
+            };
+            return Ok(Saved {
+                version: current.version,
+                changes: changed,
+                notes,
+                probe,
+                dry_run: true,
+            });
+        }
+        let keys: Vec<String> = changed.iter().map(|change| change.key.clone()).collect();
+        let now = time::now_unix();
+        let event = |target: String, outcome: AuditOutcome| AuditEvent {
+            id: String::new(),
+            at: time::rfc3339(now),
+            actor: actor.name.clone(),
+            action: CHANGE_ACTION.to_string(),
+            target,
+            outcome,
+            operation: None,
+            via: None,
+            reason: None,
+        };
+        self.audit
+            .record(event(keys.join(", "), AuditOutcome::Requested))
+            .await
+            .map_err(|error| {
+                SettingsError::NotAudited(format!(
+                    "the change could not be recorded, so nothing was changed: {error}"
+                ))
+            })?;
+        let next = Version {
+            version: current.version + 1,
+            at: now,
+            by: actor.name.clone(),
+            keys,
+            overlay,
+        };
+        if let Err(error) = write(self.store.as_ref(), &next).await {
+            let _ = self
+                .audit
+                .record(event(
+                    next.keys.join(", "),
+                    AuditOutcome::Failed(error.clone()),
+                ))
+                .await;
+            return Err(SettingsError::Store(error));
+        }
+        prepared.swap();
+        if let Ok(mut live) = self.live.write() {
+            live.version = next.clone();
+            live.ignored = None;
+        }
+        let mut unrecorded = None;
+        for change in &changed {
+            let target = format!(
+                "{}: {} -> {}",
+                change.key,
+                change.old.as_deref().unwrap_or("(not set)"),
+                change.new.as_deref().unwrap_or("(not set)")
+            );
+            if let Err(error) = self
+                .audit
+                .record(event(target, AuditOutcome::Succeeded))
+                .await
+            {
+                unrecorded = Some(error);
+            }
+        }
+        if let Some(error) = unrecorded {
+            return Err(SettingsError::NotAudited(format!(
+                "version {} is saved and applied, but not every change could be recorded: {error}",
+                next.version
+            )));
+        }
+        Ok(Saved {
+            version: next.version,
+            changes: changed,
+            notes,
+            probe: None,
+            dry_run: false,
+        })
+    }
+
+    /// The overlay `edit` makes of `overlay`; `merged` is what runs now.
+    async fn edited(
+        &self,
+        overlay: &Overlay,
+        merged: &toml::Table,
+        edit: Edit,
+    ) -> Result<Overlay, SettingsError> {
+        let mut next = overlay.clone();
+        let check_id = |id: &str| {
+            if settings::known_key(&service_key(id)) {
+                Ok(())
+            } else {
+                Err(SettingsError::Refused(Refusal {
+                    field: "id".into(),
+                    message: "a service id is lowercase letters, digits and -, at most 64".into(),
+                }))
+            }
+        };
+        match edit {
+            Edit::Service(request) => {
+                check_id(&request.id)?;
+                let current = service_in(merged, &request.id)
+                    .or_else(|| overlay.services.get(&request.id)?.entry.clone())
+                    .or_else(|| service_in(&self.file, &request.id));
+                let entry = request.entry(current.as_ref())?;
+                let from_file = service_in(&self.file, &request.id);
+                check_files(&entry, from_file.as_ref(), &self.policy, &resolve)?;
+                let change = next.services.entry(request.id.clone()).or_default();
+                change.entry = Some(entry);
+            }
+            Edit::Disable { id, disabled } => {
+                check_id(&id)?;
+                let known = service_in(&self.file, &id).is_some()
+                    || overlay.services.get(&id).is_some_and(|c| c.entry.is_some());
+                if !known {
+                    return Err(SettingsError::NotFound(format!("no service \"{id}\"")));
+                }
+                let change = next.services.entry(id.clone()).or_default();
+                change.disabled = disabled;
+                if *change == ServiceChange::default() {
+                    next.services.remove(&id);
+                }
+            }
+            Edit::Remove { id } => {
+                check_id(&id)?;
+                if service_in(&self.file, &id).is_some() {
+                    return Err(SettingsError::Refused(Refusal {
+                        field: "id".into(),
+                        message: "it is declared in the file: disable it instead, or take it out of the file".into(),
+                    }));
+                }
+                if next.services.remove(&id).is_none() {
+                    return Err(SettingsError::NotFound(format!(
+                        "no service \"{id}\" was added here"
+                    )));
+                }
+            }
+            Edit::Reset { key } => {
+                if !settings::known_key(&key) {
+                    return Err(SettingsError::NotFound(format!(
+                        "\"{key}\" is not a key that can be changed here"
+                    )));
+                }
+                if !overlay.sets(&key) {
+                    return Err(SettingsError::Invalid(format!(
+                        "{key} already has the file's value"
+                    )));
+                }
+                next = next.without(&key);
+            }
+            Edit::Network { resolvers, names } => {
+                if resolvers.is_none() && names.is_none() {
+                    return Err(SettingsError::Invalid("give resolvers or names".into()));
+                }
+                if resolvers.is_some() {
+                    next.resolvers = resolvers;
+                }
+                if names.is_some() {
+                    next.names = names;
+                }
+            }
+            Edit::Interface {
+                default_lang,
+                theme,
+                shell,
+                sections,
+            } => {
+                if let Some(lang) = default_lang {
+                    let parsed = Lang::parse(&lang).ok_or_else(|| Refusal {
+                        field: "default_lang".into(),
+                        message: "en, es or pt".into(),
+                    })?;
+                    next.default_lang = Some(parsed.code().to_string());
+                }
+                if let Some(theme) = theme {
+                    if !settings::valid_theme(&theme) {
+                        return Err(SettingsError::Refused(Refusal {
+                            field: "theme".into(),
+                            message: "auto or a built-in theme".into(),
+                        }));
+                    }
+                    next.theme = Some(theme);
+                }
+                if shell.is_some() {
+                    next.shell = shell;
+                }
+                for (id, layout) in sections {
+                    let slot = next.sections.entry(id).or_default();
+                    if layout.order.is_some() {
+                        slot.order = layout.order;
+                    }
+                    if layout.hidden.is_some() {
+                        slot.hidden = layout.hidden;
+                    }
+                }
+            }
+            Edit::Restore { version } => {
+                let bytes = self
+                    .store
+                    .get(&history_key(version))
+                    .await
+                    .map_err(store_error)?
+                    .ok_or_else(|| SettingsError::NotFound(format!("no version {version}")))?;
+                let old: Version = serde_json::from_slice(&bytes)
+                    .map_err(|error| SettingsError::Invalid(error.to_string()))?;
+                next = old.overlay;
+            }
+        }
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests;
