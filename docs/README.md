@@ -6,6 +6,8 @@ and explanation to understand. The API of each crate is in its rustdoc
 (`cargo doc --workspace --no-deps --open`); each crate's README is also its
 crate documentation.
 
+**New here?** Read [the core in one page](explanation/the-core-in-one-page.md) ([português](explanation/the-core-in-one-page.pt-BR.md)) before building a feature, and [build a client app](how-to/build-a-client-app.md) ([português](how-to/build-a-client-app.pt-BR.md)) before building a phone or desktop front end.
+
 ## Tutorials: learn by doing
 
 - [Your first paapeOS with Docker Compose](tutorials/first-deploy-compose.md)
@@ -29,6 +31,7 @@ crate documentation.
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
+- [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
@@ -55,6 +58,7 @@ crate documentation.
 
 ## Explanation: understand
 
+- [The core in one page](explanation/the-core-in-one-page.md) ([português](explanation/the-core-in-one-page.pt-BR.md)): start here; the six things to know and the recipe for an independent feature
 - [Architecture](explanation/architecture.md): the hexagon, a request end to end, where a change belongs
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
