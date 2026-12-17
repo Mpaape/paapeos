@@ -17,6 +17,8 @@ use std::sync::OnceLock;
 pub(crate) const ISSUER: &str = "https://id.example.com/realms/lab";
 const CLIENT: &str = "paapeos";
 const NOW: u64 = 1_900_000_000;
+/// Where the browser, or the provider, is.
+const PLACE: &str = "192.0.2.10";
 
 /// A hostile change to a token's claims, and what its refusal says.
 type Case = (&'static str, Box<dyn Fn(&mut Value)>);
@@ -317,7 +319,11 @@ async fn round_trip(
     token: impl FnOnce(&str) -> String,
 ) -> Result<SignedIn, SsoError> {
     let s = secrets(n);
-    let started = lab.sso.begin(&s, "/infra".into(), true, NOW).await.unwrap();
+    let started = lab
+        .sso
+        .begin(&s, "/infra".into(), true, PLACE, NOW)
+        .await
+        .unwrap();
     let nonce = query_param(&started.authorization_url, "nonce");
     let code = format!("code-{n}");
     lab.provider.answer(&code, token(&nonce));
@@ -327,12 +333,34 @@ async fn round_trip(
         error: None,
         iss: Some(ISSUER.to_string()),
     };
-    lab.sso.finish(&callback, Some(&s.state), NOW + 5).await
+    lab.sso
+        .finish(&callback, Some(&s.state), PLACE, NOW + 5)
+        .await
+}
+
+/// Comes back with the answer to the sign-in started with `s`, which the
+/// provider answers with `token`.
+async fn round_trip_with(
+    lab: &Lab,
+    s: &Secrets,
+    token: impl FnOnce(&str) -> String,
+) -> Result<SignedIn, SsoError> {
+    // The nonce of a sign-in is its secret; the test made it.
+    lab.provider.answer("code-again", token(&s.nonce));
+    let callback = Callback {
+        state: Some(s.state.clone()),
+        code: Some("code-again".into()),
+        error: None,
+        iss: Some(ISSUER.to_string()),
+    };
+    lab.sso
+        .finish(&callback, Some(&s.state), PLACE, NOW + 5)
+        .await
 }
 
 async fn refused_with(lab: &Lab) -> Vec<String> {
     lab.audit
-        .recent(50)
+        .recent(500)
         .await
         .unwrap()
         .into_iter()
@@ -356,7 +384,11 @@ async fn the_authorization_request_carries_pkce_state_and_nonce() {
     let key = Signer::ed("k1", 1);
     let lab = lab(&[&key]);
     let s = secrets(1);
-    let started = lab.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    let started = lab
+        .sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let url = &started.authorization_url;
     assert!(
         url.starts_with(&format!("{ISSUER}/protocol/auth?")),
@@ -585,7 +617,11 @@ async fn a_replayed_state_a_foreign_nonce_and_another_browser_are_refused() {
 
     // A good sign-in, then the same answer again: the state is used up.
     let s = secrets(3);
-    let started = lab.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    let started = lab
+        .sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let nonce = query_param(&started.authorization_url, "nonce");
     let token = key.sign(&good_claims(&nonce));
     lab.provider.answer("code-3", token.clone());
@@ -595,11 +631,14 @@ async fn a_replayed_state_a_foreign_nonce_and_another_browser_are_refused() {
         ..Callback::default()
     };
     lab.sso
-        .finish(&callback, Some(&s.state), NOW + 1)
+        .finish(&callback, Some(&s.state), PLACE, NOW + 1)
         .await
         .unwrap();
     lab.provider.answer("code-3", token.clone());
-    let replay = lab.sso.finish(&callback, Some(&s.state), NOW + 2).await;
+    let replay = lab
+        .sso
+        .finish(&callback, Some(&s.state), PLACE, NOW + 2)
+        .await;
     assert!(matches!(replay, Err(SsoError::State(_))), "{replay:?}");
 
     // The same token with the same nonce, in a new sign-in: a new nonce.
@@ -608,7 +647,11 @@ async fn a_replayed_state_a_foreign_nonce_and_another_browser_are_refused() {
 
     // An answer carried to another browser (login CSRF), or with no state.
     let s = secrets(5);
-    let started = lab.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    let started = lab
+        .sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let nonce = query_param(&started.authorization_url, "nonce");
     lab.provider
         .answer("code-5", key.sign(&good_claims(&nonce)));
@@ -619,13 +662,13 @@ async fn a_replayed_state_a_foreign_nonce_and_another_browser_are_refused() {
     };
     let elsewhere = lab
         .sso
-        .finish(&callback, Some("another-browsers-state"), NOW + 1)
+        .finish(&callback, Some("another-browsers-state"), PLACE, NOW + 1)
         .await;
     assert!(
         matches!(elsewhere, Err(SsoError::State(ref why)) if why.contains("another browser")),
         "{elsewhere:?}"
     );
-    let none = lab.sso.finish(&callback, None, NOW + 1).await;
+    let none = lab.sso.finish(&callback, None, PLACE, NOW + 1).await;
     assert!(
         matches!(none, Err(SsoError::State(_))),
         "used up by the attempt: {none:?}"
@@ -638,6 +681,7 @@ async fn a_replayed_state_a_foreign_nonce_and_another_browser_are_refused() {
                 ..Callback::default()
             },
             None,
+            PLACE,
             NOW,
         )
         .await;
@@ -649,7 +693,11 @@ async fn a_sign_in_left_for_more_than_ten_minutes_is_refused() {
     let key = Signer::ed("k1", 1);
     let lab = lab(&[&key]);
     let s = secrets(1);
-    let started = lab.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    let started = lab
+        .sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let nonce = query_param(&started.authorization_url, "nonce");
     lab.provider.answer("code", key.sign(&good_claims(&nonce)));
     let callback = Callback {
@@ -659,7 +707,7 @@ async fn a_sign_in_left_for_more_than_ten_minutes_is_refused() {
     };
     let late = lab
         .sso
-        .finish(&callback, Some(&s.state), NOW + PENDING_FOR)
+        .finish(&callback, Some(&s.state), PLACE, NOW + PENDING_FOR)
         .await;
     assert!(
         matches!(late, Err(SsoError::State(ref why)) if why.contains("ten minutes")),
@@ -783,7 +831,11 @@ async fn a_key_rollover_is_followed_and_unknown_keys_do_not_flood_the_provider()
         let lab = &lab;
         async move {
             let s = secrets(n);
-            let started = lab.sso.begin(&s, "/".into(), false, later).await.unwrap();
+            let started = lab
+                .sso
+                .begin(&s, "/".into(), false, PLACE, later)
+                .await
+                .unwrap();
             let nonce = query_param(&started.authorization_url, "nonce");
             let mut claims = good_claims(&nonce);
             claims["exp"] = json!(later + 300);
@@ -794,7 +846,9 @@ async fn a_key_rollover_is_followed_and_unknown_keys_do_not_flood_the_provider()
                 code: Some(code),
                 ..Callback::default()
             };
-            lab.sso.finish(&callback, Some(&s.state), later).await
+            lab.sso
+                .finish(&callback, Some(&s.state), PLACE, later)
+                .await
         }
     };
     token_refused(&attempt(6, stranger.clone()).await, "no published key");
@@ -809,7 +863,11 @@ async fn mix_up_answers_naming_another_issuer_are_refused() {
     let key = Signer::ed("k1", 1);
     let lab = lab(&[&key]);
     let s = secrets(1);
-    let started = lab.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    let started = lab
+        .sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let nonce = query_param(&started.authorization_url, "nonce");
     lab.provider.answer("code", key.sign(&good_claims(&nonce)));
     let callback = Callback {
@@ -818,7 +876,10 @@ async fn mix_up_answers_naming_another_issuer_are_refused() {
         iss: Some("https://other-provider.example.com".into()),
         ..Callback::default()
     };
-    let result = lab.sso.finish(&callback, Some(&s.state), NOW + 1).await;
+    let result = lab
+        .sso
+        .finish(&callback, Some(&s.state), PLACE, NOW + 1)
+        .await;
     assert!(
         matches!(result, Err(SsoError::Refused(ref why)) if why.contains("not the configured")),
         "{result:?}"
@@ -840,13 +901,19 @@ async fn mix_up_answers_naming_another_issuer_are_refused() {
         audit: lab.audit.clone(),
     };
     let s = secrets(2);
-    lab2.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    lab2.sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let callback = Callback {
         state: Some(s.state.clone()),
         code: Some("code".into()),
         ..Callback::default()
     };
-    let result = lab2.sso.finish(&callback, Some(&s.state), NOW + 1).await;
+    let result = lab2
+        .sso
+        .finish(&callback, Some(&s.state), PLACE, NOW + 1)
+        .await;
     assert!(
         matches!(result, Err(SsoError::Refused(ref why)) if why.contains("does not name")),
         "{result:?}"
@@ -858,7 +925,10 @@ async fn a_provider_whose_metadata_names_another_issuer_or_plain_http_is_refused
     let key = Signer::ed("k1", 1);
     let lab = lab(&[&key]);
     lab.provider.metadata.lock().unwrap().issuer = "https://evil.example.com".into();
-    let result = lab.sso.begin(&secrets(1), "/".into(), false, NOW).await;
+    let result = lab
+        .sso
+        .begin(&secrets(1), "/".into(), false, PLACE, NOW)
+        .await;
     assert!(
         matches!(result, Err(SsoError::Config(ref why)) if why.contains("must match")),
         "{result:?}"
@@ -866,7 +936,10 @@ async fn a_provider_whose_metadata_names_another_issuer_or_plain_http_is_refused
 
     let lab = self::lab(&[&key]);
     lab.provider.metadata.lock().unwrap().token_endpoint = "http://id.example.com/token".into();
-    let result = lab.sso.begin(&secrets(1), "/".into(), false, NOW).await;
+    let result = lab
+        .sso
+        .begin(&secrets(1), "/".into(), false, PLACE, NOW)
+        .await;
     assert!(
         matches!(result, Err(SsoError::Config(ref why)) if why.contains("https")),
         "{result:?}"
@@ -878,7 +951,10 @@ async fn a_provider_whose_metadata_names_another_issuer_or_plain_http_is_refused
         .lock()
         .unwrap()
         .code_challenge_methods_supported = Some(vec!["plain".into()]);
-    let result = lab.sso.begin(&secrets(1), "/".into(), false, NOW).await;
+    let result = lab
+        .sso
+        .begin(&secrets(1), "/".into(), false, PLACE, NOW)
+        .await;
     assert!(
         matches!(result, Err(SsoError::Config(ref why)) if why.contains("S256")),
         "{result:?}"
@@ -958,13 +1034,19 @@ async fn the_provider_saying_no_is_refused_and_audited() {
     let key = Signer::ed("k1", 1);
     let lab = lab(&[&key]);
     let s = secrets(1);
-    lab.sso.begin(&s, "/".into(), false, NOW).await.unwrap();
+    lab.sso
+        .begin(&s, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     let callback = Callback {
         state: Some(s.state.clone()),
         error: Some("access_denied<script>".into()),
         ..Callback::default()
     };
-    let result = lab.sso.finish(&callback, Some(&s.state), NOW + 1).await;
+    let result = lab
+        .sso
+        .finish(&callback, Some(&s.state), PLACE, NOW + 1)
+        .await;
     assert_eq!(result, Err(SsoError::Refused("access_deniedscript".into())));
     assert_eq!(refused_with(&lab).await.len(), 1);
 }
@@ -1037,10 +1119,19 @@ async fn beyond_the_most_sign_ins_in_progress_the_oldest_is_dropped() {
     let key = Signer::ed("k1", 1);
     let lab = lab(&[&key]);
     let first = secrets(0);
-    lab.sso.begin(&first, "/".into(), false, NOW).await.unwrap();
+    lab.sso
+        .begin(&first, "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
     for n in 1..=MAX_PENDING as u8 {
         lab.sso
-            .begin(&secrets(n), "/".into(), false, NOW + 1)
+            .begin(
+                &secrets(n),
+                "/".into(),
+                false,
+                &format!("192.0.2.{n}"),
+                NOW + 1,
+            )
             .await
             .unwrap();
     }
@@ -1050,8 +1141,108 @@ async fn beyond_the_most_sign_ins_in_progress_the_oldest_is_dropped() {
         code: Some("c".into()),
         ..Callback::default()
     };
-    let result = lab.sso.finish(&callback, Some(&first.state), NOW + 2).await;
+    let result = lab
+        .sso
+        .finish(&callback, Some(&first.state), PLACE, NOW + 2)
+        .await;
     assert!(matches!(result, Err(SsoError::State(_))), "{result:?}");
+}
+
+#[tokio::test]
+async fn one_place_cannot_push_out_the_sign_ins_of_the_others() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    let someone = secrets(0);
+    lab.sso
+        .begin(&someone, "/".into(), false, "198.51.100.7", NOW)
+        .await
+        .unwrap();
+    for n in 1..=200u8 {
+        lab.sso
+            .begin(&secrets(n), "/".into(), false, PLACE, NOW + 1)
+            .await
+            .unwrap();
+    }
+    let pending = lab.sso.pending.lock().unwrap().len();
+    assert_eq!(pending, MAX_PENDING_PER_PLACE + 1);
+    let answer = round_trip_with(&lab, &someone, |nonce| key.sign(&good_claims(nonce))).await;
+    assert!(answer.is_ok(), "{answer:?}");
+}
+
+#[tokio::test]
+async fn refusals_anyone_can_cause_are_recorded_within_a_limit() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    // Garbage logout tokens from one place, one with an algorithm name of
+    // twelve kilobytes.
+    let long = format!(
+        "{}.e30.c2ln",
+        URL_SAFE_NO_PAD.encode(json!({"alg": "A".repeat(12_000)}).to_string())
+    );
+    for n in 0..50 {
+        let token = if n == 0 {
+            long.clone()
+        } else {
+            format!("x{n}")
+        };
+        assert!(lab.sso.logout_target(&token, PLACE, NOW).await.is_err());
+    }
+    let recorded = refused_with(&lab).await;
+    assert_eq!(
+        recorded.len(),
+        REFUSALS_PER_PLACE as usize + 1,
+        "{recorded:?}"
+    );
+    assert!(recorded
+        .iter()
+        .all(|why| why.chars().count() <= REASON_LIMIT));
+    assert!(
+        recorded[0].contains("without being recorded"),
+        "{recorded:?}"
+    );
+    // Unknown states at the callback count against the same limit.
+    let unknown = Callback {
+        state: Some("ff".repeat(32)),
+        code: Some("c".into()),
+        ..Callback::default()
+    };
+    let result = lab.sso.finish(&unknown, None, PLACE, NOW + 1).await;
+    assert!(matches!(result, Err(SsoError::State(_))), "{result:?}");
+    assert_eq!(
+        refused_with(&lab).await.len(),
+        REFUSALS_PER_PLACE as usize + 1
+    );
+    // Another place is recorded, and its address with it.
+    let result = lab
+        .sso
+        .finish(&unknown, None, "198.51.100.7", NOW + 1)
+        .await;
+    assert!(result.is_err());
+    let events = lab.audit.recent(1).await.unwrap();
+    assert_eq!(events[0].action, SIGN_IN_ACTION);
+    assert!(
+        events[0].target.ends_with("from 198.51.100.7"),
+        "{events:?}"
+    );
+    // A new window records again.
+    let later = NOW + REFUSALS_WINDOW;
+    assert!(lab.sso.logout_target("x", PLACE, later).await.is_err());
+    assert_eq!(
+        refused_with(&lab).await.len(),
+        REFUSALS_PER_PLACE as usize + 3
+    );
+
+    // Many places together: at most REFUSALS_IN_ALL, and one more that
+    // says so.
+    let lab = self::lab(&[&key]);
+    for n in 0..200u32 {
+        let place = format!("2001:db8::{n:x}");
+        for _ in 0..3 {
+            assert!(lab.sso.logout_target("x", &place, NOW).await.is_err());
+        }
+    }
+    let recorded = refused_with(&lab).await;
+    assert_eq!(recorded.len(), REFUSALS_IN_ALL as usize + 1);
 }
 
 /// A back-channel logout token for `claims`.
@@ -1076,7 +1267,11 @@ async fn a_back_channel_logout_names_the_sessions_it_ends_once() {
         .unwrap();
     let header = json!({"alg": "EdDSA", "kid": "k1", "typ": "logout+jwt"});
     let token = key.sign_with_header(&header, &logout_claims());
-    let target = lab.sso.logout_target(&token, NOW + 10).await.unwrap();
+    let target = lab
+        .sso
+        .logout_target(&token, PLACE, NOW + 10)
+        .await
+        .unwrap();
     assert!(target.matches(&signed_in.origin));
     let other = signed_in.origin.replace(
         &signed_in.origin[signed_in.origin.len() - 16..],
@@ -1087,7 +1282,7 @@ async fn a_back_channel_logout_names_the_sessions_it_ends_once() {
         "another provider session of the same person"
     );
     assert!(!target.matches("token:0123456789abcdef"));
-    let replay = lab.sso.logout_target(&token, NOW + 11).await;
+    let replay = lab.sso.logout_target(&token, PLACE, NOW + 11).await;
     assert!(
         matches!(replay, Err(SsoError::Token(ref why)) if why.contains("already used")),
         "{replay:?}"
@@ -1099,7 +1294,7 @@ async fn a_back_channel_logout_names_the_sessions_it_ends_once() {
     claims.as_object_mut().unwrap().remove("sid");
     let target = lab
         .sso
-        .logout_target(&key.sign_with_header(&header, &claims), NOW + 10)
+        .logout_target(&key.sign_with_header(&header, &claims), PLACE, NOW + 10)
         .await
         .unwrap();
     assert!(target.matches(&signed_in.origin) && target.matches(&other));
@@ -1146,7 +1341,7 @@ async fn a_forged_or_wrong_logout_token_is_refused_and_audited() {
         change(&mut claims);
         let result = lab
             .sso
-            .logout_target(&key.sign_with_header(&header, &claims), NOW)
+            .logout_target(&key.sign_with_header(&header, &claims), PLACE, NOW)
             .await;
         assert!(
             matches!(result, Err(SsoError::Token(ref why)) if why.contains(part)),
@@ -1157,9 +1352,13 @@ async fn a_forged_or_wrong_logout_token_is_refused_and_audited() {
         &json!({"alg": "EdDSA", "kid": "k1", "typ": "at+jwt"}),
         &logout_claims(),
     );
-    assert!(lab.sso.logout_target(&id_token_typed, NOW).await.is_err());
+    assert!(lab
+        .sso
+        .logout_target(&id_token_typed, PLACE, NOW)
+        .await
+        .is_err());
     let forged = Signer::ed("k1", 66).sign_with_header(&header, &logout_claims());
-    assert!(lab.sso.logout_target(&forged, NOW).await.is_err());
+    assert!(lab.sso.logout_target(&forged, PLACE, NOW).await.is_err());
     assert_eq!(refused_with(&lab).await.len(), 10);
 }
 

@@ -104,7 +104,8 @@ lists this browser.
 
 If something goes wrong, the sign-in page says so in a sentence, and the
 audit log (`paapeos audit`, or `GET /api/v1/audit`) records each refused sign-in,
-action `sso.sign_in`, with the reason. The common ones:
+action `sso.sign_in`, with the reason and the address it came from (up to 10 a
+minute from one address, so nobody can fill the log). The common ones:
 
 | The page says | What to look at |
 |---|---|

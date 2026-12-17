@@ -48,13 +48,14 @@ Because the callback is the end of a navigation that started at the provider, a 
 - **Open redirect through the return address.** Only a local path (`/…`, not `//…`, no backslash or control character) is kept; anything else becomes `/`. The provider's redirect URI is fixed in the configuration. Tested with absolute, scheme-relative, backslash, tab and `javascript:` attempts.
 - **Key rollover and key floods.** Keys are cached for an hour; a token naming an unknown key refreshes them, at most once a minute, so a stream of tokens with made-up key ids cannot flood the provider, and a withdrawn key stops being trusted at the next refresh. Tested.
 - **Downgrade of PKCE.** Only `S256` is sent; a provider that lists methods without it is refused.
-- **Someone in the provider who should not be here.** Default deny: no listed group, no session. The refusal is audited with their name.
+- **Someone in the provider who should not be here.** Default deny: no listed group, no session. The refusal is audited with their name, as is a name that is an API token's.
 - **A forged back-channel logout.** Signed, with the event, recent, `jti` once, no `nonce`; anything else is refused with `400` and audited. Tested.
 - **A stolen session cookie.** As in ADR 12: rotation, revocation, `HttpOnly; Secure; SameSite=Strict`. Granting operator to a new device from it needs a fresh sign-in at the provider.
 - **The client secret.** Read from a file at start, never logged (its `Debug` is redacted), sent only to the token endpoint by HTTP Basic. Error messages from the provider keep only the OAuth error code.
 - **A provider that is down or slow.** Only one request at a time asks the provider for its metadata or keys; the others wait for that answer. A failure is remembered for 30 seconds and answered at once meanwhile, so a stream of requests while the provider is down neither waits on it each time nor becomes a stream of requests to it. The sign-in page does not ask the provider anything. Tested.
 - **A provider that answers too much.** Every answer from the provider (metadata, keys, token, userinfo) is read up to 256 KiB and refused beyond, and a key set may hold at most 64 keys.
-- **A state flood.** At most 64 sign-ins in progress, ten minutes each; the oldest is dropped. A flood can make a sign-in in progress fail, which the person then starts again, but cannot grow memory.
+- **A state flood.** At most 64 sign-ins in progress, ten minutes each, and at most 8 from one address; beyond either, the oldest (of that address first) is dropped. A flood from one address cannot push out the sign-ins of others; one from many addresses can make a sign-in in progress fail, which the person then starts again, but cannot grow memory. Tested.
+- **An audit flood.** The callback and the back-channel logout are public, and a refusal there is audited. Refusals are recorded at most 10 a minute per address and 60 a minute in all; the next one says that further ones are not recorded, and they are not, as for token sign-ins and device requests. A recorded reason is cut to 300 characters, whatever a forged token carries. Tested.
 
 ## Consequences
 

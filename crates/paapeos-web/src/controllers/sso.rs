@@ -4,9 +4,10 @@
 //! provider may end sessions with a back-channel logout.
 
 use crate::auth::{fresh_secret, Caller, OpenError, SessionCookie, Via};
+use crate::controllers::device::place_of;
 use crate::views::{self, LoginProblem};
 use crate::{cookie_value, page, safe_local_path, same_origin, Shared};
-use axum::extract::{Query, State};
+use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::{Extension, Form, Json};
@@ -15,6 +16,19 @@ use paapeos_app::sso::{Callback, Secrets, SsoError};
 use paapeos_core::model::time;
 use serde::Deserialize;
 use serde_json::json;
+use std::net::SocketAddr;
+
+/// The address a request came from, as the limits count it.
+type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+
+fn place(state: &Shared, headers: &HeaderMap, peer: Peer) -> String {
+    place_of(
+        state,
+        headers,
+        peer.map(|Extension(ConnectInfo(peer))| peer),
+    )
+    .1
+}
 
 /// The cookie that ties the provider's answer to the browser that started
 /// the sign-in: it holds the `state`. The `__Host-` prefix makes browsers
@@ -82,6 +96,7 @@ pub(crate) struct StartForm {
 pub(crate) async fn start(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
+    peer: Peer,
     headers: HeaderMap,
     Form(form): Form<StartForm>,
 ) -> Response {
@@ -111,8 +126,9 @@ pub(crate) async fn start(
         }
     };
     let remember = form.remember.is_some() && state.auth.remembers();
+    let from = place(&state, &headers, peer);
     match sso
-        .begin(&secrets, next.clone(), remember, time::now_unix())
+        .begin(&secrets, next.clone(), remember, &from, time::now_unix())
         .await
     {
         Ok(started) => {
@@ -132,7 +148,7 @@ pub(crate) async fn start(
             )
         }
         Err(error) => {
-            eprintln!("paapeos-web: single sign-on: {error}");
+            eprintln!("paapeos-web: single sign-on: {}", error.brief());
             problem(
                 &state,
                 &caller,
@@ -163,6 +179,7 @@ pub(crate) struct CallbackQuery {
 pub(crate) async fn callback(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
+    peer: Peer,
     headers: HeaderMap,
     Query(query): Query<CallbackQuery>,
 ) -> Response {
@@ -176,10 +193,14 @@ pub(crate) async fn callback(
         error: query.error,
         iss: query.iss,
     };
-    let signed_in = match sso.finish(&answer, browser_state, time::now_unix()).await {
+    let from = place(&state, &headers, peer);
+    let signed_in = match sso
+        .finish(&answer, browser_state, &from, time::now_unix())
+        .await
+    {
         Ok(signed_in) => signed_in,
         Err(error) => {
-            eprintln!("paapeos-web: single sign-on: {error}");
+            eprintln!("paapeos-web: single sign-on: {}", error.brief());
             let (status, why) = match error {
                 SsoError::State(_) => (StatusCode::BAD_REQUEST, LoginProblem::SsoExpired),
                 SsoError::NotAllowed(_) => (StatusCode::FORBIDDEN, LoginProblem::SsoNotAllowed),
@@ -194,10 +215,18 @@ pub(crate) async fn callback(
         }
     };
     if state.auth.is_token_name(&signed_in.principal.name) {
-        eprintln!(
-            "paapeos-web: single sign-on: {} is also the name of an API token; refused",
-            signed_in.principal.name
-        );
+        let name = &signed_in.principal.name;
+        let error = sso
+            .refuse(
+                name,
+                SsoError::NotAllowed(format!(
+                    "{name} is also the name of an API token, so a person signed in with the provider cannot take it"
+                )),
+                &from,
+                time::now_unix(),
+            )
+            .await;
+        eprintln!("paapeos-web: single sign-on: {}", error.brief());
         return problem(
             &state,
             &caller,
@@ -270,13 +299,16 @@ pub(crate) struct LogoutForm {
 /// (back-channel logout). Ends the sessions the token names.
 pub(crate) async fn backchannel(
     State(state): State<Shared>,
+    peer: Peer,
+    headers: HeaderMap,
     Form(form): Form<LogoutForm>,
 ) -> Response {
     let Some(sso) = state.auth.sso() else {
         return (StatusCode::NOT_FOUND, "single sign-on is not configured").into_response();
     };
+    let from = place(&state, &headers, peer);
     match sso
-        .logout_target(&form.logout_token, time::now_unix())
+        .logout_target(&form.logout_token, &from, time::now_unix())
         .await
     {
         Ok(target) => {
@@ -284,7 +316,10 @@ pub(crate) async fn backchannel(
             Json(json!({ "ended": ended })).into_response()
         }
         Err(error) => {
-            eprintln!("paapeos-web: single sign-on: back-channel logout refused: {error}");
+            eprintln!(
+                "paapeos-web: single sign-on: back-channel logout refused: {}",
+                error.brief()
+            );
             (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "invalid_request" })),

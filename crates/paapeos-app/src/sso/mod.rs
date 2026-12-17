@@ -51,6 +51,22 @@ pub const LOGOUT_ACTION: &str = "sso.logout";
 pub const PENDING_FOR: u64 = 600;
 /// The most sign-ins in progress at once; beyond it, the oldest is dropped.
 pub const MAX_PENDING: usize = 64;
+/// The most sign-ins in progress started from one place; beyond it, that
+/// place's oldest is dropped, so one place cannot push out everyone's.
+pub const MAX_PENDING_PER_PLACE: usize = 8;
+/// The most refusals recorded for one place in a window; the next one says
+/// that further ones are not recorded, and they are not. Anyone can be
+/// refused here without signing in, so without a limit anyone could write
+/// to the audit log as fast as they can send requests.
+pub const REFUSALS_PER_PLACE: u32 = 10;
+/// The most refusals recorded from all places together in a window.
+pub const REFUSALS_IN_ALL: u32 = 60;
+/// The length of a window of the limits on refusals, in seconds.
+pub const REFUSALS_WINDOW: u64 = 60;
+/// The most places the refusal limit keeps apart; the rest share one.
+const PLACES_KEPT: usize = 256;
+/// The longest refusal reason written to the audit log, in characters.
+pub const REASON_LIMIT: usize = 300;
 /// How far clocks may disagree, in seconds.
 pub const LEEWAY: u64 = 60;
 /// How long the provider's metadata and keys are reused, in seconds.
@@ -264,12 +280,88 @@ impl std::fmt::Display for SsoError {
 
 impl std::error::Error for SsoError {}
 
+impl SsoError {
+    /// The error in at most [`REASON_LIMIT`] characters, for the audit log
+    /// and the server's log: a refused token may carry whatever its sender
+    /// wrote, at any length.
+    #[must_use]
+    pub fn brief(&self) -> String {
+        let text = self.to_string();
+        if text.chars().count() <= REASON_LIMIT {
+            return text;
+        }
+        let mut short: String = text.chars().take(REASON_LIMIT - 1).collect();
+        short.push('…');
+        short
+    }
+}
+
 struct Pending {
     nonce: String,
     verifier: String,
     next: String,
     remember: bool,
+    place: String,
     started_at: u64,
+}
+
+/// Refusals recorded in the current window, per place and in all.
+#[derive(Default)]
+struct Refusals {
+    places: HashMap<String, (u64, u32)>,
+    all: (u64, u32),
+}
+
+/// What to write to the audit log for a refusal.
+enum Recording {
+    /// The refusal itself.
+    Refusal,
+    /// That this place, or every place, reached its limit.
+    Limit(String),
+    /// Nothing: the limit was already reached and recorded.
+    Nothing,
+}
+
+impl Refusals {
+    fn admit(&mut self, place: &str, now: u64) -> Recording {
+        self.places
+            .retain(|_, (start, _)| now < *start + REFUSALS_WINDOW);
+        let key = if self.places.contains_key(place) || self.places.len() < PLACES_KEPT {
+            place
+        } else {
+            "many places"
+        };
+        let (_, count) = self.places.entry(key.to_string()).or_insert((now, 0));
+        *count = count.saturating_add(1);
+        let wanted = match *count {
+            n if n <= REFUSALS_PER_PLACE => Recording::Refusal,
+            n if n == REFUSALS_PER_PLACE + 1 => Recording::Limit(format!(
+                "more than {REFUSALS_PER_PLACE} refusals in {REFUSALS_WINDOW} s from {key}: further ones in this window are refused without being recorded"
+            )),
+            _ => return Recording::Nothing,
+        };
+        if now >= self.all.0 + REFUSALS_WINDOW {
+            self.all = (now, 0);
+        }
+        self.all.1 = self.all.1.saturating_add(1);
+        match self.all.1 {
+            n if n <= REFUSALS_IN_ALL => wanted,
+            n if n == REFUSALS_IN_ALL + 1 => Recording::Limit(format!(
+                "more than {REFUSALS_IN_ALL} refusals in {REFUSALS_WINDOW} s: further ones in this window are refused without being recorded"
+            )),
+            _ => Recording::Nothing,
+        }
+    }
+}
+
+/// `place` as the limits and the audit log name it.
+fn place_name(place: &str) -> String {
+    let place: String = place.chars().filter(|c| !c.is_control()).take(80).collect();
+    if place.is_empty() {
+        "an unknown place".to_string()
+    } else {
+        place
+    }
 }
 
 #[derive(Default)]
@@ -318,6 +410,7 @@ pub struct Sso {
     fetching: tokio::sync::Mutex<()>,
     pending: Mutex<HashMap<String, Pending>>,
     seen_logouts: Mutex<HashMap<String, u64>>,
+    refusals: Mutex<Refusals>,
 }
 
 impl Sso {
@@ -343,6 +436,7 @@ impl Sso {
             fetching: tokio::sync::Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
             seen_logouts: Mutex::new(HashMap::new()),
+            refusals: Mutex::new(Refusals::default()),
         }
     }
 
@@ -426,7 +520,8 @@ impl Sso {
     }
 
     /// Starts a sign-in that comes back to `next` (a local path the front
-    /// end checked), remembered on this device when `remember`. Returns
+    /// end checked), remembered on this device when `remember`, for a
+    /// browser at `place` (its address, as the front end tells it). Returns
     /// where to send the browser; the browser keeps `secrets.state`.
     ///
     /// # Errors
@@ -437,6 +532,7 @@ impl Sso {
         secrets: &Secrets,
         next: String,
         remember: bool,
+        place: &str,
         now: u64,
     ) -> Result<Started, SsoError> {
         let metadata = self.metadata(now).await?;
@@ -458,14 +554,30 @@ impl Sso {
             ("code_challenge_method", "S256"),
         ];
         let authorization_url = with_query(&metadata.authorization_endpoint, &query);
+        let place = place_name(place);
         let mut pending = lock(&self.pending);
         pending.retain(|_, waiting| now < waiting.started_at + PENDING_FOR);
-        while pending.len() >= MAX_PENDING {
-            let oldest = pending
+        // One place first, then everyone: the oldest goes.
+        let oldest = |pending: &HashMap<String, Pending>, here: Option<&str>| {
+            pending
                 .iter()
+                .filter(|(_, waiting)| here.is_none_or(|here| waiting.place == here))
                 .min_by_key(|(_, waiting)| waiting.started_at)
-                .map(|(key, _)| key.clone());
-            match oldest {
+                .map(|(key, _)| key.clone())
+        };
+        while pending
+            .values()
+            .filter(|waiting| waiting.place == place)
+            .count()
+            >= MAX_PENDING_PER_PLACE
+        {
+            match oldest(&pending, Some(&place)) {
+                Some(key) => pending.remove(&key),
+                None => break,
+            };
+        }
+        while pending.len() >= MAX_PENDING {
+            match oldest(&pending, None) {
                 Some(key) => pending.remove(&key),
                 None => break,
             };
@@ -477,15 +589,17 @@ impl Sso {
                 verifier: secrets.verifier.clone(),
                 next,
                 remember,
+                place,
                 started_at: now,
             },
         );
         Ok(Started { authorization_url })
     }
 
-    /// Completes the sign-in the provider's answer `callback` belongs to.
-    /// `browser_state` is the `state` the browser kept. A refusal after the
-    /// sign-in was found is recorded in the audit log.
+    /// Completes the sign-in the provider's answer `callback` belongs to,
+    /// brought by a browser at `place`. `browser_state` is the `state` the
+    /// browser kept. A refusal is recorded in the audit log, within the
+    /// limits on refusals ([`REFUSALS_PER_PLACE`], [`REFUSALS_IN_ALL`]).
     ///
     /// # Errors
     ///
@@ -499,17 +613,32 @@ impl Sso {
         &self,
         callback: &Callback,
         browser_state: Option<&str>,
+        place: &str,
         now: u64,
     ) -> Result<SignedIn, SsoError> {
         let Some(state) = callback.state.as_deref().filter(|state| !state.is_empty()) else {
-            return Err(SsoError::State("the answer has no state".into()));
+            return Err(self
+                .refuse(
+                    "unknown",
+                    SsoError::State("the answer has no state".into()),
+                    place,
+                    now,
+                )
+                .await);
         };
         // The sign-in is used up whatever happens next.
         let pending = lock(&self.pending).remove(&fingerprint(state));
         let Some(pending) = pending else {
-            return Err(SsoError::State(
-                "it is unknown, was already used, or the server restarted".into(),
-            ));
+            return Err(self
+                .refuse(
+                    "unknown",
+                    SsoError::State(
+                        "it is unknown, was already used, or the server restarted".into(),
+                    ),
+                    place,
+                    now,
+                )
+                .await);
         };
         let same_browser = browser_state.is_some_and(|kept| {
             use subtle_eq::ConstantTimeEq;
@@ -520,6 +649,7 @@ impl Sso {
                 .refuse(
                     "unknown",
                     SsoError::State("it was started in another browser".into()),
+                    place,
                     now,
                 )
                 .await);
@@ -529,13 +659,14 @@ impl Sso {
                 .refuse(
                     "unknown",
                     SsoError::State("it took more than ten minutes".into()),
+                    place,
                     now,
                 )
                 .await);
         }
         match self.complete(callback, &pending, now).await {
             Ok(signed_in) => Ok(signed_in),
-            Err((who, error)) => Err(self.refuse(&who, error, now).await),
+            Err((who, error)) => Err(self.refuse(&who, error, place, now).await),
         }
     }
 
@@ -646,19 +777,28 @@ impl Sso {
         })
     }
 
-    /// Records a refused sign-in, and returns the error.
-    async fn refuse(&self, who: &str, error: SsoError, now: u64) -> SsoError {
-        self.record(who, SIGN_IN_ACTION, &error, now).await;
+    /// Records a sign-in of `who`, from `place`, refused at `now` for
+    /// `error` (within the limits on refusals), and returns the error: for
+    /// the checks this use case does, and for the front end's own (a name
+    /// that is taken).
+    pub async fn refuse(&self, who: &str, error: SsoError, place: &str, now: u64) -> SsoError {
+        self.record(who, SIGN_IN_ACTION, &error, place, now).await;
         error
     }
 
-    async fn record(&self, who: &str, action: &str, error: &SsoError, now: u64) {
+    async fn record(&self, who: &str, action: &str, error: &SsoError, place: &str, now: u64) {
+        let place = place_name(place);
+        let reason = match lock(&self.refusals).admit(&place, now) {
+            Recording::Refusal => error.brief(),
+            Recording::Limit(reason) => reason,
+            Recording::Nothing => return,
+        };
         let event = AuditEvent {
             at: time::rfc3339(now),
-            actor: who.to_string(),
+            actor: who.chars().take(REASON_LIMIT).collect(),
             action: action.to_string(),
-            target: self.config.issuer.clone(),
-            outcome: AuditOutcome::Refused(error.to_string()),
+            target: format!("{} from {place}", self.config.issuer),
+            outcome: AuditOutcome::Refused(reason),
         };
         // A refusal changes nothing, so it goes ahead even unrecorded.
         let _ = self.audit.record(event).await;
@@ -815,8 +955,9 @@ impl Sso {
         }
     }
 
-    /// Reads a back-channel logout token the provider posted, at `now`, and
-    /// says which sessions it ends. A refused token is recorded.
+    /// Reads a back-channel logout token posted from `place` at `now`, and
+    /// says which sessions it ends. A refused token is recorded, within the
+    /// limits on refusals.
     ///
     /// # Errors
     ///
@@ -824,11 +965,17 @@ impl Sso {
     /// audience, age, the logout event, a nonce, no subject or session, a
     /// `jti` seen before), and [`SsoError::Provider`] or
     /// [`SsoError::Config`] when the provider's keys cannot be read.
-    pub async fn logout_target(&self, token: &str, now: u64) -> Result<LogoutTarget, SsoError> {
+    pub async fn logout_target(
+        &self,
+        token: &str,
+        place: &str,
+        now: u64,
+    ) -> Result<LogoutTarget, SsoError> {
         match self.read_logout(token, now).await {
             Ok(target) => Ok(target),
             Err(error) => {
-                self.record("provider", LOGOUT_ACTION, &error, now).await;
+                self.record("provider", LOGOUT_ACTION, &error, place, now)
+                    .await;
                 Err(error)
             }
         }

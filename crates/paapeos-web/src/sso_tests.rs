@@ -19,6 +19,7 @@ use paapeos_app::{ActionLimit, Providers};
 use paapeos_core::async_trait;
 use paapeos_core::config::AppPlatform;
 use paapeos_core::events::EventKind;
+use paapeos_core::model::AuditOutcome;
 use paapeos_core::identity::{
     Claims, CodeExchange, IdentityProvider, Jwk, JwkSet, ProviderMetadata, TokenResponse,
 };
@@ -553,9 +554,12 @@ async fn an_answer_without_its_browser_replayed_or_from_another_issuer_opens_not
         .into_iter()
         .filter(|event| event.action == paapeos_app::sso::SIGN_IN_ACTION)
         .collect();
-    // The replay found no sign-in to belong to: nothing to record it
-    // against, so it is only refused.
-    assert_eq!(audited.len(), 4, "{audited:?}");
+    // Every refusal is recorded, the replay too (within the limits on
+    // refusals anyone can cause).
+    assert_eq!(audited.len(), 5, "{audited:?}");
+    assert!(audited.iter().any(
+        |event| matches!(&event.outcome, AuditOutcome::Refused(why) if why.contains("already used"))
+    ));
 }
 
 #[tokio::test]
@@ -575,6 +579,64 @@ async fn no_group_no_entry_and_a_token_name_cannot_be_taken() {
     let back = come_back(&server, &fake, &url, &state, token).await;
     assert_eq!(back.status, StatusCode::FORBIDDEN);
     assert!(back.set_cookie(auth::SESSION_COOKIE).is_none());
+    // Both refusals are in the audit log, the taken name too.
+    let refused: Vec<_> = store
+        .recent(10)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.action == paapeos_app::sso::SIGN_IN_ACTION)
+        .collect();
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert_eq!(refused[0].actor, "owner");
+    assert!(
+        matches!(&refused[0].outcome, AuditOutcome::Refused(why) if why.contains("name of an API token")),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn nobody_fills_the_audit_log_by_posting_logout_tokens() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let server = server(&store, &fake, true);
+    let alg = "A".repeat(12_000);
+    let junk = format!(
+        "{}.e30.c2ln",
+        URL_SAFE_NO_PAD.encode(json!({ "alg": alg }).to_string())
+    );
+    for n in 0..40 {
+        let token = if n % 2 == 0 {
+            junk.clone()
+        } else {
+            format!("x{n}")
+        };
+        let refused = call(
+            &server,
+            "POST",
+            "/login/sso/logout",
+            &[FORM],
+            &format!("logout_token={}", encode(&token)),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    }
+    let recorded: Vec<_> = store
+        .recent(100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.action == paapeos_app::sso::LOGOUT_ACTION)
+        .collect();
+    assert_eq!(
+        recorded.len(),
+        paapeos_app::sso::REFUSALS_PER_PLACE as usize + 1,
+        "{recorded:?}"
+    );
+    assert!(recorded.iter().all(|event| matches!(
+        &event.outcome,
+        AuditOutcome::Refused(why) if why.chars().count() <= paapeos_app::sso::REASON_LIMIT
+    )));
 }
 
 /// Asks for a device code as `paapeos login` does, approves it as an

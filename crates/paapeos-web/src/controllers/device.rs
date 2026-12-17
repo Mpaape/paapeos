@@ -68,18 +68,28 @@ pub(crate) fn base_url(state: &Shared, headers: &HeaderMap) -> String {
 /// up to the first address that is not one of them: what a client writes
 /// in that header itself is never taken for where it is.
 fn origin_of(state: &Shared, request: &Request) -> (String, String) {
-    let Some(peer) = request
+    let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip().to_canonical())
-    else {
+        .map(|info| info.0);
+    place_of(state, request.headers(), peer)
+}
+
+/// [`origin_of`], from the parts a handler already has: the headers and the
+/// peer's address, when the server knows it.
+pub(crate) fn place_of(
+    state: &Shared,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> (String, String) {
+    let Some(peer) = peer.map(|peer| peer.ip().to_canonical()) else {
         return (String::new(), String::new());
     };
     let proxies = &state.server.trusted_proxies;
     if !proxies.contains(&peer) {
         return (peer.to_string(), peer.to_string());
     }
-    match forwarded_client(request.headers(), proxies) {
+    match forwarded_client(headers, proxies) {
         Some(client) => (format!("{client} (via {peer})"), client.to_string()),
         None => (peer.to_string(), peer.to_string()),
     }
