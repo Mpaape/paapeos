@@ -28,6 +28,7 @@ pub mod games;
 pub mod home;
 pub mod messages;
 pub mod pool;
+pub mod study;
 
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]

@@ -33,6 +33,7 @@ pub mod pool;
 pub mod screens;
 pub mod sessions;
 pub mod sso;
+pub mod study;
 
 pub use paapeos_core::ports::Providers;
 
@@ -334,6 +335,8 @@ pub struct Service {
     last_health: std::sync::Mutex<HashMap<String, Health>>,
     /// The smart home: `[home]` and the last read (ADR 26).
     home: home::HomePart,
+    /// Where study decks and cards are kept (ADR 26).
+    study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -384,6 +387,7 @@ impl Service {
             events: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
             home: home::HomePart::default(),
+            study: None,
         }
     }
 
