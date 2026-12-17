@@ -24,6 +24,15 @@ pub(crate) fn shell_lab_with(
     open: bool,
     sections: paapeos_core::sections::SectionCatalog,
 ) -> Router {
+    shell_lab_full(on, open, sections, Vec::new())
+}
+
+pub(crate) fn shell_lab_full(
+    on: bool,
+    open: bool,
+    sections: paapeos_core::sections::SectionCatalog,
+    services: Vec<paapeos_core::service::ServiceInfo>,
+) -> Router {
     let raw = if open {
         "mode = \"open\"\n".to_string()
     } else {
@@ -39,7 +48,8 @@ pub(crate) fn shell_lab_with(
     let store = Arc::new(MemoryStore::default());
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
-        .with_shell(Arc::new(Shell::new(store.clone())));
+        .with_shell(Arc::new(Shell::new(store.clone())))
+        .with_services(services);
     router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -489,4 +499,55 @@ async fn names_from_the_configuration_are_text_never_markup() {
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     assert!(!page.body.contains("<img src=x>"));
     assert!(page.body.contains("&lt;img src=x&gt;"));
+}
+
+fn info(
+    id: &str,
+    adapter: &str,
+    module: Module,
+    runs_on: Option<&str>,
+) -> paapeos_core::service::ServiceInfo {
+    paapeos_core::service::ServiceInfo {
+        id: id.into(),
+        name: id.into(),
+        adapter: adapter.into(),
+        capabilities: Vec::new(),
+        modules: vec![module],
+        url: Some(format!("https://{id}.example.org")),
+        runs_on: runs_on.map(Into::into),
+        health_url: None,
+    }
+}
+
+#[tokio::test]
+async fn services_are_explored_by_function_and_machine_with_only_what_is_known() {
+    let lab = shell_lab_full(
+        true,
+        false,
+        paapeos_core::sections::SectionCatalog::default(),
+        vec![
+            info("plex", "plex", Module::Media, Some("node-a")),
+            info("prom", "prometheus", Module::Monitoring, None),
+        ],
+    );
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    let html = &page.body;
+    assert!(html.contains("<template id=\"services\">"));
+    assert!(
+        html.contains("data-filter=\"f:media\"") && html.contains("data-filter=\"f:monitoring\"")
+    );
+    assert!(html.contains("data-filter=\"m:node-a\""));
+    // One sheet per service: where it runs and where its data shows, when known.
+    let plex = &html[html.find("<template id=\"svc-plex\">").unwrap()..];
+    let plex = &plex[..plex.find("</template>").unwrap()];
+    assert!(plex.contains("node-a") && plex.contains("data-open=\"module:media\""));
+    assert!(plex.contains("href=\"https://plex.example.org\""));
+    let prom = &html[html.find("<template id=\"svc-prom\">").unwrap()..];
+    let prom = &prom[..prom.find("</template>").unwrap()];
+    assert!(!prom.contains("Runs on"));
+    // Nothing is said about what a service needs: the API does not know.
+    assert!(!html.contains("Needs") && !html.contains("Used by"));
+    // The real logo of a real app; the home's media group holds plex.
+    assert!(html.contains("/shell/logos/plex.svg"));
 }

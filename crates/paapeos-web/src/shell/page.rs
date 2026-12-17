@@ -11,6 +11,8 @@ use maud::{html, Markup, PreEscaped, DOCTYPE};
 use paapeos_core::api::Attention;
 use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::sections::SectionCatalog;
+use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::theme::{Motion, Theme};
 use serde_json::json;
 
@@ -37,6 +39,10 @@ pub(crate) struct PageInput<'a> {
     pub pool: bool,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
+    /// The service registry, with health.
+    pub services: &'a [ServiceStatus],
+    /// The sections, to name where a service's data shows.
+    pub sections: &'a SectionCatalog,
 }
 
 struct Tx<'a> {
@@ -180,6 +186,19 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
         "health_degraded": tx.t("shell.health.degraded"),
         "health_down": tx.t("shell.health.down"),
         "health_unknown": tx.t("shell.health.unknown"),
+        "confirm": tx.t("shell.confirm"),
+        "cancel": tx.t("action.cancel"),
+        "done": tx.t("shell.done"),
+        "no_session": tx.t("shell.no_session"),
+        "services": tx.t("shell.services"),
+        "settings": tx.t("shell.settings"),
+        "ask": {
+            "restart_workload": [tx.t("action.confirm"), tx.t("action.confirm_hint"), tx.t("action.confirm_yes")],
+            "cancel_task": [tx.t("action.confirm_cancel_task"), tx.t("action.confirm_cancel_task_hint"), tx.t("action.confirm_cancel_task_yes")],
+            "retry_task": [tx.t("action.confirm_retry_task"), tx.t("action.confirm_retry_task_hint"), tx.t("action.confirm_retry_task_yes")],
+            "drain": [tx.t("action.confirm_drain"), tx.t("action.confirm_drain_hint"), tx.t("action.confirm_drain_yes")],
+            "resume": [tx.t("action.confirm_resume"), tx.t("action.confirm_resume_hint"), tx.t("action.confirm_resume_yes")],
+        },
     });
     let mut actions = vec![
         json!({ "id": "theme-dark", "name": tx.t("shell.theme_dark"), "words": "dark night theme" }),
@@ -351,6 +370,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                             }
                         }
                     }
+                    (services_explorer(&tx, input))
                     template id="health" {
                         @if input.health.is_none() {
                             p class="hl" { (tx.t("shell.no_health")) }
@@ -380,6 +400,138 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                         }
                     }
                     script type="application/json" id="shell-data" { (PreEscaped(data)) }
+                }
+            }
+        }
+    }
+}
+
+/// The section a module's data shows in, by name.
+fn section_name<'a>(
+    sections: &'a SectionCatalog,
+    module: paapeos_core::model::Module,
+    lang: Lang,
+) -> Option<(&'a str, &'a str)> {
+    sections
+        .all()
+        .iter()
+        .find(|s| s.module == Some(module))
+        .map(|s| (s.id.as_str(), s.names.get(lang.code())))
+}
+
+/// The Services explorer: filters by function (the sections a service's
+/// data shows in) and by where it runs, the services as icons or a list,
+/// and one sheet per service with only what the registry knows.
+#[allow(clippy::too_many_lines)]
+fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
+    let lang = input.lang;
+    let mut functions: Vec<(&str, &str, &str)> = Vec::new();
+    for section in input.sections.all() {
+        let Some(module) = section.module else {
+            continue;
+        };
+        if input
+            .services
+            .iter()
+            .any(|s| s.service.modules.contains(&module))
+            && !functions.iter().any(|f| f.0 == section.id.as_str())
+        {
+            functions.push((
+                section.id.as_str(),
+                section.names.get(lang.code()),
+                section.icon.as_str(),
+            ));
+        }
+    }
+    let mut machines: Vec<&str> = input
+        .services
+        .iter()
+        .filter_map(|s| s.service.runs_on.as_deref())
+        .collect();
+    machines.sort_unstable();
+    machines.dedup();
+    let state = |health: Health| tx.t(&format!("shell.state.{}", health_word(Some(health))));
+    let mut sorted: Vec<&ServiceStatus> = input.services.iter().collect();
+    sorted.sort_by_key(|s| s.service.name.to_lowercase());
+    html! {
+        template id="services" {
+            div class="set svc" {
+                nav class="side" aria-label=(tx.t("shell.services")) {
+                    button class="sb" data-filter="all" aria-current="true" {
+                        (tile(&icons::Icon::Glyph("services".into()))) span { (tx.t("shell.services_all")) }
+                    }
+                    @if !functions.is_empty() {
+                        h3 class="sdh" { (tx.t("shell.by_function")) }
+                        @for (id, name, icon) in &functions {
+                            button class="sb" data-filter=(format!("f:{id}")) aria-current="false" {
+                                (tile(&icons::Icon::Glyph((*icon).to_string()))) span { (name) }
+                            }
+                        }
+                    }
+                    @if !machines.is_empty() {
+                        h3 class="sdh" { (tx.t("shell.where_runs")) }
+                        @for machine in &machines {
+                            button class="sb" data-filter=(format!("m:{machine}")) aria-current="false" {
+                                span class="sbi" { (line("server")) } span { (machine) }
+                            }
+                        }
+                    }
+                }
+                div class="pane" {
+                    div class="svh" {
+                        h2 class="h1" { (tx.t("shell.services_all")) }
+                        div class="seg" role="group" {
+                            button aria-pressed="true" data-look="icons" { (tx.t("shell.icons")) }
+                            button aria-pressed="false" data-look="list" { (tx.t("shell.list")) }
+                        }
+                    }
+                    @if sorted.is_empty() {
+                        p class="note" { (tx.t("shell.no_services")) }
+                    }
+                    div class="svg" {
+                        @for status in &sorted {
+                            @let info = &status.service;
+                            @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
+                            @let mark = super::home::worst(std::iter::once(status.health));
+                            button class="sv" data-svc=(info.id) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
+                                aria-pressed="false" aria-label=(format!("{}{}", info.name, state_label(tx, mark))) {
+                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter))) (badge(mark))
+                                span class="svt" { b { (info.name) } small { (state(status.health)) } }
+                            }
+                        }
+                    }
+                }
+                aside class="sfi" hidden {}
+            }
+        }
+        @for status in &sorted {
+            @let info = &status.service;
+            template id=(format!("svc-{}", info.id)) {
+                div class="fit" {
+                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter)))
+                    div {
+                        h3 class="h1" { (info.name) }
+                        p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
+                    }
+                }
+                @if let Some(url) = info.url.as_deref().filter(|u| u.starts_with("http://") || u.starts_with("https://")) {
+                    div class="acts" {
+                        a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer" { (tx.t("shell.open")) }
+                    }
+                }
+                @if let Some(machine) = info.runs_on.as_deref() {
+                    dl class="facts" { div { dt { (tx.t("shell.runs_on")) } dd { (machine) } } }
+                }
+                @let shows: Vec<(paapeos_core::model::Module, &str)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, s.1))).collect();
+                @if !shows.is_empty() {
+                    h4 class="sdh" { (tx.t("shell.shows_in")) }
+                    div class="lig" {
+                        @for (module, name) in shows {
+                            a class="lg" href=(page_path(module)) data-open=(format!("module:{}", module.slug())) data-name=(name) data-key=(format!("m:{}", module.slug())) {
+                                (tile(&icons::Icon::Glyph(module.slug().to_string()))) span { (name) }
+                            }
+                        }
+                    }
                 }
             }
         }

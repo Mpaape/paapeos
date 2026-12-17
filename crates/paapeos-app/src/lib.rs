@@ -1159,6 +1159,12 @@ impl Service {
         }
     }
 
+    /// The registered services, as configured, without asking any of them.
+    #[must_use]
+    pub fn registry(&self) -> &[ServiceInfo] {
+        &self.services
+    }
+
     /// The service map: every registered service and whether it answers.
     pub async fn services(&self) -> Vec<ServiceStatus> {
         self.services_cache.get(|| self.probe_services()).await

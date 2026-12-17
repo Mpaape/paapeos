@@ -407,7 +407,18 @@ pub(crate) async fn shell_page(
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
     );
-    let services = services.unwrap_or_default();
+    // The registry is known without asking anyone; only health takes time.
+    let services = services.unwrap_or_else(|_| {
+        state
+            .service
+            .registry()
+            .iter()
+            .map(|info| paapeos_core::service::ServiceStatus {
+                service: info.clone(),
+                health: paapeos_core::model::Health::Unknown,
+            })
+            .collect()
+    });
     let apps = match apps {
         Ok(paapeos_core::Section::Ready(apps)) => apps,
         _ => Vec::new(),
@@ -445,6 +456,8 @@ pub(crate) async fn shell_page(
         kept,
         pool: state.pool().is_some(),
         prefs: prefs.to_value(),
+        services: &services,
+        sections: &state.sections,
     });
     axum::response::Html(markup.into_string()).into_response()
 }

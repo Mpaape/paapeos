@@ -248,7 +248,10 @@
     if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/'; return; }
-    if (SHELL[id]) return SHELL[id](from);
+    if (id === 'edit' && SHELL.edit) return SHELL.edit(from);
+    if (id === 'settings' && SHELL.open && SHELL.open('settings', null, from)) return;
+    if (id === 'services' && SHELL.open && SHELL.open('services', null, from)) return;
+    if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
     if (id === 'settings') { location.href = '/shell#settings'; return; }
     if (id === 'services') { location.href = '/services'; return; }
     if (id.startsWith('place:')) { location.href = id === 'place:task_form' ? '/pool/tasks/new' : '/pool/enrol'; return; }
@@ -450,8 +453,13 @@
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
       e.preventDefault(); dropHint();
       const from = LY ? LY.opener : app;
-      if (app.dataset.open !== 'url' || !LY) closeLayer(false);
+      if (app.dataset.open !== 'url' && LY) {
+        /* the app takes the layer's place in history: one back closes it */
+        SHELL.carry = LY.step && phone();
+        closeLayer(false, SHELL.carry);
+      }
       activate(app, from || app);
+      if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
       return;
     }
   });
@@ -504,5 +512,389 @@
   Object.assign(SHELL, { h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, fmt });
   fit();
   syncMotion();
-  if (location.hash === '#settings' && SHELL.settings) SHELL.settings();
+})();
+
+/* ---------- windows (desktop) and full-screen apps (phone), drawn from the API ----------
+   A module's screen comes from /api/v1/ui/{module}, a place from /api/v1/ui/open,
+   a command runs through /api/v1/commands. Blocks are drawn with text nodes only. */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.h) return;
+  const { h, api, $, $$, T } = S;
+  const os = $('#os');
+  const W = new Map();
+  let Z = 20, cascade = 0;
+
+  const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
+  const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
+
+  /* ---------- blocks ---------- */
+  function heading(text, level = 'h4') { return text ? h(level, { class: 'bh' }, text) : null; }
+  function pill(health, label) { return h('span', { class: 'pill p-' + wordOf(health) }, h('i', { 'aria-hidden': 'true' }), label); }
+  function meter(percent, label) {
+    const bar = h('span', { class: 'bar', role: 'img', 'aria-label': label });
+    const fill = h('i');
+    if (typeof percent === 'number' && isFinite(percent)) fill.style.width = Math.max(0, Math.min(100, percent)) + '%';
+    bar.append(fill);
+    return bar;
+  }
+  function trend(points, label) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 24'); svg.setAttribute('class', 'trend'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', label);
+    const pts = (points || []).map((p, i, a) => p == null ? null : `${(i / Math.max(1, a.length - 1) * 100).toFixed(1)},${(22 - p * 20).toFixed(1)}`).filter(Boolean);
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('points', pts.join(' '));
+    svg.append(line);
+    return svg;
+  }
+  function cell(c, ctx, subject) {
+    switch (c && c.type) {
+      case 'text': return document.createTextNode(c.text);
+      case 'code': return h('code', {}, c.text);
+      case 'link': { const href = safeHref(c.url); return href ? h('a', { class: 'lnk', href, target: '_blank', rel: 'noopener noreferrer' }, c.text) : document.createTextNode(c.text); }
+      case 'status': return pill(c.health, c.label);
+      case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label), h('span', { class: 'vh' }, c.label));
+      case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
+      case 'warning': return h('span', { class: 'warnc' }, c.text);
+      case 'command': return command(c.command, c.label, ctx, subject);
+      case 'open': { const b = h('button', { class: 'lnk' }, c.text); b.addEventListener('click', () => openPlace(c.target, ctx)); return b; }
+      case 'trend': return trend(c.points, c.label);
+      default: return document.createTextNode('–');
+    }
+  }
+  const cellText = c => c && (c.text || c.label) || null;
+  function table(b, ctx) {
+    const t = h('table', {});
+    t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
+    const body = h('tbody');
+    for (const row of b.rows || []) {
+      const subject = cellText(row[0]);
+      body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
+    }
+    t.append(body);
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
+  }
+  function card(c, ctx) {
+    const kids = [
+      c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
+      h('strong', { class: 'ct' }, c.title),
+      c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
+      c.status ? pill(c.status.health, c.status.label) : null,
+      ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      ...(c.meters || []).map(m => h('span', { class: 'cm' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      c.footer ? h('span', { class: 'cf' }, c.footer) : null,
+    ];
+    let el;
+    if (c.target) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
+    else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
+    else el = h('div', { class: 'card' }, kids);
+    if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
+    return el;
+  }
+  function form(b, ctx) {
+    const f = h('form', { class: 'frm', novalidate: true });
+    if (b.error) f.append(h('p', { class: 'err', role: 'alert' }, b.error));
+    for (const field of b.fields || []) {
+      const k = field.kind || {};
+      if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
+      const id = 'f-' + Math.random().toString(36).slice(2);
+      let input;
+      if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
+      else if (k.type === 'choice') { input = h('select', { id, name: field.name }, (k.options || []).map(o => { const opt = h('option', { value: o.value }, o.label); if (o.value === field.value) opt.selected = true; return opt; })); }
+      else input = h('input', { id, name: field.name, type: k.type === 'number' ? 'number' : 'text', value: field.value, min: k.min, max: k.max, inputmode: k.type === 'number' ? 'numeric' : null });
+      if (field.required) input.required = true;
+      if (field.error) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id + '-e'); }
+      f.append(h('div', { class: 'fl' }, h('label', { for: id }, field.label), input,
+        field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
+    }
+    const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
+    f.append(h('div', { class: 'acts' }, submit));
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      const fields = {};
+      new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+      run(b.command, fields, ctx, submit);
+    });
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
+  }
+  function block(b, ctx) {
+    switch (b && b.type) {
+      case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
+        (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
+      case 'table': return table(b, ctx);
+      case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
+      case 'notice': {
+        const copy = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
+        if (copy) { copy.setAttribute('aria-label', 'Copy'); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast('✓'))); }
+        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copy) : null);
+      }
+      case 'form': return form(b, ctx);
+      case 'log': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
+        h('pre', { class: 'log', tabindex: '0' }, (b.lines || []).map(l => h('span', { class: 'ln s-' + (l.stream || 'output') }, l.text + '\n'))));
+      default: return null;
+    }
+  }
+  function screen(sc, ctx) {
+    const out = h('div', { class: 'scr' });
+    const first = (sc.blocks || [])[0];
+    if (!first || first.type !== 'hero') out.append(h('h2', { class: 'h1' }, sc.title));
+    for (const b of sc.blocks || []) { const el = block(b, ctx); if (el) out.append(el); }
+    return out;
+  }
+
+  /* ---------- commands: asked first, with the consequence written ---------- */
+  function ask(cmd, label, subject) {
+    const A = T.ask || {};
+    const pick = { restart_workload: 'restart_workload', cancel_task: 'cancel_task', retry_task: 'retry_task' }[cmd.action] || (cmd.action === 'drain_machine' ? (cmd.drain ? 'drain' : 'resume') : null);
+    const target = cmd.action === 'restart_workload' ? `${cmd.namespace}/${cmd.name}` : subject || (cmd.machine != null ? '#' + cmd.machine : '');
+    if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
+    return { q: label + (subject ? ' ' + subject : '') + '?', hint: '', yes: T.confirm, danger: false };
+  }
+  function command(cmd, label, ctx, subject) {
+    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
+    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+    b.addEventListener('click', () => {
+      const a = ask(cmd, label, subject);
+      const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
+      const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
+      const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
+      const host = b.closest('td,th,.blk') || b.parentElement;
+      host.append(box);
+      no.addEventListener('click', () => { box.remove(); b.focus(); });
+      yes.addEventListener('click', () => { box.remove(); run(cmd, {}, ctx, b); });
+      yes.focus();
+    });
+    return b;
+  }
+  async function run(cmd, fields, ctx, from) {
+    if (!S.csrf) { S.toast(T.no_session); return; }
+    const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
+    if (!r || !r.body) { S.toast(T.failed); return; }
+    if (r.body.outcome === 'done') { S.toast(T.done); openPlace(r.body.target, ctx, true); return; }
+    if (r.body.outcome === 'screen' && r.body.screen) { show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422); return; }
+    S.toast(r.body.error || T.failed);
+    if (from && from.focus) from.focus();
+  }
+  async function openPlace(target, ctx, replace) {
+    if (!target) return;
+    if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
+    loading(ctx);
+    const r = await api('POST', '/api/v1/ui/open', target).catch(() => null);
+    if (r && r.body && r.body.blocks) show(ctx, r.body.title, screen(r.body, ctx), replace);
+    else failed(ctx);
+  }
+
+  /* ---------- a window: a stack of views, back goes up one ---------- */
+  function views(win) { return win.views; }
+  function show(win, title, node, replace) {
+    if (!win) return;
+    if (replace && win.views.length) win.views.pop();
+    win.views.push({ title, node });
+    if (S.phone() && win.views.length > 1 && S.pushStep) S.pushStep();
+    paint(win);
+  }
+  function paint(win) {
+    const v = win.views[win.views.length - 1];
+    win.body.replaceChildren(v.node);
+    win.title.textContent = v.title || win.name;
+    win.back.hidden = win.views.length < 2;
+    win.el.setAttribute('aria-label', win.name);
+    if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
+    const head = win.body.querySelector('h1,h2,.lead');
+    if (head) { head.setAttribute('tabindex', '-1'); head.focus({ preventScroll: true }); }
+  }
+  function loading(win) { if (win && win.body) win.body.replaceChildren(h('p', { class: 'note', role: 'status' }, T.loading)); }
+  function failed(win, status) { if (win && win.body) win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, status === 404 ? T.failed : T.failed)); }
+  function backIn(win) {
+    if (!win || win.views.length < 2) return false;
+    win.views.pop(); paint(win); return true;
+  }
+
+  function dockMark() {
+    $$('#dock .di.tmp').forEach(d => d.remove());
+    $$('#dock .di[data-key]').forEach(d => d.classList.toggle('open', W.has(d.dataset.key)));
+    const sep = $('#dock .dsep');
+    for (const [key, win] of W) {
+      if ($(`#dock .di[data-key="${CSS.escape(key)}"]`)) continue;
+      const d = h('button', { class: 'di tmp open', 'data-key': key, 'aria-label': win.name }, win.tile.cloneNode(true), h('span', { class: 'tip', 'aria-hidden': 'true' }, win.name), h('i', { class: 'run' }));
+      d.addEventListener('click', () => restore(win));
+      if (sep) sep.before(d); else $('#dock').append(d);
+    }
+    $$('#dock .di[data-key]').forEach(d => { if (!d.querySelector('.run')) d.append(h('i', { class: 'run' })); });
+  }
+  function focusWin(win) {
+    for (const w of W.values()) w.el.classList.toggle('on', w === win);
+    win.el.style.zIndex = ++Z;
+    $('#appname').textContent = win.name;
+  }
+  function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); }
+  function closeWin(win) {
+    W.delete(win.key);
+    win.el.remove();
+    dockMark();
+    const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (top) focusWin(top); else $('#appname').textContent = '';
+    if (S.phone() && S.dropStep) S.dropStep();
+    if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
+  }
+  function minimize(win) {
+    win.el.hidden = true;
+    const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (top) focusWin(top); else $('#appname').textContent = '';
+    const d = $(`#dock .di[data-key="${CSS.escape(win.key)}"]`);
+    if (d) d.focus();
+  }
+  function tileOf(el, key) {
+    const own = el && el.querySelector && el.querySelector('.ic');
+    if (own) return own.cloneNode(true);
+    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic`)).find(Boolean);
+    return any ? any.cloneNode(true) : h('span', { class: 'ic sys g-app' });
+  }
+  function nameOf(el, key) {
+    if (el && el.dataset && el.dataset.name) return el.dataset.name;
+    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"]`)).find(Boolean);
+    return any ? any.dataset.name : key;
+  }
+  function makeWin(key, name, tile, from) {
+    const close = h('button', { class: 'wc', 'aria-label': T.close }, S.glyph('#b-done svg'));
+    close.replaceChildren(xIcon());
+    const min = h('button', { class: 'wc', 'aria-label': T.minimize }, minusIcon());
+    const back = h('button', { class: 'wc bk', 'aria-label': T.back, hidden: true }, backIcon());
+    const title = h('span', { class: 'tt' });
+    const tb = h('div', { class: 'tb' }, close, min, back, title);
+    const body = h('div', { class: 'wb' });
+    const el = h('section', { class: S.phone() ? 'mapp' : 'win glass', role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body);
+    const win = { key, name, el, body, title, back, tile, from, views: [] };
+    close.addEventListener('click', () => closeWin(win));
+    min.addEventListener('click', () => minimize(win));
+    back.addEventListener('click', () => backIn(win));
+    if (S.phone()) { min.hidden = true; close.hidden = true; back.hidden = false; back.addEventListener('click', () => { if (win.views.length < 2) closeWin(win); }, true); }
+    el.addEventListener('pointerdown', () => { if (!el.classList.contains('on')) focusWin(win); });
+    el.addEventListener('focusin', () => { if (!el.classList.contains('on')) focusWin(win); });
+    drag(win, tb);
+    $('#wins').append(el);
+    if (!S.phone()) {
+      const o = os.getBoundingClientRect();
+      const w = Math.min(820, o.width - 60);
+      el.style.width = w + 'px';
+      el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
+      el.style.top = (70 + (cascade % 5) * 26) + 'px';
+      cascade++;
+    } else if (S.carry) S.carry = false;
+    else if (S.pushStep) S.pushStep();
+    W.set(key, win);
+    focusWin(win);
+    dockMark();
+    el.focus({ preventScroll: true });
+    return win;
+  }
+  const ns = 'http://www.w3.org/2000/svg';
+  function lineSvg(d) { const s = document.createElementNS(ns, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '3'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.append(p); return s; }
+  const xIcon = () => lineSvg('M6 6l12 12M18 6 6 18');
+  const minusIcon = () => lineSvg('M5 12h14');
+  const backIcon = () => lineSvg('m15 5-7 7 7 7');
+  function drag(win, bar) {
+    let start = null;
+    bar.addEventListener('pointerdown', e => {
+      if (S.phone() || e.target.closest('button')) return;
+      start = { x: e.clientX, y: e.clientY, l: win.el.offsetLeft, t: win.el.offsetTop };
+      bar.setPointerCapture(e.pointerId); win.el.classList.add('drag');
+    });
+    bar.addEventListener('pointermove', e => {
+      if (!start) return;
+      const o = os.getBoundingClientRect();
+      win.el.style.left = Math.max(-win.el.offsetWidth + 120, Math.min(o.width - 120, start.l + e.clientX - start.x)) + 'px';
+      win.el.style.top = Math.max(44, Math.min(o.height - 80, start.t + e.clientY - start.y)) + 'px';
+    });
+    const end = () => { start = null; win.el.classList.remove('drag'); };
+    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+    win.el.addEventListener('keydown', e => {
+      if (!e.altKey || S.phone()) return;
+      const d = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      win.el.style.left = (win.el.offsetLeft + d[0]) + 'px';
+      win.el.style.top = Math.max(44, win.el.offsetTop + d[1]) + 'px';
+    });
+  }
+
+  async function loadScreen(win, path) {
+    loading(win);
+    const r = await api('GET', path).catch(() => null);
+    if (r && r.body && Array.isArray(r.body.blocks)) show(win, r.body.title, screen(r.body, win), true);
+    else { win.views = []; failed(win, r && r.status); }
+  }
+
+  /* ---------- Services: by function or by machine, then the sheet of one service ---------- */
+  function services(win, pick) {
+    const node = $('#services').content.cloneNode(true);
+    const root = node.querySelector('.svc');
+    const aside = root.querySelector('.sfi');
+    const grid = root.querySelector('.svg');
+    const title = root.querySelector('.svh .h1');
+    root.querySelectorAll('.sb').forEach(b => b.addEventListener('click', () => {
+      root.querySelectorAll('.sb').forEach(x => x.setAttribute('aria-current', String(x === b)));
+      const f = b.dataset.filter;
+      title.textContent = b.querySelector('span:last-child').textContent;
+      grid.querySelectorAll('.sv').forEach(s => {
+        s.hidden = !(f === 'all' || (f.startsWith('f:') && s.dataset.f.split(' ').includes(f.slice(2))) || (f.startsWith('m:') && s.dataset.m === f.slice(2)));
+      });
+    }));
+    root.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => {
+      root.querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      grid.classList.toggle('as-list', b.dataset.look === 'list');
+    }));
+    const sheet = id => {
+      const tpl = document.getElementById('svc-' + id);
+      if (!tpl) return;
+      grid.querySelectorAll('.sv').forEach(s => s.setAttribute('aria-pressed', String(s.dataset.svc === id)));
+      const content = tpl.content.cloneNode(true);
+      content.querySelectorAll('a[data-open]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); S.activate(a, a); }));
+      if (S.phone()) { const n = h('div', { class: 'sheet' }, content); show(win, nameOf(null, 'svc:' + id) || '', n); return; }
+      aside.replaceChildren(content); aside.hidden = false;
+      const head = aside.querySelector('.h1'); if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+    };
+    grid.querySelectorAll('.sv').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
+    show(win, T.services, root, true);
+    if (pick) sheet(pick);
+  }
+
+  /* ---------- what an app opens ---------- */
+  S.open = (open, el, from) => {
+    if (!open || open === 'url') return false;
+    if (open === 'settings' && !S.settings) return false;
+    const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:');
+    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
+    let win = W.get(key);
+    if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
+    win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
+    if (open.startsWith('module:')) loadScreen(win, '/api/v1/ui/' + encodeURIComponent(open.slice(7)));
+    else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/apps');
+    else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
+    else if (open === 'settings') S.settings(win);
+    else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
+    return true;
+  };
+  S.services = from => S.open('services', null, from);
+  if (location.hash === '#settings') setTimeout(() => S.open('settings', null, $('#b-brand')), 0);
+  S.window = { show, screen, paint, closeWin, W, focusWin, makeWin };
+  /* the dock: an open app's icon brings its window back */
+  $('#dock').addEventListener('click', e => {
+    const d = e.target.closest('.di[data-key]');
+    if (!d || d.classList.contains('tmp')) return;
+    const win = W.get(d.dataset.key);
+    if (win && !(S.editing && S.editing())) { e.preventDefault(); e.stopPropagation(); if (win.el.hidden || !win.el.classList.contains('on')) restore(win); else minimize(win); }
+  }, true);
+  S.back = () => {
+    const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (!win) return;
+    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
+  };
+  S.escape = () => {
+    const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
+    if (!win) return;
+    if (document.activeElement && win.el.contains(document.activeElement) && !backIn(win)) closeWin(win);
+  };
 })();

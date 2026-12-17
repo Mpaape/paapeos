@@ -75,3 +75,22 @@ turn them; the dock holds search, the apps you pinned and All apps. A swipe
 up opens the drawer of All apps, a pull of the bar shows notifications, a
 pull of the wallpaper opens search, and the phone's back gesture closes
 whatever is on top, one step at a time.
+
+## Windows and Services
+
+An app of paapeOS opens in a window drawn from the API: the module's screen
+as generic blocks (ADR 19), with its buttons and forms. A button asks first,
+with the consequence written, and runs through the same route as every
+other front end; the use case checks the role and audits. A window moves by
+its title bar (or with Alt and the arrows), comes forward when clicked,
+minimizes to the dock and goes back one view at a time. On a phone the same
+app opens full screen, and the back gesture goes up one view.
+
+An app with an interface of its own (a service of the registry with an
+address, a web app) opens that interface in a new tab.
+
+The Services explorer lists the services of the registry, by function (the
+sections their data shows in) or by the machine they run on, as icons or a
+list. The sheet of one service says only what the API knows: whether it
+answers, where it runs and where its data shows. What a service needs, and
+what uses it, are not known to the registry, so the shell does not say.
