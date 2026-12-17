@@ -292,7 +292,7 @@ jobs:
           docker run -d --name samba -p 127.0.0.1:4450:445 \
             -v "$SMB_DIR:$SMB_DIR" \
             debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
-            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends samba >/dev/null \
+            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends samba samba-vfs-modules >/dev/null \
               && useradd -M -s /usr/sbin/nologin paapeos-test \
               && pw=$(cat /tmp/paapeos-smb/password) && printf "%s\n%s\n" "$pw" "$pw" | smbpasswd -s -a paapeos-test \
               && exec smbd -F --no-process-group --debug-stdout -s /tmp/paapeos-smb/smb.conf'
