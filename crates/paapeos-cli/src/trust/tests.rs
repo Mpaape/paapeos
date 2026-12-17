@@ -140,3 +140,66 @@ fn macos_and_windows_use_their_own_programs_and_the_thumbprint() {
     assert!(windows.holds(&a, &Fake::new(None)).unwrap());
     assert!(!windows.holds(&a, &Fake::new(Some("certutil"))).unwrap());
 }
+
+#[test]
+fn remove_takes_out_what_was_recorded_and_only_that() {
+    let root = root("records", "usr/local/share/ca-certificates");
+    let records = Records::at(root.join("trusted.json"));
+    let store = Linux::find(&root).unwrap();
+    let runner = Fake::new(None);
+    let ours = authority();
+    execute(&store.install(&ours), &runner).unwrap();
+    records.add(&ours).unwrap();
+    records.add(&ours).unwrap();
+    assert_eq!(records.load().unwrap().len(), 1, "recorded once");
+    // One the owner put there by hand, with another fingerprint.
+    let theirs = Authority::of(&PEM.replace("AAEC", "AAED")).unwrap();
+    assert_ne!(theirs.fingerprint, ours.fingerprint);
+    execute(&store.install(&theirs), &runner).unwrap();
+    for pem in records.load().unwrap() {
+        let each = Authority::of(&pem).unwrap();
+        execute(&store.remove(&each), &runner).unwrap();
+        records.forget(&each).unwrap();
+    }
+    assert!(!store.holds(&ours, &runner).unwrap());
+    assert!(
+        store.holds(&theirs, &runner).unwrap(),
+        "never ours to remove"
+    );
+    assert!(records.load().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_file_a_system_program_reads_is_new_in_a_private_directory() {
+    let scratch = private_scratch().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&scratch).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    assert_ne!(scratch, private_scratch().unwrap());
+    let mac = Mac {
+        scratch: scratch.clone(),
+    };
+    let plan = mac.install(&authority());
+    let Step::Write { path, fresh, .. } = &plan.steps[0] else {
+        panic!("a write first");
+    };
+    assert!(fresh);
+    // A file someone put there first is refused, not overwritten.
+    std::fs::write(path, "planted").unwrap();
+    assert!(execute(&plan, &Fake::new(None)).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "planted");
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
+#[tokio::test]
+async fn a_session_over_plain_http_confirms_nothing() {
+    use paapeos_client::{Client, ClientConfig};
+    // Nothing answers at this address: an answer over http would prove
+    // nothing, so it is not even asked.
+    let client = Client::new(ClientConfig::new("http://192.0.2.1:9").unwrap()).unwrap();
+    assert_eq!(super::session_fingerprint(&client).await.unwrap(), None);
+}

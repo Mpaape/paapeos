@@ -17,6 +17,9 @@ pub enum Step {
         path: PathBuf,
         /// What goes in it.
         contents: String,
+        /// Whether the file must not exist yet (a file in a private scratch
+        /// directory, never one someone else put there).
+        fresh: bool,
     },
     /// Remove `path`.
     Remove {
@@ -119,6 +122,76 @@ impl Authority {
     }
 }
 
+/// The authorities `paapeos trust install` put in this machine's store,
+/// kept in a file, so `remove` takes out those and only those.
+pub struct Records {
+    path: PathBuf,
+}
+
+impl Records {
+    /// The records in `path`.
+    #[must_use]
+    pub fn at(path: PathBuf) -> Records {
+        Records { path }
+    }
+
+    /// The records of this user (`<data dir>/paapeos/trusted.json`).
+    #[must_use]
+    pub fn of_this_user() -> Option<Records> {
+        dirs::data_dir().map(|dir| Records::at(dir.join("paapeos").join("trusted.json")))
+    }
+
+    /// Every authority installed, as PEM.
+    ///
+    /// # Errors
+    ///
+    /// A message when the file exists and cannot be read.
+    pub fn load(&self) -> Result<Vec<String>, String> {
+        match std::fs::read(&self.path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn save(&self, pems: &[String]) -> Result<(), String> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let bytes = serde_json::to_vec_pretty(pems).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, bytes).map_err(|e| e.to_string())
+    }
+
+    /// Records `authority` as installed.
+    ///
+    /// # Errors
+    ///
+    /// A message when the file cannot be written.
+    pub fn add(&self, authority: &Authority) -> Result<(), String> {
+        let mut all = self.load()?;
+        if !all
+            .iter()
+            .any(|pem| Authority::of(pem).is_some_and(|a| a.fingerprint == authority.fingerprint))
+        {
+            all.push(authority.pem.clone());
+        }
+        self.save(&all)
+    }
+
+    /// Forgets `authority`.
+    ///
+    /// # Errors
+    ///
+    /// A message when the file cannot be written.
+    pub fn forget(&self, authority: &Authority) -> Result<(), String> {
+        let mut all = self.load()?;
+        all.retain(|pem| {
+            !Authority::of(pem).is_some_and(|a| a.fingerprint == authority.fingerprint)
+        });
+        self.save(&all)
+    }
+}
+
 /// A store of trusted authorities.
 pub trait Store {
     /// Its name, as the person reads it.
@@ -218,6 +291,7 @@ impl Store for Linux {
                 Step::Write {
                     path: self.path(authority),
                     contents: authority.pem.clone(),
+                    fresh: false,
                 },
                 self.refresh(),
             ],
@@ -266,6 +340,7 @@ impl Store for Mac {
                 Step::Write {
                     path: file.clone(),
                     contents: authority.pem.clone(),
+                    fresh: true,
                 },
                 Step::Run {
                     program: "security".into(),
@@ -330,6 +405,7 @@ impl Store for Windows {
                 Step::Write {
                     path: file.clone(),
                     contents: authority.pem.clone(),
+                    fresh: true,
                 },
                 Step::Run {
                     program: "certutil".into(),
@@ -374,11 +450,14 @@ impl Store for Windows {
 ///
 /// A message when the system has no store paapeOS knows.
 pub fn this_system() -> Result<Box<dyn Store>, String> {
-    let scratch = std::env::temp_dir();
     if cfg!(target_os = "macos") {
-        Ok(Box::new(Mac { scratch }))
+        Ok(Box::new(Mac {
+            scratch: private_scratch()?,
+        }))
     } else if cfg!(windows) {
-        Ok(Box::new(Windows { scratch }))
+        Ok(Box::new(Windows {
+            scratch: private_scratch()?,
+        }))
     } else {
         Linux::find(Path::new("/"))
             .map(|store| Box::new(store) as Box<dyn Store>)
@@ -386,6 +465,49 @@ pub fn this_system() -> Result<Box<dyn Store>, String> {
                 "this system has none of the certificate stores paapeOS knows (Debian, Fedora, Arch, openSUSE, Alpine anchors): install the certificate by hand".to_string()
             })
     }
+}
+
+fn write(path: &Path, contents: &str, fresh: bool) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .create_new(fresh)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(contents.as_bytes())
+}
+
+/// A new directory only this user can read, for the file a system's
+/// program reads before it trusts it: never a predictable path someone
+/// else could have put a file at.
+///
+/// # Errors
+///
+/// A message when it cannot be made.
+pub fn private_scratch() -> Result<PathBuf, String> {
+    let base = std::env::temp_dir();
+    for attempt in 0..16u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!(
+            "paapeos-trust-{}-{nanos:x}-{attempt}",
+            std::process::id()
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("no private directory could be made".to_string())
 }
 
 /// What [`execute`] did to undo a step.
@@ -406,9 +528,17 @@ pub fn execute(plan: &Plan, runner: &dyn Runner) -> Result<(), String> {
     let mut undo: Vec<Undo> = Vec::new();
     for step in &plan.steps {
         let done = match step {
-            Step::Write { path, contents } => {
-                let before = std::fs::read(path).ok();
-                std::fs::write(path, contents)
+            Step::Write {
+                path,
+                contents,
+                fresh,
+            } => {
+                let before = if *fresh {
+                    None
+                } else {
+                    std::fs::read(path).ok()
+                };
+                write(path, contents, *fresh)
                     .map(|()| {
                         undo.push(match before {
                             Some(bytes) => Undo::Restore(path.clone(), bytes),
