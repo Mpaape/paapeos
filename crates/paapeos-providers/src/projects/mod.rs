@@ -133,6 +133,22 @@ struct Kept {
     until: Instant,
 }
 
+impl Kept {
+    /// What it answers: the reading, marked as older when the last try
+    /// failed; the error when nothing was ever read.
+    fn answer(&self) -> Option<ProviderResult<ProjectRead>> {
+        Some(match (&self.read, &self.error) {
+            (Some(read), None) => Ok(read.clone()),
+            (Some(read), Some(error)) => Ok(ProjectRead {
+                stale: Some(error.message().to_string()),
+                ..read.clone()
+            }),
+            (None, Some(error)) => Err(error.clone()),
+            (None, None) => return None,
+        })
+    }
+}
+
 struct Inner<H> {
     host: H,
     fetch: Fetch,
@@ -191,15 +207,7 @@ impl<H: Host> Inner<H> {
         if kept.until <= Instant::now() {
             return None;
         }
-        Some(match (&kept.read, &kept.error) {
-            (Some(read), None) => Ok(read.clone()),
-            (Some(read), Some(error)) => Ok(ProjectRead {
-                stale: Some(error.message().to_string()),
-                ..read.clone()
-            }),
-            (None, Some(error)) => Err(error.clone()),
-            (None, None) => return None,
-        })
+        kept.answer()
     }
 
     async fn ask(&self, repository: &str) -> ProviderResult<(ProjectRead, bool)> {
@@ -256,9 +264,10 @@ impl<H: Host> Inner<H> {
                 until: Instant::now() + self.fetch.paused().map_or(RETRY, |left| left.max(RETRY)),
             },
         };
+        let answer = now.answer();
         kept.insert(repository.to_string(), now);
         drop(kept);
-        self.served(repository).unwrap_or_else(|| {
+        answer.unwrap_or_else(|| {
             Err(ProviderError::Unreachable(format!(
                 "{}: {repository} could not be read",
                 self.host.provider()

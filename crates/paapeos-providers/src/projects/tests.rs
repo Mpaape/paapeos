@@ -1,1 +1,543 @@
+//! The project adapters against a local server that answers as the hosts
+//! document, from `tests/fixtures`: what is asked and how, what is read,
+//! and what happens at the limits.
 
+use super::*;
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::Response;
+use axum::Router;
+use paapeos_core::projects::{Checks, Project, Stage, Work, DECISION_LABEL};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// One request the local server got.
+#[derive(Debug, Clone)]
+struct Asked {
+    path: String,
+    query: String,
+    authorization: Option<String>,
+    if_none_match: Option<String>,
+    accept: Option<String>,
+}
+
+/// What the local server answers: a status, headers and a body.
+struct Reply {
+    status: u16,
+    headers: Vec<(&'static str, String)>,
+    body: String,
+}
+
+impl Reply {
+    fn json(body: impl Into<String>) -> Reply {
+        Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: body.into(),
+        }
+    }
+
+    fn status(status: u16) -> Reply {
+        Reply {
+            status,
+            headers: Vec::new(),
+            body: "{}".into(),
+        }
+    }
+
+    fn header(mut self, name: &'static str, value: impl Into<String>) -> Reply {
+        self.headers.push((name, value.into()));
+        self
+    }
+}
+
+type Log = Arc<Mutex<Vec<Asked>>>;
+
+/// A server on a local port that answers every `GET` with `reply`, and
+/// what it was asked.
+async fn serve(reply: impl Fn(&Asked) -> Reply + Send + Sync + 'static) -> (String, Log) {
+    let log: Log = Arc::default();
+    let seen = log.clone();
+    let reply = Arc::new(reply);
+    let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap| {
+        let (seen, reply) = (seen.clone(), reply.clone());
+        async move {
+            let header = |name: &str| {
+                headers
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_string)
+            };
+            let asked = Asked {
+                path: uri.path().to_string(),
+                query: uri.query().unwrap_or_default().to_string(),
+                authorization: header("authorization"),
+                if_none_match: header("if-none-match"),
+                accept: header("accept"),
+            };
+            seen.lock().unwrap().push(asked.clone());
+            let reply = reply(&asked);
+            let mut response = Response::builder()
+                .status(StatusCode::from_u16(reply.status).unwrap())
+                .header("content-type", "application/json");
+            for (name, value) in reply.headers {
+                response = response.header(name, value);
+            }
+            response.body(axum::body::Body::from(reply.body)).unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}"), log)
+}
+
+fn fixture(host: &str, name: &str) -> String {
+    let path = format!(
+        "{}/tests/fixtures/{host}/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+/// GitHub's answers for `example/site`, from the fixtures.
+fn github_reply(asked: &Asked) -> Reply {
+    let path = asked.path.as_str();
+    let name = match path.strip_prefix("/repos/example/site") {
+        Some("") => "repository",
+        Some("/milestones") => "milestones",
+        Some("/issues") => "issues",
+        Some("/pulls") => "pulls",
+        Some("/branches") => "branches",
+        Some("/releases") => "releases",
+        Some(rest) if rest.ends_with("/check-runs") => {
+            if rest.contains("6dcb09b5") {
+                "check-runs-passed"
+            } else {
+                "check-runs-failed"
+            }
+        }
+        Some(rest) if rest.ends_with("/status") => "status-none",
+        _ => return Reply::status(404),
+    };
+    Reply::json(fixture("github", name))
+}
+
+fn chosen(repository: &str) -> Chosen {
+    Chosen::new(vec![repository.to_string()], None).unwrap()
+}
+
+fn github_at(url: &str, token_file: Option<PathBuf>) -> Projects<github::GitHub> {
+    github::build(
+        reqwest::Client::new(),
+        Some(url),
+        None,
+        chosen("example/site"),
+        token_file,
+    )
+}
+
+/// A file holding `content`, removed when dropped.
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn new(name: &str, content: &str) -> TempFile {
+        let path =
+            std::env::temp_dir().join(format!("paapeos-projects-{}-{name}", std::process::id()));
+        std::fs::write(&path, content).unwrap();
+        TempFile(path)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn stage_of(project: &Project, number: u64) -> Stage {
+    project
+        .tasks
+        .iter()
+        .find(|task| task.issue.number == number)
+        .unwrap_or_else(|| panic!("no issue {number}"))
+        .stage
+}
+
+#[tokio::test]
+async fn a_public_github_repository_is_read_with_no_token() {
+    let (url, log) = serve(github_reply).await;
+    let source = github_at(&url, None);
+    assert_eq!(source.name(), "GitHub");
+    let read = source.project("example/site").await.unwrap();
+
+    assert_eq!(read.url.as_deref(), Some("https://github.com/example/site"));
+    assert!(read.read_at > 0 && read.stale.is_none());
+    // The pull request the issue list carries is not an issue, and what
+    // has no title is left out.
+    let numbers: Vec<u64> = read.issues.items.iter().map(|i| i.number).collect();
+    assert_eq!(numbers, [21, 18, 17, 12]);
+    assert_eq!(
+        read.branches.items,
+        ["dark-mode", "chore/toolchain", "17-search-page"]
+    );
+    // A draft release is not published.
+    let tags: Vec<&str> = read.releases.items.iter().map(|r| r.tag.as_str()).collect();
+    assert_eq!(tags, ["v0.11.0", "v0.11.0-beta.1"]);
+    assert_eq!(read.releases.items[0].name, None);
+    assert!(read.releases.items[1].prerelease);
+    assert_eq!(read.pulls.items[0].closes, [18]);
+    assert_eq!(read.pulls.items[0].checks, Checks::Passing);
+    assert!(read.pulls.items[1].draft);
+    // A failure is known even while another check still runs.
+    assert_eq!(read.pulls.items[1].checks, Checks::Failing);
+
+    let project = Project::from_read(read, DECISION_LABEL);
+    let titles: Vec<&str> = project.roadmap.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(titles, ["0.12", "1.0", "0.11"]);
+    assert_eq!(stage_of(&project, 18), Stage::InProgress);
+    assert_eq!(stage_of(&project, 17), Stage::InProgress);
+    assert_eq!(stage_of(&project, 12), Stage::Todo);
+    assert!(matches!(
+        &project.tasks.iter().find(|t| t.issue.number == 17).unwrap().work,
+        Some(Work::Branch { name }) if name == "17-search-page"
+    ));
+    let summary = project.summary();
+    assert_eq!(summary.milestone.as_deref(), Some("0.12"));
+    assert_eq!(summary.progress.map(|p| (p.done, p.total)), Some((3, 8)));
+    assert_eq!(
+        (
+            summary.waiting,
+            summary.in_progress,
+            summary.todo,
+            summary.failing
+        ),
+        (1, 2, 2, 1)
+    );
+    assert!(project.partial.is_empty());
+
+    let log = log.lock().unwrap();
+    // Six lists, and two kinds of checks for each of two pull requests.
+    assert_eq!(log.len(), 10, "{log:#?}");
+    assert!(log.iter().all(|asked| asked.authorization.is_none()));
+    assert!(log
+        .iter()
+        .all(|asked| asked.accept.as_deref() == Some("application/vnd.github+json")));
+    let issues = log.iter().find(|a| a.path.ends_with("/issues")).unwrap();
+    assert!(issues.query.contains("state=open") && issues.query.contains("per_page=100"));
+}
+
+#[tokio::test]
+async fn a_token_comes_from_its_file_and_never_reaches_an_error() {
+    let (url, log) = serve(|asked| {
+        if asked.authorization.as_deref() == Some("Bearer s3cret-value") {
+            github_reply(asked)
+        } else {
+            Reply::status(401)
+        }
+    })
+    .await;
+    let token = TempFile::new("token", "s3cret-value\n");
+    let source = github_at(&url, Some(token.0.clone()));
+    assert!(source.project("example/site").await.is_ok());
+    assert!(log
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|a| a.authorization.is_some()));
+
+    // The wrong token: the error names the host and nothing else.
+    let wrong = TempFile::new("wrong", "other-value");
+    let source = github_at(&url, Some(wrong.0.clone()));
+    let error = source.project("example/site").await.unwrap_err();
+    assert!(matches!(error, ProviderError::Unauthorized(_)), "{error:?}");
+    assert!(!error.message().contains("other-value"));
+
+    // No file: said, with the file's name and not as "no projects".
+    let missing = std::env::temp_dir().join("paapeos-projects-no-such-token");
+    let source = github_at(&url, Some(missing));
+    let error = source.project("example/site").await.unwrap_err();
+    assert!(matches!(error, ProviderError::Invalid(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_answer_that_did_not_change_is_not_sent_again() {
+    let (url, log) = serve(|asked| {
+        if asked.if_none_match.as_deref() == Some("\"v1\"") {
+            return Reply {
+                status: 304,
+                headers: Vec::new(),
+                body: String::new(),
+            };
+        }
+        github_reply(asked).header("etag", "\"v1\"")
+    })
+    .await;
+    let source = github_at(&url, None).with_fresh(Duration::ZERO);
+    let first = source.project("example/site").await.unwrap();
+    assert!(log
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|a| a.if_none_match.is_none()));
+    let second = source.project("example/site").await.unwrap();
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 20);
+    assert!(log[10..].iter().all(|a| a.if_none_match.is_some()));
+    assert_eq!(
+        ProjectRead {
+            read_at: 0,
+            ..first
+        },
+        ProjectRead {
+            read_at: 0,
+            ..second
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_host_that_limits_the_rate_is_left_alone_and_the_last_reading_served() {
+    let limited = Arc::new(AtomicBool::new(false));
+    let flag = limited.clone();
+    let (url, log) = serve(move |asked| {
+        if flag.load(Ordering::SeqCst) {
+            let reset = time::now_unix() + 600;
+            return Reply::status(403)
+                .header("x-ratelimit-remaining", "0")
+                .header("x-ratelimit-reset", reset.to_string());
+        }
+        github_reply(asked)
+    })
+    .await;
+    let source = github_at(&url, None).with_fresh(Duration::ZERO);
+    let fresh = source.project("example/site").await.unwrap();
+    assert!(fresh.stale.is_none());
+
+    limited.store(true, Ordering::SeqCst);
+    let older = source.project("example/site").await.unwrap();
+    let why = older.stale.clone().expect("an older reading says so");
+    assert!(why.contains("limits how often"), "{why}");
+    assert_eq!(older.issues, fresh.issues);
+    assert_eq!(older.read_at, fresh.read_at);
+    let asked = log.lock().unwrap().len();
+
+    // Until the host's own time, it is not asked again, even though the
+    // limit was lifted meanwhile.
+    limited.store(false, Ordering::SeqCst);
+    let again = source.project("example/site").await.unwrap();
+    assert!(again.stale.is_some());
+    assert_eq!(log.lock().unwrap().len(), asked);
+
+    // With nothing read before, the limit is an error that says so; it is
+    // never an empty project.
+    limited.store(true, Ordering::SeqCst);
+    let new = github_at(&url, None);
+    let error = new.project("example/site").await.unwrap_err();
+    assert!(error.message().contains("limits how often"), "{error:?}");
+    let asked = log.lock().unwrap().len();
+    assert!(new.project("example/site").await.is_err());
+    assert_eq!(log.lock().unwrap().len(), asked);
+}
+
+#[tokio::test]
+async fn a_long_backlog_is_cut_and_still_shows_what_waits_for_a_decision() {
+    let (url, log) = serve(|asked| {
+        if asked.path.ends_with("/issues") {
+            if asked.query.contains("labels=needs-decision") {
+                return Reply::json(
+                    r#"[{"number": 21, "title": "Pick one", "state": "open",
+                         "labels": [{"name": "needs-decision"}]}]"#,
+                );
+            }
+            let page = asked
+                .query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("page="))
+                .unwrap()
+                .to_string();
+            // There is always a next page.
+            return Reply::json(format!(
+                r#"[{{"number": {page}00, "title": "Backlog {page}", "state": "open", "labels": []}}]"#
+            ))
+            .header("link", "<https://api.example.org/next>; rel=\"next\"");
+        }
+        github_reply(asked)
+    })
+    .await;
+    let source = github_at(&url, None);
+    let read = source.project("example/site").await.unwrap();
+    assert!(!read.issues.complete);
+    let numbers: Vec<u64> = read.issues.items.iter().map(|i| i.number).collect();
+    assert_eq!(numbers, [100, 200, 300, 21]);
+    let project = Project::from_read(read, DECISION_LABEL);
+    assert_eq!(project.partial, ["issues"]);
+    assert_eq!(project.summary().waiting, 1);
+    let log = log.lock().unwrap();
+    let issue_pages = log.iter().filter(|a| a.path.ends_with("/issues")).count();
+    assert_eq!(issue_pages, 4, "three pages, then the labelled ones");
+    // The next page is asked by number at the service's own address, never
+    // at the address a header names.
+    assert!(log.iter().all(|a| !a.path.contains("next")));
+}
+
+#[tokio::test]
+async fn checks_that_cannot_be_read_are_not_known() {
+    let (url, _) = serve(|asked| {
+        if asked.path.ends_with("/check-runs") {
+            return Reply::status(500);
+        }
+        github_reply(asked)
+    })
+    .await;
+    let read = github_at(&url, None).project("example/site").await.unwrap();
+    // The statuses say "none", the runs could not be read: not "none",
+    // and never "passing".
+    assert_eq!(read.pulls.items[0].checks, Checks::Unknown);
+    assert_eq!(read.pulls.items[1].checks, Checks::Unknown);
+}
+
+#[tokio::test]
+async fn a_reading_ends_even_when_whoever_asked_stopped_waiting() {
+    let (url, log) = serve(github_reply).await;
+    let slow = Arc::new(AtomicBool::new(true));
+    let (slow_url, _) = {
+        let slow = slow.clone();
+        // A front door that waits before passing the request on.
+        let target = url.clone();
+        let app = Router::new().fallback(move |uri: Uri| {
+            let (slow, target) = (slow.clone(), target.clone());
+            async move {
+                if slow.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                let body = reqwest::get(format!("{target}{uri}"))
+                    .await
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap();
+                Response::builder()
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(body))
+                    .unwrap()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{address}"), ())
+    };
+    let source = github_at(&slow_url, None);
+    let gave_up =
+        tokio::time::timeout(Duration::from_millis(50), source.project("example/site")).await;
+    assert!(gave_up.is_err(), "the first asker stops waiting");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let asked = log.lock().unwrap().len();
+    assert_eq!(asked, 10, "the reading went on to its end");
+    // The next asker gets it at once, and the host is not asked again.
+    let read = tokio::time::timeout(Duration::from_millis(50), source.project("example/site"))
+        .await
+        .expect("kept")
+        .unwrap();
+    assert_eq!(read.issues.items.len(), 4);
+    assert_eq!(log.lock().unwrap().len(), asked);
+}
+
+#[tokio::test]
+async fn only_the_repositories_named_are_ever_asked() {
+    let (url, log) = serve(github_reply).await;
+    let source = github_at(&url, None);
+    let error = source.project("example/other").await.unwrap_err();
+    assert!(matches!(error, ProviderError::NotFound(_)));
+    assert!(log.lock().unwrap().is_empty());
+
+    // A repository the host does not have: an error, kept for a moment so
+    // every screen does not ask again.
+    let gone = github::build(
+        reqwest::Client::new(),
+        Some(&url),
+        None,
+        chosen("example/gone"),
+        None,
+    );
+    let error = gone.project("example/gone").await.unwrap_err();
+    assert!(matches!(error, ProviderError::NotFound(_)), "{error:?}");
+    let asked = log.lock().unwrap().len();
+    assert!(gone.project("example/gone").await.is_err());
+    assert_eq!(log.lock().unwrap().len(), asked);
+}
+
+#[tokio::test]
+async fn a_forgejo_repository_is_read_with_its_token() {
+    let (url, log) = serve(|asked| {
+        let name = match asked.path.strip_prefix("/api/v1/repos/ana/site") {
+            Some("") => "repository",
+            Some("/milestones") => "milestones",
+            Some("/issues") => "issues",
+            Some("/pulls") => "pulls",
+            Some("/branches") => "branches",
+            Some("/releases") => "releases",
+            Some(rest) if rest.ends_with("/status") => "status",
+            _ => return Reply::status(404),
+        };
+        // Each list says how long it is, as the server does.
+        let total = if name == "pulls" { "1" } else { "2" };
+        Reply::json(fixture("forgejo-projects", name)).header("x-total-count", total)
+    })
+    .await;
+    let token = TempFile::new("forgejo-token", "abc123");
+    let source = forgejo::build(
+        reqwest::Client::new(),
+        &url,
+        Some("Git"),
+        chosen("ana/site"),
+        Some(token.0.clone()),
+    );
+    assert_eq!(source.name(), "Git");
+    let read = source.project("ana/site").await.unwrap();
+    assert_eq!(read.branches.items, ["front-page"]);
+    assert_eq!(
+        read.milestones.items[0].url.as_deref(),
+        Some("https://git.example.org/ana/site/milestone/11")
+    );
+    // One status passed and one still runs.
+    assert_eq!(read.pulls.items[0].checks, Checks::Running);
+    let project = Project::from_read(read, DECISION_LABEL);
+    assert_eq!(project.current().unwrap().title, "Spring");
+    // The label's case does not matter.
+    assert_eq!(
+        project
+            .waiting()
+            .map(|t| t.issue.number)
+            .collect::<Vec<_>>(),
+        [5]
+    );
+    assert_eq!(stage_of(&project, 6), Stage::InProgress);
+    assert_eq!(project.releases[0].name.as_deref(), Some("Winter"));
+
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 7, "{log:#?}");
+    assert!(log
+        .iter()
+        .all(|a| a.authorization.as_deref() == Some("token abc123")));
+    let issues = log.iter().find(|a| a.path.ends_with("/issues")).unwrap();
+    assert!(
+        issues.query.contains("type=issues")
+            && issues.query.contains("limit=50")
+            && issues.query.contains("page=1"),
+        "{}",
+        issues.query
+    );
+}
+
+#[test]
+fn what_a_service_names_is_checked() {
+    assert!(Chosen::new(vec![], None).is_err());
+    assert!(Chosen::new(vec!["a/b".into(); 2], None).is_err());
+    let many: Vec<String> = (0..=MAX_REPOSITORIES).map(|n| format!("a/r{n}")).collect();
+    assert!(Chosen::new(many, None).is_err());
+    assert!(Chosen::new(vec!["a/b".into()], Some("x\ny".into())).is_err());
+    let chosen = Chosen::new(vec!["a/b".into()], Some(" for-me ".into())).unwrap();
+    assert_eq!(chosen.decision_label, "for-me");
+    assert!(is_commit("6dcb09b5b57875f334f61aebed695e2e4193db5e"));
+    assert!(!is_commit("main") && !is_commit("6dcb09b/../x"));
+}

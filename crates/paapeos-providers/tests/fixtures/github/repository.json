@@ -1,0 +1,11 @@
+{
+  "id": 1296269,
+  "name": "site",
+  "full_name": "example/site",
+  "private": false,
+  "html_url": "https://github.com/example/site",
+  "description": "The site of the example project",
+  "default_branch": "main",
+  "open_issues_count": 6,
+  "archived": false
+}

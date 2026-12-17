@@ -1,0 +1,6 @@
+[
+  { "name": "main", "commit": { "sha": "c5b97d5ae6c19d5c5df71a34c7fbeeda2479ccbc" }, "protected": true },
+  { "name": "dark-mode", "commit": { "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e" }, "protected": false },
+  { "name": "chore/toolchain", "commit": { "sha": "aa218f56b14c9653891f9e74264a383fa43fefbd" }, "protected": false },
+  { "name": "17-search-page", "commit": { "sha": "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d" }, "protected": false }
+]
