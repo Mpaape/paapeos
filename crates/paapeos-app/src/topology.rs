@@ -20,6 +20,10 @@ fn assemble(config: &Config, services: &[ServiceInfo], infra: Infra) -> Topology
         devices.insert(
             host.name.clone(),
             Device {
+                kind: "machine".into(),
+                caption: host.name.clone(),
+                sources: Default::default(),
+                layers: Default::default(),
                 name: host.name.clone(),
                 role: host.role.clone(),
                 address: host.address.clone(),
@@ -31,6 +35,10 @@ fn assemble(config: &Config, services: &[ServiceInfo], infra: Infra) -> Topology
     let mut observe = |name: &str, up: bool, role: Option<String>| {
         let state = if up { Health::Up } else { Health::Down };
         let d = devices.entry(name.to_owned()).or_insert_with(|| Device {
+            kind: "machine".into(),
+            caption: name.to_owned(),
+            sources: Default::default(),
+            layers: Default::default(),
             name: name.to_owned(),
             address: None,
             role: None,

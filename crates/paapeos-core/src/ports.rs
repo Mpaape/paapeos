@@ -140,6 +140,17 @@ pub type ProviderResult<T> = Result<T, ProviderError>;
 /// Machines and their filesystems, from a metrics system.
 #[async_trait]
 pub trait MachineProvider: Send + Sync {
+    /// Evidence for the infrastructure graph, limited to resources this
+    /// provider can see. The caller attaches its configured source id.
+    ///
+    /// # Errors
+    /// Unsupported when the provider has no relationship data.
+    async fn relations(&self) -> ProviderResult<Vec<crate::topology::Relation>> {
+        Err(ProviderError::Unsupported(
+            "no topology observations".into(),
+        ))
+    }
+
     /// Every machine that reports metrics, sorted by name, including the ones
     /// that stopped reporting (`up: false`).
     ///
@@ -207,6 +218,17 @@ pub trait CheckProvider: Send + Sync {
 /// A container cluster: its nodes, its workloads, the apps it exposes.
 #[async_trait]
 pub trait ClusterProvider: Send + Sync {
+    /// Evidence for the infrastructure graph, limited to resources this
+    /// provider can see. The caller attaches its configured source id.
+    ///
+    /// # Errors
+    /// Unsupported when the provider has no relationship data.
+    async fn relations(&self) -> ProviderResult<Vec<crate::topology::Relation>> {
+        Err(ProviderError::Unsupported(
+            "no topology observations".into(),
+        ))
+    }
+
     /// The nodes of the cluster.
     ///
     /// # Errors

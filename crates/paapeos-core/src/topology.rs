@@ -1,9 +1,115 @@
-//! The lab graph. Only the operator declares links. Observations can add
-//! devices and update their health, never infer a cable or a port.
+//! The lab graph. A device can appear in several views. A cable is
+//! declared or reported by a neighbour protocol, never guessed from an IP.
 
 use crate::{config::HostEntry, model::Health, section::SourceOutcome};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+/// Which view explains a relationship.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Layer {
+    /// Devices, hardware, interfaces and neighbour reports.
+    #[default]
+    Physical,
+    /// Addressing, leases and name resolution.
+    Logical,
+    /// Hosts, guests, workloads and their instances.
+    Compute,
+    /// Entry points, services and their backends.
+    Applications,
+    /// Pools, disks, claims, volumes and consumers.
+    Storage,
+}
+
+impl Layer {
+    /// Views in menu order.
+    pub const ALL: [Self; 5] = [
+        Self::Physical,
+        Self::Logical,
+        Self::Compute,
+        Self::Applications,
+        Self::Storage,
+    ];
+
+    /// Stable query parameter and translation suffix.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Physical => "physical",
+            Self::Logical => "logical",
+            Self::Compute => "compute",
+            Self::Applications => "applications",
+            Self::Storage => "storage",
+        }
+    }
+}
+
+/// A resource named by its provider. Scope differentiates equal names
+/// in different projects. Machines, public names and IPs can join sources.
+#[derive(Clone, Debug)]
+pub struct Entity {
+    /// Neutral resource type.
+    pub kind: &'static str,
+    /// Parent namespace, project or device.
+    pub scope: String,
+    /// Local name within the scope.
+    pub name: String,
+    /// Direct observation when available.
+    pub health: Health,
+}
+
+impl Entity {
+    /// An unobserved state stays unknown.
+    pub fn new(kind: &'static str, scope: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            kind,
+            scope: scope.into(),
+            name: name.into(),
+            health: Health::Unknown,
+        }
+    }
+
+    /// Named machine matching the inventory.
+    pub fn host(name: impl Into<String>) -> Self {
+        Self::new("machine", "", name)
+    }
+
+    /// Attach measured state.
+    #[must_use]
+    pub fn state(mut self, health: Health) -> Self {
+        self.health = health;
+        self
+    }
+}
+
+/// An observed relationship, before the use case resolves identities.
+#[derive(Clone, Debug)]
+pub struct Relation {
+    /// Resource at the first end.
+    pub from: Entity,
+    /// Resource at the second end.
+    pub to: Entity,
+    /// Semantic view of this observation.
+    pub layer: Layer,
+    /// What the provider reports.
+    pub label: String,
+    /// Local and remote port, when reported.
+    pub ports: [Option<String>; 2],
+}
+
+impl Relation {
+    /// A relationship without port information.
+    pub fn new(layer: Layer, from: Entity, to: Entity, label: impl Into<String>) -> Self {
+        Self {
+            layer,
+            from,
+            to,
+            label: label.into(),
+            ports: [None, None],
+        }
+    }
+}
 
 /// Optional inventory wiring in the configuration file.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -17,6 +123,12 @@ pub struct TopologySettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
+    /// Declared links default to physical.
+    #[serde(default)]
+    pub layer: Layer,
+    /// Absent for declared links. Only the server can supply this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// Inventory name at the first end.
     pub from: String,
     /// Inventory name at the second end.
@@ -46,6 +158,11 @@ impl TopologySettings {
         }
         let mut seen = BTreeSet::new();
         for (i, link) in self.links.iter().enumerate() {
+            if link.source.is_some() {
+                return Err(format!(
+                    "topology.links[{i}].source is reserved for observations"
+                ));
+            }
             for name in [&link.from, &link.to] {
                 if !names.contains(name) {
                     return Err(format!(
@@ -58,7 +175,7 @@ impl TopologySettings {
             }
             let mut ends = [(&link.from, &link.from_port), (&link.to, &link.to_port)];
             ends.sort();
-            if !seen.insert((ends, &link.label)) {
+            if !seen.insert((ends, &link.label, link.layer)) {
                 return Err(format!("topology.links[{i}] repeats a link"));
             }
         }
@@ -69,6 +186,18 @@ impl TopologySettings {
 /// One device. No inventory notes, access instructions or service URLs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Device {
+    /// Resource type, for example machine, workload or disk.
+    #[serde(default)]
+    pub kind: String,
+    /// Short display name. The full name remains the stable graph key.
+    #[serde(default)]
+    pub caption: String,
+    /// Where this resource was observed or declared.
+    #[serde(default)]
+    pub sources: BTreeSet<String>,
+    /// Views this device participates in.
+    #[serde(default)]
+    pub layers: BTreeSet<Layer>,
     /// Exact name shared by the inventory and observations.
     pub name: String,
     /// Inventory address, when declared.
@@ -86,13 +215,19 @@ pub struct Device {
 pub struct Topology {
     /// Devices in stable name order.
     pub devices: Vec<Device>,
-    /// Connections in configuration order.
+    /// Declared connections followed by observed relations.
     pub links: Vec<Link>,
-    /// Machine and cluster node provider outcomes, including partial failures.
+    /// Provider outcomes, including partial failures.
     pub sources: Vec<SourceOutcome>,
 }
 
 impl Topology {
+    /// Project the same snapshot into one view, retaining isolated resources.
+    pub fn select(&mut self, layer: Layer) {
+        self.links.retain(|link| link.layer == layer);
+        self.devices.retain(|d| d.layers.contains(&layer));
+    }
+
     /// Keep a device and its direct neighbours, including all their links
     /// to that device. Returns false without changing an unknown selection.
     pub fn focus(&mut self, name: &str) -> bool {
