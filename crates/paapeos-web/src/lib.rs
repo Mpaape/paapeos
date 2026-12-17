@@ -709,6 +709,8 @@ mod machine_session_tests;
 #[cfg(test)]
 mod audience_tests;
 #[cfg(test)]
+mod buttons_tests;
+#[cfg(test)]
 mod sso_tests;
 
 #[cfg(test)]
