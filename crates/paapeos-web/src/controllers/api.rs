@@ -135,6 +135,7 @@ pub(crate) async fn api_whoami(Extension(caller): Extension<Caller>) -> Json<ser
         "signed_in": caller.principal.is_some(),
         "name": caller.principal.as_ref().map(|p| p.name.as_str()),
         "role": caller.principal.as_ref().map(|p| p.role.slug()),
+        "kind": caller.kind,
         "via": caller.via,
     }))
 }
@@ -142,10 +143,29 @@ pub(crate) async fn api_whoami(Extension(caller): Extension<Caller>) -> Json<ser
 /// The audit log, newest first.
 pub(crate) async fn api_audit(
     State(state): State<Shared>,
-    Query(query): Query<Limit>,
+    Query(query): Query<AuditQuery>,
 ) -> Json<Section<Vec<AuditEvent>>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    Json(state.service.audit(limit).await)
+    let filter = paapeos_core::model::AuditFilter {
+        actor: query.actor,
+        action: query.action,
+        target: query.target,
+        since: query.since,
+        outcome: query.outcome,
+    };
+    Json(state.service.audit_query(&filter, limit).await)
+}
+
+/// The query of `/api/v1/audit`: how many, and what to keep (see
+/// [`paapeos_core::model::AuditFilter`]).
+#[derive(Deserialize)]
+pub(crate) struct AuditQuery {
+    limit: Option<usize>,
+    actor: Option<String>,
+    action: Option<String>,
+    target: Option<String>,
+    since: Option<String>,
+    outcome: Option<String>,
 }
 
 /// One service's health samples, newest first.

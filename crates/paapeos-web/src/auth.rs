@@ -1196,6 +1196,7 @@ impl Auth {
         code: &str,
         decision: Decision,
         confirm: &str,
+        name: Option<&str>,
     ) -> Result<(), DeviceLoginError> {
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let sessions = self
@@ -1249,7 +1250,7 @@ impl Auth {
             device: record.device,
         };
         devices
-            .decide(&approver, code, decision, time::now_unix())
+            .decide_named(&approver, code, decision, name, time::now_unix())
             .await
             .map_err(DeviceLoginError::Refused)
     }

@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, credentials, device, mcp, pages, pool, session, sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -349,6 +349,30 @@ pub fn catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "GET",
+            "/credentials",
+            Page,
+            "Programs: the credentials of agents, clients and other programs, to issue and revoke (operators)",
+            || get(credentials::page_list),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/credentials",
+            Page,
+            "Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited",
+            || post(credentials::page_issue),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/credentials/revoke",
+            Page,
+            "Revoke button of the Programs page (id, csrf); audited",
+            || post(credentials::page_revoke),
+        )
+        .with(Access::Act),
+        route(
             "POST",
             "/login/sso",
             Page,
@@ -488,9 +512,33 @@ pub fn catalog() -> Vec<Route> {
             "GET",
             "/api/v1/audit",
             Api,
-            "The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended",
+            "The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended",
             || get(api::api_audit),
         ),
+        route(
+            "GET",
+            "/api/v1/credentials",
+            Api,
+            "Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators)",
+            || get(credentials::api_list),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/credentials",
+            Api,
+            "Issue a credential (name, kind, role up to the caller's, expires_in_days): the token is answered once; audited",
+            || post(credentials::api_create),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/credentials/{id}",
+            Api,
+            "Revoke a credential: its next request is refused; audited",
+            || delete(credentials::api_revoke),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/history/{service}",

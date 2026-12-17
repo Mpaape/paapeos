@@ -197,11 +197,13 @@ async fn main() -> anyhow::Result<()> {
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    let mut auth = auth.with_sessions(
-        stores.sessions.clone(),
-        stores.audit.clone(),
-        stores.persistent,
-    );
+    let mut auth = auth
+        .with_sessions(
+            stores.sessions.clone(),
+            stores.audit.clone(),
+            stores.persistent,
+        )
+        .with_credentials(stores.state.clone(), stores.audit.clone());
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
         auth = auth.with_sso(Sso::new(
