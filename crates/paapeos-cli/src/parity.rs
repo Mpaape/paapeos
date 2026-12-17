@@ -199,6 +199,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state"),
     ),
     entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry(
+        "GET",
+        "/api/v1/schema",
+        "schema",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs/{slug}",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",

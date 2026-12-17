@@ -1639,6 +1639,7 @@ dependencies = [
  "paapeos-app",
  "paapeos-client",
  "paapeos-core",
+ "paapeos-docs",
  "paapeos-store",
  "paapeos-web",
  "ratatui",
@@ -1683,6 +1684,10 @@ dependencies = [
  "thiserror",
  "toml",
 ]
+
+[[package]]
+name = "paapeos-docs"
+version = "0.10.0"
 
 [[package]]
 name = "paapeos-providers"
@@ -1731,6 +1736,7 @@ dependencies = [
  "maud",
  "paapeos-app",
  "paapeos-core",
+ "paapeos-docs",
  "paapeos-store",
  "qrcodegen",
  "serde",

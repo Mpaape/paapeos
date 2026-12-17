@@ -172,6 +172,14 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
 
+### `paapeos schema`
+
+The JSON Schema (draft 2020-12) of the public JSON types: screens and their blocks, events, sections, the error envelope. Always JSON. The server must announce the `schema` feature; an older one is reported as incompatible (exit code 1, `--json` kind `incompatible`) instead of answering 404. See [compatibility](compatibility.md).
+
+### `paapeos docs [<page>]`
+
+The reference pages, compiled into this program: no server, no token. Without a page, their slugs and titles; with one, its Markdown, such as `paapeos docs compatibility`. A server serves the same pages at `/api/v1/docs/{slug}` and as MCP resources. Exit code 2 for a page that does not exist. `--json`: `{"pages": [{"slug", "title"}]}`, or `{"slug", "title", "text"}`.
+
 ### `paapeos ping`
 
 The liveness probe (`/healthz`), which needs no token. Use it to check the address and the certificate.

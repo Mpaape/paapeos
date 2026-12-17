@@ -110,6 +110,20 @@ async fn every_typed_read_decodes_what_the_server_sends() {
 
     assert_eq!(client.health().await.unwrap(), "ok");
     assert_eq!(client.version().await.unwrap().version, "test");
+    // The real server is compatible with its own client, offers what the
+    // contract lists, and serves its schema and reference.
+    let server = client.compatibility().await.unwrap();
+    assert!(server.has("schema") && server.has("docs"));
+    assert!(client.schema().await.unwrap()["$defs"]["Screen"].is_object());
+    assert!(client
+        .doc("compatibility")
+        .await
+        .unwrap()
+        .starts_with("# Compatibility"));
+    assert!(matches!(
+        client.doc("no-such-page").await,
+        Err(ClientError::NotFound(_))
+    ));
     let me = client.whoami().await.unwrap();
     assert_eq!(
         (me.name.as_deref(), me.role.as_deref()),

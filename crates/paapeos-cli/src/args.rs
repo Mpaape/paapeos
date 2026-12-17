@@ -149,6 +149,15 @@ pub enum Command {
     Routes,
     /// The server's name and version.
     Version,
+    /// The JSON Schema of the public JSON types (screens, events,
+    /// sections, the error envelope), from the server.
+    Schema,
+    /// The reference pages, compiled into this program; no server needed.
+    /// Without a page, list them.
+    Docs {
+        /// The page, such as `compatibility` or `app-manifest`.
+        slug: Option<String>,
+    },
     /// Whether the server is alive (its liveness probe, no token needed).
     Ping,
     /// Rolling restart of a workload. Asks first; operator token only; audited.

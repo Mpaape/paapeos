@@ -54,6 +54,9 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         out.flush()?;
         return Ok(());
     }
+    if let Command::Docs { slug } = &cli.command {
+        return docs(slug.as_deref(), cli.global.json, out);
+    }
     if let Command::Man { dir } = &cli.command {
         std::fs::create_dir_all(dir)?;
         clap_mangen::generate_to(Cli::command(), dir)?;
@@ -132,6 +135,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             SessionsAction::Revoke { id } => revoke_session(&client, id, &mut ctx).await,
         },
         Command::Version => version(&client, &mut ctx).await,
+        Command::Schema => {
+            let schema = client.schema().await?;
+            ctx.json_value(&schema)
+        }
         Command::Ping => {
             let body = client.health().await?;
             if ctx.json {
@@ -655,6 +662,48 @@ async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             Role::Muted,
         ),
     ])
+}
+
+/// `paapeos docs`: the reference pages compiled into this program, the
+/// same the server serves at `/api/v1/docs`.
+fn docs(slug: Option<&str>, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
+    let text = match slug {
+        Some(slug) => {
+            let page = paapeos_docs::page(slug).ok_or_else(|| {
+                CliError::Usage(format!(
+                    "no reference page is called {slug:?}; `paapeos docs` lists them"
+                ))
+            })?;
+            if json {
+                pretty(&json!({ "slug": page.slug, "title": page.title, "text": page.text }))
+            } else {
+                page.text.to_string()
+            }
+        }
+        None if json => pretty(&json!({
+            "pages": paapeos_docs::PAGES
+                .iter()
+                .map(|page| json!({ "slug": page.slug, "title": page.title }))
+                .collect::<Vec<_>>()
+        })),
+        None => {
+            let width = paapeos_docs::PAGES
+                .iter()
+                .map(|page| page.slug.len())
+                .max()
+                .unwrap_or(0);
+            paapeos_docs::PAGES
+                .iter()
+                .map(|page| format!("{:width$}  {}\n", page.slug, page.title))
+                .collect()
+        }
+    };
+    out.write_all(text.as_bytes())?;
+    if !text.ends_with('\n') {
+        writeln!(out)?;
+    }
+    out.flush()?;
+    Ok(())
 }
 
 /// Asks a yes-or-no question on the terminal; anything but yes is no.

@@ -173,9 +173,15 @@ pub fn router(state: AppState) -> Router {
     let mut router: Router<Shared> = Router::new();
     for route in routes::catalog() {
         let (access, kind) = (route.access, route.kind);
-        let handler = (route.handler)().route_layer(middleware::from_fn(
+        let mut handler = (route.handler)().route_layer(middleware::from_fn(
             move |request: Request, next: Next| guard(access, kind, request, next),
         ));
+        if let Some(deprecation) = route.deprecated {
+            handler =
+                handler.route_layer(middleware::from_fn(move |request: Request, next: Next| {
+                    announce_deprecation(deprecation, request, next)
+                }));
+        }
         router = router.route(route.path, handler);
     }
     router
@@ -184,6 +190,23 @@ pub fn router(state: AppState) -> Router {
         .with_state(shared)
         .layer(middleware::from_fn(secure_headers))
         .layer(middleware::from_fn(answer_own_probes))
+}
+
+/// The headers of a deprecated route (ADR 21), on every answer it gives.
+async fn announce_deprecation(
+    deprecation: routes::Deprecation,
+    request: Request,
+    next: Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    for (name, value) in deprecation.headers() {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response
+                .headers_mut()
+                .insert(header::HeaderName::from_static(name), value);
+        }
+    }
+    response
 }
 
 /// Headers every answer carries, whatever made it: pages, JSON, Markdown,
@@ -741,8 +764,12 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_refuses_what_it_does_not_know() {
-        let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#).await;
+        // resources/list is known since the reference became resources
+        // (ADR 21); prompts are not.
+        let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#).await;
         assert_eq!(json["error"]["code"], -32601);
+        let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#).await;
+        assert!(json["result"]["resources"].is_array());
         let (_, json) = post_mcp(
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reboot"}}"#,
         )
