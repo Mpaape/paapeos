@@ -1821,3 +1821,5 @@
 "settings.current" = "current"
 "settings.restore" = "Go back to this"
 "settings.history_none" = "Nothing was changed here yet."
+"settings.from_device" = "approved from another device"
+"settings.from_credential" = "a program's credential"

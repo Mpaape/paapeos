@@ -1821,3 +1821,5 @@
 "settings.current" = "actual"
 "settings.restore" = "Volver a esta"
 "settings.history_none" = "Aún no se cambió nada aquí."
+"settings.from_device" = "aprobada desde otro dispositivo"
+"settings.from_credential" = "credencial de un programa"

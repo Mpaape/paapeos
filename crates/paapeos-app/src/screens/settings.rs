@@ -866,6 +866,7 @@ pub fn people(
     let mut columns = vec![
         Column::text(tx.t("settings.who")),
         Column::text(tx.t("settings.role")),
+        Column::text(tx.t("settings.from")),
         Column::text(tx.t("settings.device")),
         Column::text(tx.t("settings.last_used")),
     ];
@@ -887,9 +888,21 @@ pub fn people(
                     } else {
                         session.device.clone()
                     };
+                    // Where the role comes from: the proof the session was
+                    // opened with, as authentication names it.
+                    let from = if session.approved_from.is_some() {
+                        tx.t("settings.from_device")
+                    } else if session.origin.starts_with("oidc:") {
+                        tx.t("settings.from_provider")
+                    } else if session.origin.starts_with("token:") {
+                        tx.t("settings.from_file_token")
+                    } else {
+                        tx.t("settings.from_credential")
+                    };
                     let mut row = vec![
                         Cell::text(session.principal.name.clone()),
                         Cell::text(role(session.principal.role)),
+                        Cell::text(from),
                         Cell::text(device),
                         Cell::text(time::rfc3339(session.last_used_at)),
                     ];
