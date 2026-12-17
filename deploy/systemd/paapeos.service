@@ -1,5 +1,7 @@
-# paapeOS as a systemd service. Install the binary at /usr/local/bin/paaped
-# and the configuration at /etc/paapeos/config.toml.
+# paapeOS as a systemd service. `sudo paaped install` puts it in place, with
+# a configuration that listens only on this machine. By hand: install the
+# binary at /usr/local/bin/paaped and the configuration at
+# /etc/paapeos/config.toml.
 [Unit]
 Description=paapeOS
 After=network-online.target

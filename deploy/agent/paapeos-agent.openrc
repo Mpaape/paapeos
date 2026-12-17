@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# The paapeOS machine agent as an OpenRC service (Linux).
+# `paapeos-agent install` puts this file at /etc/init.d/paapeos-agent, with
+# the user, the directory and the join; by hand, the steps are those of
+# paapeos-agent.service.
+#
+# supervise-daemon restarts it whenever it exits, also after exit code 3
+# (the server refused the machine's credential): join again, or remove it.
+description="paapeOS machine agent"
+command="/usr/local/bin/paapeos-agent"
+command_args="--dir /var/lib/paapeos-agent run --grace-seconds 10"
+command_user="paapeos-agent:paapeos-agent"
+directory="/var/lib/paapeos-agent"
+supervisor="supervise-daemon"
+respawn_delay=5
+# SIGTERM gives what runs its grace period; anything left after a minute is
+# killed.
+retry="TERM/60/KILL/5"
+output_log="/var/lib/paapeos-agent/agent.log"
+error_log="/var/lib/paapeos-agent/agent.log"
+
+depend() {
+  use net
+}

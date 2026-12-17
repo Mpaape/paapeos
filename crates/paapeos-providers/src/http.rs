@@ -112,7 +112,14 @@ pub fn redirect_allowed(from: &Url, to: &Url) -> bool {
 }
 
 /// Sends a request and reads a JSON body, naming the provider in any error.
-pub(crate) async fn json(request: RequestBuilder, provider: &str) -> ProviderResult<Value> {
+/// Public for adapters built outside this crate, such as the example of the
+/// native widget guide.
+///
+/// # Errors
+///
+/// A [`ProviderError`] for each way the call can fail: a timeout, no
+/// connection, a status that is not a success, a body that is not JSON.
+pub async fn json(request: RequestBuilder, provider: &str) -> ProviderResult<Value> {
     json_with_headers(request, provider)
         .await
         .map(|(_, body)| body)
@@ -282,7 +289,12 @@ fn describe(error: &reqwest::Error) -> String {
 }
 
 /// Reads a token from a file, on every request, so a rotated token is picked up.
-pub(crate) async fn secret(path: &Path, what: &str) -> ProviderResult<String> {
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the file cannot be read; the error names
+/// the file, never its content.
+pub async fn secret(path: &Path, what: &str) -> ProviderResult<String> {
     let raw = tokio::fs::read_to_string(path).await.map_err(|error| {
         ProviderError::Invalid(format!("cannot read {what} {}: {error}", path.display()))
     })?;
@@ -336,11 +348,15 @@ pub fn next_link(headers: &HeaderMap) -> Option<String> {
         })
 }
 
-pub(crate) fn base(url: &str) -> String {
+/// The address without a trailing `/`, to append paths to.
+#[must_use]
+pub fn base(url: &str) -> String {
     url.trim_end_matches('/').to_string()
 }
 
-pub(crate) fn text(value: &Value, pointer: &str) -> Option<String> {
+/// The string at a JSON pointer, `None` when missing or not a string.
+#[must_use]
+pub fn text(value: &Value, pointer: &str) -> Option<String> {
     value
         .pointer(pointer)
         .and_then(Value::as_str)

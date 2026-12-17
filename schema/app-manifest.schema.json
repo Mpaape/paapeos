@@ -124,6 +124,9 @@
             "minLength": 1,
             "maxLength": 120
           }
+        },
+        "audience": {
+          "enum": ["member", "viewer", "operator"]
         }
       }
     },
@@ -420,6 +423,9 @@
           },
           "danger": {
             "type": "boolean"
+          },
+          "audience": {
+            "enum": ["member", "viewer", "operator"]
           },
           "params": {
             "type": "array",

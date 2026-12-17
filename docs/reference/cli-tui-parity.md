@@ -49,6 +49,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `POST` | `/sessions/revoke` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `GET` | `/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
+| `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
+| `POST` | `/credentials/revoke` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
@@ -62,14 +65,23 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/context.md` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/api/v1/routes` | `paapeos routes` | Gap | a reference, not a state |
 | `GET` | `/api/v1/version` | `paapeos version` | TUI | header |
+| `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
+| `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
+| `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/api/v1/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `DELETE` | `/api/v1/sessions/{id}` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
 | `GET` | `/api/v1/audit` | `paapeos audit` | Gap | no screen yet; paapeos audit |
+| `GET` | `/api/v1/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
+| `POST` | `/api/v1/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
+| `DELETE` | `/api/v1/credentials/{id}` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `GET` | `/api/v1/history/{service}` | `paapeos history` | Gap | no screen yet; paapeos history |
 | `POST` | `/api/v1/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
+| `GET` | `/api/v1/actions` | `paapeos actions list` | Gap | the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run |
+| `POST` | `/api/v1/actions/{id}` | `paapeos actions run` | Gap | the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run |
+| `GET` | `/api/v1/operations/{id}` | `paapeos actions operation` | Gap | the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/api/v1/overview` | `paapeos status` | TUI | module **overview** |

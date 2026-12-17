@@ -60,7 +60,7 @@ use crate::pool::{MachineId, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// Everything one module shows, in one language.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Screen {
     /// The module this is the screen of.
     pub module: Module,
@@ -71,7 +71,7 @@ pub struct Screen {
 }
 
 /// One piece of a screen. A block with an empty `title` has no heading.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Block {
@@ -156,7 +156,7 @@ pub enum Block {
 }
 
 /// A number and what it counts, as in "3 machines".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Fact {
     /// The number, already formatted.
     pub value: String,
@@ -165,7 +165,7 @@ pub struct Fact {
 }
 
 /// The heading of a table column.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Column {
     /// The heading text.
     pub label: String,
@@ -194,7 +194,7 @@ impl Column {
 }
 
 /// One cell of a table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Cell {
@@ -274,7 +274,7 @@ pub enum Cell {
 
 /// An action a [`Cell::Command`] asks for. Each front end knows how to send
 /// it (the web pages post a form, a native client calls the JSON API).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Command {
@@ -286,9 +286,13 @@ pub enum Command {
         /// had one source.
         #[serde(default)]
         source: String,
-        /// Its scope (`namespace` from an older server).
-        #[serde(alias = "namespace")]
+        /// Its scope in that source; empty from an older server, which
+        /// sent `namespace` only.
+        #[serde(default)]
         scope: String,
+        /// The same as `scope`, still written for clients of 0.9: read
+        /// `scope` when it is not empty.
+        namespace: String,
         /// Its name.
         name: String,
     },
@@ -317,11 +321,76 @@ pub enum Command {
         /// `true` to drain it, `false` to let it take work again.
         drain: bool,
     },
+    /// Run an action of the catalog (`GET /api/v1/actions`) by its id,
+    /// with these arguments and a form's fields (ADR 23). Every action a
+    /// server offers tomorrow reaches a front end built today this way.
+    Call {
+        /// The action's id; `id` in JSON, since `action` names the command.
+        #[serde(rename = "id")]
+        action: String,
+        /// Arguments fixed by the screen; a form's fields are added.
+        #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+        arguments: serde_json::Map<String, serde_json::Value>,
+    },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
     /// one.
     #[serde(other)]
     Unknown,
+}
+
+impl Command {
+    /// A restart of the workload `workload` of `kind`, with `namespace`
+    /// written as its scope for clients of 0.9.
+    #[must_use]
+    pub fn restart(kind: WorkloadKind, workload: &crate::model::WorkloadRef) -> Command {
+        Command::RestartWorkload {
+            kind,
+            source: workload.source.clone(),
+            scope: workload.scope.clone(),
+            namespace: workload.scope.clone(),
+            name: workload.name.clone(),
+        }
+    }
+
+    /// What a restart command restarts: its kind and its workload, the
+    /// scope read from `namespace` when an older server sent no `scope`.
+    #[must_use]
+    pub fn restart_target(&self) -> Option<(WorkloadKind, crate::model::WorkloadRef)> {
+        match self {
+            Command::RestartWorkload {
+                kind,
+                source,
+                scope,
+                namespace,
+                name,
+            } => {
+                let scope = if scope.is_empty() { namespace } else { scope };
+                Some((
+                    *kind,
+                    crate::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone()),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The id of the action of the catalog this command runs (ADR 23):
+    /// every command is one, so a test checks that each has a spec.
+    /// `None` for one this build does not know.
+    #[must_use]
+    pub fn action_id(&self) -> Option<&str> {
+        match self {
+            Command::RestartWorkload { .. } => Some("restart_workload"),
+            Command::CreateEnrolment => Some("pool_enrol"),
+            Command::SubmitTask => Some("pool_submit"),
+            Command::CancelTask { .. } => Some("pool_cancel"),
+            Command::RetryTask { .. } => Some("pool_retry"),
+            Command::DrainMachine { .. } => Some("pool_drain"),
+            Command::Call { action, .. } => Some(action),
+            Command::Unknown => None,
+        }
+    }
 }
 
 impl Cell {
@@ -369,7 +438,7 @@ impl Cell {
 }
 
 /// How the cards of a [`Block::Cards`] look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CardStyle {
@@ -386,7 +455,7 @@ pub enum CardStyle {
 }
 
 /// One card. Only the title is required; a front end leaves out what is `None`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Card {
     /// What the card is about.
     pub title: String,
@@ -417,7 +486,7 @@ pub struct Card {
 }
 
 /// A state with its name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Status {
     /// The state.
     pub health: Health,
@@ -426,7 +495,7 @@ pub struct Status {
 }
 
 /// A bar in a card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Meter {
     /// What the bar measures.
     pub label: String,
@@ -435,7 +504,7 @@ pub struct Meter {
 }
 
 /// A button: something a person can open from a card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Action {
     /// The button's text.
     pub label: String,
@@ -446,7 +515,7 @@ pub struct Action {
 /// A place inside paapeOS that a [`Cell::Open`] or a [`Card`] leads to.
 /// Each front end turns it into its own kind of link (a page, a panel of a
 /// terminal); the kernel never writes a route.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Target {
@@ -470,8 +539,20 @@ pub enum Target {
     Unknown,
 }
 
+impl Target {
+    /// Who may open it (ADR 22): a module's audience; viewers for the
+    /// pool's task and forms, and for a place this build does not know.
+    #[must_use]
+    pub fn audience(&self) -> crate::model::Audience {
+        match self {
+            Target::Module { module } => module.audience(),
+            _ => crate::model::Audience::Viewer,
+        }
+    }
+}
+
 /// One field of a [`Block::Form`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Field {
     /// The name it is sent under. `command` and `csrf` are never used.
     pub name: String,
@@ -510,7 +591,7 @@ impl Field {
 }
 
 /// What kind of value a [`Field`] takes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FieldKind {
@@ -539,7 +620,7 @@ pub enum FieldKind {
 }
 
 /// One of the values of a [`FieldKind::Choice`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Choice {
     /// What is sent.
     pub value: String,
@@ -559,7 +640,7 @@ impl Choice {
 }
 
 /// One line of a [`Block::Log`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogLine {
     /// Where it came from.
     pub stream: Stream,
@@ -568,7 +649,7 @@ pub struct LogLine {
 }
 
 /// Where a [`LogLine`] came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Stream {
@@ -585,7 +666,7 @@ pub enum Stream {
 }
 
 /// What a [`Block::Notice`] stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Tone {
@@ -700,6 +781,7 @@ mod tests {
                                 kind: WorkloadKind::Service,
                                 source: "cluster".to_string(),
                                 scope: "web".to_string(),
+                                namespace: "web".to_string(),
                                 name: "site".to_string(),
                             },
                         },
@@ -953,14 +1035,18 @@ mod tests {
         assert_eq!(command["command"]["kind"], "service");
         assert_eq!(command["command"]["source"], "cluster");
         assert_eq!(command["command"]["scope"], "web");
+        assert_eq!(
+            command["command"]["namespace"], "web",
+            "still written for 0.9"
+        );
         // A command from an older server, with its namespace, still reads.
         let older: Command = serde_json::from_value(serde_json::json!({
             "action": "restart_workload", "kind": "Deployment", "namespace": "web", "name": "site"
         }))
         .unwrap();
-        assert!(
-            matches!(older, Command::RestartWorkload { kind: WorkloadKind::Service, ref scope, .. } if scope == "web")
-        );
+        let (kind, workload) = older.restart_target().unwrap();
+        assert_eq!(kind, WorkloadKind::Service);
+        assert_eq!(workload.scope, "web");
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");

@@ -1,0 +1,77 @@
+# The manifest of the bookmarks app: an example of an app served over HTTP,
+# built with paapeos-app-sdk. Served as JSON at
+# /.well-known/paapeos/manifest; check it with `paapeos app validate .`.
+manifest_version = 1
+
+[app]
+id = "bookmarks"
+version = "0.1.0"
+name = "Bookmarks"
+names = { es = "Marcadores", pt = "Favoritos" }
+summary = "Addresses worth keeping, shared by the household."
+summaries = { es = "Direcciones que vale la pena guardar, compartidas en casa.", pt = "Endereços que vale a pena guardar, compartilhados em casa." }
+section = "apps"
+icon = "apps"
+levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
+paapeos = ">=0.10.0"
+license = "Apache-2.0"
+
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[permissions]
+notify = true
+
+[health]
+path = "/healthz"
+
+[[widgets]]
+id = "bookmarks"
+placement = "section"
+title = "Bookmarks"
+titles = { es = "Marcadores", pt = "Favoritos" }
+screen = "bookmarks"
+blocks = ["table", "notice"]
+
+[[actions]]
+id = "add"
+label = "Add a bookmark"
+labels = { es = "Añadir un marcador", pt = "Adicionar um favorito" }
+role = "operator"
+confirm = "Add {title}?"
+audit = { verb = "bookmark.add", target = "bookmark {title}" }
+
+[[actions.params]]
+name = "title"
+type = "string"
+max_length = 120
+
+[[actions.params]]
+name = "url"
+type = "string"
+max_length = 1024
+
+[[actions]]
+id = "remove"
+label = "Remove a bookmark"
+labels = { es = "Quitar un marcador", pt = "Remover um favorito" }
+role = "operator"
+confirm = "Remove {title}?"
+danger = true
+audit = { verb = "bookmark.remove", target = "bookmark {title}" }
+
+[[actions.params]]
+name = "title"
+type = "string"
+max_length = 120
+
+[[events]]
+id = "bookmark_added"
+title = "A bookmark was added"
+titles = { es = "Se añadió un marcador", pt = "Um favorito foi adicionado" }
+severity = "info"
+notify = "opt_in"
+
+[search]
+kinds = ["bookmark"]

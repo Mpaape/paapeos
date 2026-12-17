@@ -133,6 +133,31 @@ impl<'de> Deserialize<'de> for WorkloadKind {
     }
 }
 
+/// The neutral words this build writes, and the older names it still
+/// reads, so the schema of 0.9 only grows (ADR 21, ADR 24).
+impl schemars::JsonSchema for WorkloadKind {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "WorkloadKind".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "What kind of thing a workload is, in neutral categories (ADR 24). Written as `service`, `replicated`, `per_machine`, `unit` or `virtual_machine`; the older `Deployment`, `StatefulSet` and `DaemonSet` are still read, and a word this build does not know is `Unknown`.",
+            "oneOf": [
+                { "const": "Deployment", "description": "Stateless replicas.", "type": "string" },
+                { "const": "StatefulSet", "description": "Replicas with a stable identity and storage.", "type": "string" },
+                { "const": "DaemonSet", "description": "One replica on each node.", "type": "string" },
+                { "const": "Unknown", "description": "A kind this build does not know, sent by a newer server.", "type": "string" },
+                { "const": "service", "description": "Interchangeable replicas behind one name.", "type": "string" },
+                { "const": "replicated", "description": "Replicas that each keep an identity and storage of their own.", "type": "string" },
+                { "const": "per_machine", "description": "One copy on each machine it is placed on.", "type": "string" },
+                { "const": "unit", "description": "One process or container on one machine.", "type": "string" },
+                { "const": "virtual_machine", "description": "A virtual machine.", "type": "string" }
+            ]
+        })
+    }
+}
+
 impl std::fmt::Display for WorkloadKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
@@ -143,7 +168,7 @@ impl std::fmt::Display for WorkloadKind {
 ///
 /// A screen offers only the verbs a workload lists, and the use cases refuse
 /// the others before reaching the adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum WorkloadVerb {
@@ -175,7 +200,9 @@ pub enum WorkloadVerb {
 /// assert!(workload.is_valid());
 /// assert!("ai/assistant".parse::<WorkloadRef>().is_err());
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct WorkloadRef {
     /// The `[[services]]` id of the service that reports it.
     pub source: String,
@@ -300,7 +327,7 @@ impl std::fmt::Display for WorkloadRef {
 ///
 /// An adapter leaves `source` empty: the use cases fill it with the id of
 /// the service that reported the workload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Workload {
     /// The `[[services]]` id of the service that reports it.
     #[serde(default)]
@@ -368,7 +395,7 @@ impl Workload {
 }
 
 /// Where an instance of a workload is in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Phase {
@@ -400,7 +427,19 @@ impl Phase {
 }
 
 /// Why an instance is not running well, in neutral categories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Reason {
@@ -445,7 +484,7 @@ impl Reason {
 }
 
 /// The action a diagnosis points at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Suggestion {
@@ -494,7 +533,7 @@ impl Suggestion {
 
 /// Where an attention item about a workload points: the workload, why it
 /// is not running well and what to do first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkloadSuggestion {
     /// The workload.
     pub workload: WorkloadRef,
@@ -505,7 +544,7 @@ pub struct WorkloadSuggestion {
 }
 
 /// How an instance last ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Termination {
     /// Its exit code, when it had one.
     pub exit_code: Option<i64>,
@@ -518,7 +557,7 @@ pub struct Termination {
 }
 
 /// One running copy of a workload: a pod, a container, a process.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Instance {
     /// Its name in the source.
     pub name: String,
@@ -541,7 +580,7 @@ pub struct Instance {
 }
 
 /// Something the source recorded about a workload or its instances.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkloadEvent {
     /// When it last happened, RFC 3339.
     pub at: Option<String>,
@@ -558,7 +597,7 @@ pub struct WorkloadEvent {
 }
 
 /// Why a workload is, or is not, running.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Diagnosis {
     /// What was diagnosed.
     pub workload: WorkloadRef,
@@ -638,7 +677,7 @@ const LONG_TEXT: usize = 2048;
 
 /// How much of a workload's logs to read: the bounds a request is clamped
 /// to, whatever it asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogLimits {
     /// The last lines of each instance, at most [`LogLimits::MAX_LINES`].
     pub lines: usize,
@@ -703,7 +742,7 @@ impl Default for LogLimits {
 }
 
 /// The last lines one instance wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct InstanceLogs {
     /// The instance.
     pub instance: String,
@@ -714,7 +753,7 @@ pub struct InstanceLogs {
 }
 
 /// The last lines a workload wrote, cleaned and redacted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkloadLogs {
     /// Whose logs these are.
     pub workload: WorkloadRef,

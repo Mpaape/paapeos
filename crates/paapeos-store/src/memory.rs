@@ -37,6 +37,8 @@ pub const MEMORY_AUDIT_LIMIT: usize = 10_000;
 struct Inner {
     state: BTreeMap<String, Vec<u8>>,
     audit: VecDeque<AuditEvent>,
+    /// The id of the last audit event written.
+    audit_seq: u64,
     /// (service id, unix seconds) → health code.
     history: BTreeMap<(String, u64), u8>,
     /// Session id → session.
@@ -227,8 +229,12 @@ impl StateStore for MemoryStore {
 
 #[async_trait]
 impl AuditLog for MemoryStore {
-    async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+    async fn record(&self, mut event: AuditEvent) -> ProviderResult<()> {
         let mut inner = self.lock();
+        inner.audit_seq += 1;
+        if event.id.is_empty() {
+            event.id = inner.audit_seq.to_string();
+        }
         if inner.audit.len() >= MEMORY_AUDIT_LIMIT {
             let refusal = inner
                 .audit

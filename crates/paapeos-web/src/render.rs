@@ -89,12 +89,11 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> M
         return html! { "–" };
     };
     match command {
-        Command::RestartWorkload {
-            kind,
-            source,
-            scope,
-            name,
-        } => {
+        Command::RestartWorkload { kind, .. } => {
+            let Some((_, workload)) = command.restart_target() else {
+                return html! { "–" };
+            };
+            let (source, scope, name) = (&workload.source, &workload.scope, &workload.name);
             let target = format!("{scope}/{name}");
             let question = cx.t("action.confirm").replace("{target}", &target);
             html! {
@@ -695,12 +694,10 @@ mod tests {
     fn a_restart_asks_for_confirmation_and_needs_a_session() {
         let command = Cell::Command {
             label: "Restart".to_string(),
-            command: Command::RestartWorkload {
-                kind: paapeos_core::model::WorkloadKind::Service,
-                source: "cluster".to_string(),
-                scope: "web".to_string(),
-                name: "blog".to_string(),
-            },
+            command: Command::restart(
+                paapeos_core::model::WorkloadKind::Service,
+                &paapeos_core::model::WorkloadRef::new("cluster", "web", "blog"),
+            ),
         };
         let html = with_cx(Some("token"), |cx| cell(cx, &command, None)).into_string();
         assert!(html.contains("<details class=\"confirm\">"));

@@ -143,7 +143,12 @@ impl Service {
                 "no audit log is configured, so no logs are read".to_string(),
             ));
         };
+        // The log gives the id, and stamps the front end and the reason.
         let event = |outcome| AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
             at: time::rfc3339(time::now_unix()),
             actor: actor.name.clone(),
             action: LOGS_ACTION.to_string(),

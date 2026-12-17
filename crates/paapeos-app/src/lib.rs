@@ -23,8 +23,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
+pub mod actions;
 pub mod apps;
+pub mod audit;
 pub mod comms;
+pub mod credentials;
 pub mod device_login;
 pub mod events;
 pub mod pool;
@@ -277,6 +280,10 @@ impl Throttle {
 /// The audit name of a rolling restart.
 pub const RESTART_ACTION: &str = "workload.restart";
 
+/// The audit name of a restart seen through: every replica ready again,
+/// or not in time (ADR 23).
+pub const RESTART_READY_ACTION: &str = "workload.restart.ready";
+
 /// Longest target text written to the audit log.
 const TARGET_LIMIT: usize = 300;
 
@@ -326,6 +333,8 @@ pub struct Service {
     comms: Option<Arc<comms::Comms>>,
     action_limit: ActionLimit,
     throttle: Throttle,
+    operations: Arc<actions::Operations>,
+    follow: actions::Follow,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
@@ -445,6 +454,8 @@ impl Service {
             comms: None,
             action_limit: ActionLimit::default(),
             throttle: Throttle::default(),
+            operations: Arc::default(),
+            follow: actions::Follow::default(),
             apps: None,
             notifier: None,
             events: None,
@@ -625,7 +636,8 @@ impl Service {
 
     /// Where actions are recorded. Without it, every action is refused.
     pub fn with_audit(mut self, audit: Arc<dyn AuditLog>) -> Service {
-        self.audit_log = Some(audit);
+        // Events written while an operation of the catalog runs carry its id.
+        self.audit_log = Some(actions::tagged(audit));
         self
     }
 
@@ -651,12 +663,105 @@ impl Service {
             && self.actions.may_restart_in(source, scope)
     }
 
+    /// `workload`, with the source filled in when it names none and one
+    /// service can restart workloads: what a client of one source at a time
+    /// (before ADR 24) sends.
+    #[must_use]
+    pub fn with_source(&self, mut workload: WorkloadRef) -> WorkloadRef {
+        if workload.source.is_empty() && self.providers.control.len() == 1 {
+            workload
+                .source
+                .clone_from(&self.providers.control[0].source);
+        }
+        workload
+    }
+
     /// What restarts the workloads of `source`, if it can.
     fn control_of(
         &self,
         source: &str,
     ) -> Option<&Sourced<dyn paapeos_core::ports::WorkloadControl>> {
         self.providers.control.iter().find(|c| c.source == source)
+    }
+
+    /// Why `actor` may not restart `workload` now, if they may not: the
+    /// checks [`Service::restart`] makes before anything changes, in its
+    /// order, with the kind of error and what is missing.
+    pub fn restart_refusal(
+        &self,
+        actor: &Principal,
+        kind: WorkloadKind,
+        workload: &WorkloadRef,
+    ) -> Option<paapeos_core::api::actions::ErrorBody> {
+        use paapeos_core::api::actions::{ErrorBody, ErrorKind};
+        if !actor.role.may_act() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    "only an operator may restart workloads",
+                )
+                .needs("role operator"),
+            )
+        } else if !WorkloadKind::ALL.contains(&kind) {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    format!("{kind} is not a kind of workload that can be restarted"),
+                )
+                .needs("kind"),
+            )
+        } else if self.providers.control.is_empty() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::NotConfigured,
+                    "no configured service can restart workloads",
+                )
+                .needs("a service that can restart workloads"),
+            )
+        } else if workload.source.is_empty() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    "say which source the workload is in: several services can restart workloads",
+                )
+                .needs("source"),
+            )
+        } else if !workload.is_valid() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    "the source, the scope or the name is not a valid name",
+                )
+                .needs("scope"),
+            )
+        } else if !self
+            .actions
+            .may_restart_in(&workload.source, &workload.scope)
+        {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    format!(
+                        "restarting workloads of \"{}\" in \"{}\" is not allowed: add it to [actions.allowed_scopes] {} (restart_namespaces is the older key)",
+                        workload.scope, workload.source, workload.source
+                    ),
+                )
+                .needs("[actions.allowed_scopes]"),
+            )
+        } else if self.control_of(&workload.source).is_none() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::NotConfigured,
+                    format!(
+                        "the service \"{}\" cannot restart workloads",
+                        workload.source
+                    ),
+                )
+                .needs("a service that can restart workloads"),
+            )
+        } else {
+            None
+        }
     }
 
     /// Restarts a workload for `actor`, one replica at a time.
@@ -686,12 +791,7 @@ impl Service {
         kind: WorkloadKind,
         mut workload: WorkloadRef,
     ) -> Result<AuditEvent, ActionError> {
-        // A request from a client of one source at a time names none.
-        if workload.source.is_empty() && self.providers.control.len() == 1 {
-            workload
-                .source
-                .clone_from(&self.providers.control[0].source);
-        }
+        workload = self.with_source(workload);
         let Some(audit) = &self.audit_log else {
             return Err(ActionError::NotAudited(
                 "no audit log is configured, so no action is carried out".to_string(),
@@ -706,11 +806,15 @@ impl Service {
             target.truncate(end);
         }
         let event = |outcome| AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(time::now_unix()),
             actor: actor.name.clone(),
             action: RESTART_ACTION.to_string(),
             target: target.clone(),
             outcome,
+            operation: None,
         };
         match self
             .throttle
@@ -731,37 +835,9 @@ impl Service {
             }
             Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
         }
-        let refusal = if !actor.role.may_act() {
-            Some("only an operator may restart workloads".to_string())
-        } else if !WorkloadKind::ALL.contains(&kind) {
-            Some(format!(
-                "{kind} is not a kind of workload that can be restarted"
-            ))
-        } else if self.providers.control.is_empty() {
-            Some("no configured service can restart workloads".to_string())
-        } else if workload.source.is_empty() {
-            Some(
-                "say which source the workload is in: several services can restart workloads"
-                    .to_string(),
-            )
-        } else if !workload.is_valid() {
-            Some("the source, the scope or the name is not a valid name".to_string())
-        } else if !self
-            .actions
-            .may_restart_in(&workload.source, &workload.scope)
-        {
-            Some(format!(
-                "restarting workloads of \"{}\" in \"{}\" is not allowed: add it to [actions.allowed_scopes] {} (restart_namespaces is the older key)",
-                workload.scope, workload.source, workload.source
-            ))
-        } else if self.control_of(&workload.source).is_none() {
-            Some(format!(
-                "the service \"{}\" cannot restart workloads",
-                workload.source
-            ))
-        } else {
-            None
-        };
+        let refusal = self
+            .restart_refusal(actor, kind, &workload)
+            .map(|refusal| refusal.message);
         let control = match (refusal, self.control_of(&workload.source)) {
             (None, Some(control)) => control,
             (refusal, _) => {
@@ -807,8 +883,21 @@ impl Service {
 
     /// The last `limit` audited actions, newest first.
     pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
+        self.audit_query(&paapeos_core::model::AuditFilter::default(), limit)
+            .await
+    }
+
+    /// The newest `limit` events `filter` lets through, newest first
+    /// (see [`audit::query`]).
+    pub async fn audit_query(
+        &self,
+        filter: &paapeos_core::model::AuditFilter,
+        limit: usize,
+    ) -> Section<Vec<AuditEvent>> {
         section(
-            self.audit_log.as_ref().map(|audit| audit.recent(limit)),
+            self.audit_log
+                .as_ref()
+                .map(|log| audit::query(log.as_ref(), filter, limit)),
             self.limit,
         )
         .await
@@ -1247,12 +1336,35 @@ impl Service {
 
     /// Any module as a screen: generic blocks, in the reader's language,
     /// then what enabled installed apps place in the module's section.
+    /// A reader not in the module's audience (ADR 22) gets a screen that
+    /// says so, with none of the module's data: front ends ask
+    /// [`Service::shows`] first.
     pub async fn screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
+        if !self.shows(module, tx.caller) {
+            return Screen {
+                module,
+                title: tx.t(&format!("nav.{}", module.slug())),
+                blocks: vec![paapeos_core::presentation::ui::Block::Notice {
+                    title: String::new(),
+                    tone: paapeos_core::presentation::ui::Tone::Failed,
+                    text: tx.t("audience.not_shown"),
+                    detail: None,
+                    code: None,
+                }],
+            };
+        }
         let mut screen = self.module_screen(module, tx).await;
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
         screen
+    }
+
+    /// Whether `caller` is in the audience of `module`'s screen (ADR 22).
+    /// Anyone anonymous in open mode reads as a viewer.
+    #[must_use]
+    pub fn shows(&self, module: Module, caller: Option<&Principal>) -> bool {
+        module.audience().admits(caller)
     }
 
     /// The screen of `module` from its own data, without installed apps.
@@ -2303,7 +2415,16 @@ mod tests {
             event.outcome,
             AuditOutcome::Failed("kubernetes: HTTP 403".to_string())
         );
-        assert_eq!(store.recent(10).await.unwrap()[0], event);
+        // The log gives the event its id as it writes it.
+        let written = store.recent(10).await.unwrap().remove(0);
+        assert!(!written.id.is_empty());
+        assert_eq!(
+            AuditEvent {
+                id: String::new(),
+                ..written
+            },
+            event
+        );
     }
 
     #[tokio::test]

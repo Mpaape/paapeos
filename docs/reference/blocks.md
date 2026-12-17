@@ -483,6 +483,7 @@ shown, not obeyed.
       "kind": "service",
       "source": "cluster",
       "scope": "web",
+      "namespace": "web",
       "name": "site"
     }
   },
@@ -507,7 +508,7 @@ An action a `command` cell asks for. Tagged by `action`.
 
 | `action` | Fields | What it does | Who may |
 |---|---|---|---|
-| `restart_workload` | `kind: WorkloadKind` (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`), `source: String`, `scope: String`, `name: String` | Rolling restart of a workload, one instance at a time. `namespace` and the older kinds (`Deployment`) are still read. | An `operator`, in a scope allowed for that source in `[actions.allowed_scopes]`. |
+| `restart_workload` | `kind: WorkloadKind` (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`), `source: String`, `scope: String`, `namespace: String` (the same as `scope`, still written for clients of 0.9), `name: String` | Rolling restart of a workload, one instance at a time. A command with only `namespace`, and the older kinds (`Deployment`), are still read. | An `operator`, in a scope allowed for that source in `[actions.allowed_scopes]`. |
 | `create_enrolment` | none; its arguments are the fields of a `form` | Creates a single-use token for a machine to join the pool. | An `operator`, with `[pool] enabled = true`. |
 | `submit_task` | none; its arguments are the fields of a `form` | Submits a task under a profile of `[pool.profiles]`; the scheduler picks the machine. | An `operator`, under a profile that allows what the task asks for. |
 | `cancel_task` | `task: TaskId` | Cancels a task; one that runs stops when its machine confirms. | An `operator`. |

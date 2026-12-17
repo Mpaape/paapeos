@@ -1134,12 +1134,7 @@ fn restart_cell(tx: &Texts, workload: &Workload, restartable: &dyn Fn(&Workload)
     if WorkloadKind::ALL.contains(&workload.kind) && restartable(workload) {
         Cell::Command {
             label: tx.t("action.restart"),
-            command: Command::RestartWorkload {
-                kind: workload.kind,
-                source: workload.source.clone(),
-                scope: workload.scope.clone(),
-                name: workload.name.clone(),
-            },
+            command: Command::restart(workload.kind, &workload.reference()),
         }
     } else {
         Cell::Empty

@@ -13,7 +13,7 @@
 use crate::text::{clean, pad, truncate, width};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
 
 /// What a piece of text is, which decides how it looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,18 +221,9 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = match command {
-                Command::RestartWorkload {
-                    kind,
-                    source,
-                    scope,
-                    name,
-                } => Some(LineAction::Restart {
-                    kind: *kind,
-                    workload: WorkloadRef::new(source, scope, name),
-                }),
-                _ => None,
-            };
+            let action = command
+                .restart_target()
+                .map(|(kind, workload)| LineAction::Restart { kind, workload });
             (
                 vec![Span::new(format!("↻ {}", clean(label)), Role::Accent)],
                 action,
@@ -597,12 +588,10 @@ mod tests {
                             },
                             Cell::Command {
                                 label: "Restart".into(),
-                                command: Command::RestartWorkload {
-                                    kind: WorkloadKind::Service,
-                                    source: "cluster".into(),
-                                    scope: "web".into(),
-                                    name: "site".into(),
-                                },
+                                command: paapeos_core::presentation::ui::Command::restart(
+                                    WorkloadKind::Service,
+                                    &WorkloadRef::new("cluster", "web", "site"),
+                                ),
                             },
                         ],
                         vec![

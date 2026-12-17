@@ -31,7 +31,7 @@ use std::fmt;
 
 /// The id of an app, such as `personal-finance`: a
 /// [slug](crate::sections::is_slug), unique in an installation.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct AppId(String);
 
@@ -87,7 +87,7 @@ impl<'de> Deserialize<'de> for AppId {
 /// parameter, an event, a screen, a choice, a kind of search result): a
 /// lowercase letter, then lowercase letters, digits and `_`, at most 32
 /// characters.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct LocalId(String);
 

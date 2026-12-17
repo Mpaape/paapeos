@@ -173,5 +173,8 @@ operators may do it. On the machine:
 
 ## Running it as a service
 
-See [deploy/agent](../../deploy/agent/README.md): a systemd unit for Linux,
-and notes for macOS (launchd) and Windows.
+`paapeos-agent install` installs it as a service of the system (systemd or
+`OpenRC` on Linux, launchd on macOS, a Windows service) and joins the pool;
+`paapeos-agent uninstall` removes it. See
+[deploy/agent](../../deploy/agent/README.md) and the
+[`paapeos-service`](../paapeos-service/README.md) crate.

@@ -29,12 +29,10 @@ fn infra() -> Screen {
                     },
                     Cell::Command {
                         label: "Restart".into(),
-                        command: Command::RestartWorkload {
-                            kind: WorkloadKind::Service,
-                            source: "cluster".into(),
-                            scope: "web".into(),
-                            name: "site".into(),
-                        },
+                        command: Command::restart(
+                            WorkloadKind::Service,
+                            &WorkloadRef::new("cluster", "web", "site"),
+                        ),
                     },
                 ],
                 vec![
