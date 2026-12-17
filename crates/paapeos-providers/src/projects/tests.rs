@@ -251,11 +251,19 @@ async fn a_token_comes_from_its_file_and_never_reaches_an_error() {
     assert!(matches!(error, ProviderError::Unauthorized(_)), "{error:?}");
     assert!(!error.message().contains("other-value"));
 
-    // No file: said, with the file's name and not as "no projects".
+    // No file: said, and not as "no projects".
     let missing = std::env::temp_dir().join("paapeos-projects-no-such-token");
     let source = github_at(&url, Some(missing));
     let error = source.project("example/site").await.unwrap_err();
     assert!(matches!(error, ProviderError::Invalid(_)), "{error:?}");
+    // The sentence reaches every reader of the section: it says what the
+    // file holds, never where the operator keeps it.
+    assert!(error.message().contains("code host token"), "{error:?}");
+    assert!(
+        !error.message().contains("paapeos-projects-no-such-token")
+            && !error.message().contains(&std::env::temp_dir().display().to_string()),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
