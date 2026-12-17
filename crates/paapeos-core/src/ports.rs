@@ -407,6 +407,66 @@ pub trait RequestProvider: Send + Sync {
     async fn requests(&self) -> ProviderResult<Requests>;
 }
 
+/// A personal finance manager: the owner's accounts and balances. Its data
+/// is sensitive (ADR 25): an adapter never logs an amount, and its errors
+/// never carry an answer's body.
+#[async_trait]
+pub trait FinanceProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The active asset accounts, their balances and the totals.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn finance(&self) -> ProviderResult<crate::personal::finance::Finance>;
+}
+
+/// A training log: body weight and workouts. Its data is sensitive (ADR
+/// 25), as a finance manager's.
+#[async_trait]
+pub trait FitnessProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The newest weighings and workouts.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn fitness(&self) -> ProviderResult<crate::personal::fitness::Fitness>;
+}
+
+/// A reading server: what is being read, and its libraries.
+#[async_trait]
+pub trait ReadingProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The titles in progress and the libraries.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn library(&self) -> ProviderResult<crate::personal::reading::Library>;
+}
+
+/// A feed reader: what has not been read yet.
+#[async_trait]
+pub trait NewsProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The unread count, the newest unread entries and the feeds with
+    /// unread entries.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn news(&self) -> ProviderResult<crate::personal::news::News>;
+}
+
 /// Asks DNS servers for names. Built in, not a capability of a service.
 #[async_trait]
 pub trait DnsClient: Send + Sync {
@@ -1499,6 +1559,33 @@ pub struct Providers {
     pub wanted: Vec<Arc<dyn WantedProvider>>,
     /// Every request manager, in configuration order.
     pub requests: Vec<Arc<dyn RequestProvider>>,
+    /// Every personal finance manager, in configuration order.
+    pub finance: Vec<Arc<dyn FinanceProvider>>,
+    /// Every training log, in configuration order.
+    pub fitness: Vec<Arc<dyn FitnessProvider>>,
+    /// Every reading server, in configuration order.
+    pub reading: Vec<Arc<dyn ReadingProvider>>,
+    /// Every feed reader, in configuration order.
+    pub news: Vec<Arc<dyn NewsProvider>>,
+    /// The smart home (ADR 26). A write port too: the use case acts only
+    /// on what `[home]` allows, audited.
+    pub home: Option<Arc<dyn crate::home::HomeProvider>>,
+    /// Every person's inbox, in configuration order (ADR 26). The use case
+    /// shows each only to its own person.
+    pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
+    /// Every game library, in configuration order.
+    pub games: Vec<Arc<dyn crate::games::GameLibrary>>,
+    /// Every person's photo library, in configuration order (ADR 29). The
+    /// use case shows each only to its own person.
+    pub photos: Vec<crate::studio::photos::PhotoAccount>,
+    /// Every image generator, in configuration order (ADR 29).
+    pub images: Vec<crate::studio::images::GeneratorEntry>,
+    /// Every DNS filter, in configuration order, by its service id.
+    pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
+    /// Every way into the lab from outside, in configuration order.
+    pub access: Vec<crate::network::Source<dyn crate::network::AccessPath>>,
+    /// Every firewall, in configuration order. Read only.
+    pub firewalls: Vec<crate::network::Source<dyn crate::network::Firewall>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

@@ -1124,6 +1124,12 @@ impl Manifest {
                 ));
             }
         }
+        if let Some(index) = permissions.reads.iter().position(|c| !c.grantable()) {
+            return Err(ManifestError::new(
+                format!("permissions.reads[{index}]"),
+                ManifestRule::OneOf("a capability an app may read; a person's photos are theirs"),
+            ));
+        }
         let kind = self.entry.kind();
         if !matches!(self.entry, Entry::Native { .. }) && !permissions.provides.is_empty() {
             return Err(ManifestError::new(

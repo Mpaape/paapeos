@@ -263,10 +263,14 @@ pub enum Command {
         #[command(subcommand)]
         command: AppCommand,
     },
-    /// The sections of the navigation; with an id, the apps placed in it.
+    /// The sections of the navigation; with an id, its screen: what it
+    /// shows first (finance...), then the apps placed in it.
     Sections {
         /// A section's id.
         id: Option<String>,
+        /// With an id: what a personal section shows, as JSON.
+        #[arg(long, requires = "id")]
+        data: bool,
     },
     /// The event log: what changed, newest last.
     Events {
@@ -302,6 +306,43 @@ pub enum Command {
         /// What to do; nothing to show the channels.
         #[command(subcommand)]
         command: Option<CommsCommand>,
+    },
+    /// The game libraries: platforms, how many games, the newest ones.
+    Games,
+    /// Your own study decks: what is due, adding cards, and reviewing them
+    /// with spaced repetition (SM-2).
+    Study {
+        /// What to do; nothing to list your decks.
+        #[command(subcommand)]
+        command: Option<StudyCommand>,
+    },
+    /// The smart home: how the house is, what needs you, every device; or
+    /// an action on one device (operators; audited).
+    Home {
+        /// What to do; nothing to show the home.
+        #[command(subcommand)]
+        command: Option<HomeCommand>,
+    },
+    /// Your own messages: what is unread, one conversation, marking read
+    /// and replying. Nobody else's, whatever their role.
+    Messages {
+        /// What to do; nothing to list your conversations.
+        #[command(subcommand)]
+        command: Option<MessagesCommand>,
+    },
+    /// The Studio: your photos, images, videos and game builds (ADR 29).
+    /// Alone, what each part holds.
+    Studio {
+        /// Which part; nothing for the Studio's summary.
+        #[command(subcommand)]
+        command: Option<StudioCommand>,
+    },
+    /// The network services: a DNS filter in detail, its query log, and
+    /// acting on it (operators; asks first).
+    Net {
+        /// What to do.
+        #[command(subcommand)]
+        command: NetCommand,
     },
     /// The action catalog: every action the server offers, run one, or
     /// follow what became of it. Alone, the list.
@@ -710,6 +751,375 @@ pub struct GrantArgs {
     pub all: bool,
 }
 
+/// What `paapeos messages` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum MessagesCommand {
+    /// The newest messages of one conversation.
+    Show {
+        /// The inbox's id, as `paapeos messages` lists it.
+        inbox: String,
+        /// The conversation's id.
+        conversation: String,
+    },
+    /// Mark a conversation read, up to a message or its newest.
+    Read {
+        /// The inbox's id.
+        inbox: String,
+        /// The conversation's id.
+        conversation: String,
+        /// The newest message read.
+        #[arg(long)]
+        message: Option<String>,
+    },
+    /// Reply in a conversation, as you. Refused in an encrypted one.
+    Reply {
+        /// The inbox's id.
+        inbox: String,
+        /// The conversation's id.
+        conversation: String,
+        /// What to send.
+        #[arg(long, required_unless_present = "text_file")]
+        text: Option<String>,
+        /// A file holding what to send.
+        #[arg(long, conflicts_with = "text")]
+        text_file: Option<std::path::PathBuf>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos study` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum StudyCommand {
+    /// Make a deck.
+    New {
+        /// Its name.
+        name: String,
+    },
+    /// Add a card to a deck.
+    Add {
+        /// The deck's id, as `paapeos study` lists it.
+        deck: u64,
+        /// What is asked.
+        #[arg(long)]
+        front: String,
+        /// The answer.
+        #[arg(long)]
+        back: String,
+    },
+    /// Every card of a deck, with its answer.
+    Cards {
+        /// The deck's id.
+        deck: u64,
+    },
+    /// The cards of a deck due now, questions only.
+    Due {
+        /// The deck's id.
+        deck: u64,
+    },
+    /// Review the cards of a deck due now, in the terminal: the question,
+    /// Enter for the answer, then how well you remembered it (1 to 4).
+    Review {
+        /// The deck's id.
+        deck: u64,
+    },
+    /// Answer one card without the terminal dialog.
+    Answer {
+        /// The card's id.
+        card: u64,
+        /// `again` (1), `hard` (2), `good` (3) or `easy` (4).
+        grade: String,
+    },
+    /// Remove a deck and its cards. Asks first.
+    DeleteDeck {
+        /// The deck's id.
+        deck: u64,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Remove a card. Asks first.
+    DeleteCard {
+        /// The card's id.
+        card: u64,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos home` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum HomeCommand {
+    /// Act on one device: on, off, dim (a value from 1 to 100),
+    /// `set_temperature` (a value) or `run_scene`. What opens the house asks for
+    /// a confirmation first.
+    Act {
+        /// The device's id, such as `light.kitchen`.
+        device: String,
+        /// `on`, `off`, `dim`, `set_temperature` or `run_scene`.
+        action: String,
+        /// The brightness or the temperature.
+        value: Option<f64>,
+        /// Confirm without asking, for what opens the house.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos studio` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum StudioCommand {
+    /// Your own photo libraries: how many, the newest, the albums. Only
+    /// yours: nobody else's photos are ever shown, operators included.
+    Photos {
+        /// Search your photos instead.
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
+    },
+    /// Save the thumbnail of one of your own photos to a file.
+    Thumbnail {
+        /// The library's service id, as `paapeos studio photos --json` names it.
+        service: String,
+        /// The photo's id.
+        id: String,
+        /// Where to write the image.
+        #[arg(long, short = 'o', value_name = "FILE")]
+        out: PathBuf,
+    },
+    /// The image generators: their workflows, models and jobs.
+    Images,
+    /// Run one of the operator's workflows. Operator token only; audited
+    /// (without the prompt). paapeOS adds no content filter.
+    Generate {
+        /// The workflow's id, as `paapeos studio images` lists it.
+        workflow: String,
+        /// What to make.
+        #[arg(long)]
+        prompt: String,
+        /// What to avoid.
+        #[arg(long)]
+        negative: Option<String>,
+        /// A seed, to make the same image again.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// The width, in pixels (a multiple of 8).
+        #[arg(long)]
+        width: Option<u32>,
+        /// The height, in pixels (a multiple of 8).
+        #[arg(long)]
+        height: Option<u32>,
+        /// How many steps.
+        #[arg(long)]
+        steps: Option<u32>,
+        /// A model the generator lists.
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Video jobs: the presets, and the newest jobs with their progress
+    /// and results.
+    Videos,
+    /// Apply a preset to a source: a task of the machine pool, placed by
+    /// the scheduler. Operator token only; audited. Follow it with
+    /// `paapeos tasks logs`; save its result with `paapeos tasks artifacts`.
+    Video {
+        /// The preset's id, as `paapeos studio videos` lists it.
+        preset: String,
+        /// The source's bundle: its SHA-256 (the agent finds it as
+        /// `sha256-<digest>.tar` in its bundle directory).
+        #[arg(long, value_name = "SHA256")]
+        bundle: String,
+        /// The file in the bundle.
+        #[arg(long, value_name = "PATH")]
+        file: String,
+        /// For a cut: where it starts, in seconds (`61.5`).
+        #[arg(long, value_name = "SECONDS")]
+        start: Option<f64>,
+        /// For a cut: where it ends, in seconds.
+        #[arg(long, value_name = "SECONDS")]
+        end: Option<f64>,
+        /// For a thumbnail: the moment, in seconds.
+        #[arg(long, value_name = "SECONDS")]
+        at: Option<f64>,
+    },
+    /// Game projects and their newest builds: who started them, how they
+    /// stand, what they left.
+    Games,
+    /// Build a project at a commit with one of its exports: a task of the
+    /// machine pool. Operator token only; audited. Its log with
+    /// `paapeos tasks logs`, its build with `paapeos tasks artifacts`.
+    Build {
+        /// The project's id, as `paapeos studio games --json` lists it.
+        project: String,
+        /// The export, as the project lists it (`Linux`).
+        #[arg(long)]
+        export: String,
+        /// The commit, by its full id (`git rev-parse HEAD`).
+        #[arg(long)]
+        commit: String,
+    },
+    /// One image job; with `--out`, save one of its images.
+    Image {
+        /// The generator's service id.
+        service: String,
+        /// The job's id.
+        job: String,
+        /// Which image of the job, from 0.
+        #[arg(long, default_value_t = 0)]
+        index: u32,
+        /// Where to write the image.
+        #[arg(long, short = 'o', value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+}
+
+/// What `paapeos net` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum NetCommand {
+    /// One DNS filter in detail: state, top blocked names, local records,
+    /// allow and block lists, DHCP leases.
+    Filter {
+        /// The filter's service id.
+        id: String,
+    },
+    /// What each device asked a filter for (operators; only when the
+    /// server allows it in its configuration).
+    Queries {
+        /// The filter's service id.
+        id: String,
+        /// How many, at most (200).
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Stop blocking for a while; it comes back by itself (operators).
+    Pause {
+        /// The filter's service id.
+        source: String,
+        /// For how long, in minutes (1 to 1440).
+        minutes: u32,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Block again now (operators).
+    Resume {
+        /// The filter's service id.
+        source: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Answer a name with an address of the lab (operators).
+    AddRecord {
+        /// The filter's service id.
+        source: String,
+        /// The name, such as nas.home.example.org.
+        name: String,
+        /// The IP address it answers.
+        address: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Stop answering a local record (operators).
+    RemoveRecord {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// The IP address it answers.
+        address: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Never block a name (operators).
+    Allow {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Always block a name (operators).
+    Block {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// One firewall, read only: what is open to the outside, then its
+    /// certificates, rules and port forwards.
+    Firewall {
+        /// The service id.
+        id: String,
+    },
+    /// One way into the lab from outside: its devices and whether it can
+    /// work from outside, with why not.
+    Access {
+        /// The service id.
+        id: String,
+    },
+    /// Let a device in (operators; only when the server allows it). Prints
+    /// its configuration, with its key, once: paapeOS keeps no copy.
+    Enrol {
+        /// The way in's service id.
+        source: String,
+        /// The device's name: letters, digits, - and _.
+        device: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Take a device out: it cannot come in any more (operators).
+    Revoke {
+        /// The way in's service id.
+        source: String,
+        /// The device's peer id, as `paapeos net access` lists it.
+        peer: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Take a name off the allow and block lists (operators).
+    Unlist {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+impl NetCommand {
+    /// Whether the person said not to ask first.
+    #[must_use]
+    pub fn yes(&self) -> bool {
+        match self {
+            NetCommand::Filter { .. }
+            | NetCommand::Queries { .. }
+            | NetCommand::Access { .. }
+            | NetCommand::Firewall { .. } => false,
+            NetCommand::Enrol { yes, .. } | NetCommand::Revoke { yes, .. } => *yes,
+            NetCommand::Pause { yes, .. }
+            | NetCommand::Resume { yes, .. }
+            | NetCommand::AddRecord { yes, .. }
+            | NetCommand::RemoveRecord { yes, .. }
+            | NetCommand::Allow { yes, .. }
+            | NetCommand::Block { yes, .. }
+            | NetCommand::Unlist { yes, .. } => *yes,
+        }
+    }
+}
+
 /// What `paapeos comms` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum CommsCommand {
@@ -874,6 +1284,17 @@ pub enum TasksCommand {
         /// Keep printing until the task ends.
         #[arg(long, short = 'f')]
         follow: bool,
+    },
+    /// The files a task's attempts left (ADR 29); with a name, save one.
+    Artifacts {
+        /// The task's id.
+        id: TaskId,
+        /// One file, as `generation/name` (`1/game.x86_64`), to save.
+        #[arg(value_name = "GENERATION/NAME")]
+        file: Option<String>,
+        /// Where to write it [default: its own name, here].
+        #[arg(long, short = 'o', value_name = "FILE")]
+        out: Option<PathBuf>,
     },
     /// Cancel a task. One that runs stops when its machine confirms. Asks
     /// first (operator; audited).

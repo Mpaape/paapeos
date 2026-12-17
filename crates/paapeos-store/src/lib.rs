@@ -1,12 +1,15 @@
 #![doc = include_str!("../README.md")]
 
+mod artifacts;
 mod comms;
 mod memory;
 mod platform;
 mod pool;
 mod redb_store;
 mod settings;
+mod study;
 
+pub use artifacts::{DirArtifacts, MemoryArtifacts};
 pub use memory::{MemoryStore, MEMORY_AUDIT_LIMIT};
 pub use redb_store::RedbStore;
 pub use settings::StateSettings;
@@ -42,6 +45,11 @@ pub struct Stores {
     /// The outbox of the communications layer (ADR 18). Its tables exist
     /// whether or not `[comms]` is enabled.
     pub outbox: Arc<dyn OutboxStore>,
+    /// Study decks and cards, per person (ADR 26).
+    pub study: Arc<dyn paapeos_core::study::StudyStore>,
+    /// The pool's artifacts (ADR 29): a directory beside the state file
+    /// (`<path>.artifacts`), or memory.
+    pub artifacts: Arc<dyn paapeos_core::pool::ArtifactStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
@@ -57,10 +65,12 @@ impl Stores {
             + EventLog
             + NotificationStore
             + OutboxStore
+            + paapeos_core::study::StudyStore
             + 'static,
     >(
         store: T,
         persistent: bool,
+        artifacts: Arc<dyn paapeos_core::pool::ArtifactStore>,
     ) -> Stores {
         let store = Arc::new(store);
         Stores {
@@ -72,7 +82,9 @@ impl Stores {
             apps: store.clone(),
             events: store.clone(),
             notifications: store.clone(),
-            outbox: store,
+            outbox: store.clone(),
+            study: store,
+            artifacts,
             persistent,
         }
     }
@@ -91,8 +103,20 @@ fn next_version(expected: Option<u64>) -> u64 {
 /// When the file cannot be created or opened, or is not a redb database.
 pub fn open(settings: &StateSettings) -> ProviderResult<Stores> {
     match &settings.path {
-        Some(path) => Ok(Stores::of(RedbStore::open(path)?, true)),
-        None => Ok(Stores::of(MemoryStore::default(), false)),
+        Some(path) => {
+            let mut root = path.clone().into_os_string();
+            root.push(".artifacts");
+            Ok(Stores::of(
+                RedbStore::open(path)?,
+                true,
+                Arc::new(DirArtifacts::new(root.into())),
+            ))
+        }
+        None => Ok(Stores::of(
+            MemoryStore::default(),
+            false,
+            Arc::new(MemoryArtifacts::default()),
+        )),
     }
 }
 

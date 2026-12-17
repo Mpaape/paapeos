@@ -22,6 +22,20 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
+| `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
+| `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
+| `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
+| `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – |
+| `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – |
+| `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) |
+| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – |
+| `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
+| `comfyui` | images | required | refused (ComfyUI has none) | – |
+| `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
+| `pihole` | dns_filter | required | optional, the password or an application password | – |
+| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
+| `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` |
+| `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -198,6 +212,170 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+
+## firefly-iii
+
+Accounts and balances of a [Firefly III](https://www.firefly-iii.org/) personal finance manager, written from its official API specification, Firefly III API v6.7.8 (`firefly-iii-v6.7.8-v1.yaml`, at [api-docs.firefly-iii.org](https://api-docs.firefly-iii.org/)). Sensitive: a section that shows `finance` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/v1/accounts?type=asset&limit=100&page=N`, every page up to 20 (`meta.pagination.total_pages`) |
+| Token | A Personal Access Token (Options, Profile, OAuth), sent as `Authorization: Bearer`; `Accept: application/vnd.api+json` |
+| Shows | Active asset accounts: name, kind (from `account_role`), `current_balance` in `currency_code` with `currency_decimal_places`; a total per currency of the accounts with `include_net_worth`, never converted |
+| Exact | Every amount is read as decimal text (`"1234.560000000000"`); a JSON number is refused as invalid. |
+| Never | An error names the adapter and what was wrong, never an amount, an account's name or the answer's body. |
+| Health | The API specification documents no health route; the service map probes the service's `url`. |
+
+## wger
+
+Body weight and workouts of a [wger Workout Manager](https://wger.de/), written from its official API documentation ([Using the API](https://wger.readthedocs.io/en/latest/api/api.html), REST API v2) and the serializers of wger 2.8. Sensitive: a section that shows `fitness` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/v2/userprofile/` (only `weight_unit`), `GET /api/v2/weightentry/?ordering=-date&limit=30`, `GET /api/v2/workoutsession/?ordering=-datetime_start&limit=20` |
+| Token | A permanent API key (User settings, API key), sent as `Authorization: Token` |
+| Shows | The newest weight and its change since the oldest of the 30 newest weighings; the weighings; the 20 newest workouts with their impression (good, neutral, bad). A session's `date` is read when `datetime_start` is absent (wger before 2.6). |
+| Exact | Weights are read as decimal text (`"80.10"`), in the profile's unit (`kg` or `lb`), never converted; a JSON number is refused. |
+| Never | Workout notes and every other field of the profile are not read. An error names the adapter and what was wrong, never a value or a date. |
+
+## kavita
+
+Titles in progress and libraries of a [Kavita](https://www.kavitareader.com/) reading server, written from its official API description, version 0.9.1.35 (`openapi.json` in [Kareadita/Kavita](https://github.com/Kareadita/Kavita)). Not sensitive: a section that shows `reading` is seen by every reader, people and agents, unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/Library/libraries`, `POST /api/Series/on-deck?PageNumber=1&PageSize=20&libraryId=0` |
+| Token | The user's auth key (User settings), sent as `x-api-key`. A server that refuses it (one older than that scheme) is asked `POST /api/Plugin/authenticate` with the key, and the token it answers is sent as `Authorization: Bearer`. |
+| Shows | The 20 series on deck (with progress), most recently read first: name, library, pages read of pages; the libraries with what they hold (`type`: manga, comics, books, images, light novels). |
+
+## miniflux
+
+Unread entries and feeds of a [Miniflux](https://miniflux.app/) feed reader, written from its official REST API reference ([`internal/api/README.md`](https://github.com/miniflux/v2/blob/main/internal/api/README.md), linked from [miniflux.app/docs/api.html](https://miniflux.app/docs/api.html); the reference of the releases after 2.3.6). Not sensitive: a section that shows `news` is seen by every reader unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /v1/feeds/counters`, `GET /v1/feeds`, `GET /v1/entries?status=unread&order=published_at&direction=desc&limit=10` |
+| Token | An API key (Settings, API Keys), sent as `X-Auth-Token` |
+| Shows | The unread total of every feed; the 10 newest unread entries (title, linked only when its address is `http` or `https`, feed, date); the 20 feeds with the most unread entries; how many feeds fail to refresh (`parsing_error_count`). |
+| Never | The feeds' fetch credentials that `GET /v1/feeds` returns (`username`, `password`, `cookie`) are not kept. Titles are what the web wrote: the MCP answers mark them untrusted. |
+| Health | `health_path = "/healthcheck"` (documented: `503` when the database is unreachable) |
+
+## home-assistant
+
+A smart home through the [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/) (read for Home Assistant 2026.12). `token_file` holds a long-lived access token (your profile in Home Assistant, Security, Long-lived access tokens). Shown in the section `home` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/home` and with `paapeos home`.
+
+| | |
+|---|---|
+| Reads | `GET /api/states` (every entity: state and attributes) and `POST /api/template`, a template that names each entity's area and device (`areas()`, `area_name`, `device_id`). When the template cannot be rendered the devices show without an area. |
+| Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device; at most 500 devices. |
+| Opens the house | A lock, an alarm panel, and a cover whose `device_class` is not `awning`, `blind`, `curtain`, `damper`, `shade` or `shutter` (a door, gate, garage, window, or none) |
+| Acts | `POST /api/services/<domain>/<service>` with `entity_id`: `turn_on`, `turn_off`, `turn_on` with `brightness_pct`, `climate.set_temperature`, `cover.open_cover` and `close_cover`, `lock.lock` and `unlock`, `alarm_control_panel.alarm_arm_away` and `alarm_disarm`, `scene.turn_on`. Only what `[home] allow` names, for an operator, audited. |
+
+## matrix
+
+One person's inbox on a Matrix homeserver, through the [Client-Server API](https://spec.matrix.org/v1.19/client-server-api/) (specification v1.19). `token_file` holds that person's access token (in Element: Settings, Help & About, Access token). `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever reads it, operators included ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One service per person; several are fine.
+
+| | |
+|---|---|
+| Reads | `GET /_matrix/client/v3/sync?timeout=0` with an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none) |
+| Unread | `unread_notifications`: `notification_count`, and `highlight_count` for mentions |
+| Writes | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` (`m.fully_read` and `m.read`), `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` (`msgtype` `m.text`) |
+| Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
+| Privacy | No error of the adapter quotes a message; nothing is cached, logged, published or audited with what a message says. |
+
+## romm
+
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games` and with `paapeos games`.
+
+| | |
+|---|---|
+| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games |
+| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest |
+| Writes | Nothing |
+
+
+## immich
+
+One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
+
+| | |
+|---|---|
+| Reads | `GET /api/users/me` (the key's own user id, once), `GET /api/assets/statistics?isTrashed=false`, `POST /api/search/metadata` (newest first, `visibility: timeline`, `withExif: false`, `withPeople: false`), `GET /api/albums?isOwned=true`, `POST /api/search/smart` (or, when the server answers that smart search is off, `POST /api/search/metadata` by `originalFileName`), `GET /api/assets/{id}` and `GET /api/assets/{id}/thumbnail?size=thumbnail` |
+| Keeps | Only what the key's own user owns (`ownerId`): a partner's photos and shared albums are dropped, and a thumbnail is served only of the person's own asset |
+| Leaves out | Places (EXIF location), faces and people: never asked for, never read |
+| Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
+| Logs | Nothing; an error names `immich` and the HTTP status, never a value |
+
+## comfyui
+
+An image generator on a ComfyUI server, written from its server routes ([docs.comfy.org](https://docs.comfy.org/development/comfyui-server/comms_routes) and `server.py` of release 0.49.2). It runs the workflows of [`[studio.images]`](configuration.md#studioimagesworkflows) ([ADR 29](../adr/0029-studio.md)). **ComfyUI has no authentication of its own**: keep it on a network only paapeOS reaches.
+
+| | |
+|---|---|
+| Reads | `GET /models/checkpoints` (the models a workflow may name), `GET /queue` (running, then waiting in order), `GET /history?max_items=N` and `GET /history/{id}` (state, times from `execution_start` to `execution_success`, `execution_error` or `execution_interrupted`, results) |
+| Writes | `POST /prompt` with the filled workflow, `client_id: "paapeos"` and `extra_data.paapeos` (who asked and the workflow's id) |
+| Results | `GET /view?filename=&subfolder=&type=output`, only for a file the job's own `outputs` name (never a temporary preview, never a name with `..`), at most 32 MiB, only `image/*` |
+| Content | paapeOS adds no filter; what the generator makes is the operator's policy |
+
+## adguard-home
+
+A DNS filter served by AdGuard Home ([ADR 28](../adr/0028-network-services.md)). Written from the API's OpenAPI description, `openapi/openapi.yaml` of the AdGuard Home repository as released with **v1.0.2**; every call used has been the same since v0.107.79.
+
+| | |
+|---|---|
+| Reads | `GET /control/status` (`protection_enabled`, `protection_disabled_duration` in milliseconds), `GET /control/stats` (`num_dns_queries`, `num_blocked_filtering`, `top_blocked_domains`), `GET /control/rewrite/list`, `GET /control/filtering/status` (`user_rules`), `GET /control/dhcp/status` |
+| Changes | `POST /control/protection` `{enabled, duration}`, `POST /control/rewrite/add` and `/delete` `{domain, answer}`, `POST /control/filtering/set_rules` `{rules}` |
+| Lists | A name is allowed with the user rule `@@\|\|name^` and blocked with `\|\|name^`. Only those two forms are read or written; every other user rule is kept as it is, in its place. The API replaces the whole list, so paapeOS changes it one call at a time |
+| `username` | With `token_file` (its password), sent as HTTP Basic on every request. Both or neither |
+| Query log | `GET /control/querylog?limit=N`, only through the opt-in query route (`[network] query_log`) |
+
+## pihole
+
+A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/api.php` is not supported). Written from the OpenAPI description in the FTL repository (`src/api/docs/content/specs`, API 6.0 as shipped with **FTL v6.9**) and docs.pi-hole.net/api.
+
+| | |
+|---|---|
+| Session | `POST /api/auth` `{password}` gives a `sid`, sent as `X-FTL-SID`; every operation signs in and out (`DELETE /api/auth`), because sessions are few (16 by default). Without `token_file` no session is opened, for a Pi-hole without a password |
+| Reads | `GET /api/dns/blocking` (`blocking`, `timer` in seconds), `GET /api/stats/summary` (`queries.total`, `queries.blocked`), `GET /api/stats/top_domains?blocked=true&count=N`, `GET /api/config/dns/hosts`, `GET /api/domains` (exact names only), `GET /api/config/dhcp/active` and `GET /api/dhcp/leases` |
+| Changes | `POST /api/dns/blocking` `{blocking, timer}`, `PUT` and `DELETE /api/config/dns/hosts/{IP NAME}`, `POST /api/domains/{allow\|deny}/exact` and `DELETE /api/domains/{allow\|deny}/exact/{name}` |
+| `token_file` | The web password, or better an application password (Settings → Web interface / API). Changing records and lists with an application password needs `webserver.api.app_sudo = true` on the Pi-hole |
+| Query log | `GET /api/queries?length=N`, only through the opt-in query route |
+
+## headscale
+
+A mesh way in served by Headscale, the coordination server for Tailscale clients ([ADR 28](../adr/0028-network-services.md)). Written from `gen/openapiv2/headscale/v1/headscale.swagger.json` at **v0.29.8** and headscale.net/stable/ref/api. It speaks `/api/v1`, which Headscale freezes in 0.30 and plans to remove in 0.33 (replaced by `/api/headscale/v0`).
+
+| | |
+|---|---|
+| `token_file` | An API key (`headscale apikeys create`), sent as `Authorization: Bearer` |
+| Reads | `GET /api/v1/node`: name (`givenName`), user, addresses, `online`, `lastSeen`; a node whose `expiry` has passed cannot come in (the year 1 means never) |
+| Enrol | `GET /api/v1/user?name=` for the id of `options.user`, then `POST /api/v1/preauthkey` `{user, reusable: false, ephemeral: false, expiration: one hour}`. The answer is the command `tailscale up --login-server <public_url> --authkey <key> --hostname <device>`, shown once |
+| Revoke | `DELETE /api/v1/node/{id}` |
+| `user` | The Headscale user new devices belong to; without it, enrolling is refused |
+| `public_url` | The address devices use (`https://vpn.example.org`); `url` when absent. The probe resolves it and says when it is a private address, behind carrier-grade NAT or not routable |
+
+## wg-easy
+
+A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet stable nor documented; this adapter was written from its server's routes at **v15.5.0** (`src/server/api/client`) and wg-easy.github.io/wg-easy/latest/advanced/api. wg-easy 14's API is not supported.
+
+| | |
+|---|---|
+| `username` | A user of the web interface; `token_file` holds its password, sent as HTTP Basic. A user with two-factor sign-in cannot use the API |
+| Reads | `GET /api/client`: name, addresses, `enabled`, `latestHandshakeAt` (connected when the last handshake is under three minutes old) |
+| Enrol | `POST /api/client` `{name, expiresAt: null}`, then `GET /api/client/{id}/configuration`: the WireGuard file with the device's private key, shown once as text and QR code. When the file cannot be read, the new client is deleted again |
+| Revoke | `DELETE /api/client/{id}` |
+| `endpoint` | `host:port` devices dial (the server's WireGuard port); the host of `url` when absent |
+
+## opnsense
+
+An OPNsense firewall, **read only** ([ADR 28](../adr/0028-network-services.md)). Written from docs.opnsense.org/development/api (core, the 26.7 series; checked against the controllers of 26.7.11).
+
+| | |
+|---|---|
+| `token_file` | The API key and secret, as the file OPNsense offers to download (`key=...` and `secret=...` lines) or as `key:secret`; sent as HTTP Basic |
+| Reads | `GET /api/firewall/filter/get_interface_list` (zones), `GET /api/firewall/filter/search_rule` (rules), `GET /api/firewall/d_nat/search_rule` (port forwards, since 26.1; older releases say they have none), `GET /api/kea/leases4/search` (DHCP leases with Kea) and `GET /api/trust/cert/search` (certificates and when they end) |
+| `outside` | The zone ids that face the internet (`["wan"]` when absent). What is open to the outside is every enabled port forward on such a zone and every enabled rule that lets traffic in through it |
+| Changes | None. OPNsense 26.7 removed the filter's savepoint and automatic rollback from its API (`savepoint`, `apply/{revision}`, `cancel_rollback`), so a change paapeOS made would stay even if it cut you off. ADR 28 allows firewall changes only with such a rollback, so this adapter reads and never writes |
 
 ## web
 

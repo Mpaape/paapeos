@@ -144,6 +144,12 @@ The rules that matter most:
   content would be fetched anywhere.
 - **Outputs belong to attempts.** Output is kept per attempt, bounded per
   task, and redacted of sensitive values on a best-effort basis.
+- **So do artifacts.** A task may name a directory of its scratch space
+  (`artifacts`); after a successful run the agent sends every regular file
+  in it, checked against its SHA-256, while the attempt is still current
+  ([ADR 29](../adr/0029-studio.md)). The server keeps them beside its state
+  file; viewers list and download them. The cluster runner keeps none, so
+  such a task never goes to it.
 
 ## How the scheduler decides
 
@@ -268,4 +274,5 @@ Under `crates/`:
 | The routes | `paapeos-web/src/routes.rs`, `paapeos-web/src/controllers/pool.rs` |
 | The agent | `paapeos-agent` ([reference](../reference/agent.md)) |
 | The Kubernetes Job runner | `paapeos-providers/src/kubernetes_jobs/` |
+| Artifacts: the port, the store, the agent's upload | `paapeos-core/src/pool/artifact.rs`, `paapeos-store/src/artifacts.rs`, `paapeos-app/src/pool/artifacts.rs`, `paapeos-agent/src/artifacts.rs` |
 | The end-to-end and acceptance tests | `paaped/tests/pool_end_to_end.rs`, `paaped/tests/pool_edge_cases.rs` |

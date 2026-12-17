@@ -82,11 +82,14 @@ pub(crate) enum Table {
     CommsInFlight,
     CommsSent,
     CommsStats,
+    StudyDecks,
+    StudyCards,
+    StudyCardIndex,
 }
 
 impl Table {
     /// Every table, to create them when a file is opened.
-    pub(crate) const ALL: [Table; 30] = [
+    pub(crate) const ALL: [Table; 33] = [
         Table::Meta,
         Table::Machines,
         Table::Names,
@@ -117,6 +120,9 @@ impl Table {
         Table::CommsInFlight,
         Table::CommsSent,
         Table::CommsStats,
+        Table::StudyDecks,
+        Table::StudyCards,
+        Table::StudyCardIndex,
     ];
 
     /// Its name in the file.
@@ -152,6 +158,9 @@ impl Table {
             Table::CommsInFlight => "comms_in_flight",
             Table::CommsSent => "comms_sent",
             Table::CommsStats => "comms_stats",
+            Table::StudyDecks => "study_decks",
+            Table::StudyCards => "study_cards",
+            Table::StudyCardIndex => "study_card_index",
         }
     }
 }
@@ -1494,7 +1503,7 @@ mod tests {
         assert!(attempt_key(TaskId(1), 300) < attempt_key(TaskId(2), 0));
         assert!(log_key(TaskId(1), 1, u64::MAX) < log_key(TaskId(1), 2, 0));
         assert_ne!(idempotency_key("ab", "c"), idempotency_key("a", "bc"));
-        assert_eq!(Table::ALL.len(), 30);
+        assert_eq!(Table::ALL.len(), 33);
         let names: std::collections::BTreeSet<_> = Table::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(names.len(), Table::ALL.len());
         // The pool's tables, then the platform's; none takes the name of

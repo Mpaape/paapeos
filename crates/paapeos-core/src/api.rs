@@ -147,6 +147,18 @@ pub struct Network {
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceOutcome>,
+    /// Every DNS filter (ad blocking) and whether it blocks; empty when none
+    /// is configured. Details on demand: `GET /api/v1/network/filters/{id}`.
+    #[serde(default)]
+    pub filters: Vec<crate::network::FilterView>,
+    /// Every way into the lab from outside, with its devices and whether
+    /// it can work; empty when none is configured.
+    #[serde(default)]
+    pub access: Vec<crate::network::AccessView>,
+    /// Every firewall, with what it leaves open to the outside; empty when
+    /// none is configured.
+    #[serde(default)]
+    pub firewalls: Vec<crate::network::FirewallView>,
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.

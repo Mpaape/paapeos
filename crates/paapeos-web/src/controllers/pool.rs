@@ -373,6 +373,102 @@ pub(crate) async fn report(
     answer(pool.report(id, request).await)
 }
 
+// ------------------------------------------------------------- artifacts
+
+/// `PUT /api/v1/pool/attempts/artifacts?task=&generation=&machine=&incarnation=&name=&offset=[&sha256=]`:
+/// a piece of a file the machine's current attempt left (ADR 29).
+pub(crate) async fn put_artifact(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Query(piece): Query<paapeos_core::api::pool::ArtifactPiece>,
+    bytes: Bytes,
+) -> Answer {
+    let pool = pool(&state)?;
+    let id = machine(&caller)?;
+    answer(pool.put_artifact(id, &piece, &bytes).await)
+}
+
+/// `GET /api/v1/tasks/{id}/artifacts`.
+pub(crate) async fn artifacts(State(state): State<Shared>, Path(id): Path<String>) -> Answer {
+    let pool = pool(&state)?;
+    answer(pool.artifacts(task_id(&id)?).await.map(|artifacts| {
+        paapeos_core::api::pool::ArtifactList {
+            enabled: true,
+            artifacts,
+        }
+    }))
+}
+
+/// `GET /api/v1/tasks/{id}/artifacts/{generation}/{*name}`: a complete
+/// artifact, streamed as a download that is never shown in place.
+pub(crate) async fn artifact(
+    State(state): State<Shared>,
+    Path((id, generation, name)): Path<(String, String, String)>,
+) -> Answer {
+    const PIECE: usize = 1024 * 1024;
+    pool(&state)?;
+    let Some(pool) = state.service.pool().cloned() else {
+        return Err(plain(StatusCode::NOT_FOUND, "the machine pool is off"));
+    };
+    let task = task_id(&id)?;
+    let generation = u32::try_from(number(&generation, "a generation")?)
+        .map_err(|_| refusal(PoolRefusalKind::Invalid, "the generation is too large"))?;
+    // The first piece both checks that the file is there and starts it.
+    let first = pool
+        .read_artifact(task, generation, &name, 0, PIECE)
+        .await
+        .map_err(failure)?;
+    let file = name.rsplit('/').next().unwrap_or("artifact").to_string();
+    let stream = futures::stream::unfold(
+        (Some(first), 0u64, pool, name),
+        move |(first, offset, pool, name)| async move {
+            let piece = match first {
+                Some(piece) => piece,
+                None => match pool
+                    .read_artifact(task, generation, &name, offset, PIECE)
+                    .await
+                {
+                    Ok(piece) => piece,
+                    Err(error) => {
+                        return Some((
+                            Err(std::io::Error::other(error.to_string())),
+                            (None, u64::MAX, pool, name),
+                        ))
+                    }
+                },
+            };
+            if piece.is_empty() || offset == u64::MAX {
+                return None;
+            }
+            let next = offset + piece.len() as u64;
+            Some((
+                Ok::<_, std::io::Error>(Bytes::from(piece)),
+                (None, next, pool, name),
+            ))
+        },
+    );
+    let mut response = axum::body::Body::from_stream(stream).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/octet-stream"),
+    );
+    if let Ok(value) =
+        axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\""))
+    {
+        headers.insert(axum::http::header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        "cross-origin-resource-policy",
+        axum::http::HeaderValue::from_static("same-origin"),
+    );
+    Ok(response)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

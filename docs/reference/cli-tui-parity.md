@@ -16,9 +16,17 @@ Each row is classified for the terminal interface:
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
 
+The network services map to `paapeos net`: a DNS filter in detail, its query log (only when the server allows it), a way in from outside with its devices, a firewall (read only), and every action, each asked first. The Network tab shows every filter's state, every way in and every firewall.
+
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
 
-Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
+The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands.
+
+Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+
+The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; acting on a device is `paapeos home act`, which asks first for what opens the house ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+
+Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. Each declared section the server lets the reader see is a tab after the modules': what it shows first (a personal section's data, [ADR 25](../adr/0025-personal-modules.md)), then its apps; a private one is not listed. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
 
@@ -33,6 +41,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/network` | `paapeos dns` | TUI | module **network** |
+| `GET` | `/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/network/access/{id}` | `paapeos net access` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
 | `GET` | `/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |
@@ -40,6 +51,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/pool` | `paapeos pool` | TUI | tab **pool** |
 | `GET` | `/pool/enrol` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
 | `GET` | `/pool/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/lang/{code}` | `--lang` | Gap | chosen once with --lang when the interface starts |
 | `GET` | `/theme/{mode}` | `paapeos theme use` | Gap | the terminal's own themes, with `t` |
@@ -99,9 +111,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/inventory` | `paapeos inventory` | Gap | no screen yet; paapeos inventory |
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
-| `GET` | `/sections/{id}` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/sections/{id}` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/sections` | `paapeos sections` | Gap | a reference, not a state |
-| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | TUI | a tab per declared section, after the modules |
+| `GET` | `/api/v1/sections/{id}/data` | `paapeos sections` | Gap | JSON for programs: `paapeos sections <id> --data`; the section's tab draws its screen |
+| `GET` | `/api/v1/sections/{id}/screen` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/apps/installed` | `paapeos app list` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `POST` | `/api/v1/apps/installed` | `paapeos app install` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/installed/{id}` | `paapeos app show` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
@@ -121,11 +135,53 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
 | `POST` | `/api/v1/ui/open` | `paapeos open` | Gap | the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open |
 | `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
+| `GET` | `/api/v1/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/api/v1/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/api/v1/network/access/{id}` | `paapeos net access` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/api/v1/network/filters/{id}/queries` | `paapeos net queries` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `POST` | `/api/v1/network/actions` | `paapeos net pause` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/comms/channels` | `paapeos comms channels` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `GET` | `/api/v1/comms/outbox` | `paapeos comms outbox` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/comms/send` | `paapeos comms send` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/comms/test` | `paapeos comms test` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | `paapeos comms retry` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `GET` | `/api/v1/home` | `paapeos home` | TUI | tab **home** |
+| `GET` | `/api/v1/home/ui` | `paapeos home` | TUI | tab **home** |
+| `POST` | `/api/v1/home/actions` | `paapeos home act` | Gap | the interface only reads the home; paapeos home act acts, and asks first for what opens the house |
+| `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
+| `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
+| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/cards` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/due` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/cards/{id}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/messages` | `paapeos messages` | TUI | tab **messages** |
+| `GET` | `/api/v1/messages/ui` | `paapeos messages` | TUI | tab **messages** |
+| `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/api/v1/messages/{inbox}/thread/ui` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `POST` | `/api/v1/messages/{inbox}/read` | `paapeos messages read` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `POST` | `/api/v1/messages/{inbox}/reply` | `paapeos messages reply` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/api/v1/studio/ui` | `paapeos studio` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/photos` | `paapeos studio photos` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/photos/ui` | `paapeos studio photos` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/photos/search` | `paapeos studio photos` | Gap | the tab shows the Studio; paapeos studio photos --search |
+| `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | `paapeos studio thumbnail` | Gap | a terminal draws no images; paapeos studio thumbnail writes it to a file |
+| `GET` | `/api/v1/studio/images` | `paapeos studio images` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/images/ui` | `paapeos studio images` | TUI | tab **studio** |
+| `POST` | `/api/v1/studio/images` | `paapeos studio generate` | Gap | the tab only reads the Studio; the command acts |
+| `GET` | `/api/v1/studio/images/{service}/{job}` | `paapeos studio image` | Gap | the tab only reads the Studio; the command acts |
+| `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | `paapeos studio image` | Gap | a terminal draws no images; paapeos studio thumbnail writes it to a file |
+| `GET` | `/api/v1/studio/videos` | `paapeos studio videos` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/videos/ui` | `paapeos studio videos` | TUI | tab **studio** |
+| `POST` | `/api/v1/studio/videos` | `paapeos studio video` | Gap | the tab only reads the Studio; the command acts |
+| `GET` | `/api/v1/studio/games` | `paapeos studio games` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/games/ui` | `paapeos studio games` | TUI | tab **studio** |
+| `POST` | `/api/v1/studio/games/{project}/builds` | `paapeos studio build` | Gap | the tab only reads the Studio; the command acts |
 | `POST` | `/api/v1/pool/enrolments` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/api/v1/pool/machines` | `paapeos pool machines` | TUI | tab **pool**: the machines, with CPU and memory meters |
 | `GET` | `/api/v1/pool/machines/{id}` | `paapeos pool show` | TUI | tab **pool**: Enter on a machine |
@@ -136,6 +192,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/tasks` | `paapeos tasks list` | TUI | tab **pool**: the newest tasks |
 | `GET` | `/api/v1/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/api/v1/tasks/{id}/logs` | `paapeos tasks logs` | TUI | tab **pool**: Enter on a task shows the end of its output |
+| `GET` | `/api/v1/tasks/{id}/artifacts` | `paapeos tasks artifacts` | Gap | the studio tab lists the files of its jobs; any task's with paapeos tasks artifacts |
+| `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | `paapeos tasks artifacts` | Gap | a file to save, with paapeos tasks artifacts ID GENERATION/NAME |
 | `POST` | `/api/v1/tasks/{id}/cancel` | `paapeos tasks cancel` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `POST` | `/api/v1/tasks/{id}/retry` | `paapeos tasks retry` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `POST` | `/api/v1/pool/join` | — (`paapeos-agent join`) | Gap | on the new machine, with a token from `paapeos pool enroll` |
@@ -144,6 +202,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/pool/work` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/start` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/logs` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `PUT` | `/api/v1/pool/attempts/artifacts` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/report` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |

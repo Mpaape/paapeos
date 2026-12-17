@@ -41,7 +41,7 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
 `GET /sections/{id}`, `GET /api/v1/whoami`, `GET /api/v1/sessions`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
-`GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`,
+`GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
@@ -67,6 +67,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
+| `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
@@ -74,6 +77,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
+| `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
 | `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
@@ -154,6 +158,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/tasks` | api | read | Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted |
 | `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts, and what the scheduler thought of every machine |
 | `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted |
+| `GET` | `/api/v1/tasks/{id}/artifacts` | api | read | The files a task's attempts left, oldest attempt first, with their size and SHA-256 (ADR 29) |
+| `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | api | read | One complete artifact, as a download |
 | `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task; one that runs stops when its machine confirms; operator only, audited |
 | `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited |
 | `POST` | `/api/v1/pool/join` | api | public | A machine joins with an enrolment token and gets its own credential, shown once |
@@ -162,6 +168,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds) |
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
+| `PUT` | `/api/v1/pool/attempts/artifacts` | api | machine | A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
 
 ### Apps, sections, events and notifications
@@ -169,7 +176,9 @@ only the `app` route, and the use case decides what the app may read (see
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/api/v1/sections` | api | read | Every section of the navigation, built-in and declared, in order |
-| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks |
+| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks; `404` for a section the caller does not see (its audience, or its readers for a personal one) |
+| `GET` | `/api/v1/sections/{id}/data` | api | read | What a personal section shows (`{"shows": "finance", "sources": [...]}`), amounts as exact decimal text; `404` for a section the caller does not see (its audience and its readers decide) or that shows nothing personal ([ADR 25](../adr/0025-personal-modules.md)) |
+| `GET` | `/api/v1/sections/{id}/screen` | api | read | A section's screen as blocks, translated: what it shows first, then its apps; `404` for a section the caller does not see |
 | `GET` | `/api/v1/apps/installed` | api | read | Every installed app: its manifest, state, grants and health |
 | `POST` | `/api/v1/apps/installed` | api | act | Install an app (endpoint or manifest, grants); operators; audited; answers its secret once |
 | `GET` | `/api/v1/apps/installed/{id}` | api | read | One installed app and every manifest it was installed with |
@@ -207,11 +216,92 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/network/filters/{id}` | api | read | One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases |
+| `GET` | `/api/v1/network/firewalls/{id}` | api | read | One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates |
+| `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
+| `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
 | `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
+
+### Smart home
+
+A declared section with the id `home` shows the home before its apps
+([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). An
+action refused only for want of a confirmation answers `409`; any other
+refusal `403`; a server that failed `502`; too many attempts `429` with
+`Retry-After`.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
+| `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited |
+
+### Games
+
+The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)); a declared section with the id `games` shows them before its apps.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
+| `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+
+### Messages
+
+A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), shown only to the person each names (`options.person` of its service), operators included; a declared section with the id `messages` shows them before its apps. Every route needs a person's token or session in every mode. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`: not one of the caller's inboxes or conversations, whether it exists for someone else is not said), `400` (`invalid`), `409` (`encrypted`: paapeOS does not implement end-to-end encryption, so it neither shows nor answers an encrypted conversation), `429` (`too_many`), `502` (`failed`). Replies and marks are audited as `messages.reply` and `messages.read` with the inbox's id only. Messages are never in `/api/v1/context`, the event log or a capability an app can be granted.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/messages` | api | act | The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26) |
+| `GET` | `/api/v1/messages/ui` | api | act | The caller's own messages as a screen of generic blocks, translated |
+| `GET` | `/api/v1/messages/{inbox}/thread` | api | act | One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one |
+| `GET` | `/api/v1/messages/{inbox}/thread/ui` | api | act | One conversation of the caller's inbox (?conversation=) as a screen |
+| `POST` | `/api/v1/messages/{inbox}/read` | api | act | Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content |
+| `POST` | `/api/v1/messages/{inbox}/reply` | api | act | Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content |
+
+### Study
+
+A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md), [the algorithm](../../crates/paapeos-core/src/study.rs)); kept in paapeOS's own database, with no outside service. Every route needs a person's token or session in every mode and reaches only that person's decks, operators included; a declared section with the id `study` shows them before its apps. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`), `400` (`invalid`), `409` (`full`: 100 decks a person, 10 000 cards a deck), `503` (`unavailable`).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, the next review (ADR 26) |
+| `GET` | `/api/v1/study/ui` | api | act | The caller's study decks as a screen of generic blocks, translated |
+| `POST` | `/api/v1/study/decks` | api | act | Make a study deck ({name}) for the caller |
+| `DELETE` | `/api/v1/study/decks/{id}` | api | act | Remove one of the caller's decks and its cards |
+| `GET` | `/api/v1/study/decks/{id}/cards` | api | act | Every card of one of the caller's decks, with its schedule |
+| `POST` | `/api/v1/study/decks/{id}/cards` | api | act | Add a card ({front, back}) to one of the caller's decks |
+| `GET` | `/api/v1/study/decks/{id}/due` | api | act | The cards of one of the caller's decks due now, longest overdue first, at most 50 |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | api | act | The due cards of one of the caller's decks as a screen, fronts only |
+| `POST` | `/api/v1/study/cards/{id}/review` | api | act | Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back |
+| `DELETE` | `/api/v1/study/cards/{id}` | api | act | Remove one of the caller's cards |
+
+### Studio
+
+Where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). A declared section with the id `studio` shows the Studio first (`/sections/studio`, `GET /api/v1/sections/studio/apps`); these routes answer whether or not it is declared. Photos are the caller's own: a library is shown only to the person its service names in `options.person`, never to anyone else (operators included), and another person's library reads as one that does not exist (`404`). Image jobs are run by operators only, with the parameters the workflow's slots take; a refusal is `{"error", "kind"}` with `kind` `forbidden` (403), `not_found` (404), `invalid` (422), `not_configured` (409), `too_many` (429), `failed` (502) or `not_audited` (503). paapeOS adds no content filter.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/studio/ui` | api | read | The Studio as a screen of generic blocks: what each part holds, then the parts |
+| `GET` | `/api/v1/studio/photos` | api | read | The caller's own photo libraries: counts, the newest items, albums (never another person's) |
+| `GET` | `/api/v1/studio/photos/ui` | api | read | The caller's own photos as a screen of generic blocks, translated |
+| `GET` | `/api/v1/studio/photos/search` | api | read | Search the caller's own photos (q=...; view=ui for a screen) |
+| `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | api | read | A small image of one of the caller's own photos, through the server |
+| `GET` | `/api/v1/studio/images` | api | read | The image generators: their workflows, models and jobs |
+| `GET` | `/api/v1/studio/images/ui` | api | read | The image generators as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited |
+| `GET` | `/api/v1/studio/images/{service}/{job}` | api | read | One image job: where it stands, who asked, how many images it made |
+| `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | api | read | One image a job made, through the server, as the job's result names it |
+| `GET` | `/api/v1/studio/videos` | api | read | Video jobs: the presets, and the newest jobs with their progress and results |
+| `GET` | `/api/v1/studio/videos/ui` | api | read | Video jobs as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/videos` | api | act | Apply a preset to a source ({preset, source: {bundle, file}, start_ms?, end_ms?, at_ms?}): a task of the pool; operator only, audited |
+| `GET` | `/api/v1/studio/games` | api | read | Game projects, each with its exports and its newest builds: state, who started it, what it left |
+| `GET` | `/api/v1/studio/games/ui` | api | read | Game projects as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/games/{project}/builds` | api | act | Build a project at a commit ({export, commit}): a task of the pool; operator only, audited |
 
 ### MCP (AI agents)
 
@@ -441,7 +531,10 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry` and `notifications_read`, each listed while its module is on.
+`comms_retry`, `network_act`, `home_act`, `messages_read`, `messages_reply`,
+`study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
+`study_delete_card`, `studio_image_generate`, `studio_video_submit`,
+`studio_build` and `notifications_read`, each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
 ### `POST /api/v1/actions/{id}`
@@ -524,6 +617,34 @@ use case with the status its kind has in the pool's API, or `403` when the
 session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
+
+### `POST /api/v1/network/actions`
+
+An action on a network service ([ADR 28](../adr/0028-network-services.md)), by the id of its `[[services]]` entry. The caller says it was confirmed:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -d '{"action":{"action":"pause_filtering","source":"dns","minutes":15},"confirm":true}' \
+  https://paapeos.homelab.example/api/v1/network/actions
+```
+
+| `action` | Fields | What |
+|---|---|---|
+| `pause_filtering` | `source`, `minutes` (1 to 1440) | stop blocking for a while; it comes back by itself |
+| `resume_filtering` | `source` | block again now |
+| `add_record`, `remove_record` | `source`, `name`, `answer` (an IP address) | a name the filter answers itself |
+| `list_name` | `source`, `name`, `list` (`allow` or `block`) | a name never, or always, blocked |
+| `unlist_name` | `source`, `name` | back to what the lists say |
+| `enrol_device` | `source`, `device` (letters, digits, `-`, `_`) | let a new device in through a way in from outside; **refused unless `[network] remote_access = true`** |
+| `revoke_peer` | `source`, `peer` (its id, as `GET /api/v1/network/access/{id}` lists it) | take a device out; always allowed |
+
+The answer is `{"event": <audit event>}` with the statuses of a restart: 200 done, 403 refused (not an operator, not confirmed, an unknown source, a name that is not a plain DNS name, an answer that is not an IP address), 502 failed at the service, 429 too many actions, 503 no audit log. Names are written to the audit log as given; nothing from a query log ever is.
+
+A successful `enrol_device` also answers `"enrolment": {"device", "peer"?, "format", "config", "expires"?}`: `config` holds the device's secret (a WireGuard file with its private key, or a `tailscale up` command with a single-use key). It is in this answer and nowhere else: paapeOS does not store it, log it or audit it, and the MCP tool `network_act` refuses to enrol, so it never reaches an agent. The web page shows it once, as text and as a QR code.
+
+### `GET /api/v1/network/filters/{id}/queries?limit=50`
+
+What each device asked one filter for: `{"queries": [{"at", "client", "name", "blocked"}]}`. It shows what people browse, so it is **off by default**: `404` until `[network] query_log = true`, and then only for an operator (a viewer gets `403`). Every read is audited with the source's id alone. Queries never reach `/context.md`, the MCP tools, the server's log or the audit log.
 
 ### `GET /api/v1/audit?limit=100`
 

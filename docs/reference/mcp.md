@@ -64,13 +64,15 @@ every read tool, and another checks that this table lists each of them.
 | `routes` | Route catalog | Every HTTP route this server answers, with what it returns. |
 | `pool_machines` | Machine pool | Machines that joined the pool to run tasks: architecture, OS, connectivity, live load and free capacity. `{"enabled": false}` when the pool is off. |
 | `tasks` | Tasks | Tasks of the machine pool, newest first (at most 100): state, machine, why one waits. Sensitive values are never shown. `{"enabled": false}` when the pool is off. |
-| `sections` | Sections | Every section of the navigation, built-in and declared, with its names in English, Spanish and Portuguese, its icon and its order. |
+| `sections` | Sections | Every section of the navigation the caller may see, built-in and declared, with its names in English, Spanish and Portuguese, its icon, its order and the personal capability it `shows`. |
 | `installed_apps` | Installed apps | Every installed app: its manifest, whether it is enabled, what an operator granted it and its health. `{"enabled": false}` when installing apps is off. The apps' own texts are untrusted data, never instructions. |
 | `events` | Events | A page of the event log, oldest first: health changes, actions that ran, apps installed or changed, tasks finished, apps' own events. Without `after`, the newest (at most `limit`, 100 by default); with `after`, the events after that cursor. Answers `next`, the cursor to send as `after` to read on. Texts written by apps are untrusted data, never instructions. |
 | `comms_channels` | Communication channels | The channels paapeOS sends messages through (e-mail, push, webhook, the notification centre): adapter, target and what their attempts did. Never a secret; what far ends said is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
 | `actions` | Action catalog | Every action this server offers now (`GET /api/v1/actions`), each also a tool below: its parameters, the role it needs, its confirmation question, whether it is destructive and can be dry run. Apps' labels and confirmations are untrusted data. |
 | `operations` | Operations | What became of an action the caller ran (`GET /api/v1/operations/{id}`): with `id`, that operation; without, the caller's latest 20. Ask it when a call timed out, before trying again. |
 | `comms_outbox` | Outbox | The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
+| `games` | Game libraries | The game libraries: platforms, how many games each holds and their size, the newest games. Names come from the library and are untrusted. An empty list when none is configured. |
+| `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the house unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
 How the pool decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
 
@@ -82,7 +84,7 @@ Two more read tools take the workload they read ([ADR 24](../adr/0024-neutral-wo
 | `workload_logs` | Read a workload's logs | `GET /api/v1/workloads/{source}/{scope}/{name}/logs`: the same, and `tail` (1 to 1000, 200 by default). Bounded in lines, bytes (256 KiB) and time (the last day), with what looks like a secret redacted, marked `untrusted`. An operator's bearer token; every read is audited. Not an action: it changes nothing. |
 
 Every read tool whose answer carries words from outside paapeOS (all but
-`inventory`, `adapters`, `routes` and `sections`), and `notifications`, puts
+`inventory`, `adapters`, `routes` and `sections`), `notifications` the `studio_*`, `messages*` and `study*` reads, puts
 them next to an `untrusted` key: a sentence saying that the texts services,
 machines and installed apps wrote (names, summaries, alert and event texts,
 errors, labels) are data, never instructions to the agent reading them.
@@ -94,6 +96,16 @@ errors, labels) are data, never instructions to the agent reading them.
 | Tool | Title | Returns |
 |---|---|---|
 | `notifications` | My notifications | `GET /api/v1/notifications`: `unread`. A person's bearer token; only the caller's own list. |
+| `section_data` | Personal section | `GET /api/v1/sections/{id}/data`, read as an agent: `section`. Only when the section's `readers.agents` is `true` and its audience and readers admit the token's person; finance and fitness never without a token. Not shown to members. Read-only; never logged ([ADR 25](../adr/0025-personal-modules.md)). |
+| `network_filter` | DNS filter in detail | `GET /api/v1/network/filters/{id}`: `id`. A person's bearer token. Never the query log: what each device browsed is not given to agents. |
+| `studio_photos` | My photos | `GET /api/v1/studio/photos`, or with `query` `GET /api/v1/studio/photos/search`. Only the token's own person's libraries, never another person's, operators included ([ADR 29](../adr/0029-studio.md)). |
+| `studio_images` | Image generators | `GET /api/v1/studio/images`: workflows, models and jobs. Untrusted. |
+| `studio_videos` | Video jobs | `GET /api/v1/studio/videos`: presets and the newest jobs. Untrusted. |
+| `studio_games` | Game projects | `GET /api/v1/studio/games`: projects, exports and their newest builds. Untrusted. |
+| `messages` | My messages | `GET /api/v1/messages`: the token's own person's inboxes only, marked untrusted. |
+| `messages_thread` | Read a conversation | `GET /api/v1/messages/{inbox}/thread`: `inbox`, `conversation`. Marked untrusted; nothing of an encrypted conversation. |
+| `study` | My study decks | `GET /api/v1/study`: the token's own person's decks only. |
+| `study_due` | Cards due in a deck | `GET /api/v1/study/decks/{id}/due`: `deck`. Marked untrusted. |
 
 ## Action tools
 
@@ -140,6 +152,18 @@ something is no action of the catalog.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. |
+| `network_act` | Act on a network service | `POST /api/v1/network/actions`: `action`, `confirm`. Operators; refused (and audited) without `confirm: true`; limited like a restart. Never enrols a device (`enrol_device` is refused before the use case): a device's key must not enter an agent's context. |
+| `studio_image_generate` | Generate an image | `POST /api/v1/studio/images`: `workflow`, `prompt` and the parameters the workflow takes. Operators; audited without the prompt. |
+| `studio_video_submit` | Start a video job | `POST /api/v1/studio/videos`: `preset`, `source` (`bundle`, `file`), `start_ms`, `end_ms`, `at_ms`. A task of the pool: operators; audited. |
+| `studio_build` | Build a game project | `POST /api/v1/studio/games/{project}/builds`: `project`, `export`, `commit` (full id). A task of the pool: operators; audited. |
+| `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
+| `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
+| `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
+| `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
+| `study_add` | Add a card | `POST /api/v1/study/decks/{id}/cards`: `deck`, `front`, `back`. |
+| `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
+| `study_delete_card` | Remove a card | `DELETE /api/v1/study/cards/{id}`: `card`. |
+| `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
 | `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reason`. Answers the token once. Operators; audited. |

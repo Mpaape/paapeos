@@ -32,7 +32,9 @@ qrcodegen = "1.8"
 # A fake identity provider signs real tokens in the single sign-on tests.
 base64 = "0.23"
 ed25519-dalek = { version = "3", default-features = false }
+paapeos-providers.workspace = true
 paapeos-store.workspace = true
+reqwest.workspace = true
 toml.workspace = true
 tokio.workspace = true
 tower = { version = "0.5", features = ["util"] }

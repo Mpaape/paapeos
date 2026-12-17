@@ -403,7 +403,7 @@ impl Texts<'_> {
 }
 
 /// How a task's state is coloured.
-fn task_health(state: TaskState) -> Health {
+pub(super) fn task_health(state: TaskState) -> Health {
     match state {
         TaskState::Succeeded | TaskState::Running | TaskState::Reserved | TaskState::Dispatched => {
             Health::Up

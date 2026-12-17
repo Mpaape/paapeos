@@ -17,6 +17,8 @@ paapeos-core.workspace = true
 redb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The artifacts' digests (ADR 29).
+sha2.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

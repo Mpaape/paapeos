@@ -177,6 +177,45 @@ fn comms_error(error: crate::comms::CommsError) -> ErrorBody {
     }
 }
 
+fn studio_error(error: crate::studio::StudioError) -> ErrorBody {
+    use crate::studio::StudioErrorKind;
+    let body = |kind| ErrorBody::new(kind, error.message.clone());
+    match error.kind {
+        StudioErrorKind::Forbidden => body(ErrorKind::Forbidden).needs("role operator"),
+        StudioErrorKind::NotFound => body(ErrorKind::NotFound),
+        StudioErrorKind::Invalid => body(ErrorKind::Invalid),
+        StudioErrorKind::NotConfigured => body(ErrorKind::NotConfigured).needs("[studio]"),
+        StudioErrorKind::TooMany => body(ErrorKind::TooMany),
+        StudioErrorKind::Failed => body(ErrorKind::Failed),
+        StudioErrorKind::NotAudited => body(ErrorKind::Unavailable),
+    }
+}
+
+fn messages_error(refusal: paapeos_core::messages::MessagesRefusal) -> ErrorBody {
+    use paapeos_core::messages::MessagesRefusalKind as Kind;
+    let kind = match refusal.kind {
+        Kind::Anonymous => ErrorKind::Unauthorized,
+        Kind::NotFound => ErrorKind::NotFound,
+        Kind::Invalid => ErrorKind::Invalid,
+        Kind::Encrypted => ErrorKind::State,
+        Kind::TooMany => ErrorKind::TooMany,
+        _ => ErrorKind::Failed,
+    };
+    ErrorBody::new(kind, refusal.message)
+}
+
+fn study_error(refusal: paapeos_core::study::StudyRefusal) -> ErrorBody {
+    use paapeos_core::study::StudyRefusalKind as Kind;
+    let kind = match refusal.kind {
+        Kind::Anonymous => ErrorKind::Unauthorized,
+        Kind::NotFound => ErrorKind::NotFound,
+        Kind::Invalid => ErrorKind::Invalid,
+        Kind::Full => ErrorKind::State,
+        _ => ErrorKind::Unavailable,
+    };
+    ErrorBody::new(kind, refusal.message)
+}
+
 fn off(setting: &str, what: &str) -> ErrorBody {
     ErrorBody::new(ErrorKind::Disabled, format!("{what} is off on this server")).needs(setting)
 }
@@ -257,16 +296,15 @@ fn check(
                 .as_str()
                 .is_some_and(|text| param.choices.iter().any(|choice| choice == text)),
             ParamKind::Object => {
-                let wants_list = param
+                let wanted = param
                     .schema
                     .as_ref()
                     .and_then(|schema| schema.get("type"))
-                    .and_then(Value::as_str)
-                    == Some("array");
-                if wants_list {
-                    value.is_array()
-                } else {
-                    value.is_object()
+                    .and_then(Value::as_str);
+                match wanted {
+                    Some("array") => value.is_array(),
+                    Some("number") => value.is_number(),
+                    _ => value.is_object(),
                 }
             }
             ParamKind::Unknown => false,
@@ -348,6 +386,59 @@ struct UpdateArguments {
     grants: Option<paapeos_core::apps::Grants>,
 }
 
+/// A conversation of an inbox, with what the action on it takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConversationArguments {
+    inbox: String,
+    conversation: String,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameArgument {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewCardArguments {
+    deck: u64,
+    front: String,
+    back: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewArguments {
+    card: u64,
+    grade: paapeos_core::study::Grade,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeckArgument {
+    deck: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardArgument {
+    card: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildArguments {
+    project: String,
+    export: String,
+    commit: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeliveryArgument {
@@ -387,6 +478,20 @@ impl Service {
             self.installed_apps().is_some_and(|apps| apps.enabled())
         } else if id.starts_with("comms_") {
             self.comms().is_some()
+        } else if id == NETWORK_ACT {
+            !self.providers.filters.is_empty() || !self.providers.access.is_empty()
+        } else if id == HOME_ACT {
+            self.providers.home.is_some()
+        } else if id.starts_with("messages_") {
+            !self.providers.inboxes.is_empty()
+        } else if id.starts_with("study_") {
+            self.study.is_some()
+        } else if id == STUDIO_IMAGE {
+            !self.studio.workflows.is_empty()
+        } else if id == STUDIO_VIDEO {
+            self.studio.videos.configured() && self.pool().is_some()
+        } else if id == STUDIO_BUILD {
+            self.studio.games.configured() && self.pool().is_some()
         } else if id == NOTIFICATIONS_READ {
             self.notifier().is_some()
         } else {
@@ -593,6 +698,29 @@ impl Service {
         }
         match spec.id.as_str() {
             RESTART => self.run_restart(actor, arguments).await,
+            NETWORK_ACT => self.run_network(actor, arguments).await,
+            HOME_ACT => self.run_home(actor, arguments).await,
+            id if id.starts_with("messages_") => self.run_messages(actor, id, arguments).await,
+            id if id.starts_with("study_") => self.run_study(actor, id, arguments).await,
+            STUDIO_IMAGE => {
+                let request = read(&arguments)?;
+                let generated = self.generate_image(actor, &request).await;
+                Ok(done(json_of(&generated.map_err(studio_error)?)))
+            }
+            STUDIO_VIDEO => {
+                let request = read(&arguments)?;
+                let submitted = self.submit_video(actor, &request).await;
+                Ok(done(json_of(&submitted.map_err(studio_error)?)))
+            }
+            STUDIO_BUILD => {
+                let build: BuildArguments = read(&arguments)?;
+                let request = paapeos_core::studio::games::BuildRequest {
+                    export: build.export,
+                    commit: build.commit,
+                };
+                let submitted = self.build_game(actor, &build.project, &request).await;
+                Ok(done(json_of(&submitted.map_err(studio_error)?)))
+            }
             id if id.starts_with("pool_") => {
                 let Some(pool) = self.pool() else {
                     return Err(off("[pool] enabled", "the machine pool").into());
@@ -771,21 +899,187 @@ impl Service {
                     }),
                 }
             }
-            Err(ActionError::TooMany { retry_after }) => Err(ErrorBody::new(
+            Err(error) => Err(self.not_carried_out(error).into()),
+        }
+    }
+
+    /// Why an action was neither refused nor carried out, as an envelope.
+    fn not_carried_out(&self, error: ActionError) -> ErrorBody {
+        match error {
+            ActionError::TooMany { retry_after } => ErrorBody::new(
                 ErrorKind::TooMany,
                 ActionError::TooMany { retry_after }.to_string(),
             )
-            .retry_after(retry_after.as_secs())
-            .into()),
-            Err(ActionError::NotAudited(message)) => {
-                let body = if self.audit_log.is_none() {
-                    ErrorBody::new(ErrorKind::NotConfigured, message).needs("an audit log")
-                } else {
-                    ErrorBody::new(ErrorKind::Unavailable, message)
-                };
-                Err(body.into())
+            .retry_after(retry_after.as_secs()),
+            ActionError::NotAudited(message) if self.audit_log.is_none() => {
+                ErrorBody::new(ErrorKind::NotConfigured, message).needs("an audit log")
             }
+            ActionError::NotAudited(message) => ErrorBody::new(ErrorKind::Unavailable, message),
         }
+    }
+
+    /// Acts on a network service (ADR 28). Enrolling a device is refused
+    /// here, before its use case: the answer would hold the device's private
+    /// key, which an operation must not keep nor an agent read.
+    async fn run_network(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use paapeos_core::network::{ActionRequest, NetworkAction};
+        let request: ActionRequest = read(&arguments)?;
+        if matches!(request.action, NetworkAction::EnrolDevice { .. }) {
+            return Err(ErrorBody::new(
+                ErrorKind::Invalid,
+                "enrolling a device gives back its private key, which is neither kept in an operation nor given to an agent: enrol it from the Network page, POST /api/v1/network/actions or paapeos net enrol",
+            )
+            .needs("action")
+            .into());
+        }
+        let confirmed = request.confirm;
+        let event = self
+            .network_act(actor, request)
+            .await
+            .map_err(|error| self.not_carried_out(error))?
+            .event;
+        // The audit event, under `event` as the route answers it.
+        let result = Some(json!({ "event": event }));
+        let ran = |state, detail| {
+            Ok(Ran {
+                state,
+                detail,
+                result: result.clone(),
+            })
+        };
+        match &event.outcome {
+            AuditOutcome::Succeeded => ran(OperationState::Succeeded, None),
+            AuditOutcome::Failed(reason) => ran(OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let body = if !actor.role.may_act() {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
+                } else if !confirmed {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("action")
+                };
+                Err(Refused { body, result })
+            }
+            _ => ran(OperationState::Uncertain, None),
+        }
+    }
+
+    /// Acts on a device of the smart home (ADR 26): the use case decides
+    /// what is allowed and what must be confirmed, and audits every attempt.
+    async fn run_home(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let request: paapeos_core::home::HomeActionRequest = read(&arguments)?;
+        let answer = self
+            .home_act(actor, &request)
+            .await
+            .map_err(|error| self.not_carried_out(error))?;
+        let result = Some(json_of(&answer));
+        let (state, detail) = match &answer.event.outcome {
+            AuditOutcome::Succeeded => (OperationState::Succeeded, None),
+            AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let body = if !actor.role.may_act() {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
+                } else if answer.needs_confirmation {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("device")
+                };
+                return Err(Refused { body, result });
+            }
+            _ => (OperationState::Uncertain, None),
+        };
+        Ok(Ran {
+            state,
+            detail,
+            result,
+        })
+    }
+
+    /// Acts on the caller's own inbox (ADR 26).
+    async fn run_messages(
+        &self,
+        actor: &Principal,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let which: ConversationArguments = read(&arguments)?;
+        let result = if id == MESSAGES_READ {
+            let request = paapeos_core::messages::ReadRequest {
+                conversation: which.conversation,
+                message: which.message,
+            };
+            self.mark_read(Some(actor), &which.inbox, &request)
+                .await
+                .map_err(messages_error)?;
+            json!({ "read": true })
+        } else {
+            let request = paapeos_core::messages::ReplyRequest {
+                conversation: which.conversation,
+                text: which.text,
+            };
+            json_of(
+                &self
+                    .reply(Some(actor), &which.inbox, &request)
+                    .await
+                    .map_err(messages_error)?,
+            )
+        };
+        Ok(done(result))
+    }
+
+    /// Acts on the caller's own study decks (ADR 26).
+    async fn run_study(
+        &self,
+        actor: &Principal,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use paapeos_core::study::{CardId, DeckId};
+        let who = Some(actor);
+        let result = match id {
+            STUDY_NEW_DECK => {
+                let deck: NameArgument = read(&arguments)?;
+                let made = self.create_deck(who, &deck.name).await;
+                json_of(&made.map_err(study_error)?)
+            }
+            STUDY_ADD => {
+                let card: NewCardArguments = read(&arguments)?;
+                let added = self
+                    .add_card(who, DeckId(card.deck), &card.front, &card.back)
+                    .await;
+                json_of(&added.map_err(study_error)?)
+            }
+            STUDY_REVIEW => {
+                let answer: ReviewArguments = read(&arguments)?;
+                let reviewed = self
+                    .review_card(who, CardId(answer.card), answer.grade)
+                    .await;
+                json_of(&reviewed.map_err(study_error)?)
+            }
+            STUDY_DELETE_DECK => {
+                let which: DeckArgument = read(&arguments)?;
+                self.delete_deck(who, DeckId(which.deck))
+                    .await
+                    .map_err(study_error)?;
+                json!({ "removed": which.deck })
+            }
+            _ => {
+                let which: CardArgument = read(&arguments)?;
+                self.delete_card(who, CardId(which.card))
+                    .await
+                    .map_err(study_error)?;
+                json!({ "removed": which.card })
+            }
+        };
+        Ok(done(result))
     }
 
     /// What `spec` would do with `arguments`, changing nothing.
