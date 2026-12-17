@@ -15,9 +15,37 @@ pub const NAME_MAX: usize = 255;
 
 /// The names Windows keeps for devices: a file may not be called so, with
 /// or without an extension, in any case.
-const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+const RESERVED: [&str; 30] = [
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{b9}",
+    "COM\u{b2}",
+    "COM\u{b3}",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{b9}",
+    "LPT\u{b2}",
+    "LPT\u{b3}",
+    "CONIN$",
+    "CONOUT$",
 ];
 
 /// Why a path or a name was refused.
@@ -273,6 +301,19 @@ mod tests {
         let deep = vec!["a"; DEPTH_MAX + 1].join("/");
         assert_eq!(RelPath::parse(&deep), Err(PathError::TooLong));
         assert_eq!(RelPath::parse(&"a/".repeat(3000)), Err(PathError::TooLong));
+    }
+
+    #[test]
+    fn every_name_windows_keeps_is_refused() {
+        for name in [
+            "COM\u{b9}",
+            "com\u{b2}.txt",
+            "LPT\u{b3}",
+            "CONIN$",
+            "conout$.log",
+        ] {
+            assert_eq!(RelPath::parse(name), Err(PathError::Reserved), "{name}");
+        }
     }
 
     #[test]
