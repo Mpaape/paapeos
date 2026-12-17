@@ -233,14 +233,14 @@ pub enum Command {
     /// desktop app would, and draw its screen.
     Open {
         /// The place, as the screen's JSON carries it, such as
-        /// '{"kind": "task", "task": 7}'.
+        /// `'{"kind": "task", "task": 7}'`.
         target: String,
     },
     /// Run a command a screen carries (a button or a form), as a phone or
     /// desktop app would: the command as JSON, the form's fields by name.
     Command {
         /// The command, as the screen's JSON carries it, such as
-        /// '{"action": "cancel_task", "task": 7}'.
+        /// `'{"action": "cancel_task", "task": 7}'`.
         command: String,
         /// A field of the form, as NAME=VALUE; repeat for each.
         #[arg(long = "field", value_name = "NAME=VALUE")]
