@@ -56,7 +56,7 @@ One message on one channel. Its states:
 
 | State | Meaning |
 |---|---|
-| `pending` | Waiting for `due_at`: new, held by quiet hours or the rate limit (`last` says which), or deferred until its next attempt. |
+| `pending` | Waiting for `due_at`: new, held by quiet hours, the rate limit or a channel that could not be reached a moment ago (`last` says which), or deferred until its next attempt. |
 | `batched` | Collected for the digest that goes at `due_at`. |
 | `sending` | Handed to the channel; the outcome is not recorded yet. |
 | `delivered` | The far end took it. |
@@ -80,7 +80,7 @@ Each attempt ends with an outcome: `delivered`, `deferred` (with
 | `protocol` | The far end did not speak the protocol (garbage, a line or reply too long, data injected after `STARTTLS`). |
 | `invalid` | The message cannot be expressed on this channel. |
 | `interrupted` | The hand-over may have happened; the delivery becomes `uncertain`. |
-| `held` | Quiet hours or the rate limit; nothing was tried. |
+| `held` | Quiet hours, the rate limit, or its channel could not be reached a moment ago (held for `[comms.retry] base_seconds`); nothing was tried. |
 
 A `deferred` outcome is tried again after `base_seconds × 2^(attempt−1)`,
 at most `max_seconds`, cut by jitter to between half and all of it, and at

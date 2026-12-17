@@ -56,7 +56,10 @@ The constraints:
    `digest`, is collected and sent as one message per channel and address
    at `[comms.digest]` time (08:00 UTC daily by default); `[comms.retry]`
    tries a deferred delivery again with exponential backoff and jitter
-   (8 attempts from 30 seconds up to an hour by default).
+   (8 attempts from 30 seconds up to an hour by default). Once a channel
+   cannot be reached (`unreachable` or `timeout`), the rest of its due
+   deliveries are held for `base_seconds` without an attempt, so one dead
+   server does not keep the other channels waiting a timeout per message.
 
 4. **Channels are adapters behind one port**, `paapeos_core::ports::Channel`.
    `paapeos-providers::comms` has three: `smtp` (pure Rust, rustls,

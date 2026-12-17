@@ -6,7 +6,7 @@ use paapeos_core::comms::{
     NewDelivery, NewMessage, Outcome, Reason,
 };
 use paapeos_core::model::AuditOutcome;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most deliveries one pass takes.
 const BATCH: usize = 100;
@@ -31,7 +31,10 @@ pub struct TickReport {
 /// What became of one delivery.
 enum Done {
     Delivered,
-    Deferred,
+    /// Deferred; `unreachable` when its channel could not be reached.
+    Deferred {
+        unreachable: bool,
+    },
     Held,
     Dead,
     Uncertain,
@@ -125,10 +128,30 @@ impl Comms {
         } else {
             pending
         };
+        // A channel that could not be reached is not tried again in this
+        // pass: each try may cost its whole timeout, and the worker sends
+        // one delivery at a time, so the other channels would wait.
+        let mut unreachable: BTreeSet<String> = BTreeSet::new();
         for delivery in pending {
-            match self.deliver(delivery).await? {
+            let done = if unreachable.contains(&delivery.channel) {
+                let until = now + self.settings.retry.base_seconds.max(1);
+                self.hold(
+                    &delivery,
+                    until,
+                    "held: its channel could not be reached a moment ago",
+                )
+                .await?
+            } else {
+                let channel = delivery.channel.clone();
+                let done = self.deliver(delivery).await?;
+                if matches!(done, Done::Deferred { unreachable: true }) {
+                    unreachable.insert(channel);
+                }
+                done
+            };
+            match done {
                 Done::Delivered => report.delivered += 1,
-                Done::Deferred => report.deferred += 1,
+                Done::Deferred { .. } => report.deferred += 1,
                 Done::Held => report.held += 1,
                 Done::Dead => report.dead += 1,
                 Done::Uncertain => report.uncertain += 1,
@@ -341,7 +364,15 @@ impl Comms {
                     .retry
                     .backoff(attempts, jitter_seed(delivery.id.0, attempts))
                     .max(retry_after.unwrap_or(0));
-                (DeliveryState::Pending, now + wait, Done::Deferred)
+                let unreachable = matches!(
+                    outcome.reason(),
+                    Some(Reason::Unreachable | Reason::Timeout)
+                );
+                (
+                    DeliveryState::Pending,
+                    now + wait,
+                    Done::Deferred { unreachable },
+                )
             }
             Outcome::Deferred { .. } | Outcome::Failed { .. } => {
                 (DeliveryState::Dead, delivery.due_at, Done::Dead)

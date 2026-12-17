@@ -28,6 +28,7 @@ struct Wire {
     handed: Mutex<Vec<DeliveryId>>,
     answers: Mutex<VecDeque<Outcome>>,
     refuse_prepare: Mutex<Option<Outcome>>,
+    prepared: std::sync::atomic::AtomicUsize,
     hang_in_prepare: AtomicBool,
     hang_before_handing: AtomicBool,
     hang_after_handing: AtomicBool,
@@ -94,6 +95,7 @@ impl Channel for TestChannel {
     }
 
     async fn prepare(&self, envelope: &Envelope) -> Result<Box<dyn PreparedDelivery>, Outcome> {
+        self.wire.prepared.fetch_add(1, Ordering::SeqCst);
         if self.wire.hang_in_prepare.load(Ordering::SeqCst) {
             self.wire.hang().await;
         }
@@ -978,4 +980,48 @@ async fn events_become_messages_only_where_allowed() {
         .await
         .unwrap();
     assert_eq!(outbox.entries.len(), 2, "no duplicate");
+}
+
+#[tokio::test]
+async fn a_channel_that_cannot_be_reached_is_not_tried_again_in_the_same_pass() {
+    // Each try of an unreachable mail server costs a full timeout (30
+    // seconds by default, up to two minutes for SMTP), and the worker
+    // sends one delivery at a time: trying every waiting delivery of that
+    // server in one pass would keep the other channels waiting.
+    let mut settings = settings();
+    settings.routes[0].channels.push("centre".into());
+    let lab = lab(settings);
+    for _ in 0..5 {
+        lab.comms
+            .publish("x", message(MessageKind::Alert, Priority::High))
+            .await
+            .unwrap();
+    }
+    *lab.wire.refuse_prepare.lock().unwrap() = Some(Outcome::deferred(
+        Reason::Unreachable,
+        "connection timed out",
+    ));
+    let report = lab.comms.tick().await.unwrap();
+    assert_eq!(lab.wire.prepared.load(Ordering::SeqCst), 1, "{report:?}");
+    assert_eq!(report.delivered, 5, "the centre is not held up: {report:?}");
+    assert_eq!((report.deferred, report.held), (1, 4), "{report:?}");
+    // The held ones were not tried: no attempt counted, due again soon.
+    let held = lab
+        .comms
+        .outbox(None, Some("pending"), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(held.entries.len(), 5);
+    assert_eq!(
+        held.entries
+            .iter()
+            .filter(|entry| entry.delivery.attempts == 0)
+            .count(),
+        4
+    );
+    assert_eq!(lab.comms.tick().await.unwrap(), TickReport::default());
+    lab.clock.set(NOW + 10);
+    *lab.wire.refuse_prepare.lock().unwrap() = None;
+    let later = lab.comms.tick().await.unwrap();
+    assert!(later.delivered >= 4, "{later:?}");
 }
