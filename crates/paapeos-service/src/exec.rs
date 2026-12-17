@@ -535,11 +535,46 @@ fn setup(
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let said: Vec<&str> = stderr
+    Err(said_by(&stderr, secret.value))
+}
+
+/// What a program said when it failed: its `error:` lines (or all of
+/// them), without colours and without a line that holds the secret.
+fn said_by(stderr: &str, secret: &str) -> String {
+    let plain = strip_ansi(stderr);
+    let lines: Vec<&str> = plain
         .lines()
-        .filter(|line| !line.contains(secret.value))
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.contains(secret))
         .collect();
-    Err(said.join(" ").trim().to_string())
+    let errors: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.starts_with("error:"))
+        .collect();
+    if errors.is_empty() {
+        lines.join(" ")
+    } else {
+        errors.join(" ")
+    }
+}
+
+/// Text without terminal colour sequences (`ESC [ ... letter`).
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(windows)]

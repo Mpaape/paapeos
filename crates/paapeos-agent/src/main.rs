@@ -270,6 +270,7 @@ fn work(cli: Cli, stop: Stop) -> i32 {
             return 1;
         }
     };
+    let service = matches!(stop, Stop::Service(_));
     let result = runtime.block_on(dispatch(cli, stop));
     // Whatever is still running (a report that cannot be delivered) is
     // abandoned: the server settles it by its lease.
@@ -277,8 +278,12 @@ fn work(cli: Cli, stop: Stop) -> i32 {
     match result {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("error: {error:#}");
-            tracing::error!("{error:#}");
+            if service {
+                // A service has no terminal: its log says why it stopped.
+                tracing::error!("{error:#}");
+            } else {
+                eprintln!("error: {error:#}");
+            }
             if error.downcast_ref::<AgentError>().is_some() {
                 EXIT_REVOKED
             } else {

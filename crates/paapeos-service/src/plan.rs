@@ -521,8 +521,10 @@ fn check(
     let Some(manager) = system.manager else {
         return Err(Refusal::NoManager(format!(
             "no service manager this installer knows runs here (systemd or OpenRC); nothing was \
-             changed. Start it at boot with what this system uses, as a user without \
-             privileges, running: {}",
+             changed. By hand: copy this program to {}, create an account without privileges \
+             that owns {}, and have this system start, as that account, at boot: {}",
+            layout.binary.display(),
+            layout.data.display(),
             (description.by_hand)(layout)
         )));
     };

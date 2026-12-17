@@ -318,3 +318,11 @@ fn setup_gets_its_secret_through_the_environment_only() {
     let failure = execute(&plan, &[], TEST, &mut Vec::new()).unwrap_err();
     assert!(failure.error.contains("DEMO_TOKEN was not given"));
 }
+
+#[test]
+fn what_a_failed_setup_said_is_its_errors_without_colours() {
+    let stderr = "\u{1b}[2m2026\u{1b}[0m \u{1b}[33m WARN\u{1b}[0m plain http\nerror: cannot reach the server\n\u{1b}[31mERROR\u{1b}[0m cannot reach the server\n";
+    assert_eq!(said_by(stderr, "s3cret"), "error: cannot reach the server");
+    assert_eq!(said_by("refused\n", "s3cret"), "refused");
+    assert_eq!(said_by("error: s3cret is bad\n", "s3cret"), "");
+}
