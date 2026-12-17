@@ -336,7 +336,10 @@ impl Smb {
     }
 
     /// Runs `work` on the session, signing in when there is none, and once
-    /// more on a new session when the old one was lost.
+    /// more on a new session when the old one was lost, all within the
+    /// adapter's time limit. The session is taken out while `work` runs: a
+    /// call that is cancelled (by this limit, or by a caller that gave up)
+    /// drops it, so a session left half way is never used again.
     async fn with_session<T>(
         &self,
         work: impl for<'a> Fn(
@@ -345,28 +348,39 @@ impl Smb {
             Box<dyn std::future::Future<Output = Result<T, smb2::Error>> + Send + 'a>,
         >,
     ) -> ProviderResult<T> {
-        let mut held = self.session.lock().await;
-        for attempt in 0..2 {
-            if held.is_none() {
-                *held = Some(self.connect().await?);
-            }
-            let Some(session) = held.as_mut() else {
-                continue;
-            };
-            match work(session).await {
-                Ok(value) => return Ok(value),
-                Err(error) if lost(&error) && attempt == 0 => *held = None,
-                Err(error) => {
-                    if lost(&error) {
-                        *held = None;
+        let attempts = async {
+            let mut held = self.session.lock().await;
+            for attempt in 0..2 {
+                let mut session = match held.take() {
+                    Some(session) => session,
+                    None => self.connect().await?,
+                };
+                match work(&mut session).await {
+                    Ok(value) => {
+                        *held = Some(session);
+                        return Ok(value);
                     }
-                    return Err(smb_error(&error));
+                    // The session is dropped: the next attempt signs in again.
+                    Err(error) if lost(&error) && attempt == 0 => {}
+                    Err(error) => {
+                        if !lost(&error) {
+                            *held = Some(session);
+                        }
+                        return Err(smb_error(&error));
+                    }
                 }
             }
-        }
-        Err(ProviderError::Unreachable(format!(
-            "{ADAPTER}: the server could not be read"
-        )))
+            Err(ProviderError::Unreachable(format!(
+                "{ADAPTER}: the server could not be read"
+            )))
+        };
+        tokio::time::timeout(self.settings.timeout, attempts)
+            .await
+            .unwrap_or_else(|_| {
+                Err(ProviderError::Timeout(format!(
+                    "{ADAPTER}: the server did not answer in time"
+                )))
+            })
     }
 
     /// What `path` is, refusing a link.

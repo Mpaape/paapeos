@@ -892,6 +892,13 @@ fn folder(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
     files_source(entry, Arc::new(crate::folder::Folder::new(path)))
 }
 
+/// How long one call of an SMB source may take: the HTTP time limit, which
+/// is below the use cases' own (a second more), so the adapter gives up,
+/// and drops its session, before the call is cut from above.
+fn smb_timeout(http: &HttpSettings) -> std::time::Duration {
+    std::time::Duration::from_secs(http.timeout_seconds.max(1))
+}
+
 fn smb(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     use crate::smb::{Encryption, Smb, SmbSettings};
     let encryption = match entry
@@ -917,7 +924,7 @@ fn smb(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
         &domain,
         required_token(entry)?,
         encryption,
-        std::time::Duration::from_secs(cx.http.timeout_seconds.max(1) * 2),
+        smb_timeout(cx.http),
     )?;
     files_source(entry, Arc::new(Smb::new(settings)))
 }
@@ -1562,6 +1569,19 @@ mod tests {
         }
         let relative = "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"files\"\nperson = \"ana\"\n";
         assert!(built(relative).err().unwrap().contains("absolute"));
+    }
+
+    #[test]
+    fn an_smb_call_gives_up_before_the_use_case_does() {
+        for seconds in [0, 1, 5, 30] {
+            let http = HttpSettings {
+                timeout_seconds: seconds,
+                ..HttpSettings::default()
+            };
+            // paaped gives each use case the HTTP time limit and a second.
+            let use_case = std::time::Duration::from_secs(seconds.max(1) + 1);
+            assert!(smb_timeout(&http) < use_case, "{seconds}");
+        }
     }
 
     #[test]
