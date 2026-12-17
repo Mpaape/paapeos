@@ -1988,3 +1988,5 @@
 "trust.linux.1" = "paapeos trust install --dry-run"
 "trust.linux.2" = "sudo paapeos trust install"
 "trust.linux.3" = "Firefox guarda su propia lista: activa security.enterprise_roots.enabled o importa allí el certificado."
+"trust.qr_note" = "La huella como código QR, para leerla con un dispositivo que ya inició sesión."
+"device.house_fingerprint" = "El certificado de la casa (SHA-256): compáralo con lo que muestra el nuevo dispositivo en Confiar en este dispositivo"

@@ -67,6 +67,11 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the house's certificates (ADR 33) |
+| `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
+| `GET` | `/trust` | page | public | Trust this device: the house's authority, its fingerprint, the one right step for the reader's system |
+| `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
+| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
@@ -141,6 +146,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
 | `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
+| `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the house's certificates, what to look at |
+| `GET` | `/api/v1/security/services/{id}` | api | read | One service's reach: declared, seen, routes, findings, what is not known |
+| `GET` | `/api/v1/trust` | api | public | The house's authority, public data only: subject, SHA-256 fingerprint, end, PEM |
 | `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
 | `GET` | `/api/v1/ml` | api | read | Model sources and their models |
 | `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |

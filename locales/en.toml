@@ -1988,3 +1988,5 @@
 "trust.linux.1" = "paapeos trust install --dry-run"
 "trust.linux.2" = "sudo paapeos trust install"
 "trust.linux.3" = "Firefox keeps its own list: turn on security.enterprise_roots.enabled, or import the certificate there."
+"trust.qr_note" = "The fingerprint as a QR code, to read with a device that is already signed in."
+"device.house_fingerprint" = "The house's certificate (SHA-256): compare it with what the new device shows under Trust this device"

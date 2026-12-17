@@ -799,6 +799,9 @@ pub(crate) enum ApproveView<'a> {
     Confirm {
         /// The request.
         waiting: WaitingDevice,
+        /// The house authority's fingerprint, for the new device to compare
+        /// with what its Trust page shows (ADR 33).
+        house: Option<String>,
         /// Who decides, with the role their session acts with.
         approver: Principal,
         /// Whether the caller can send the form: a browser session.
@@ -865,7 +868,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                 }
                 p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
             },
-            ApproveView::Confirm { waiting, approver, may_decide, remembers, provider } => {
+            ApproveView::Confirm { waiting, house, approver, may_decide, remembers, provider } => {
                 p class="lead" { (cx.t("device.confirm_lead")) }
                 section class="shelf" {
                     dl class="approve-facts" {
@@ -883,6 +886,10 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                         dd { (format::timestamp(&time::rfc3339(waiting.requested_at))) }
                         dt { (cx.t("device.grant")) }
                         dd { (approver.name) }
+                        @if let Some(house) = house {
+                            dt { (cx.t("device.house_fingerprint")) }
+                            dd { code { (house) } }
+                        }
                     }
                 }
                 @if *may_decide {

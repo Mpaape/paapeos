@@ -4,7 +4,8 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
-    network, pages, personal, pool, session, settings_pages, sso, study, system, workloads,
+    network, pages, personal, pool, security, session, settings_pages, sso, study, system,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -206,6 +207,7 @@ pub fn page_path(module: Module) -> &'static str {
         Module::Code => "/code",
         Module::Agents => "/agents",
         Module::Network => "/network",
+        Module::Security => "/security",
         Module::Infra => "/infra",
         Module::Storage => "/storage",
         Module::Monitoring => "/monitoring",
@@ -250,6 +252,10 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::NetworkFirewall { source } => {
             service_id(source).then(|| format!("/network/firewalls/{source}"))
         }
+        Target::SecurityService { service } => {
+            service_id(service).then(|| format!("/security/services/{service}"))
+        }
+        Target::Trust => Some("/trust".to_string()),
         Target::Settings { part, item } => {
             let slug = paapeos_core::settings::SettingsPart::ALL
                 .contains(part)
@@ -507,6 +513,44 @@ fn core_catalog() -> Vec<Route> {
             "One way into the lab from outside: whether it can work, its devices, and letting one in (operators)",
             || get(pages::network_access),
         ),
+        route(
+            "GET",
+            "/security",
+            Page,
+            "Who may reach each service, what publishes it, and the house's certificates: one sentence, then what to look at (ADR 33)",
+            || get(pages::security),
+        ),
+        route(
+            "GET",
+            "/security/services/{id}",
+            Page,
+            "One service's reach: declared, seen, each finding with its correction; forms for operators",
+            || get(pages::security_service),
+        ),
+        route(
+            "GET",
+            "/trust",
+            Page,
+            "Trust this device: the house's authority, its fingerprint, and the one right step for the reader's system",
+            || get(security::trust_page),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/trust/house.crt",
+            Page,
+            "The house's authority certificate (PEM), public data only",
+            || get(security::certificate),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/trust/house.mobileconfig",
+            Page,
+            "A configuration profile with the house's authority, for iPhone, iPad and Mac",
+            || get(security::profile),
+        )
+        .with(Access::Public),
         route(
             "GET",
             "/monitoring",
@@ -1003,6 +1047,28 @@ fn core_catalog() -> Vec<Route> {
             "Filesystems and replicated volumes",
             || get(api::api_storage),
         ),
+        route(
+            "GET",
+            "/api/v1/security",
+            Api,
+            "Every service's declared and seen reach, the house's certificates, and what to look at (ADR 33)",
+            || get(security::api),
+        ),
+        route(
+            "GET",
+            "/api/v1/security/services/{id}",
+            Api,
+            "One service's reach: declared, seen, routes, findings and what is not known",
+            || get(security::api_service),
+        ),
+        route(
+            "GET",
+            "/api/v1/trust",
+            Api,
+            "The house's authority, public data only: subject, SHA-256 fingerprint, end, PEM",
+            || get(security::api_trust),
+        )
+        .with(Access::Public),
         route(
             "GET",
             "/api/v1/network",
