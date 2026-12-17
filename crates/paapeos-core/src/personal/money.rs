@@ -99,6 +99,15 @@ impl Decimal {
         Some(Decimal { units, scale }.normalized())
     }
 
+    /// The exact difference, or `None` when it does not fit.
+    #[must_use]
+    pub fn checked_sub(self, other: Decimal) -> Option<Decimal> {
+        self.checked_add(Decimal {
+            units: other.units.checked_neg()?,
+            scale: other.scale,
+        })
+    }
+
     /// Text with exactly `places` digits after the point, the last one
     /// rounded half away from zero when the number has more, and the
     /// integer part grouped by three with `group`: `(2, '.', ',')` writes
@@ -372,6 +381,10 @@ mod tests {
         assert_eq!(sum, d("1"));
         assert_eq!(d("0.1").checked_add(d("0.2")).unwrap().to_string(), "0.3");
         assert_eq!(d("-5.25").checked_add(d("5.25")).unwrap(), Decimal::ZERO);
+        assert_eq!(
+            d("80.1").checked_sub(d("80.3")).unwrap().to_string(),
+            "-0.2"
+        );
         let huge = Decimal::new(i128::MAX, 0).unwrap();
         assert!(huge.checked_add(d("1")).is_none());
     }

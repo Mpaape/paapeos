@@ -423,6 +423,21 @@ pub trait FinanceProvider: Send + Sync {
     async fn finance(&self) -> ProviderResult<crate::personal::finance::Finance>;
 }
 
+/// A training log: body weight and workouts. Its data is sensitive (ADR
+/// 25), as a finance manager's.
+#[async_trait]
+pub trait FitnessProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The newest weighings and workouts.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn fitness(&self) -> ProviderResult<crate::personal::fitness::Fitness>;
+}
+
 /// Asks DNS servers for names. Built in, not a capability of a service.
 #[async_trait]
 pub trait DnsClient: Send + Sync {
@@ -1402,6 +1417,8 @@ pub struct Providers {
     pub requests: Vec<Arc<dyn RequestProvider>>,
     /// Every personal finance manager, in configuration order.
     pub finance: Vec<Arc<dyn FinanceProvider>>,
+    /// Every training log, in configuration order.
+    pub fitness: Vec<Arc<dyn FitnessProvider>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

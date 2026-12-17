@@ -11,6 +11,7 @@
 
 pub mod audience;
 pub mod finance;
+pub mod fitness;
 pub mod money;
 
 use crate::service::Capability;
@@ -38,6 +39,11 @@ pub enum SectionData {
         /// One per finance manager.
         sources: Vec<Source<finance::Finance>>,
     },
+    /// Body weight and workouts.
+    Fitness {
+        /// One per training log.
+        sources: Vec<Source<fitness::Fitness>>,
+    },
     /// Data of a kind this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
@@ -49,6 +55,7 @@ impl SectionData {
     pub fn capability(&self) -> Capability {
         match self {
             SectionData::Finance { .. } => Capability::Finance,
+            SectionData::Fitness { .. } => Capability::Fitness,
             SectionData::Unknown => Capability::Unknown,
         }
     }

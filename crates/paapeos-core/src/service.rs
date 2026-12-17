@@ -47,6 +47,8 @@ pub enum Capability {
     /// only by a section the owner declares, to the audience it names
     /// (ADR 25).
     Finance,
+    /// Body weight and workouts of a training log. Sensitive, as finance.
+    Fitness,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -73,7 +75,7 @@ impl Capability {
 
     /// Every personal capability: each feeds no module, and a declared
     /// section shows it (ADR 25).
-    pub const PERSONAL: [Capability; 1] = [Capability::Finance];
+    pub const PERSONAL: [Capability; 2] = [Capability::Finance, Capability::Fitness];
 
     /// The name of the capability in the JSON API and in error messages.
     #[must_use]
@@ -92,6 +94,7 @@ impl Capability {
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
             Capability::Finance => "finance",
+            Capability::Fitness => "fitness",
             Capability::Unknown => "unknown",
         }
     }
@@ -122,7 +125,7 @@ impl Capability {
             | Capability::Requests => &[Module::Media],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
-            Capability::Finance | Capability::Unknown => &[],
+            Capability::Finance | Capability::Fitness | Capability::Unknown => &[],
         }
     }
 
@@ -141,6 +144,7 @@ impl Capability {
                 | Capability::Wanted
                 | Capability::Requests
                 | Capability::Finance
+                | Capability::Fitness
         )
     }
 
@@ -167,7 +171,7 @@ impl Capability {
     /// granted it.
     #[must_use]
     pub fn sensitive(self) -> bool {
-        matches!(self, Capability::Finance)
+        matches!(self, Capability::Finance | Capability::Fitness)
     }
 }
 
