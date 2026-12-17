@@ -25,6 +25,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
 | `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
 | `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
+| `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -211,6 +212,18 @@ Titles in progress and libraries of a [Kavita](https://www.kavitareader.com/) re
 | Reads | `GET /api/Library/libraries`, `POST /api/Series/on-deck?PageNumber=1&PageSize=20&libraryId=0` |
 | Token | The user's auth key (User settings), sent as `x-api-key`. A server that refuses it (one older than that scheme) is asked `POST /api/Plugin/authenticate` with the key, and the token it answers is sent as `Authorization: Bearer`. |
 | Shows | The 20 series on deck (with progress), most recently read first: name, library, pages read of pages; the libraries with what they hold (`type`: manga, comics, books, images, light novels). |
+
+## miniflux
+
+Unread entries and feeds of a [Miniflux](https://miniflux.app/) feed reader, written from its official REST API reference ([`internal/api/README.md`](https://github.com/miniflux/v2/blob/main/internal/api/README.md), linked from [miniflux.app/docs/api.html](https://miniflux.app/docs/api.html); the reference of the releases after 2.3.6). Not sensitive: a section that shows `news` is seen by every reader unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /v1/feeds/counters`, `GET /v1/feeds`, `GET /v1/entries?status=unread&order=published_at&direction=desc&limit=10` |
+| Token | An API key (Settings, API Keys), sent as `X-Auth-Token` |
+| Shows | The unread total of every feed; the 10 newest unread entries (title, linked only when its address is `http` or `https`, feed, date); the 20 feeds with the most unread entries; how many feeds fail to refresh (`parsing_error_count`). |
+| Never | The feeds' fetch credentials that `GET /v1/feeds` returns (`username`, `password`, `cookie`) are not kept. Titles are what the web wrote: the MCP answers mark them untrusted. |
+| Health | `health_path = "/healthcheck"` (documented: `503` when the database is unreachable) |
 
 ## web
 

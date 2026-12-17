@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Finance** with the `firefly-iii` adapter, written from the Firefly III API v6.7.8 specification: active asset accounts and a total per currency of those counted in net worth. Money is `paapeos_core::personal::money` (an exact decimal with its currency, written as text, never a float; currencies are never added together). No amount, account name or answer body reaches an error, a log line or the audit.
 - **Health** with the `wger` adapter, written from wger's REST API v2 documentation and its 2.8 serializers: the newest weight and its exact change, the weighings, and the newest workouts with how they went (`shows = "fitness"`, sensitive as finance). Workout notes and the rest of the profile are never read.
 - **Library** with the `kavita` adapter, written from Kavita's API description 0.9.1.35: the title read last first, then the series in progress with their pages and the libraries (`shows = "reading"`). Not sensitive: seen by every reader unless the section's audience narrows it. The auth key goes as `x-api-key`; a server older than that scheme gets the plugin token instead.
+- **News** with the `miniflux` adapter, written from Miniflux's REST API reference: the unread total first, then the newest unread entries and the feeds with the most unread (`shows = "news"`). The feeds' fetch credentials, which `GET /v1/feeds` returns, are never kept; an entry is linked only when its address is `http` or `https`.
 
 ### Changed
 

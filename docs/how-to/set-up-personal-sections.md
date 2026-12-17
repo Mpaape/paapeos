@@ -10,6 +10,7 @@ is [ADR 25](../adr/0025-personal-modules.md).
 | Accounts and balances | `finance` | `firefly-iii` | yes |
 | Body weight and workouts | `fitness` | `wger` | yes |
 | Books, comics and manga in progress | `reading` | `kavita` | no |
+| Unread news from your feeds | `news` | `miniflux` | no |
 
 A **sensitive** section admits nobody until you name who may see it, is
 never shown to someone who did not sign in, and never reaches an agent
@@ -64,6 +65,17 @@ url = "http://books.example.internal:5000"
 token_file = "/etc/paapeos/kavita-key"
 ```
 
+News uses a Miniflux API key (Settings, API Keys):
+
+```toml
+[[services]]
+id = "news"
+adapter = "miniflux"
+url = "http://news.example.internal:8080"
+health_path = "/healthcheck"
+token_file = "/etc/paapeos/miniflux-key"
+```
+
 ## 2. Declare the section and who may see it
 
 ```toml
@@ -89,7 +101,9 @@ For health, the same with `id = "health"`, `icon = "heart"` and
 and workouts (never their notes).
 
 A library section (`shows = "reading"`) shows the title you read last
-first, then what is in progress and the libraries. It is not sensitive:
+first, then what is in progress and the libraries; a news section
+(`shows = "news"`) shows how many entries are unread first, then the
+newest of them and the feeds. Neither is sensitive:
 without `[sections.audience]` every reader sees it, as the built-in modules,
 and agents may read it over MCP; write the table to narrow it.
 

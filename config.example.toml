@@ -219,6 +219,15 @@ url = "https://vault.example.internal"
 # url = "http://books.example.internal:5000"
 # token_file = "/etc/paapeos/kavita-key"
 
+# Unread entries and feeds of a Miniflux feed reader, shown by a section with
+# shows = "news". The key is an API key (Settings, API Keys).
+# [[services]]
+# id = "news"
+# adapter = "miniflux"
+# url = "http://news.example.internal:8080"
+# health_path = "/healthcheck"
+# token_file = "/etc/paapeos/miniflux-key"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
