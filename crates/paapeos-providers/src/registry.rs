@@ -10,6 +10,7 @@ use crate::arr::{Arr, Flavour};
 use crate::dns::UdpDns;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
+use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::models::{Hangar, Hub, OpenAiCompatible};
@@ -71,6 +72,8 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// A smart home (ADR 26).
+    pub home: Option<Arc<dyn paapeos_core::home::HomeProvider>>,
 }
 
 impl Plug {
@@ -89,6 +92,7 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::Home, self.home.is_some()),
         ];
         present
             .into_iter()
@@ -243,6 +247,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "home-assistant",
+        summary: "Areas, devices, state and battery of a Home Assistant server; actions only where [home] allows",
+        capabilities: &[Capability::Home],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: home_assistant,
     },
     Adapter {
         name: "web",
@@ -487,6 +500,18 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn home_assistant(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        home: Some(Arc::new(HomeAssistant::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -643,6 +668,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     one(&mut providers.control, plug.control, Capability::Cluster)?;
     one(&mut providers.volumes, plug.volumes, Capability::Volumes)?;
     one(&mut providers.vault, plug.vault, Capability::Vault)?;
+    one(&mut providers.home, plug.home, Capability::Home)?;
     providers.models.extend(plug.models);
     providers.code.extend(plug.code);
     providers.media.extend(plug.media);

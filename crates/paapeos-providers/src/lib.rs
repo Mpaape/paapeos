@@ -7,6 +7,7 @@ pub mod comms;
 pub mod dns;
 pub mod forgejo;
 pub mod gatus;
+pub mod home_assistant;
 pub mod http;
 pub mod kubernetes;
 pub mod kubernetes_jobs;

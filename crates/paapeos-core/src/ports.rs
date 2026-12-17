@@ -1384,6 +1384,9 @@ pub struct Providers {
     pub wanted: Vec<Arc<dyn WantedProvider>>,
     /// Every request manager, in configuration order.
     pub requests: Vec<Arc<dyn RequestProvider>>,
+    /// The smart home (ADR 26). A write port too: the use case acts only
+    /// on what `[home]` allows, audited.
+    pub home: Option<Arc<dyn crate::home::HomeProvider>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over
