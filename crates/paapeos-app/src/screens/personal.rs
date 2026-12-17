@@ -8,6 +8,7 @@ use paapeos_core::personal::finance::Finance;
 use paapeos_core::personal::fitness::Fitness;
 use paapeos_core::personal::money::Decimal;
 use paapeos_core::personal::money::Money;
+use paapeos_core::personal::news::News;
 use paapeos_core::personal::reading::Library;
 use paapeos_core::personal::{SectionData, Source};
 use paapeos_core::presentation::i18n::Lang;
@@ -46,6 +47,9 @@ pub fn blocks(tx: &Texts<'_>, data: &SectionData) -> Vec<Block> {
                 reading_blocks(tx, &source.name, library)
             })
         }
+        SectionData::News { sources } => each(tx, Capability::News, sources, |tx, source, news| {
+            news_blocks(tx, &source.name, news)
+        }),
         _ => vec![tx.note(String::new(), Tone::Empty, "common.empty")],
     }
 }
@@ -344,6 +348,83 @@ fn reading_blocks(tx: &Texts<'_>, name: &str, library: &Library) -> Vec<Block> {
     blocks
 }
 
+fn news_blocks(tx: &Texts<'_>, name: &str, news: &News) -> Vec<Block> {
+    if news.unread == 0 {
+        return vec![tx.note(name.to_string(), Tone::Good, "news.all_read")];
+    }
+    let mut facts = vec![
+        Fact {
+            value: news.unread.to_string(),
+            label: tx.t("news.unread"),
+        },
+        Fact {
+            value: news.feeds.len().to_string(),
+            label: tx.t("news.feeds_with_unread"),
+        },
+    ];
+    if news.failing > 0 {
+        facts.push(Fact {
+            value: news.failing.to_string(),
+            label: tx.t("news.failing"),
+        });
+    }
+    let mut blocks = vec![Block::Hero {
+        eyebrow: name.to_string(),
+        headline: tx.count("news.headline", news.unread),
+        health: if news.failing > 0 {
+            Health::Degraded
+        } else {
+            Health::Up
+        },
+        facts,
+    }];
+    if !news.headlines.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("news.newest"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("news.title")),
+                Column::text(tx.t("news.feed")),
+                Column::text(tx.t("news.published")),
+            ],
+            rows: news
+                .headlines
+                .iter()
+                .map(|headline| {
+                    vec![
+                        Cell::link(headline.title.as_str(), headline.url.as_deref()),
+                        Cell::optional(Some(headline.feed.as_str())),
+                        Cell::optional(headline.published.as_deref().and_then(|d| d.get(..10))),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    if !news.feeds.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("news.feeds"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("news.feed")),
+                Column::text(tx.t("news.category")),
+                Column::number(tx.t("news.unread")),
+            ],
+            rows: news
+                .feeds
+                .iter()
+                .map(|feed| {
+                    vec![
+                        Cell::text(feed.title.as_str()),
+                        Cell::optional(feed.category.as_deref()),
+                        Cell::text(feed.unread.to_string()),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    blocks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,6 +618,64 @@ mod tests {
             matches!(rows[0][2], Cell::Meter { percent, .. } if (percent - 40.0).abs() < f64::EPSILON)
         );
         assert_eq!(shown.len(), 3);
+    }
+
+    #[test]
+    fn the_unread_count_comes_first_then_the_newest_and_the_feeds() {
+        use paapeos_core::personal::news::{FeedUnread, Headline};
+        let news = News {
+            unread: 15,
+            headlines: vec![Headline {
+                title: "Version 2.0 is out".into(),
+                url: Some("https://releases.example.org/2.0".into()),
+                feed: "Release notes".into(),
+                published: Some("2026-12-16T09:00:00Z".into()),
+                minutes: Some(3),
+            }],
+            feeds: vec![FeedUnread {
+                title: "Release notes".into(),
+                category: Some("Software".into()),
+                unread: 12,
+            }],
+            failing: 1,
+        };
+        let data = SectionData::News {
+            sources: vec![Source {
+                name: "News".into(),
+                data: Section::Ready(news.clone()),
+            }],
+        };
+        let shown = with(Lang::En, |tx| blocks(tx, &data));
+        let Block::Hero {
+            headline, health, ..
+        } = &shown[0]
+        else {
+            panic!("a hero first: {shown:?}");
+        };
+        assert_eq!(headline, "15 unread entries.");
+        assert_eq!(*health, Health::Degraded, "a feed fails to refresh");
+        let json = serde_json::to_value(&shown[1]).unwrap();
+        assert_eq!(json["rows"][0][0]["type"], "link");
+        assert_eq!(shown.len(), 3);
+        let read = SectionData::News {
+            sources: vec![Source {
+                name: "News".into(),
+                data: Section::Ready(News {
+                    unread: 0,
+                    headlines: Vec::new(),
+                    feeds: Vec::new(),
+                    failing: 0,
+                }),
+            }],
+        };
+        let shown = with(Lang::En, |tx| blocks(tx, &read));
+        assert!(matches!(
+            &shown[0],
+            Block::Notice {
+                tone: Tone::Good,
+                ..
+            }
+        ));
     }
 
     #[test]

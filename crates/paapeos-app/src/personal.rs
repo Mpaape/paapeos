@@ -120,6 +120,15 @@ impl Service {
                 }))
                 .await,
             },
+            Capability::News => SectionData::News {
+                sources: join_all(p.news.iter().map(|provider| async move {
+                    Source {
+                        name: provider.name(),
+                        data: section(Some(provider.news()), limit).await,
+                    }
+                }))
+                .await,
+            },
             _ => SectionData::Unknown,
         }
     }
