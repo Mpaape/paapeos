@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# paapeOS as an OpenRC service (Linux). `paaped install` puts this file at
+# /etc/init.d/paapeos, with the user paapeos, /var/lib/paapeos and
+# /etc/paapeos/config.toml.
+description="paapeOS"
+command="/usr/local/bin/paaped"
+command_args="--config /etc/paapeos/config.toml"
+command_user="paapeos:paapeos"
+directory="/var/lib/paapeos"
+supervisor="supervise-daemon"
+respawn_delay=5
+retry="TERM/30/KILL/5"
+output_log="/var/lib/paapeos/paaped.log"
+error_log="/var/lib/paapeos/paaped.log"
+
+depend() {
+  use net
+}

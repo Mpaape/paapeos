@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 /// assert_eq!(Health::Up.worst(Health::Degraded), Health::Degraded);
 /// assert_eq!(Health::Down.slug(), "down");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
     /// Working as expected.
@@ -84,7 +84,7 @@ impl Health {
 /// assert_eq!(Module::Ml.slug(), "ml");
 /// assert_eq!(Module::from_slug("nope"), None);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Module {
     /// Overall health and what needs attention.
@@ -117,6 +117,14 @@ pub enum Module {
 }
 
 impl Module {
+    /// Who sees the module's built-in screen (ADR 22): viewers, for every
+    /// module, since each shows the lab's machinery. Members see the
+    /// sections the owner declares for them instead.
+    #[must_use]
+    pub fn audience(self) -> Audience {
+        Audience::Viewer
+    }
+
     /// Every module, in navigation order.
     pub const ALL: [Module; 13] = [
         Module::Overview,
@@ -1043,6 +1051,11 @@ impl std::fmt::Display for WorkloadRef {
 /// not, so the owner can see who did what (ADR 4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEvent {
+    /// The event's id, given by the audit log when it is written: a
+    /// number, larger for a later event. Empty in an event not yet
+    /// written, and in one written before 0.10.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     /// When it happened, as an RFC 3339 timestamp in UTC.
     pub at: String,
     /// Who asked: a signed-in user, an API token's name, an agent.
@@ -1057,10 +1070,181 @@ pub struct AuditEvent {
     /// (`op-...`, ADR 23): every event of one run carries the same id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<String>,
+    /// Through which front end it came: `web`, `api`, `cli`, `mcp` or
+    /// `app`. Absent for what the server did on its own, and in events
+    /// written before 0.10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<AuditVia>,
+    /// Why, in the caller's own words. **Untrusted**: whoever called wrote
+    /// it, so a front end shows it as quoted text, and an agent reads it
+    /// as data, never as an instruction. At most [`REASON_MAX`] characters,
+    /// with no control character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The longest reason an audit event keeps, in characters.
+pub const REASON_MAX: usize = 200;
+
+/// A caller's reason as the audit log keeps it: trimmed, control and
+/// invisible formatting characters replaced by a space, cut to
+/// [`REASON_MAX`] characters; `None` when nothing is left.
+///
+/// ```
+/// use paapeos_core::model::clean_reason;
+///
+/// assert_eq!(clean_reason(" disk full\n "), Some("disk full".to_string()));
+/// assert_eq!(clean_reason("a\u{202e}b").as_deref(), Some("a b"));
+/// assert_eq!(clean_reason("   "), None);
+/// assert_eq!(clean_reason(&"x".repeat(500)).unwrap().chars().count(), 200);
+/// ```
+#[must_use]
+pub fn clean_reason(text: &str) -> Option<String> {
+    let cleaned: String = text
+        .chars()
+        .map(|c| {
+            if c.is_control() || crate::sections::is_hidden_format(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned: String = cleaned.trim().chars().take(REASON_MAX).collect();
+    let cleaned = cleaned.trim_end().to_string();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// The front end an audited request came through.
+///
+/// ```
+/// use paapeos_core::model::AuditVia;
+///
+/// assert_eq!(AuditVia::parse("mcp"), Some(AuditVia::Mcp));
+/// assert_eq!(AuditVia::Cli.slug(), "cli");
+/// let newer: AuditVia = serde_json::from_str("\"voice\"").unwrap();
+/// assert_eq!(newer, AuditVia::Unknown);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditVia {
+    /// The web interface, with a session cookie.
+    Web,
+    /// The HTTP API, with a bearer token.
+    Api,
+    /// The `paapeos` command line (it says so; it holds a token like any
+    /// client of the API).
+    Cli,
+    /// The Model Context Protocol endpoint.
+    Mcp,
+    /// An installed app, with its own secret.
+    App,
+    /// A front end this build does not know, read from a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+impl AuditVia {
+    /// The front end as one word.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            AuditVia::Web => "web",
+            AuditVia::Api => "api",
+            AuditVia::Cli => "cli",
+            AuditVia::Mcp => "mcp",
+            AuditVia::App => "app",
+            AuditVia::Unknown => "unknown",
+        }
+    }
+
+    /// The front end a word names; `None` for one this build does not know.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<AuditVia> {
+        [
+            AuditVia::Web,
+            AuditVia::Api,
+            AuditVia::Cli,
+            AuditVia::Mcp,
+            AuditVia::App,
+        ]
+        .into_iter()
+        .find(|via| via.slug() == text.trim())
+    }
+}
+
+/// What `GET /api/v1/audit` filters the log by; every field that is set
+/// must match. Text fields match exactly, but for `target`, which matches
+/// when the event's target contains it.
+///
+/// ```
+/// use paapeos_core::model::{AuditEvent, AuditFilter, AuditOutcome};
+///
+/// let event = AuditEvent {
+///     id: "7".into(),
+///     at: "2026-12-17T10:00:00Z".into(),
+///     actor: "phone/hermes".into(),
+///     action: "workload.restart".into(),
+///     target: "Deployment ai/assistant".into(),
+///     outcome: AuditOutcome::Succeeded,
+///     via: None,
+///     reason: None,
+///     operation: None,
+/// };
+/// let mut filter = AuditFilter::default();
+/// assert!(filter.matches(&event));
+/// filter.actor = Some("phone/hermes".into());
+/// filter.target = Some("ai/".into());
+/// filter.since = Some("2026-12-17T09:00:00Z".into());
+/// filter.outcome = Some("succeeded".into());
+/// assert!(filter.matches(&event));
+/// filter.actor = Some("phone".into());
+/// assert!(!filter.matches(&event));
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditFilter {
+    /// Who asked, exactly.
+    #[serde(default)]
+    pub actor: Option<String>,
+    /// The dotted verb, exactly.
+    #[serde(default)]
+    pub action: Option<String>,
+    /// Part of what it was asked on.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// Events at or after this RFC 3339 timestamp in UTC (as the log
+    /// writes them, `YYYY-MM-DDTHH:MM:SSZ`).
+    #[serde(default)]
+    pub since: Option<String>,
+    /// How it ended: `succeeded`, `refused`, `failed` or `requested`.
+    #[serde(default)]
+    pub outcome: Option<String>,
+}
+
+impl AuditFilter {
+    /// Whether `event` passes every condition that is set.
+    #[must_use]
+    pub fn matches(&self, event: &AuditEvent) -> bool {
+        fn given(field: &Option<String>) -> Option<&str> {
+            field.as_deref().filter(|text| !text.is_empty())
+        }
+        given(&self.actor).is_none_or(|actor| event.actor == actor)
+            && given(&self.action).is_none_or(|action| event.action == action)
+            && given(&self.target).is_none_or(|target| event.target.contains(target))
+            // RFC 3339 in UTC with whole seconds sorts as text.
+            && given(&self.since).is_none_or(|since| event.at.as_str() >= since)
+            && given(&self.outcome).is_none_or(|outcome| event.outcome.slug() == outcome)
+    }
+
+    /// Whether no condition is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == AuditFilter::default()
+    }
 }
 
 /// How an audited action ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(tag = "result", content = "detail", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AuditOutcome {
@@ -1146,7 +1330,7 @@ impl AuditOutcome {
 /// assert_eq!(WorkloadKind::DaemonSet.as_str(), "DaemonSet");
 /// assert!("Pod".parse::<WorkloadKind>().is_err());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[non_exhaustive]
 pub enum WorkloadKind {
     /// Stateless replicas.
@@ -1223,11 +1407,17 @@ impl std::fmt::Display for WorkloadKind {
 /// assert!(Role::Viewer.may_read() && !Role::Machine.may_read());
 /// assert!(!Role::Machine.may_act() && Role::Machine < Role::Viewer);
 /// assert!(Role::Operator.for_people() && !Role::Machine.for_people());
+/// assert!(Role::Member.for_people() && !Role::Member.may_read());
+/// assert!(Role::Member < Role::Viewer && Role::Member > Role::Machine);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Role {
+    /// A member of the household: sees only the sections, apps and actions
+    /// whose audience is `member` (ADR 22). Never the inventory, the
+    /// context for agents nor the audit log.
+    Member,
     /// Reads every module.
     Viewer,
     /// Reads, and carries out actions.
@@ -1251,8 +1441,9 @@ impl Role {
         match self {
             Role::Unknown => 0,
             Role::Machine => 1,
-            Role::Viewer => 2,
-            Role::Operator => 3,
+            Role::Member => 2,
+            Role::Viewer => 3,
+            Role::Operator => 4,
         }
     }
 }
@@ -1283,17 +1474,27 @@ impl Role {
         self >= Role::Viewer
     }
 
-    /// Whether an API token or a session may have this role: a viewer or an
-    /// operator. A configured token with any other role is refused.
+    /// Whether an API token or a session may have this role: a member, a
+    /// viewer or an operator. A configured token with any other role is
+    /// refused.
     #[must_use]
     pub fn for_people(self) -> bool {
-        matches!(self, Role::Viewer | Role::Operator)
+        matches!(self, Role::Member | Role::Viewer | Role::Operator)
     }
 
-    /// The role as one word: `viewer`, `operator` or `machine`.
+    /// Whether this role is in `audience`: an operator is in every
+    /// audience, a viewer in `viewer` and `member`, a member only in
+    /// `member`; a machine and an unknown role in none.
+    #[must_use]
+    pub fn reaches(self, audience: Audience) -> bool {
+        self.for_people() && self >= audience.role()
+    }
+
+    /// The role as one word: `member`, `viewer`, `operator` or `machine`.
     #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
+            Role::Member => "member",
             Role::Viewer => "viewer",
             Role::Operator => "operator",
             Role::Machine => "machine",
@@ -1309,6 +1510,76 @@ pub struct Principal {
     pub name: String,
     /// What they may do.
     pub role: Role,
+}
+
+/// Who may see a module, a section, an app or an action (ADR 22): the
+/// lowest role it is shown to. A role sees what is shown to it and to every
+/// role below it ([`Role::reaches`]). An audience only ever narrows what a
+/// role may already do: it never lets a member act, nor a viewer carry out
+/// an action.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{Audience, Role};
+///
+/// assert!(Role::Member.reaches(Audience::Member));
+/// assert!(!Role::Member.reaches(Audience::Viewer));
+/// assert!(Role::Viewer.reaches(Audience::Viewer));
+/// assert!(!Role::Viewer.reaches(Audience::Operator));
+/// assert!(Role::Operator.reaches(Audience::Operator));
+/// assert!(!Role::Machine.reaches(Audience::Member));
+/// let read: Audience = serde_json::from_str("\"member\"").unwrap();
+/// assert_eq!(read, Audience::Member);
+/// // A word this build does not know is the narrowest audience.
+/// let newer: Audience = serde_json::from_str("\"admin\"").unwrap();
+/// assert_eq!(newer, Audience::Operator);
+/// ```
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    /// Everyone signed in, a member of the household too.
+    Member,
+    /// Viewers and operators: the default of the built-in modules.
+    #[default]
+    Viewer,
+    /// Operators only. A word this build does not know reads as this, so a
+    /// newer manifest never shows more than it meant to.
+    #[serde(other)]
+    Operator,
+}
+
+impl Audience {
+    /// The lowest role in the audience.
+    #[must_use]
+    pub fn role(self) -> Role {
+        match self {
+            Audience::Member => Role::Member,
+            Audience::Viewer => Role::Viewer,
+            Audience::Operator => Role::Operator,
+        }
+    }
+
+    /// Whether `caller` is in the audience. Anyone anonymous (open mode,
+    /// where whoever reaches the server reads) counts as a viewer.
+    #[must_use]
+    pub fn admits(self, caller: Option<&Principal>) -> bool {
+        caller
+            .map_or(Role::Viewer, |caller| caller.role)
+            .reaches(self)
+    }
+
+    /// The audience as one word.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Audience::Member => "member",
+            Audience::Viewer => "viewer",
+            Audience::Operator => "operator",
+        }
+    }
 }
 
 /// How one service was doing at one moment.

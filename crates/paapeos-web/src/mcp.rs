@@ -9,12 +9,14 @@ use crate::auth::{Caller, Via};
 use crate::context::Detail;
 use crate::{routes, AppState};
 use paapeos_app::actions::{CallError, Called};
+use paapeos_app::audit::AuditContext;
 use paapeos_core::api::actions::{
     ActionList, ActionSource, ActionSpec, CallRequest, ErrorBody, ErrorKind, OperationState,
 };
 use paapeos_core::api::apps::{AppList, NotificationList};
 use paapeos_core::api::comms::{ChannelList, OutboxList};
 use paapeos_core::api::pool::{MachineList, TaskList};
+use paapeos_core::model::AuditVia;
 use serde_json::{json, Value};
 
 /// Protocol revisions this server speaks, newest first.
@@ -199,12 +201,71 @@ pub const PERSON_READS: [PersonTool; 1] = [PersonTool {
     }),
 }];
 
+/// The tools for the credentials of programs (ADR 22). They are written by
+/// hand, not generated: credentials belong to authentication, which the
+/// action catalog does not reach. The flag says whether the tool changes
+/// something.
+pub const CREDENTIAL_TOOLS: [(PersonTool, bool); 3] = [
+    (
+        PersonTool {
+            name: "credentials_list",
+            title: "Credentials of programs",
+            description: "The credentials of agents, clients and other programs, newest first: name, kind, role, who issued it, when it ends. Never a token. Operators only.",
+            schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        },
+        false,
+    ),
+    (
+        PersonTool {
+            name: "credential_create",
+            title: "Issue a credential",
+            description: "Issue a credential for a program, with a name of its own in the audit log and a role up to the caller's; answers its token once. Use it only when the owner asked. Operators only; audited, with the reason given.",
+            schema: || json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+                    "kind": { "type": "string", "enum": ["agent", "client", "machine", "app"] },
+                    "role": { "type": "string", "enum": ["member", "viewer", "operator"], "default": "viewer" },
+                    "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+                    "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
+                },
+                "required": ["name", "kind"],
+                "additionalProperties": false,
+            }),
+        },
+        true,
+    ),
+    (
+        PersonTool {
+            name: "credential_revoke",
+            title: "Revoke a credential",
+            description: "Revoke a program's credential: its next request is refused. Operators only; audited, with the reason given.",
+            schema: || json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The credential's id, 32 hexadecimal digits" },
+                    "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            }),
+        },
+        true,
+    ),
+];
+
 /// The native actions of the catalog that are no MCP tool, each with why.
 /// The parity test fails when an action is neither a tool nor here.
 pub const NOT_TOOLS: [(&str, &str); 1] = [(
     "pool_enrol",
     "it hands out a secret meant for a machine joining the pool, not for an agent",
 )];
+
+/// Whether the action itself has a parameter `reason`: the tool's own, for
+/// the audit log, then gives way to it.
+fn takes_reason(spec: &ActionSpec) -> bool {
+    spec.params.iter().any(|param| param.name == "reason")
+}
 
 /// The tool of one action of the catalog. An app's action is described in
 /// paapeOS's own words: its label, confirmation and parameter labels are
@@ -242,6 +303,12 @@ fn action_tool(spec: &ActionSpec) -> Value {
             "idempotency_key".into(),
             json!({ "type": "string", "maxLength": 128, "description": "The same key again answers the first call's operation and runs nothing" }),
         );
+        if !takes_reason(spec) {
+            properties.insert(
+                "reason".into(),
+                json!({ "type": "string", "maxLength": 200, "description": "Why, for the audit log" }),
+            );
+        }
     }
     let changes = spec.role != paapeos_core::model::Role::Viewer || spec.destructive;
     json!({
@@ -294,8 +361,10 @@ pub async fn handle(state: &AppState, caller: &Caller, message: &Value) -> Optio
     let outcome = match method {
         "initialize" => Ok(initialize(state, params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(list_tools(state).await),
+        "tools/list" => Ok(list_tools(state, caller).await),
         "tools/call" => call_tool(state, caller, params).await,
+        "resources/list" => Ok(list_resources()),
+        "resources/read" => read_resource(params),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
     Some(match outcome {
@@ -315,7 +384,10 @@ fn initialize(state: &AppState, params: Option<&Value>) -> Value {
         .unwrap_or(PROTOCOL_VERSIONS[0]);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "resources": { "listChanged": false, "subscribe": false },
+        },
         "serverInfo": {
             "name": "paapeos",
             "title": state.server.title,
@@ -361,11 +433,21 @@ fn read_schema(name: &str) -> Value {
     json!({ "type": "object", "properties": properties, "additionalProperties": false })
 }
 
+/// The tools a member may list and call (ADR 22): what is shown to
+/// members, and nothing else. Every other tool is for viewers and above
+/// (and its use case may ask for more): a new tool is, until listed here.
+const FOR_MEMBERS: [&str; 1] = ["sections"];
+
+/// Whether `caller` may list and call the tool `name`.
+fn shown_to(caller: &Caller, name: &str) -> bool {
+    !caller.is_member() || FOR_MEMBERS.contains(&name)
+}
+
 /// The read tools whose whole answer paapeOS or the owner's configuration
 /// wrote. Every other one is [`marked`]: a new tool is, until listed here.
 const OWN_WORDS: [&str; 4] = ["inventory", "adapters", "routes", "sections"];
 
-async fn list_tools(state: &AppState) -> Value {
+async fn list_tools(state: &AppState, caller: &Caller) -> Value {
     let mut tools: Vec<Value> = TOOLS
         .iter()
         .map(|tool| {
@@ -387,7 +469,26 @@ async fn list_tools(state: &AppState) -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         }));
     }
+    for (tool, changes) in &CREDENTIAL_TOOLS {
+        tools.push(json!({
+            "name": tool.name,
+            "title": tool.title,
+            "description": tool.description,
+            "inputSchema": (tool.schema)(),
+            "annotations": {
+                "readOnlyHint": !changes,
+                "destructiveHint": changes,
+                "idempotentHint": false,
+                "openWorldHint": false,
+            },
+        }));
+    }
     tools.extend(action_tools(&state.service.catalog().await));
+    tools.retain(|tool| {
+        tool.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| shown_to(caller, name))
+    });
     json!({ "tools": tools })
 }
 
@@ -402,6 +503,14 @@ async fn call_tool(
     else {
         return Err((-32602, "Missing tool name".to_string()));
     };
+    if !shown_to(caller, name) {
+        return Ok(tool_error(
+            "This tool is not shown to a member: a member sees only the sections, apps and actions shown to members.",
+        ));
+    }
+    if CREDENTIAL_TOOLS.iter().any(|(tool, _)| tool.name == name) {
+        return credential_tool(state, caller, name, params).await;
+    }
     if PERSON_READS.iter().any(|tool| tool.name == name) {
         return notifications(state, caller, params).await;
     }
@@ -444,7 +553,7 @@ async fn call_tool(
                 machines: Vec::new(),
             }),
         },
-        "sections" => Ok(json!({ "sections": state.sections.all() })),
+        "sections" => Ok(json!({ "sections": state.sections.shown_to(caller.principal.as_ref()) })),
         "installed_apps" => match service.installed_apps() {
             Some(apps) => match apps.list().await {
                 Ok(list) => serde_json::to_value(AppList {
@@ -644,6 +753,92 @@ async fn notifications(
     )
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateCredential {
+    name: String,
+    kind: paapeos_core::credentials::ActorKind,
+    #[serde(default = "viewer")]
+    role: paapeos_core::model::Role,
+    #[serde(default)]
+    expires_in_days: Option<u64>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+fn viewer() -> paapeos_core::model::Role {
+    paapeos_core::model::Role::Viewer
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeCredential {
+    id: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct NoArguments {}
+
+/// The credential tools (ADR 22). The reason given is written in the
+/// audit log, marked untrusted, with `via` = `mcp`.
+async fn credential_tool(
+    state: &AppState,
+    caller: &Caller,
+    name: &str,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    use paapeos_app::audit::within;
+    let Some(principal) = caller
+        .principal
+        .as_ref()
+        .filter(|_| caller.via == Via::Token && caller.is_person())
+    else {
+        return Ok(tool_error(
+            "Not signed in: send a person's API token as Authorization: Bearer.",
+        ));
+    };
+    let result = match name {
+        "credentials_list" => {
+            let NoArguments {} = arguments(name, params)?;
+            state.auth.credentials(principal).await.map(|all| {
+                let list: Vec<_> = all.iter().map(|record| record.info()).collect();
+                json!({ "credentials": list })
+            })
+        }
+        "credential_create" => {
+            let create: CreateCredential = arguments(name, params)?;
+            let context = AuditContext::new(AuditVia::Mcp, create.reason.as_deref());
+            let request = paapeos_core::credentials::NewCredential {
+                name: create.name,
+                kind: create.kind,
+                role: create.role,
+                expires_in_days: create.expires_in_days,
+            };
+            within(context, state.auth.issue_credential(principal, request))
+                .await
+                .map(|issued| serde_json::to_value(issued).unwrap_or_default())
+        }
+        _ => {
+            let revoke: RevokeCredential = arguments(name, params)?;
+            let context = AuditContext::new(AuditVia::Mcp, revoke.reason.as_deref());
+            within(context, state.auth.revoke_credential(principal, &revoke.id))
+                .await
+                .map(|event| match event {
+                    Some(event) => serde_json::to_value(event).unwrap_or_default(),
+                    None => json!({ "revoked": false, "error": "no such credential" }),
+                })
+        }
+    };
+    Ok(match result {
+        // A program's name and its owner's are not paapeOS's own words.
+        Ok(data) => structured(&marked(data), false),
+        Err(error) => tool_error(&error.to_string()),
+    })
+}
+
 /// The action of the catalog whose tool is `name`, if any.
 async fn action_of_tool(state: &AppState, name: &str) -> Option<ActionSpec> {
     let native = paapeos_app::actions::catalog::native()
@@ -670,6 +865,7 @@ async fn action_of_tool(state: &AppState, name: &str) -> Option<ActionSpec> {
 struct ToolOptions {
     dry_run: bool,
     key: Option<String>,
+    reason: Option<String>,
 }
 
 /// An action's tool: only for a person with a bearer token (a browser
@@ -711,6 +907,14 @@ async fn run_action(
             .ok_or_else(|| (-32602, format!("{}: idempotency_key must be text", spec.id)))?;
         options.key = Some(key.to_string());
     }
+    if !takes_reason(spec) {
+        if let Some(reason) = fields.remove("reason").filter(|reason| !reason.is_null()) {
+            let reason = reason
+                .as_str()
+                .ok_or_else(|| (-32602, format!("{}: reason must be text", spec.id)))?;
+            options.reason = Some(reason.to_string());
+        }
+    }
     let Some(principal) = caller
         .principal
         .as_ref()
@@ -728,10 +932,15 @@ async fn run_action(
         arguments: fields.clone(),
         dry_run: options.dry_run,
     };
-    let called = state
-        .service
-        .call(principal, &spec.id, request, options.key.as_deref(), "en")
-        .await;
+    // The reason is written in the audit log, untrusted, with `via` = `mcp`.
+    let context = AuditContext::new(AuditVia::Mcp, options.reason.as_deref());
+    let called = paapeos_app::audit::within(
+        context,
+        state
+            .service
+            .call(principal, &spec.id, request, options.key.as_deref(), "en"),
+    )
+    .await;
     Ok(match called {
         Ok(Called::Ran(answer)) => {
             let operation = answer.operation;
@@ -785,6 +994,40 @@ fn failed(body: &ErrorBody, operation: Option<paapeos_core::api::actions::Operat
     })
 }
 
+/// The scheme and prefix of a reference page as an MCP resource.
+const DOCS_URI: &str = "paapeos://docs/";
+
+/// `resources/list`: every reference page compiled into this server, the
+/// same pages as `GET /api/v1/docs` (ADR 21).
+fn list_resources() -> Value {
+    json!({
+        "resources": paapeos_docs::PAGES
+            .iter()
+            .map(|page| json!({
+                "uri": format!("{DOCS_URI}{}", page.slug),
+                "name": page.slug,
+                "title": page.title,
+                "mimeType": "text/markdown",
+            }))
+            .collect::<Vec<_>>()
+    })
+}
+
+/// `resources/read`: one reference page, by its URI.
+fn read_resource(params: Option<&Value>) -> Result<Value, (i64, String)> {
+    let uri = params
+        .and_then(|params| params.get("uri"))
+        .and_then(Value::as_str)
+        .ok_or((-32602, "Invalid params: uri is required".to_string()))?;
+    let page = uri
+        .strip_prefix(DOCS_URI)
+        .and_then(paapeos_docs::page)
+        .ok_or((-32002, format!("Resource not found: {uri}")))?;
+    Ok(json!({
+        "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": page.text }]
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,11 +1056,39 @@ mod tests {
             .map(|tool| tool.name.to_string())
             .chain(PERSON_READS.iter().map(|tool| tool.name.to_string()))
             .chain(
+                CREDENTIAL_TOOLS
+                    .iter()
+                    .map(|(tool, _)| tool.name.to_string()),
+            )
+            .chain(
                 action_tools(&[])
                     .iter()
                     .map(|tool| tool["name"].as_str().unwrap().to_string()),
             )
             .collect()
+    }
+
+    #[test]
+    fn every_reference_page_is_a_resource_that_reads_back() {
+        let listed = list_resources();
+        let resources = listed["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), paapeos_docs::PAGES.len());
+        let uri = format!("{DOCS_URI}compatibility");
+        assert!(resources.iter().any(|resource| resource["uri"] == uri));
+        let read = read_resource(Some(&json!({ "uri": uri }))).unwrap();
+        assert_eq!(
+            read["contents"][0]["text"],
+            paapeos_docs::page("compatibility").unwrap().text
+        );
+    }
+
+    #[test]
+    fn an_unknown_or_missing_resource_is_an_error() {
+        let missing = read_resource(Some(&json!({ "uri": "paapeos://docs/../../etc/passwd" })));
+        assert_eq!(missing.unwrap_err().0, -32002);
+        assert_eq!(read_resource(None).unwrap_err().0, -32602);
+        let other = read_resource(Some(&json!({ "uri": "file:///etc/passwd" })));
+        assert_eq!(other.unwrap_err().0, -32002);
     }
 
     #[test]

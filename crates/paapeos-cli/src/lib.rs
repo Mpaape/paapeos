@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod actions;
+pub mod app_dev;
 pub mod apps;
 pub mod args;
 pub mod commands;

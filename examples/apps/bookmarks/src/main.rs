@@ -1,0 +1,244 @@
+//! Bookmarks: an app for paapeOS, served over HTTP, built with
+//! `paapeos-app-sdk` alone.
+//!
+//! It keeps a list of addresses in a JSON file, shows them as a table,
+//! adds and removes them when paapeOS asks (after it checked and audited
+//! the request), reports each addition as an event, and answers search.
+//!
+//! Configuration, from the environment:
+//!
+//! | Variable | Default | What |
+//! |---|---|---|
+//! | `PAAPEOS_APP_ADDRESS` | `127.0.0.1:8080` | where it listens |
+//! | `PAAPEOS_APP_SECRET` or `PAAPEOS_APP_SECRET_FILE` | none | the secret paapeOS printed at install |
+//! | `BOOKMARKS_FILE` | `bookmarks.json` | where the bookmarks are kept |
+
+use paapeos_app_sdk::serde::{Deserialize, Serialize};
+use paapeos_app_sdk::ui::{Block, Cell, Column, Tone};
+use paapeos_app_sdk::{
+    serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog, EventsAnswer,
+    Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
+};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Mutex;
+
+/// The manifest, compiled in: the app serves what it was built with.
+const MANIFEST: &str = include_str!("../paapeos-app.toml");
+
+/// One address worth keeping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "paapeos_app_sdk::serde")]
+struct Bookmark {
+    title: String,
+    url: String,
+}
+
+struct Bookmarks {
+    manifest: Manifest,
+    file: PathBuf,
+    items: Mutex<Vec<Bookmark>>,
+    events: EventLog,
+}
+
+impl Bookmarks {
+    fn open(manifest: Manifest, file: PathBuf) -> Result<Bookmarks, String> {
+        let items = match std::fs::read_to_string(&file) {
+            Ok(text) => serde_json::from_str(&text).map_err(|error| {
+                format!("{} is not a list of bookmarks: {error}", file.display())
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
+        };
+        Ok(Bookmarks {
+            manifest,
+            file,
+            items: Mutex::new(items),
+            events: EventLog::default(),
+        })
+    }
+
+    /// Writes the list to a new file, then puts it in place, so a crash
+    /// never leaves half a list.
+    fn save(&self, items: &[Bookmark]) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(items).map_err(|error| error.to_string())?;
+        let partial = self.file.with_extension("json.partial");
+        std::fs::write(&partial, text)
+            .and_then(|()| std::fs::rename(&partial, &self.file))
+            .map_err(|error| format!("cannot write {}: {error}", self.file.display()))
+    }
+
+    fn items(&self) -> std::sync::MutexGuard<'_, Vec<Bookmark>> {
+        self.items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// A sentence in the reader's language.
+fn say(caller: &Caller, en: &str, es: &str, pt: &str) -> String {
+    match caller.lang.code() {
+        "es" => es,
+        "pt" => pt,
+        _ => en,
+    }
+    .to_string()
+}
+
+impl App for Bookmarks {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    async fn screen(&self, caller: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+        if screen != "bookmarks" {
+            return Err(AppError::NotFound);
+        }
+        let items = self.items().clone();
+        if items.is_empty() {
+            return Ok(ScreenAnswer::new(vec![Block::Notice {
+                title: String::new(),
+                tone: Tone::Empty,
+                text: say(
+                    caller,
+                    "No bookmarks yet.",
+                    "Todavía no hay marcadores.",
+                    "Ainda não há favoritos.",
+                ),
+                detail: None,
+                code: None,
+            }]));
+        }
+        Ok(ScreenAnswer::new(vec![Block::Table {
+            title: say(caller, "Bookmarks", "Marcadores", "Favoritos"),
+            note: None,
+            columns: vec![
+                Column::text(say(caller, "Title", "Título", "Título")),
+                Column::text(say(caller, "Address", "Dirección", "Endereço")),
+            ],
+            rows: items
+                .iter()
+                .map(|item| {
+                    vec![
+                        Cell::text(item.title.clone()),
+                        Cell::link(item.url.clone(), Some(&item.url)),
+                    ]
+                })
+                .collect(),
+        }]))
+    }
+
+    async fn action(
+        &self,
+        _: &Caller,
+        action: &str,
+        request: ActionRequest,
+    ) -> Result<ActionAnswer, AppError> {
+        let title = request.text("title").unwrap_or_default().trim().to_string();
+        let mut items = self.items();
+        match action {
+            "add" => {
+                let url = request.text("url").unwrap_or_default().trim().to_string();
+                if !(url.starts_with("https://") || url.starts_with("http://")) {
+                    return Ok(ActionAnswer::failed(
+                        "the address must start with https:// or http://",
+                    ));
+                }
+                if title.is_empty() {
+                    return Ok(ActionAnswer::failed("a bookmark needs a title"));
+                }
+                if items.iter().any(|item| item.title == title) {
+                    return Ok(ActionAnswer::failed(format!(
+                        "{title} is already a bookmark"
+                    )));
+                }
+                let mut next = items.clone();
+                next.push(Bookmark {
+                    title: title.clone(),
+                    url: url.clone(),
+                });
+                if let Err(error) = self.save(&next) {
+                    return Ok(ActionAnswer::failed(error));
+                }
+                *items = next;
+                self.events.push(
+                    "bookmark_added",
+                    &title,
+                    &format!("Bookmark added: {title}"),
+                    Some(&url),
+                );
+                Ok(ActionAnswer::succeeded(format!("{title} was added")))
+            }
+            "remove" => {
+                let next: Vec<Bookmark> = items
+                    .iter()
+                    .filter(|item| item.title != title)
+                    .cloned()
+                    .collect();
+                if next.len() == items.len() {
+                    return Ok(ActionAnswer::failed(format!("{title} is not a bookmark")));
+                }
+                if let Err(error) = self.save(&next) {
+                    return Ok(ActionAnswer::failed(error));
+                }
+                *items = next;
+                Ok(ActionAnswer::succeeded(format!("{title} was removed")))
+            }
+            _ => Err(AppError::NotFound),
+        }
+    }
+
+    async fn events(&self, _: &Caller, after: &str) -> Result<EventsAnswer, AppError> {
+        Ok(self.events.page(after))
+    }
+
+    async fn search(&self, _: &Caller, query: &str, limit: u32) -> Result<SearchAnswer, AppError> {
+        let query = query.to_lowercase();
+        Ok(SearchAnswer {
+            results: self
+                .items()
+                .iter()
+                .filter(|item| item.title.to_lowercase().contains(&query))
+                .take(limit as usize)
+                .map(|item| SearchResult {
+                    kind: "bookmark".to_string(),
+                    title: item.title.clone(),
+                    subtitle: Some(item.url.clone()),
+                    url: Some(item.url.clone()),
+                    screen: Some("bookmarks".to_string()),
+                })
+                .collect(),
+        })
+    }
+}
+
+fn main() -> ExitCode {
+    let start = || -> Result<(), String> {
+        let manifest = Manifest::from_toml(MANIFEST).map_err(|error| error.to_string())?;
+        let secret = Secret::from_env()?;
+        let file = std::env::var_os("BOOKMARKS_FILE")
+            .map_or_else(|| PathBuf::from("bookmarks.json"), PathBuf::from);
+        let address =
+            std::env::var("PAAPEOS_APP_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+        let app = Bookmarks::open(manifest, file)?;
+        paapeos_app_sdk::run(app, secret, &address).map_err(|error| error.to_string())
+    };
+    match start() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("bookmarks: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_is_valid() {
+        let manifest = Manifest::from_toml(MANIFEST).unwrap();
+        assert_eq!(manifest.app.id.as_str(), "bookmarks");
+    }
+}

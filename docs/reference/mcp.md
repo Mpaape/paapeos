@@ -14,8 +14,9 @@ operator's token, carry out the actions of the catalog. How to connect a client 
 - Protocol revisions `2025-06-18`, `2025-03-26` and `2024-11-05`. `initialize`
   answers with the revision the client asked for when it is one of these,
   else the newest.
-- Methods: `initialize`, `ping`, `tools/list` and `tools/call`. Any other
-  method is error `-32601`.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`,
+  `resources/list` and `resources/read`. Any other method is error
+  `-32601`.
 - Access follows the route's rule (`read`): open to anyone in open mode, a
   token or a session in token mode. A request that carries an `Origin` header
   from another site is refused, so a web page cannot drive the endpoint
@@ -133,6 +134,18 @@ something is no action of the catalog.
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
+| `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
+| `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reason`. Answers the token once. Operators; audited. |
+| `credential_revoke` | Revoke a credential | `DELETE /api/v1/credentials/{id}`: `id`, `reason`. Operators; audited. |
+
+Every tool that changes something takes `reason`, which is written in the
+audit log as the event's `reason`, with `via` = `mcp`: untrusted text, shown
+as a quotation. The credential tools are the only ones that are no action of
+the catalog: credentials belong to authentication.
+
+A **member** (ADR 22) lists and calls only the tools shown to members:
+`sections`, which lists the sections whose audience admits them. Every other
+tool answers a member with an error.
 
 Not a tool:
 
@@ -140,13 +153,25 @@ Not a tool:
 |---|---|
 | `pool_enrol` | It hands out a secret meant for a machine joining the pool, not for an agent. An operator creates enrolment tokens with the API, the web page or `paapeos pool enrol`. |
 
+## Resources
+
+The pages of the reference (`docs/reference/`), compiled into the server,
+are resources: the same pages as `GET /api/v1/docs` and `paapeos docs`, so
+an agent reads the reference of the very server it talks to.
+
+| Method | Answers |
+|---|---|
+| `resources/list` | every page: `uri` (`paapeos://docs/{slug}`), `name` (the slug), `title`, `mimeType` `text/markdown` |
+| `resources/read` | `{"contents": [{"uri", "mimeType", "text"}]}` for one `uri`; `-32002` for a page it does not have, `-32602` without `uri` |
+
 ## Errors
 
 | Code | When |
 |---|---|
 | `-32600` | the message has no `method` |
-| `-32601` | the method is not one of the four above |
-| `-32602` | a tool call without a name, an unknown tool, or arguments that are not an object (or a `dry_run` or `idempotency_key` of the wrong type) |
+| `-32601` | the method is not one of the six above |
+| `-32002` | `resources/read` of a page the server does not have |
+| `-32602` | a tool call without a name, an unknown tool, or arguments that are not an object (or a `dry_run`, `idempotency_key` or `reason` of the wrong type) |
 | `-32603` | the answer could not be encoded |
 
 A tool that runs but fails (a refused restart, no token, arguments that do

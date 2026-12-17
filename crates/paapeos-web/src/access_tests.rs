@@ -74,7 +74,7 @@ fn lab(mode: &str) -> Lab {
         .with_actions(Actions {
             restart_namespaces: vec!["web".to_string()],
         })
-        .with_audit(audit.clone());
+        .with_audit(paapeos_app::audit::stamped(audit.clone()));
     let router = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -753,6 +753,29 @@ async fn mcp_call(
     )
     .await
     .json()
+}
+
+#[tokio::test]
+async fn the_reason_an_agent_gives_is_in_the_audit_log_with_the_operation() {
+    let lab = lab("token");
+    let mut arguments: serde_json::Value = serde_json::from_str(RESTART).unwrap();
+    arguments["reason"] = "out of\u{1b} memory".into();
+    let answer = mcp_call(&lab, OPERATOR, "restart_workload", arguments).await;
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    let operation = answer["result"]["structuredContent"]["operation"]["id"]
+        .as_str()
+        .unwrap();
+    let events = lab.audit.recent(10).await.unwrap();
+    assert!(!events.is_empty());
+    for event in events {
+        assert_eq!(event.via, Some(paapeos_core::model::AuditVia::Mcp));
+        assert_eq!(event.reason.as_deref(), Some("out of  memory"));
+        assert_eq!(event.operation.as_deref(), Some(operation));
+    }
+    let mut wrong: serde_json::Value = serde_json::from_str(RESTART).unwrap();
+    wrong["reason"] = 7.into();
+    let refused = mcp_call(&lab, OPERATOR, "restart_workload", wrong).await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
 }
 
 #[tokio::test]

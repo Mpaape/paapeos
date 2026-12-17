@@ -87,7 +87,7 @@ fn lab(cluster: Option<Arc<Rolling>>, deadline_ms: u64) -> Lab {
         .with_actions(Actions {
             restart_namespaces: vec!["web".into()],
         })
-        .with_audit(store.clone())
+        .with_audit(crate::audit::stamped(store.clone()))
         .with_follow(Follow {
             interval: Duration::from_millis(10),
             deadline: Duration::from_millis(deadline_ms),
@@ -423,4 +423,28 @@ async fn unknown_actions_bad_arguments_and_dry_runs_that_cannot_be_are_refused()
     assert_eq!(error.body.kind, ErrorKind::Disabled);
     assert_eq!(error.body.needs.as_deref(), Some("[pool] enabled"));
     assert!(lab.service.catalog().await.iter().any(|s| s.id == RESTART));
+}
+
+#[tokio::test]
+async fn the_end_of_a_restart_is_audited_as_the_request_that_asked_for_it() {
+    use crate::audit::{within, AuditContext};
+    use paapeos_core::model::AuditVia;
+    let lab = lab(Some(Rolling::new(&[(1, 2), (2, 2)])), 5_000);
+    let ops = person("ops", Role::Operator);
+    let Called::Ran(answer) = within(
+        AuditContext::new(AuditVia::Cli, Some("new certificate")),
+        lab.service.call(&ops, RESTART, restart_args(), None, "en"),
+    )
+    .await
+    .unwrap() else {
+        panic!("a dry run")
+    };
+    settled(&lab.service, &ops, &answer.operation.id).await;
+    let events = lab.audit().await;
+    let end = events
+        .iter()
+        .find(|event| event.action == crate::RESTART_READY_ACTION)
+        .expect("the end is audited");
+    assert_eq!(end.via, Some(AuditVia::Cli));
+    assert_eq!(end.reason.as_deref(), Some("new certificate"));
 }

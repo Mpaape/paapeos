@@ -23,7 +23,9 @@ use tokio::sync::Mutex;
 
 pub mod actions;
 pub mod apps;
+pub mod audit;
 pub mod comms;
+pub mod credentials;
 pub mod device_login;
 pub mod events;
 pub mod pool;
@@ -687,6 +689,9 @@ impl Service {
             target.truncate(end);
         }
         let event = |outcome| AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(time::now_unix()),
             actor: actor.name.clone(),
             action: RESTART_ACTION.to_string(),
@@ -761,8 +766,21 @@ impl Service {
 
     /// The last `limit` audited actions, newest first.
     pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
+        self.audit_query(&paapeos_core::model::AuditFilter::default(), limit)
+            .await
+    }
+
+    /// The newest `limit` events `filter` lets through, newest first
+    /// (see [`audit::query`]).
+    pub async fn audit_query(
+        &self,
+        filter: &paapeos_core::model::AuditFilter,
+        limit: usize,
+    ) -> Section<Vec<AuditEvent>> {
         section(
-            self.audit_log.as_ref().map(|audit| audit.recent(limit)),
+            self.audit_log
+                .as_ref()
+                .map(|log| audit::query(log.as_ref(), filter, limit)),
             self.limit,
         )
         .await
@@ -1151,12 +1169,35 @@ impl Service {
 
     /// Any module as a screen: generic blocks, in the reader's language,
     /// then what enabled installed apps place in the module's section.
+    /// A reader not in the module's audience (ADR 22) gets a screen that
+    /// says so, with none of the module's data: front ends ask
+    /// [`Service::shows`] first.
     pub async fn screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
+        if !self.shows(module, tx.caller) {
+            return Screen {
+                module,
+                title: tx.t(&format!("nav.{}", module.slug())),
+                blocks: vec![paapeos_core::presentation::ui::Block::Notice {
+                    title: String::new(),
+                    tone: paapeos_core::presentation::ui::Tone::Failed,
+                    text: tx.t("audience.not_shown"),
+                    detail: None,
+                    code: None,
+                }],
+            };
+        }
         let mut screen = self.module_screen(module, tx).await;
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
         screen
+    }
+
+    /// Whether `caller` is in the audience of `module`'s screen (ADR 22).
+    /// Anyone anonymous in open mode reads as a viewer.
+    #[must_use]
+    pub fn shows(&self, module: Module, caller: Option<&Principal>) -> bool {
+        module.audience().admits(caller)
     }
 
     /// The screen of `module` from its own data, without installed apps.
@@ -2183,7 +2224,16 @@ mod tests {
             event.outcome,
             AuditOutcome::Failed("kubernetes: HTTP 403".to_string())
         );
-        assert_eq!(store.recent(10).await.unwrap()[0], event);
+        // The log gives the event its id as it writes it.
+        let written = store.recent(10).await.unwrap().remove(0);
+        assert!(!written.id.is_empty());
+        assert_eq!(
+            AuditEvent {
+                id: String::new(),
+                ..written
+            },
+            event
+        );
     }
 
     #[tokio::test]

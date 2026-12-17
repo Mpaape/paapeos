@@ -1,0 +1,2105 @@
+{
+  "$defs": {
+    "Action": {
+      "description": "A button: something a person can open from a card.",
+      "properties": {
+        "label": {
+          "description": "The button's text.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where it leads.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ApiVersion": {
+      "description": "`GET /api/v1/version`: who the server is and what it can do.\n\nA server older than the contract answers only `name` and `version`; it\nis read as `api: 1` with no features and no `min_client`.",
+      "properties": {
+        "api": {
+          "default": 1,
+          "description": "The major version of the contract.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "features": {
+          "default": [],
+          "description": "What this server can do.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "min_client": {
+          "default": null,
+          "description": "The oldest client this server serves in full.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Always `paapeos`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The server's own version, for people; never for decisions.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "AppId": {
+      "description": "The id of an app, such as `personal-finance`: a\n[slug](crate::sections::is_slug), unique in an installation.",
+      "type": "string"
+    },
+    "Audience": {
+      "description": "Who may see a module, a section, an app or an action (ADR 22): the\nlowest role it is shown to. A role sees what is shown to it and to every\nrole below it ([`Role::reaches`]). An audience only ever narrows what a\nrole may already do: it never lets a member act, nor a viewer carry out\nan action.\n\n# Examples\n\n```\nuse paapeos_core::model::{Audience, Role};\n\nassert!(Role::Member.reaches(Audience::Member));\nassert!(!Role::Member.reaches(Audience::Viewer));\nassert!(Role::Viewer.reaches(Audience::Viewer));\nassert!(!Role::Viewer.reaches(Audience::Operator));\nassert!(Role::Operator.reaches(Audience::Operator));\nassert!(!Role::Machine.reaches(Audience::Member));\nlet read: Audience = serde_json::from_str(\"\\\"member\\\"\").unwrap();\nassert_eq!(read, Audience::Member);\n// A word this build does not know is the narrowest audience.\nlet newer: Audience = serde_json::from_str(\"\\\"admin\\\"\").unwrap();\nassert_eq!(newer, Audience::Operator);\n```",
+      "oneOf": [
+        {
+          "const": "member",
+          "description": "Everyone signed in, a member of the household too.",
+          "type": "string"
+        },
+        {
+          "const": "viewer",
+          "description": "Viewers and operators: the default of the built-in modules.",
+          "type": "string"
+        },
+        {
+          "const": "operator",
+          "description": "Operators only. A word this build does not know reads as this, so a\nnewer manifest never shows more than it meant to.",
+          "type": "string"
+        }
+      ]
+    },
+    "AuditOutcome": {
+      "description": "How an audited action ended.",
+      "oneOf": [
+        {
+          "description": "The action was carried out.",
+          "properties": {
+            "result": {
+              "const": "succeeded",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "paapeOS refused it before trying, with the reason (not signed in, not allowed).",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "result": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was tried and failed, with the provider's error.",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "result": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was accepted and is being carried out. A second event with the\nresult follows: the request is written down before anything changes,\nso an action is never carried out unrecorded.",
+          "properties": {
+            "result": {
+              "const": "requested",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An outcome this build does not know, read from a newer server or a\nnewer state file, whatever its detail. The kernel never records one.",
+          "properties": {
+            "result": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Block": {
+      "description": "One piece of a screen. A block with an empty `title` has no heading.",
+      "oneOf": [
+        {
+          "description": "The headline of a screen: one sentence, a state and a few numbers.",
+          "properties": {
+            "eyebrow": {
+              "description": "A short label above the headline, such as the site's name.",
+              "type": "string"
+            },
+            "facts": {
+              "description": "A few numbers worth seeing first.",
+              "items": {
+                "$ref": "#/$defs/Fact"
+              },
+              "type": "array"
+            },
+            "headline": {
+              "description": "One sentence that says how things are.",
+              "type": "string"
+            },
+            "health": {
+              "$ref": "#/$defs/Health",
+              "description": "The overall state, which colours the hero."
+            },
+            "type": {
+              "const": "hero",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "eyebrow",
+            "headline",
+            "health",
+            "facts"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Rows and columns.",
+          "properties": {
+            "columns": {
+              "description": "The columns, in order.",
+              "items": {
+                "$ref": "#/$defs/Column"
+              },
+              "type": "array"
+            },
+            "note": {
+              "description": "A sentence that explains how to read the table.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "rows": {
+              "description": "The rows; each has one cell per column, the first naming the row.",
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/Cell"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "The heading of the table.",
+              "type": "string"
+            },
+            "type": {
+              "const": "table",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "columns",
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A set of cards in one style.",
+          "properties": {
+            "cards": {
+              "description": "The cards, in order.",
+              "items": {
+                "$ref": "#/$defs/Card"
+              },
+              "type": "array"
+            },
+            "style": {
+              "$ref": "#/$defs/CardStyle",
+              "description": "How the cards look."
+            },
+            "title": {
+              "description": "The heading of the set.",
+              "type": "string"
+            },
+            "type": {
+              "const": "cards",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "style",
+            "cards"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text in place of data: nothing to show, all good, not configured, failed.",
+          "properties": {
+            "code": {
+              "description": "Something to copy or quote, such as a configuration snippet, a\ncommand to run or an error. A front end offers to copy it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "detail": {
+              "description": "A second sentence with more detail.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "The sentence to show.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The heading of what would have been there.",
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Tone",
+              "description": "Which of those it is."
+            },
+            "type": {
+              "const": "notice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "tone",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Fields a person fills in, and a button that sends them: a\n[`Command`] whose arguments the fields are. The kernel only puts one\non a screen built for a caller who may carry it out; the server reads\nthe fields back, checks them again and audits the command.",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/Command",
+              "description": "What sending it asks for."
+            },
+            "error": {
+              "description": "Why the last time it was sent was refused, as a whole; each field\ncarries its own error.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "description": "The fields, in order.",
+              "items": {
+                "$ref": "#/$defs/Field"
+              },
+              "type": "array"
+            },
+            "note": {
+              "description": "A sentence that says what sending it does.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "submit": {
+              "description": "What the button that sends it says.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The heading of the form.",
+              "type": "string"
+            },
+            "type": {
+              "const": "form",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "command",
+            "fields",
+            "submit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lines a program wrote, oldest first: the output of a task.",
+          "properties": {
+            "lines": {
+              "description": "The lines, oldest first.",
+              "items": {
+                "$ref": "#/$defs/LogLine"
+              },
+              "type": "array"
+            },
+            "note": {
+              "description": "A sentence that explains how to read it, such as what was left out.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "The heading.",
+              "type": "string"
+            },
+            "type": {
+              "const": "log",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind of block this build does not know, sent by a newer server.\nIts fields are dropped when it is read; a front end draws it as\nnothing. The kernel never builds one.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Card": {
+      "description": "One card. Only the title is required; a front end leaves out what is `None`.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Action"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A button inside the card."
+        },
+        "eyebrow": {
+          "description": "A short label above the title: a category, a kind, a severity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "footer": {
+          "description": "A last line in a smaller face.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "description": "Lines of text in the body, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "meters": {
+          "description": "Bars, in order.",
+          "items": {
+            "$ref": "#/$defs/Meter"
+          },
+          "type": "array"
+        },
+        "module": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Module"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The module the whole card leads to, when it leads inside paapeOS. Each\nfront end turns it into its own kind of link; `url` wins when both are set."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Status"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A state, drawn as a coloured label."
+        },
+        "subtitle": {
+          "description": "One line under the title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A more precise place inside paapeOS the whole card leads to, such as\na form. It wins over `module`; a front end that does not know the\ntarget falls back to `module`, and `url` wins over both."
+        },
+        "title": {
+          "description": "What the card is about.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where the whole card leads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "lines",
+        "meters"
+      ],
+      "type": "object"
+    },
+    "CardStyle": {
+      "description": "How the cards of a [`Block::Cards`] look.",
+      "oneOf": [
+        {
+          "const": "poster",
+          "description": "A tile to open or recognise something: an app, a library.",
+          "type": "string"
+        },
+        {
+          "const": "panel",
+          "description": "A panel with text and numbers: a machine, an agent, a status.",
+          "type": "string"
+        },
+        {
+          "const": "alert",
+          "description": "Something that needs a person; `status` carries how serious it is.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A style this build does not know, sent by a newer server; drawn as\n[`CardStyle::Panel`]. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
+    },
+    "Cell": {
+      "description": "One cell of a table.",
+      "oneOf": [
+        {
+          "description": "Plain text.",
+          "properties": {
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A path, an address, an identifier: drawn in a fixed-width face.",
+          "properties": {
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text that leads somewhere.",
+          "properties": {
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "link",
+              "type": "string"
+            },
+            "url": {
+              "description": "Where it leads.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A state, drawn as a coloured label.",
+          "properties": {
+            "health": {
+              "$ref": "#/$defs/Health",
+              "description": "The state."
+            },
+            "label": {
+              "description": "Its name, already translated.",
+              "type": "string"
+            },
+            "type": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "health",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How full something is, drawn as a bar.",
+          "properties": {
+            "label": {
+              "description": "What the bar measures, for people who cannot see it.",
+              "type": "string"
+            },
+            "percent": {
+              "description": "From 0 to 100. Always a finite number.",
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "meter",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "percent",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A few short words.",
+          "properties": {
+            "tags": {
+              "description": "The words, in order.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "tags",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tags"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something missing or wrong in this cell.",
+          "properties": {
+            "text": {
+              "description": "What is missing or wrong.",
+              "type": "string"
+            },
+            "type": {
+              "const": "warning",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A button that asks the server to carry out an action. The kernel only\nputs one on a screen built for a caller who may carry it out; the\nserver checks again, and audits, when it is pressed.",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/Command",
+              "description": "What pressing it asks for."
+            },
+            "label": {
+              "description": "What the button says.",
+              "type": "string"
+            },
+            "type": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "label",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text that leads to another place inside paapeOS, such as the page of\na task. Each front end turns the [`Target`] into its own kind of link.",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/Target",
+              "description": "Where it leads."
+            },
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "open",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Values over time, oldest first, drawn as a small line (a sparkline).",
+          "properties": {
+            "label": {
+              "description": "What the line shows, in words, for people who cannot see it.",
+              "type": "string"
+            },
+            "points": {
+              "description": "Each value from 0 to 1; `None` where nothing is known.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "trend",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "points",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing to show; drawn as a dash.",
+          "properties": {
+            "type": {
+              "const": "empty",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind of cell this build does not know, sent by a newer server.\nIts fields are dropped when it is read; a front end draws it as\n[`Cell::Empty`]. The kernel never builds one.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Choice": {
+      "description": "One of the values of a [`FieldKind::Choice`].",
+      "properties": {
+        "label": {
+          "description": "What a person reads, already translated.",
+          "type": "string"
+        },
+        "value": {
+          "description": "What is sent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "Column": {
+      "description": "The heading of a table column.",
+      "properties": {
+        "label": {
+          "description": "The heading text.",
+          "type": "string"
+        },
+        "numeric": {
+          "description": "Numbers are aligned to the right.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "numeric"
+      ],
+      "type": "object"
+    },
+    "Command": {
+      "description": "An action a [`Cell::Command`] asks for. Each front end knows how to send\nit (the web pages post a form, a native client calls the JSON API).",
+      "oneOf": [
+        {
+          "description": "Restart a cluster workload, one replica at a time.",
+          "properties": {
+            "action": {
+              "const": "restart_workload",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/WorkloadKind",
+              "description": "Its kind."
+            },
+            "name": {
+              "description": "Its name.",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "Its namespace.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "kind",
+            "namespace",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Create a single-use token for a machine to join the pool. Its\narguments are the fields of a [`Block::Form`].",
+          "properties": {
+            "action": {
+              "const": "create_enrolment",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Submit a task to the pool. Its arguments are the fields of a\n[`Block::Form`].",
+          "properties": {
+            "action": {
+              "const": "submit_task",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Cancel a task. One that runs stops when its machine confirms.",
+          "properties": {
+            "action": {
+              "const": "cancel_task",
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId",
+              "description": "The task."
+            }
+          },
+          "required": [
+            "action",
+            "task"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Run again a task whose last attempt's outcome is not known, knowing\nthat it may then have run twice.",
+          "properties": {
+            "action": {
+              "const": "retry_task",
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId",
+              "description": "The task."
+            }
+          },
+          "required": [
+            "action",
+            "task"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Drain a machine of the pool (it finishes what it runs and takes\nnothing new), or let it take work again.",
+          "properties": {
+            "action": {
+              "const": "drain_machine",
+              "type": "string"
+            },
+            "drain": {
+              "description": "`true` to drain it, `false` to let it take work again.",
+              "type": "boolean"
+            },
+            "machine": {
+              "$ref": "#/$defs/MachineId",
+              "description": "The machine."
+            }
+          },
+          "required": [
+            "action",
+            "machine",
+            "drain"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Run an action of the catalog (`GET /api/v1/actions`) by its id,\nwith these arguments and a form's fields (ADR 23). Every action a\nserver offers tomorrow reaches a front end built today this way.",
+          "properties": {
+            "action": {
+              "const": "call",
+              "type": "string"
+            },
+            "arguments": {
+              "additionalProperties": true,
+              "description": "Arguments fixed by the screen; a form's fields are added.",
+              "type": "object"
+            },
+            "id": {
+              "description": "The action's id; `id` in JSON, since `action` names the command.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An action this build does not know, sent by a newer server. A front\nend shows the cell's label without a button. The kernel never builds\none.",
+          "properties": {
+            "action": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ErrorEnvelope": {
+      "description": "The body of a refusal, on every route of `/api/v1/`.\n\n`error` is always there, a sentence for people. The routes of apps,\nthe pool and the communications layer add `kind`, a word a program acts\non, with `message` (the same sentence) and, for apps, `field`.",
+      "properties": {
+        "error": {
+          "description": "Why, as a sentence for people (or, on a few routes, a word).",
+          "type": "string"
+        },
+        "field": {
+          "description": "The field of the request at fault, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Why, as a word a program acts on, when the route has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "The same sentence as `error`, next to `kind`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "Event": {
+      "description": "One event of the log.",
+      "oneOf": [
+        {
+          "description": "A service or an app went from one health to another.",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Health",
+              "description": "Its health before; `unknown` the first time."
+            },
+            "kind": {
+              "const": "health_changed",
+              "type": "string"
+            },
+            "subject": {
+              "description": "What changed: a service id, or `app:<id>` for an app.",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/Health",
+              "description": "Its health now."
+            }
+          },
+          "required": [
+            "kind",
+            "subject",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An audited action ended: carried out, failed or refused.",
+          "properties": {
+            "action": {
+              "description": "The audit log's name of the action, such as `workload.restart`.",
+              "type": "string"
+            },
+            "actor": {
+              "description": "Who asked.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "action_ran",
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/AuditOutcome",
+              "description": "How it ended."
+            },
+            "target": {
+              "description": "What it acted on.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "action",
+            "target",
+            "actor",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An operator installed an app.",
+          "properties": {
+            "actor": {
+              "description": "Who installed it.",
+              "type": "string"
+            },
+            "app": {
+              "$ref": "#/$defs/AppId",
+              "description": "The app."
+            },
+            "kind": {
+              "const": "app_installed",
+              "type": "string"
+            },
+            "version": {
+              "$ref": "#/$defs/Version",
+              "description": "Its version."
+            }
+          },
+          "required": [
+            "kind",
+            "app",
+            "version",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An operator updated an app.",
+          "properties": {
+            "actor": {
+              "description": "Who updated it.",
+              "type": "string"
+            },
+            "app": {
+              "$ref": "#/$defs/AppId",
+              "description": "The app."
+            },
+            "from": {
+              "$ref": "#/$defs/Version",
+              "description": "Its version before."
+            },
+            "kind": {
+              "const": "app_updated",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/Version",
+              "description": "Its version now."
+            }
+          },
+          "required": [
+            "kind",
+            "app",
+            "from",
+            "to",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An operator removed an app.",
+          "properties": {
+            "actor": {
+              "description": "Who removed it.",
+              "type": "string"
+            },
+            "app": {
+              "$ref": "#/$defs/AppId",
+              "description": "The app."
+            },
+            "kind": {
+              "const": "app_removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "app",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An operator enabled or disabled an app.",
+          "properties": {
+            "actor": {
+              "description": "Who changed it.",
+              "type": "string"
+            },
+            "app": {
+              "$ref": "#/$defs/AppId",
+              "description": "The app."
+            },
+            "enabled": {
+              "description": "Whether it is enabled now.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "app_state_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "app",
+            "enabled",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A task of the pool reached a final state.",
+          "properties": {
+            "kind": {
+              "const": "task_finished",
+              "type": "string"
+            },
+            "state": {
+              "description": "Its final state, as the API names it (`succeeded`, `failed`...).",
+              "type": "string"
+            },
+            "task": {
+              "description": "The task's id.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An app reported one of the events its manifest declares.",
+          "properties": {
+            "app": {
+              "$ref": "#/$defs/AppId",
+              "description": "The app."
+            },
+            "event": {
+              "$ref": "#/$defs/LocalId",
+              "description": "The declared event's id."
+            },
+            "key": {
+              "description": "What it is about; a later event with the same `event` and `key`\nand `resolved` clears it.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "app_event",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "Whether the condition is over.",
+              "type": "boolean"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity",
+              "description": "How serious the declaration says it is."
+            },
+            "text": {
+              "description": "One sentence, as the app wrote it.",
+              "type": "string"
+            },
+            "url": {
+              "description": "Where to read more, `http` or `https`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "app",
+            "event",
+            "key",
+            "text",
+            "severity",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A message of the communications layer, in one person's notification\ncentre (ADR 18). It is never appended to the event log nor given to\nsubscribers: the in-product channel writes it for its one recipient.",
+          "properties": {
+            "delivery": {
+              "description": "The outbox delivery that listed it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "message",
+              "type": "string"
+            },
+            "message_kind": {
+              "$ref": "#/$defs/MessageKind",
+              "description": "The message's kind."
+            },
+            "priority": {
+              "$ref": "#/$defs/Priority",
+              "description": "Its priority."
+            },
+            "source": {
+              "description": "Who handed it over: an operator's name, or an app.",
+              "type": "string"
+            },
+            "subject": {
+              "description": "Its subject.",
+              "type": "string"
+            },
+            "text": {
+              "description": "Its plain text.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message_kind",
+            "priority",
+            "subject",
+            "text",
+            "source",
+            "delivery"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind this build does not know, read from a newer server or state\nfile. It is never published, and notifies nobody.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "at": {
+          "description": "When it was appended, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Its place in the log, from 1, never reused.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "at"
+      ],
+      "type": "object"
+    },
+    "EventPage": {
+      "description": "A page of the event log.",
+      "properties": {
+        "events": {
+          "description": "The events after the cursor asked for, oldest first.",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "missed": {
+          "description": "How many events after the cursor were dropped by the retention\nbefore they could be read. Zero when nothing was missed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next": {
+          "description": "The cursor to ask with next: the last event's `seq`, or the cursor\ngiven when there was nothing new.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events",
+        "next",
+        "missed"
+      ],
+      "type": "object"
+    },
+    "Fact": {
+      "description": "A number and what it counts, as in \"3 machines\".",
+      "properties": {
+        "label": {
+          "description": "What it counts.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The number, already formatted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "Field": {
+      "description": "One field of a [`Block::Form`].",
+      "properties": {
+        "error": {
+          "description": "What is wrong with the value it holds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "description": "The heading of the group of fields it belongs to; consecutive fields\nwith the same group are drawn together.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "description": "A sentence that helps fill it in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/FieldKind",
+          "description": "What kind of value it takes."
+        },
+        "label": {
+          "description": "What it asks for, already translated.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name it is sent under. `command` and `csrf` are never used.",
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether it must be filled in.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "What it holds now: a default, or what the person sent last time.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind",
+        "required",
+        "value"
+      ],
+      "type": "object"
+    },
+    "FieldKind": {
+      "description": "What kind of value a [`Field`] takes.",
+      "oneOf": [
+        {
+          "description": "One line of text.",
+          "properties": {
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A whole number.",
+          "properties": {
+            "max": {
+              "description": "The largest value it takes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "description": "The smallest value it takes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "number",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Several lines of text, one item on each.",
+          "properties": {
+            "type": {
+              "const": "lines",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of a few values.",
+          "properties": {
+            "options": {
+              "description": "The values, in order.",
+              "items": {
+                "$ref": "#/$defs/Choice"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A value the front end sends back as it is, without showing it.",
+          "properties": {
+            "type": {
+              "const": "hidden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind this build does not know, sent by a newer server; drawn as\n[`FieldKind::Text`].",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Health": {
+      "description": "How something is doing.\n\nExhaustive on purpose: every screen colours these four states, and a new\none must be handled everywhere.\n\n# Examples\n\n```\nuse paapeos_core::model::Health;\n\nassert_eq!(Health::Up.worst(Health::Degraded), Health::Degraded);\nassert_eq!(Health::Down.slug(), \"down\");\n```",
+      "oneOf": [
+        {
+          "const": "up",
+          "description": "Working as expected.",
+          "type": "string"
+        },
+        {
+          "const": "degraded",
+          "description": "Working, but not fully: some replicas, some checks.",
+          "type": "string"
+        },
+        {
+          "const": "down",
+          "description": "Not working.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Nothing says either way.",
+          "type": "string"
+        }
+      ]
+    },
+    "IconName": {
+      "description": "The name of an icon from the front end's own set, such as `media`. A\n[slug](is_slug).",
+      "type": "string"
+    },
+    "LocalId": {
+      "description": "An id that is only unique inside one manifest (a widget, an action, a\nparameter, an event, a screen, a choice, a kind of search result): a\nlowercase letter, then lowercase letters, digits and `_`, at most 32\ncharacters.",
+      "type": "string"
+    },
+    "LogLine": {
+      "description": "One line of a [`Block::Log`].",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/Stream",
+          "description": "Where it came from."
+        },
+        "text": {
+          "description": "The text, without its line break.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream",
+        "text"
+      ],
+      "type": "object"
+    },
+    "MachineId": {
+      "description": "A machine's number in the pool, given when it first joins and never\nreused.\n\n# Examples\n\n```\nuse paapeos_core::pool::MachineId;\n\nlet id: MachineId = \"7\".parse().unwrap();\nassert_eq!(id, MachineId(7));\nassert_eq!(id.to_string(), \"7\");\nassert_eq!(serde_json::to_string(&id).unwrap(), \"7\");\n```",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "MessageKind": {
+      "description": "What a message is for. The policy routes each kind to channels.\n\n# Examples\n\n```\nuse paapeos_core::comms::MessageKind;\n\nassert_eq!(\"alert\".parse::<MessageKind>(), Ok(MessageKind::Alert));\nassert_eq!(MessageKind::Digest.slug(), \"digest\");\nassert!(\"gossip\".parse::<MessageKind>().is_err());\n```",
+      "oneOf": [
+        {
+          "const": "alert",
+          "description": "Something is wrong and a person should look now.",
+          "type": "string"
+        },
+        {
+          "const": "notice",
+          "description": "Something a person should know, without hurry.",
+          "type": "string"
+        },
+        {
+          "const": "transactional",
+          "description": "The answer to something a person did (a sign-in link, a receipt).\nIt is never held back by quiet hours.",
+          "type": "string"
+        },
+        {
+          "const": "digest",
+          "description": "Collected and sent together, at the digest's time.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A kind this build does not know, read from a newer server. It is\nnever parsed from text and never sent.",
+          "type": "string"
+        }
+      ]
+    },
+    "Meter": {
+      "description": "A bar in a card.",
+      "properties": {
+        "label": {
+          "description": "What the bar measures.",
+          "type": "string"
+        },
+        "percent": {
+          "description": "From 0 to 100; `None` when the provider did not say.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "Module": {
+      "description": "The modules of paapeOS. Each one is a screen and a JSON endpoint.\n\nExhaustive on purpose: a new module needs a use case, a page and an MCP\ntool, and the compiler points at every place that must learn it.\n\n# Examples\n\n```\nuse paapeos_core::model::Module;\n\nassert_eq!(Module::from_slug(\"ml\"), Some(Module::Ml));\nassert_eq!(Module::Ml.slug(), \"ml\");\nassert_eq!(Module::from_slug(\"nope\"), None);\n```",
+      "oneOf": [
+        {
+          "const": "overview",
+          "description": "Overall health and what needs attention.",
+          "type": "string"
+        },
+        {
+          "const": "apps",
+          "description": "Every web app, with whether it answers.",
+          "type": "string"
+        },
+        {
+          "const": "media",
+          "description": "Media libraries and what is playing.",
+          "type": "string"
+        },
+        {
+          "const": "code",
+          "description": "Repositories on the code hosts.",
+          "type": "string"
+        },
+        {
+          "const": "agents",
+          "description": "AI agents and the workloads that run them.",
+          "type": "string"
+        },
+        {
+          "const": "infra",
+          "description": "Machines, cluster nodes and workloads.",
+          "type": "string"
+        },
+        {
+          "const": "pool",
+          "description": "The machine pool: the machines that joined it to run tasks, and the\ntasks the scheduler places on them.",
+          "type": "string"
+        },
+        {
+          "const": "storage",
+          "description": "Filesystems and replicated volumes.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "Every name, as each DNS server resolves it.",
+          "type": "string"
+        },
+        {
+          "const": "monitoring",
+          "description": "Firing alerts and health checks.",
+          "type": "string"
+        },
+        {
+          "const": "ml",
+          "description": "Machine-learning models.",
+          "type": "string"
+        },
+        {
+          "const": "vault",
+          "description": "The password vault's status.",
+          "type": "string"
+        },
+        {
+          "const": "services",
+          "description": "The service registry: every service and whether it answers.",
+          "type": "string"
+        }
+      ]
+    },
+    "Names": {
+      "description": "A name in the three languages paapeOS speaks. Every one is required, so\nno reader sees a section named in a language they did not choose.",
+      "properties": {
+        "en": {
+          "description": "English.",
+          "type": "string"
+        },
+        "es": {
+          "description": "Spanish.",
+          "type": "string"
+        },
+        "pt": {
+          "description": "Portuguese.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "en",
+        "es",
+        "pt"
+      ],
+      "type": "object"
+    },
+    "Notification": {
+      "description": "One notification of one person: an event they subscribed to, and\nwhether they read it.",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Event",
+          "description": "What happened."
+        },
+        "id": {
+          "description": "Its id: the event's sequence number, unique per person.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "read": {
+          "description": "Whether the person read it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "read",
+        "event"
+      ],
+      "type": "object"
+    },
+    "Priority": {
+      "description": "How urgent a message is, from [`Priority::Low`] to [`Priority::Urgent`].\n\n# Examples\n\n```\nuse paapeos_core::comms::Priority;\n\nassert!(Priority::Urgent > Priority::High && Priority::Normal > Priority::Low);\nassert_eq!(\"high\".parse::<Priority>(), Ok(Priority::High));\nassert_eq!(Priority::default(), Priority::Normal);\n```",
+      "oneOf": [
+        {
+          "const": "low",
+          "description": "Whenever is fine.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "The usual.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "Sooner than the rest.",
+          "type": "string"
+        },
+        {
+          "const": "urgent",
+          "description": "Now, even in quiet hours (unless the policy says otherwise).",
+          "type": "string"
+        }
+      ]
+    },
+    "Screen": {
+      "description": "Everything one module shows, in one language.",
+      "properties": {
+        "blocks": {
+          "description": "What the screen shows, top to bottom.",
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
+        },
+        "module": {
+          "$ref": "#/$defs/Module",
+          "description": "The module this is the screen of."
+        },
+        "title": {
+          "description": "The title of the page, already translated.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "title",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "SectionDeclaration": {
+      "description": "One section of the navigation.\nA key a configuration file adds that this type does not know is refused\nby [`Config::from_table`](crate::config::Config::from_table); a client\nreading the API ignores it, so a newer server's optional key does not\nbreak it.",
+      "properties": {
+        "audience": {
+          "$ref": "#/$defs/Audience",
+          "default": "viewer",
+          "description": "Who sees it (ADR 22): `viewer` when absent, as every built-in\nsection. A section for the household says `member`; one only\noperators should see says `operator`. Who does not see a section\nsees none of the apps placed in it."
+        },
+        "icon": {
+          "$ref": "#/$defs/IconName",
+          "description": "Its icon, from the front end's set."
+        },
+        "id": {
+          "$ref": "#/$defs/SectionId",
+          "description": "Its id: in addresses (`/sections/{id}`), in the API and in app\nmanifests (`app.section`)."
+        },
+        "module": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Module"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The built-in module whose screen it is; `None` for a declared\nsection, whose screen lists the apps placed in it. A configuration\nfile may not set it."
+        },
+        "names": {
+          "$ref": "#/$defs/Names",
+          "description": "Its name in every language."
+        },
+        "order": {
+          "description": "Where it goes: sections are listed by `order`, then by id. Built-in\nsections take 10, 20, 30... so a declared one can go between them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "names",
+        "icon",
+        "order"
+      ],
+      "type": "object"
+    },
+    "SectionId": {
+      "description": "The id of a section, such as `media` or `finance`. Always a\n[slug](is_slug).",
+      "type": "string"
+    },
+    "Severity": {
+      "description": "How serious an event is.",
+      "oneOf": [
+        {
+          "const": "info",
+          "description": "Worth knowing.",
+          "type": "string"
+        },
+        {
+          "const": "warning",
+          "description": "Needs a look.",
+          "type": "string"
+        },
+        {
+          "const": "critical",
+          "description": "Needs action.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One this build does not know, read from a newer server; refused in\na manifest.",
+          "type": "string"
+        }
+      ]
+    },
+    "Status": {
+      "description": "A state with its name.",
+      "properties": {
+        "health": {
+          "$ref": "#/$defs/Health",
+          "description": "The state."
+        },
+        "label": {
+          "description": "Its name, already translated.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "health",
+        "label"
+      ],
+      "type": "object"
+    },
+    "Stream": {
+      "description": "Where a [`LogLine`] came from.",
+      "oneOf": [
+        {
+          "const": "output",
+          "description": "What the program wrote to its output.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "What the program wrote to its error output.",
+          "type": "string"
+        },
+        {
+          "const": "system",
+          "description": "What paapeOS, or the agent that ran the program, says about it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A stream this build does not know, sent by a newer server; drawn as\n[`Stream::Output`].",
+          "type": "string"
+        }
+      ]
+    },
+    "Target": {
+      "description": "A place inside paapeOS that a [`Cell::Open`] or a [`Card`] leads to.\nEach front end turns it into its own kind of link (a page, a panel of a\nterminal); the kernel never writes a route.",
+      "oneOf": [
+        {
+          "description": "A module's screen.",
+          "properties": {
+            "kind": {
+              "const": "module",
+              "type": "string"
+            },
+            "module": {
+              "$ref": "#/$defs/Module",
+              "description": "The module."
+            }
+          },
+          "required": [
+            "kind",
+            "module"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One task of the machine pool: its attempts and its output.",
+          "properties": {
+            "kind": {
+              "const": "task",
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId",
+              "description": "The task."
+            }
+          },
+          "required": [
+            "kind",
+            "task"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The form that submits a task to the pool.",
+          "properties": {
+            "kind": {
+              "const": "task_form",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The form that creates an enrolment token for a machine.",
+          "properties": {
+            "kind": {
+              "const": "enrolment_form",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A place this build does not know, sent by a newer server; drawn as\nplain text. The kernel never builds one.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TaskId": {
+      "description": "A task's number, given when it is submitted and never reused.\n\n# Examples\n\n```\nuse paapeos_core::pool::TaskId;\n\nassert_eq!(\"42\".parse::<TaskId>(), Ok(TaskId(42)));\nassert_eq!(TaskId(42).to_string(), \"42\");\n```",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Tone": {
+      "description": "What a [`Block::Notice`] stands for.",
+      "oneOf": [
+        {
+          "const": "empty",
+          "description": "The provider answered with nothing to show.",
+          "type": "string"
+        },
+        {
+          "const": "good",
+          "description": "Nothing needs attention.",
+          "type": "string"
+        },
+        {
+          "const": "not_configured",
+          "description": "No provider is configured for this; the notice says how to add one.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The provider failed; the notice carries its error.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A tone this build does not know, sent by a newer server; drawn as\nplain text. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
+    },
+    "Version": {
+      "description": "A semantic version, such as `1.4.0` or `2.0.0-rc.1`.",
+      "type": "string"
+    },
+    "WorkloadKind": {
+      "description": "A kind of cluster workload that can be restarted.\n\nSerialized with the cluster's own spelling (`Deployment`); parsed from it\nin any case.\n\n# Examples\n\n```\nuse paapeos_core::model::WorkloadKind;\n\nassert_eq!(\"statefulset\".parse::<WorkloadKind>(), Ok(WorkloadKind::StatefulSet));\nassert_eq!(WorkloadKind::DaemonSet.as_str(), \"DaemonSet\");\nassert!(\"Pod\".parse::<WorkloadKind>().is_err());\n```",
+      "oneOf": [
+        {
+          "const": "Deployment",
+          "description": "Stateless replicas.",
+          "type": "string"
+        },
+        {
+          "const": "StatefulSet",
+          "description": "Replicas with a stable identity and storage.",
+          "type": "string"
+        },
+        {
+          "const": "DaemonSet",
+          "description": "One replica on each node.",
+          "type": "string"
+        },
+        {
+          "const": "Unknown",
+          "description": "A kind this build does not know, sent by a newer server. It is never\nparsed from text, is not in [`WorkloadKind::ALL`], and the restart use\ncase refuses it.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$id": "/api/v1/schema",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The public JSON types of paapeOS API v1, derived from its core. Only additive changes are made within v1 (ADR 21).",
+  "title": "paapeOS API v1"
+}

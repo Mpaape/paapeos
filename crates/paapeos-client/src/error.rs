@@ -82,6 +82,16 @@ pub enum ClientError {
         /// The envelope.
         body: Box<paapeos_core::api::actions::ErrorBody>,
     },
+    /// The server speaks another major version of the contract, serves
+    /// only newer clients, or lacks a feature this call needs (ADR 21).
+    /// Upgrade the client, or the server, as the reason says.
+    #[error("incompatible with the server: {reason}")]
+    Incompatible {
+        /// The server's version, as it announced it.
+        server: String,
+        /// What does not match, as a sentence.
+        reason: String,
+    },
     /// The MCP endpoint answered with a JSON-RPC error.
     #[error("MCP error {code}: {message}")]
     Mcp {
@@ -95,7 +105,8 @@ pub enum ClientError {
 impl ClientError {
     /// A short, stable name for the kind of error, for `--json` output and
     /// exit codes: `config`, `unreachable`, `timeout`, `unauthorized`,
-    /// `forbidden`, `not_found`, `status`, `decode`, `refused` or `mcp`.
+    /// `forbidden`, `not_found`, `status`, `decode`, `refused`,
+    /// `incompatible` or `mcp`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -111,6 +122,7 @@ impl ClientError {
             | ClientError::AppRefused { .. }
             | ClientError::CommsRefused { .. } => "refused",
             ClientError::Action { .. } => "action",
+            ClientError::Incompatible { .. } => "incompatible",
             ClientError::Mcp { .. } => "mcp",
         }
     }

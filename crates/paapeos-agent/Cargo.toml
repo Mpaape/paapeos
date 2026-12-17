@@ -23,6 +23,7 @@ clap_mangen.workspace = true
 dirs.workspace = true
 paapeos-client.workspace = true
 paapeos-core.workspace = true
+paapeos-service.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

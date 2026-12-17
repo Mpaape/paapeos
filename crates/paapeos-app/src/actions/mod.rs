@@ -856,7 +856,16 @@ impl Service {
             limit: self.limit,
         };
         let id = operation.id.0.clone();
-        tokio::spawn(async move { within(&id, follower.run()).await });
+        // The end of the restart is audited as the request that asked for
+        // it: the same front end and the same reason (ADR 22).
+        let context = crate::audit::current();
+        tokio::spawn(async move {
+            let follow = within(&id, follower.run());
+            match context {
+                Some(context) => crate::audit::within(context, follow).await,
+                None => follow.await,
+            }
+        });
     }
 }
 
@@ -973,6 +982,9 @@ impl Follower {
                 target: self.target.clone(),
                 outcome,
                 operation: None,
+                id: String::new(),
+                via: None,
+                reason: None,
             };
             if let Err(error) = audit.record(event).await {
                 detail = format!("{detail} (this end could not be audited: {error})");

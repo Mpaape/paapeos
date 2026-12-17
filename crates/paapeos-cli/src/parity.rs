@@ -135,6 +135,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a list to act on once; paapeos sessions"),
     ),
     entry(
+        "GET",
+        "/credentials",
+        "agents list",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/credentials",
+        "agents new",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/credentials/revoke",
+        "agents revoke",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
         "POST",
         "/login/sso",
         "login",
@@ -202,6 +220,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state"),
     ),
     entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry(
+        "GET",
+        "/api/v1/schema",
+        "schema",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs/{slug}",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",
@@ -232,6 +268,24 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/audit",
         "audit",
         Tui::Gap("no screen yet; paapeos audit"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/credentials",
+        "agents list",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/credentials",
+        "agents new",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/credentials/{id}",
+        "agents revoke",
+        Tui::Gap("a token is shown once; paapeos agents"),
     ),
     entry(
         "GET",

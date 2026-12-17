@@ -129,6 +129,9 @@ pub(crate) mod contract {
 
     pub(crate) fn event(actor: &str, outcome: AuditOutcome) -> AuditEvent {
         AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: "2026-01-01T00:00:00Z".to_string(),
             actor: actor.to_string(),
             action: "workload.restart".to_string(),
@@ -172,6 +175,15 @@ pub(crate) mod contract {
         assert_eq!(recent[1].outcome, AuditOutcome::Succeeded);
         assert_eq!(log.recent(100).await.unwrap().len(), 3);
         assert!(log.recent(0).await.unwrap().is_empty());
+        // Every event gets an id when written, larger for a later one.
+        let ids: Vec<u64> = log
+            .recent(100)
+            .await
+            .unwrap()
+            .iter()
+            .map(|event| event.id.parse().expect("a number"))
+            .collect();
+        assert!(ids.windows(2).all(|pair| pair[0] > pair[1]), "{ids:?}");
     }
 
     pub(crate) async fn history(history: &dyn HealthHistory) {
