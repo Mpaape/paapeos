@@ -480,7 +480,8 @@ impl Project {
             ("releases", read.releases.complete),
         ]
         .into_iter()
-        .filter_map(|(name, complete)| (!complete).then(|| name.to_string()))
+        .filter(|(_, complete)| !complete)
+        .map(|(name, _)| name.to_string())
         .collect();
         Project {
             repository: read.repository,
