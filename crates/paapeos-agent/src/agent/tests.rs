@@ -397,6 +397,7 @@ fn dispatch(spec: TaskSpec) -> Dispatch {
         },
         runner: RunnerKind::Process,
         gpus: Vec::new(),
+        artifacts: None,
     }
 }
 

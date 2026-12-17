@@ -428,6 +428,10 @@ pub struct Dispatch {
     pub runner: RunnerKind,
     /// The GPU devices it may use, by id.
     pub gpus: Vec<String>,
+    /// The scratch directory whose files to upload as artifacts after a
+    /// successful run (ADR 29).
+    #[serde(default)]
+    pub artifacts: Option<String>,
 }
 
 /// The answer to [`WorkRequest`].
@@ -831,6 +835,7 @@ mod tests {
             requirements: Requirements::default(),
             runner: RunnerKind::Process,
             gpus: Vec::new(),
+            artifacts: None,
         };
         assert!(!format!("{dispatch:?}").contains("hunter22-value"));
         let json = serde_json::to_string(&dispatch).unwrap();

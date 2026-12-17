@@ -177,6 +177,7 @@ async fn work(
         requirements: Requirements::default(),
         runner: RunnerKind::Process,
         gpus: Vec::new(),
+        artifacts: None,
     });
     Json(WorkResponse { work }).into_response()
 }

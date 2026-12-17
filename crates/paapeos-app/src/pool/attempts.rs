@@ -142,6 +142,7 @@ impl Pool {
                     inputs: task.inputs,
                     requirements: task.requirements,
                     gpus: attempt.commitment.gpus,
+                    artifacts: task.artifacts,
                 }));
             }
         }

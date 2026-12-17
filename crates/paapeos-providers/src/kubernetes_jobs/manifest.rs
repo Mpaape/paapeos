@@ -232,6 +232,13 @@ pub(crate) fn prepare(
                 .into(),
         ));
     }
+    if task.artifacts.is_some() {
+        return Err(ProviderError::Unsupported(
+            "kubernetes jobs: the cluster runner does not collect artifacts; \
+             let a profile whose tasks keep artifacts accept only the agent's runners"
+                .into(),
+        ));
+    }
     let name = job_name(reference.key());
     let mut env: Vec<Value> = Vec::new();
     let mut sensitive = BTreeMap::new();
