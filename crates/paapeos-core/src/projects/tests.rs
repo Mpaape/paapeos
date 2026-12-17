@@ -1,0 +1,229 @@
+use super::*;
+
+fn issue(number: u64, labels: &[&str]) -> Issue {
+    Issue {
+        number,
+        title: format!("Issue {number}"),
+        url: None,
+        state: ItemState::Open,
+        labels: labels.iter().map(|label| label.to_string()).collect(),
+        milestone: None,
+    }
+}
+
+fn pull(number: u64, branch: &str, closes: &[u64], checks: Checks) -> Pull {
+    Pull {
+        number,
+        title: format!("Pull {number}"),
+        url: None,
+        branch: branch.into(),
+        draft: false,
+        closes: closes.to_vec(),
+        checks,
+    }
+}
+
+fn milestone(title: &str, state: ItemState, due: Option<&str>) -> Milestone {
+    Milestone {
+        title: title.into(),
+        url: None,
+        state,
+        open: Some(5),
+        closed: Some(3),
+        due: due.map(str::to_string),
+    }
+}
+
+fn read() -> ProjectRead {
+    ProjectRead {
+        repository: "example/site".into(),
+        issues: Listed::whole(vec![
+            issue(1, &[]),
+            issue(2, &["Needs-Decision"]),
+            issue(3, &[]),
+            issue(4, &[]),
+        ]),
+        pulls: Listed::whole(vec![pull(10, "topic", &[3], Checks::Failing)]),
+        branches: Listed::whole(vec!["4-new-page".into(), "topic".into()]),
+        ..ProjectRead::default()
+    }
+}
+
+#[test]
+fn an_issue_is_in_progress_only_with_a_pull_request_or_a_branch() {
+    let project = Project::from_read(read(), DECISION_LABEL);
+    let stage = |number| {
+        project
+            .tasks
+            .iter()
+            .find(|task| task.issue.number == number)
+            .map(|task| (task.stage, task.work.clone()))
+            .unwrap()
+    };
+    assert_eq!(stage(1), (Stage::Todo, None));
+    assert_eq!(
+        stage(3),
+        (
+            Stage::InProgress,
+            Some(Work::Pull {
+                number: 10,
+                url: None,
+                checks: Checks::Failing
+            })
+        )
+    );
+    assert_eq!(
+        stage(4),
+        (
+            Stage::InProgress,
+            Some(Work::Branch {
+                name: "4-new-page".into()
+            })
+        )
+    );
+    // What waits for the owner comes first, whatever its number.
+    assert_eq!(project.tasks[0].issue.number, 2);
+    assert!(project.tasks[0].waiting);
+    let summary = project.summary();
+    assert_eq!(
+        (
+            summary.waiting,
+            summary.in_progress,
+            summary.todo,
+            summary.failing
+        ),
+        (1, 2, 2, 1)
+    );
+    assert!(project.partial.is_empty());
+}
+
+#[test]
+fn what_was_not_read_is_not_known_and_never_done() {
+    let mut cut = read();
+    cut.branches.complete = false;
+    cut.issues.items.push(Issue {
+        state: ItemState::Unknown,
+        ..issue(5, &[])
+    });
+    let project = Project::from_read(cut, DECISION_LABEL);
+    let stage = |number| {
+        project
+            .tasks
+            .iter()
+            .find(|task| task.issue.number == number)
+            .unwrap()
+            .stage
+    };
+    // No link found, but not every branch was read.
+    assert_eq!(stage(1), Stage::Unknown);
+    // A link that was found is still a link.
+    assert_eq!(stage(3), Stage::InProgress);
+    // A state the adapter does not recognise.
+    assert_eq!(stage(5), Stage::Unknown);
+    assert!(project.at(Stage::Done).next().is_none());
+    assert_eq!(project.partial, ["branches"]);
+    assert_eq!(project.summary().todo, 0);
+
+    // A milestone without its counts has no progress.
+    let bare = Milestone {
+        open: None,
+        ..milestone("1.0", ItemState::Open, None)
+    };
+    assert_eq!(bare.progress(), None);
+    assert_eq!(
+        milestone("1.0", ItemState::Open, None).progress(),
+        Some(Progress { done: 3, total: 8 })
+    );
+}
+
+#[test]
+fn checks_pass_only_when_every_one_was_read_and_passed() {
+    use CheckResult::{Failed, Passed, Pending, Unknown};
+    assert_eq!(Checks::of([Passed, Pending], true), Checks::Running);
+    assert_eq!(Checks::of([Passed, Unknown], true), Checks::Unknown);
+    assert_eq!(Checks::of([Pending, Failed], true), Checks::Failing);
+    assert_eq!(Checks::of([Passed], true), Checks::Passing);
+    assert_eq!(Checks::of([], false), Checks::Unknown);
+    assert_eq!(Checks::Passing.and(Checks::None), Checks::Passing);
+    assert_eq!(Checks::Passing.and(Checks::Unknown), Checks::Unknown);
+    assert_eq!(Checks::Unknown.and(Checks::Failing), Checks::Failing);
+    assert_eq!(Checks::None.and(Checks::None), Checks::None);
+    assert_eq!(Checks::Running.and(Checks::Passing), Checks::Running);
+    // A word a newer server sends is not known, not passing.
+    let read: Checks = serde_json::from_str("\"flaky\"").unwrap();
+    assert_eq!(read, Checks::Unknown);
+    let state: ItemState = serde_json::from_str("\"merged\"").unwrap();
+    assert_eq!(state, ItemState::Unknown);
+}
+
+#[test]
+fn the_roadmap_leads_with_the_open_milestone_due_first() {
+    let mut read = read();
+    read.milestones = Listed::whole(vec![
+        milestone("0.9", ItemState::Closed, None),
+        milestone("1.0", ItemState::Open, None),
+        milestone("0.12", ItemState::Open, None),
+        milestone("0.11", ItemState::Closed, None),
+        milestone("Someday", ItemState::Open, Some("2027-03-01T00:00:00Z")),
+    ]);
+    let project = Project::from_read(read, DECISION_LABEL);
+    let titles: Vec<&str> = project.roadmap.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(titles, ["Someday", "0.12", "1.0", "0.11", "0.9"]);
+    assert_eq!(project.current().unwrap().title, "Someday");
+    assert_eq!(project.summary().milestone.as_deref(), Some("Someday"));
+}
+
+#[test]
+fn the_decision_label_is_configuration() {
+    let project = Project::from_read(read(), "for-the-owner");
+    assert_eq!(project.waiting().count(), 0);
+    let mut labelled = read();
+    labelled.issues.items[0].labels = vec!["For-The-Owner".into()];
+    let project = Project::from_read(labelled, " for-the-owner ");
+    assert_eq!(project.waiting().count(), 1);
+    // No label is no decision, not every issue.
+    assert_eq!(Project::from_read(read(), "").waiting().count(), 0);
+}
+
+#[test]
+fn closing_words_and_branch_names_are_read_strictly() {
+    assert_eq!(
+        closing_references("Resolved #5\nFIXES:\t#6, fixes #5, close #0007"),
+        vec![5, 6, 7]
+    );
+    assert!(closing_references("fixes #12abc, fix # 3, fixes#").is_empty());
+    assert!(closing_references("café closes").is_empty());
+    assert!(branch_names_issue("GH-7-thing", 7));
+    assert!(branch_names_issue("user/issues_7", 7));
+    assert!(!branch_names_issue("v7", 7));
+    assert!(!branch_names_issue("fix-7", 7));
+}
+
+#[test]
+fn a_view_counts_what_waits_over_the_projects_that_answered() {
+    let view = ProjectsView {
+        projects: vec![
+            ProjectEntry {
+                id: "hub/example/site".into(),
+                host: "Hub".into(),
+                repository: "example/site".into(),
+                decision_label: DECISION_LABEL.into(),
+                project: Section::Ready(Project::from_read(read(), DECISION_LABEL)),
+            },
+            ProjectEntry {
+                id: "hub/example/other".into(),
+                host: "Hub".into(),
+                repository: "example/other".into(),
+                decision_label: DECISION_LABEL.into(),
+                project: Section::Failed(crate::section::Failure::new(
+                    crate::section::FailureKind::Timeout,
+                    "timed out",
+                )),
+            },
+        ],
+    };
+    assert_eq!(view.waiting(), 1);
+    let json = serde_json::to_value(&view).unwrap();
+    let back: ProjectsView = serde_json::from_value(json).unwrap();
+    assert_eq!(back, view);
+}
