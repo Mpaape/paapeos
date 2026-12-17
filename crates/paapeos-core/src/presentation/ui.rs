@@ -724,6 +724,9 @@ impl Target {
             Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. } => {
                 crate::model::Audience::Member
             }
+            // The use case shows a project to a member only through its
+            // declared section (ADR 37).
+            Target::Project { .. } => crate::model::Audience::Member,
             _ => crate::model::Audience::Viewer,
         }
     }

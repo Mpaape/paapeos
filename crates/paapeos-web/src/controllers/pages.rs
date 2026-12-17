@@ -205,6 +205,15 @@ pub(crate) async fn place_screen(
     if let Target::Trust = target {
         return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }
+    if let Target::Project { project } = target {
+        return Some(match state.service.project_screen(project, tx).await {
+            Some(screen) => (StatusCode::OK, screen),
+            None => (
+                StatusCode::NOT_FOUND,
+                paapeos_app::screens::projects::not_found(tx, project),
+            ),
+        });
+    }
     if let Target::NetworkFirewall { source } = target {
         return Some(
             match state.service.network_firewall_screen(source, tx).await {
@@ -513,6 +522,36 @@ pub(crate) async fn network_filter(
         false,
     )
     .await
+}
+
+/// `GET /projects`: the projects (ADR 37).
+pub(crate) async fn projects(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
+    match state.service.projects_for(&asker).await {
+        Some(view) => {
+            let screen = paapeos_app::screens::projects::projects(&tx, &view);
+            page(render::screen(&cx, &screen)).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response(),
+    }
+}
+
+/// `GET /projects/{service}/{owner}/{name}`: one project.
+pub(crate) async fn project(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((service, owner, name)): Path<(String, String, String)>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let project = format!("{service}/{owner}/{name}");
+    place_page(&state, &caller, &cx, &Target::Project { project }, false).await
 }
 
 /// `GET /updates`: updates of the lab (ADR 34).

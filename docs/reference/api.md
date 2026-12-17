@@ -46,9 +46,10 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
 audience is `member`. The household's routes are open to members too
-([ADR 31](../adr/0031-household-people.md)): the home and the games
-(`/api/v1/home`, `/api/v1/games` and their screens, `404` unless the
-declared section `home` or `games` admits them; `POST /api/v1/home/actions`
+([ADR 31](../adr/0031-household-people.md)): the home, the games and the
+projects (`/api/v1/home`, `/api/v1/games`, `/api/v1/projects` and their
+screens, `404` unless the declared section `home`, `games` or `projects`
+admits them; `POST /api/v1/home/actions`
 for the people `[home] people` names), their own messages, study decks and
 photos (`/api/v1/messages...`, `/api/v1/study...`,
 `/api/v1/studio/photos...`), the places of a conversation and a deck
@@ -84,6 +85,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
+| `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
 | `GET` | `/updates/items/{*item}` | page | read | One item of updates: what changes, the vulnerabilities it fixes, its history and the actions |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
@@ -298,6 +301,16 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 |---|---|---|---|---|
 | `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
 | `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+
+### Projects
+
+How the work on the repositories the owner named is going, read from their code hosts and never stored ([ADR 37](../adr/0037-projects.md), [reference](projects.md)); a declared section with the id `projects` shows it before its apps. Viewers and operators read it; a member only when that section's audience and readers admit them, `404` otherwise. One project as a screen is `POST /api/v1/ui/open` with `{"kind": "project", "project": "service/owner/name"}`.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/projects` | api | read | The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37) |
+| `GET` | `/api/v1/projects/ui` | api | read | The projects as a screen of generic blocks, translated: one sentence, what waits, one line per project |
+| `GET` | `/api/v1/projects/{service}/{owner}/{name}` | api | read | One project, read alone |
 
 ### Messages
 
