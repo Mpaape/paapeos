@@ -1,0 +1,528 @@
+//! The home screen of the shell as data: its groups, apps, pages and dock,
+//! built from what the API knows (sections, services, web apps, installed
+//! apps, the overview) and arranged as the person chose. No I/O here: the
+//! page gathers the data and draws what this returns.
+//!
+//! Groups are the sections the server announces, so a new section appears
+//! with no change here. The overview, the apps and the services sections
+//! are the shell's own parts (the health indicator, "All apps" and the
+//! Services explorer), not groups.
+
+use super::icons;
+use paapeos_core::apps::{AppState, InstalledApp};
+use paapeos_core::model::{App, Health, Module};
+use paapeos_core::sections::SectionCatalog;
+use paapeos_core::service::ServiceStatus;
+use paapeos_core::shell::prefs::Arrangement;
+use std::collections::BTreeMap;
+
+/// The sections that are parts of the shell rather than groups.
+const OWN_PARTS: [Module; 3] = [Module::Overview, Module::Apps, Module::Services];
+
+/// What an app opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Open {
+    /// A module's screen, in a window.
+    Module(Module),
+    /// A declared section's screen (its apps), in a window.
+    Section(String),
+    /// A service's own interface, in a new tab.
+    Url(String),
+    /// The sheet of a service without an address of its own, in Services.
+    Service(String),
+    /// The Services explorer.
+    Services,
+    /// Settings.
+    Settings,
+}
+
+/// One app of the shell.
+#[derive(Debug, Clone)]
+pub(crate) struct Item {
+    /// Its key in an arrangement (`m:media`, `svc:plex`...).
+    pub key: String,
+    /// Its name, in the reader's language when it has one.
+    pub name: String,
+    /// Its icon.
+    pub icon: icons::Icon,
+    /// The group it belongs to by nature (a section's id), if any.
+    pub section: Option<String>,
+    /// Whether it answers; `None` when nothing says.
+    pub health: Option<Health>,
+    /// What it opens.
+    pub open: Open,
+    /// Words that find it besides its name: its kind of service, its
+    /// group's name.
+    pub words: Vec<String>,
+}
+
+/// One group of the home screen.
+#[derive(Debug, Clone)]
+pub(crate) struct Group {
+    /// A section's id, or `own:<n>`.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its icon name, from the section (or `group` for one's own).
+    pub icon: String,
+    /// Its apps, as indices into [`Home::items`], in order.
+    pub items: Vec<usize>,
+}
+
+impl Group {
+    /// The worst state among its apps that needs a mark: degraded or down.
+    pub(crate) fn mark(&self, items: &[Item]) -> Option<Health> {
+        worst(self.items.iter().filter_map(|i| items[*i].health))
+    }
+}
+
+/// The worst health that deserves a mark (degraded or down).
+pub(crate) fn worst(healths: impl Iterator<Item = Health>) -> Option<Health> {
+    let mut out = None;
+    for health in healths {
+        match health {
+            Health::Down => return Some(Health::Down),
+            Health::Degraded => out = Some(Health::Degraded),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The home screen, arranged.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Home {
+    /// Every app, in the order of the API.
+    pub items: Vec<Item>,
+    /// Every group, in the order of the sections, then one's own.
+    pub groups: Vec<Group>,
+    /// The groups on each page, as indices into `groups`.
+    pub pages: Vec<Vec<usize>>,
+    /// The apps in the dock, as indices into `items`.
+    pub dock: Vec<usize>,
+    /// Apps taken off the home screen (still in "All apps").
+    pub hidden: Vec<usize>,
+}
+
+/// Everything the home screen is built from.
+pub(crate) struct Sources<'a> {
+    /// The reader's language code.
+    pub lang: &'a str,
+    /// The sections.
+    pub sections: &'a SectionCatalog,
+    /// The service registry, with health.
+    pub services: &'a [ServiceStatus],
+    /// The web apps, when known.
+    pub apps: &'a [App],
+    /// The installed apps.
+    pub installed: &'a [InstalledApp],
+    /// The names of the shell's own apps: Services and Settings.
+    pub own_names: (&'a str, &'a str),
+}
+
+/// A key made of a name: lowercase letters, digits and `-`.
+pub(crate) fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-');
+    out.chars().take(60).collect()
+}
+
+fn group_of_module(sections: &SectionCatalog, module: Module) -> Option<String> {
+    if OWN_PARTS.contains(&module) {
+        return None;
+    }
+    sections
+        .all()
+        .iter()
+        .find(|s| s.module == Some(module))
+        .map(|s| s.id.as_str().to_string())
+}
+
+/// Builds the apps and groups, then arranges them as `arrangement` says.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
+    let mut items: Vec<Item> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
+    // The sections: a group each, holding the section's own screen.
+    for section in src.sections.all() {
+        let name = section.names.get(src.lang).to_string();
+        if let Some(module) = section.module {
+            if OWN_PARTS.contains(&module) {
+                continue;
+            }
+            items.push(Item {
+                key: format!("m:{}", module.slug()),
+                name: name.clone(),
+                icon: icons::Icon::Glyph(section.icon.as_str().to_string()),
+                section: Some(section.id.as_str().to_string()),
+                health: None,
+                open: Open::Module(module),
+                words: vec![module.slug().to_string()],
+            });
+        } else {
+            items.push(Item {
+                key: format!("s:{}", section.id.as_str()),
+                name: name.clone(),
+                icon: icons::Icon::Glyph(section.icon.as_str().to_string()),
+                section: Some(section.id.as_str().to_string()),
+                health: None,
+                open: Open::Section(section.id.as_str().to_string()),
+                words: vec![section.id.as_str().to_string()],
+            });
+        }
+        groups.push(Group {
+            id: section.id.as_str().to_string(),
+            name,
+            icon: section.icon.as_str().to_string(),
+            items: Vec::new(),
+        });
+    }
+    // The services of the registry: the real apps, with their logos.
+    let mut urls: Vec<String> = Vec::new();
+    for status in src.services {
+        let info = &status.service;
+        let section = info
+            .modules
+            .iter()
+            .find_map(|m| group_of_module(src.sections, *m));
+        let open = match &info.url {
+            Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+                urls.push(url.trim_end_matches('/').to_string());
+                Open::Url(url.clone())
+            }
+            _ => Open::Service(info.id.clone()),
+        };
+        items.push(Item {
+            key: format!("svc:{}", slug(&info.id)),
+            name: info.name.clone(),
+            icon: icons::for_service(&info.id, &info.name, &info.adapter),
+            section,
+            health: Some(status.health),
+            open,
+            words: vec![info.adapter.clone(), info.id.clone()],
+        });
+    }
+    // Web apps the registry does not already show.
+    for app in src.apps {
+        let url = app.url.trim_end_matches('/');
+        if urls.iter().any(|known| known == url)
+            || !(app.url.starts_with("http://") || app.url.starts_with("https://"))
+        {
+            continue;
+        }
+        let key = format!("web:{}", slug(&app.name));
+        if key == "web:" || items.iter().any(|i| i.key == key) {
+            continue;
+        }
+        let section = src
+            .sections
+            .get(&app.category)
+            .filter(|s| !s.module.is_some_and(|m| OWN_PARTS.contains(&m)))
+            .map(|s| s.id.as_str().to_string());
+        items.push(Item {
+            key,
+            name: app.name.clone(),
+            icon: icons::for_name(&app.name),
+            section,
+            health: Some(app.health),
+            open: Open::Url(app.url.clone()),
+            words: vec![app.category.clone()],
+        });
+    }
+    // Installed apps, in the section their manifest names.
+    for installed in src.installed {
+        if installed.state != AppState::Enabled {
+            continue;
+        }
+        let info = &installed.manifest.app;
+        let section = src
+            .sections
+            .get(info.section.as_str())
+            .filter(|s| !s.module.is_some_and(|m| OWN_PARTS.contains(&m)))
+            .map(|s| s.id.as_str().to_string());
+        let open = match src
+            .sections
+            .get(info.section.as_str())
+            .and_then(|s| s.module)
+        {
+            Some(module) => Open::Module(module),
+            None => Open::Section(info.section.as_str().to_string()),
+        };
+        items.push(Item {
+            key: format!("app:{}", info.id.as_str()),
+            name: info.names.pick(&info.name, src.lang).to_string(),
+            icon: icons::for_installed(info.icon.as_str(), &info.name),
+            section,
+            health: installed.health,
+            open,
+            words: vec![info.id.as_str().to_string()],
+        });
+    }
+    // The shell's own apps.
+    items.push(Item {
+        key: "sys:services".into(),
+        name: src.own_names.0.to_string(),
+        icon: icons::Icon::Glyph("services".into()),
+        section: None,
+        health: None,
+        open: Open::Services,
+        words: vec!["services".into()],
+    });
+    items.push(Item {
+        key: "sys:settings".into(),
+        name: src.own_names.1.to_string(),
+        icon: icons::Icon::Glyph("settings".into()),
+        section: None,
+        health: None,
+        open: Open::Settings,
+        words: vec!["settings".into(), "theme".into()],
+    });
+    for own in &arrangement.groups {
+        groups.push(Group {
+            id: own.id.clone(),
+            name: own.name.clone(),
+            icon: "group".into(),
+            items: Vec::new(),
+        });
+    }
+    for group in &mut groups {
+        if let Some(name) = arrangement.names.get(&group.id) {
+            group.name = name.clone();
+        }
+    }
+    let hidden: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| arrangement.hidden.contains(&item.key))
+        .map(|(i, _)| i)
+        .collect();
+    // Each app into its group: where the person put it, else its section.
+    let index: BTreeMap<String, usize> = groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.id.clone(), i))
+        .collect();
+    let mut placed: Vec<Vec<usize>> = vec![Vec::new(); groups.len()];
+    for (i, item) in items.iter().enumerate() {
+        if hidden.contains(&i) {
+            continue;
+        }
+        let target = arrangement
+            .places
+            .get(&item.key)
+            .and_then(|g| index.get(g.as_str()))
+            .or_else(|| item.section.as_deref().and_then(|s| index.get(s)));
+        if let Some(g) = target {
+            placed[*g].push(i);
+        }
+    }
+    for (g, mut members) in placed.into_iter().enumerate() {
+        if let Some(order) = arrangement.order.get(&groups[g].id) {
+            members.sort_by_key(|i| {
+                order
+                    .iter()
+                    .position(|k| *k == items[*i].key)
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        groups[g].items = members;
+    }
+    // A group of one's own with nothing in it stays; a section with nothing
+    // cannot happen (it holds its own screen).
+    let mut pages: Vec<Vec<usize>> = Vec::new();
+    let mut seen = vec![false; groups.len()];
+    for page in &arrangement.pages {
+        let ids: Vec<usize> = page
+            .iter()
+            .filter_map(|id| index.get(id.as_str()).copied())
+            .filter(|g| !std::mem::replace(&mut seen[*g], true))
+            .collect();
+        if !ids.is_empty() {
+            pages.push(ids);
+        }
+    }
+    // Groups no page names (a new section, say) go after, six to a page.
+    let per_page = paapeos_core::shell::prefs::PER_PAGE_MAX;
+    for (g, _) in seen.iter().enumerate().filter(|(_, placed)| !**placed) {
+        match pages.last_mut() {
+            Some(last) if last.len() < per_page => last.push(g),
+            _ => pages.push(vec![g]),
+        }
+    }
+    let dock: Vec<usize> = arrangement
+        .dock
+        .iter()
+        .filter_map(|key| items.iter().position(|i| &i.key == key))
+        .collect();
+    Home {
+        items,
+        groups,
+        pages,
+        dock,
+        hidden,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::AppSource;
+    use paapeos_core::sections::SectionDeclaration;
+    use paapeos_core::service::ServiceInfo;
+    use paapeos_core::shell::prefs::{OwnGroup, Prefs};
+
+    fn service(id: &str, adapter: &str, module: Module, url: Option<&str>) -> ServiceStatus {
+        ServiceStatus {
+            service: ServiceInfo {
+                id: id.into(),
+                name: id.into(),
+                adapter: adapter.into(),
+                capabilities: Vec::new(),
+                modules: vec![module],
+                url: url.map(Into::into),
+                runs_on: None,
+                health_url: None,
+            },
+            health: Health::Up,
+        }
+    }
+
+    fn catalog() -> SectionCatalog {
+        let finance: SectionDeclaration = toml::from_str(
+            "id = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n",
+        )
+        .unwrap();
+        SectionCatalog::new(vec![finance]).unwrap()
+    }
+
+    fn home(services: &[ServiceStatus], apps: &[App], arrangement: &Arrangement) -> Home {
+        let sections = catalog();
+        build(
+            &Sources {
+                lang: "pt",
+                sections: &sections,
+                services,
+                apps,
+                installed: &[],
+                own_names: ("Serviços", "Ajustes"),
+            },
+            arrangement,
+        )
+    }
+
+    #[test]
+    fn every_section_is_a_group_but_the_shells_own_parts() {
+        let built = home(&[], &[], &Arrangement::default());
+        let ids: Vec<&str> = built.groups.iter().map(|g| g.id.as_str()).collect();
+        assert!(ids.contains(&"media") && ids.contains(&"finance"));
+        assert!(!ids.contains(&"overview") && !ids.contains(&"apps") && !ids.contains(&"services"));
+        let finance = built.groups.iter().find(|g| g.id == "finance").unwrap();
+        assert_eq!(finance.name, "Finanças");
+        assert_eq!(
+            built.items[finance.items[0]].open,
+            Open::Section("finance".into())
+        );
+        // Six groups a page at most, every group on a page.
+        assert!(built.pages.iter().all(|p| p.len() <= 6));
+        assert_eq!(
+            built.pages.iter().map(Vec::len).sum::<usize>(),
+            built.groups.len()
+        );
+        assert!(built.dock.is_empty());
+    }
+
+    #[test]
+    fn services_go_to_the_group_of_their_module_with_their_logo() {
+        let services = [
+            service(
+                "plex",
+                "plex",
+                Module::Media,
+                Some("https://plex.example.org"),
+            ),
+            service("prom", "prometheus", Module::Monitoring, None),
+        ];
+        let apps = [App {
+            name: "Plex".into(),
+            url: "https://plex.example.org/".into(),
+            category: "media".into(),
+            source: AppSource::Declared,
+            health: Health::Up,
+        }];
+        let built = home(&services, &apps, &Arrangement::default());
+        let media = built.groups.iter().find(|g| g.id == "media").unwrap();
+        let names: Vec<&str> = media
+            .items
+            .iter()
+            .map(|i| built.items[*i].name.as_str())
+            .collect();
+        // The web app at the same address is the service: shown once.
+        assert_eq!(names, ["Mídia", "plex"]);
+        let plex = &built.items[media.items[1]];
+        assert_eq!(plex.icon, icons::Icon::Logo("plex"));
+        assert_eq!(plex.open, Open::Url("https://plex.example.org".into()));
+        let prom = built.items.iter().find(|i| i.key == "svc:prom").unwrap();
+        assert_eq!(prom.open, Open::Service("prom".into()));
+    }
+
+    #[test]
+    fn the_arrangement_moves_renames_orders_hides_and_docks() {
+        let services = [service("plex", "plex", Module::Media, None)];
+        let mut arrangement = Arrangement {
+            dock: vec!["svc:plex".into(), "svc:gone".into()],
+            groups: vec![OwnGroup {
+                id: "own:1".into(),
+                name: "Mine".into(),
+            }],
+            pages: vec![vec!["own:1".into(), "media".into(), "nowhere".into()]],
+            hidden: vec!["m:code".into()],
+            ..Arrangement::default()
+        };
+        arrangement.places.insert("svc:plex".into(), "own:1".into());
+        arrangement.names.insert("media".into(), "Films".into());
+        let built = home(&services, &[], &arrangement);
+        assert_eq!(built.items[built.dock[0]].key, "svc:plex");
+        assert_eq!(built.dock.len(), 1);
+        let first: Vec<&str> = built.pages[0]
+            .iter()
+            .map(|g| built.groups[*g].id.as_str())
+            .collect();
+        assert_eq!(&first[..2], ["own:1", "media"]);
+        let own = built.groups.iter().find(|g| g.id == "own:1").unwrap();
+        assert_eq!(built.items[own.items[0]].key, "svc:plex");
+        assert!(built.groups.iter().any(|g| g.name == "Films"));
+        let code = built.groups.iter().find(|g| g.id == "code").unwrap();
+        assert!(code.items.is_empty());
+        assert_eq!(built.items[built.hidden[0]].key, "m:code");
+        // Still valid as preferences.
+        let prefs = Prefs {
+            arrangement,
+            ..Prefs::default()
+        };
+        assert!(Prefs::parse(&prefs.to_value().to_string()).is_ok());
+    }
+
+    #[test]
+    fn a_problem_marks_its_group() {
+        let mut down = service("plex", "plex", Module::Media, None);
+        down.health = Health::Down;
+        let built = home(&[down], &[], &Arrangement::default());
+        let media = built.groups.iter().find(|g| g.id == "media").unwrap();
+        assert_eq!(media.mark(&built.items), Some(Health::Down));
+        let code = built.groups.iter().find(|g| g.id == "code").unwrap();
+        assert_eq!(code.mark(&built.items), None);
+    }
+
+    #[test]
+    fn slugs_are_narrow() {
+        assert_eq!(slug("My Wiki (old)"), "my-wiki-old");
+        assert_eq!(slug("ÄÖ"), "");
+    }
+}
