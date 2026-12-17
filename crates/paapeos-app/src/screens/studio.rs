@@ -2,10 +2,13 @@
 
 use super::Texts;
 use paapeos_core::model::{Health, Module};
+use paapeos_core::pool::TaskState;
 use paapeos_core::presentation::format;
+use paapeos_core::presentation::ui::Target;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen, Tone};
 use paapeos_core::studio::images::{ImageJob, ImagesView, JobState};
 use paapeos_core::studio::photos::{MediaKind, PhotoSearch, PhotosView};
+use paapeos_core::studio::{PoolJob, VideosView};
 use paapeos_core::Section;
 
 /// What to add to the configuration for a person's photo library.
@@ -373,6 +376,163 @@ pub fn images(tx: &Texts, view: &ImagesView) -> Screen {
     screen(tx.t("studio.images.title"), images_blocks(tx, view))
 }
 
+/// What to add to the configuration for video jobs.
+pub const VIDEOS_HINT: &str = "[pool]\nenabled = true\n\n[pool.profiles.studio]\nimages = [\"docker.io/jrottenberg/ffmpeg:9.1-ubuntu2404\"]\nrunners = [\"container\"]\n\n[studio.videos]\nimage = \"docker.io/jrottenberg/ffmpeg:9.1-ubuntu2404\"   # its entry point is ffmpeg\nprofile = \"studio\"\n\n[[studio.videos.presets]]\nid = \"web-720\"\nname = \"Web, 720p\"\nkind = \"transcode\"\nvideo = \"h264\"\nquality = 23\nmax_height = 720\naudio = \"aac\"\ncontainer = \"mp4\"";
+
+/// Whether a pool job is still on its way.
+fn active(state: TaskState) -> bool {
+    !state.is_final() && state != TaskState::AttemptUncertain
+}
+
+/// A table of a part's pool jobs: each opens the pool's own task page.
+fn pool_jobs_table(tx: &Texts, title: String, jobs: &[PoolJob]) -> Block {
+    Block::Table {
+        title,
+        note: Some(tx.t("studio.jobs.note")),
+        columns: vec![
+            Column::text(tx.t("studio.jobs.col.job")),
+            Column::text(tx.t("studio.jobs.col.state")),
+            Column::text(tx.t("studio.jobs.col.by")),
+            Column::text(tx.t("studio.jobs.col.submitted")),
+            Column::text(tx.t("studio.jobs.col.result")),
+        ],
+        rows: jobs
+            .iter()
+            .map(|job| {
+                let mut label = tx.t(&format!("pool.task.{}", job.state.slug()));
+                if let Some(progress) = &job.progress {
+                    label = match progress.percent() {
+                        Some(percent) => format!("{label} · {percent}%"),
+                        None => format!("{label} · {}", clock(progress.done_ms)),
+                    };
+                }
+                let state = match (&job.reason, job.state) {
+                    (Some(reason), TaskState::Failed | TaskState::AttemptsExhausted) => {
+                        Cell::Warning {
+                            text: format!("{label}: {reason}"),
+                        }
+                    }
+                    _ => Cell::Status {
+                        health: super::pool::task_health(job.state),
+                        label,
+                    },
+                };
+                let result = if job.artifacts.is_empty() {
+                    Cell::optional(job.waiting.as_deref())
+                } else {
+                    Cell::Tags {
+                        tags: job
+                            .artifacts
+                            .iter()
+                            .map(|artifact| {
+                                format!(
+                                    "{} ({})",
+                                    artifact.name,
+                                    format::bytes(tx.lang, artifact.bytes)
+                                )
+                            })
+                            .collect(),
+                    }
+                };
+                vec![
+                    Cell::Open {
+                        text: format!("#{} {}", job.task, job.name),
+                        target: Target::Task { task: job.task },
+                    },
+                    state,
+                    Cell::text(job.submitted_by.clone()),
+                    Cell::text(format::timestamp(&job.submitted_at)),
+                    result,
+                ]
+            })
+            .collect(),
+    }
+}
+
+/// Video jobs: what is converting first, then the jobs and the presets.
+#[must_use]
+pub fn videos_blocks(tx: &Texts, view: &VideosView) -> Vec<Block> {
+    let title = tx.t("studio.videos.title");
+    if !view.configured || !view.pool {
+        return vec![tx.not_configured(title, VIDEOS_HINT.to_string())];
+    }
+    let jobs = match &view.jobs {
+        Section::Ready(jobs) => jobs.as_slice(),
+        Section::NotConfigured => return vec![tx.not_configured(title, VIDEOS_HINT.to_string())],
+        Section::Failed(failure) => return vec![tx.failed(title, failure)],
+    };
+    let running = jobs
+        .iter()
+        .filter(|job| job.state == TaskState::Running)
+        .count() as u64;
+    let waiting = jobs.iter().filter(|job| active(job.state)).count() as u64 - running;
+    let mut blocks = vec![Block::Hero {
+        eyebrow: title.clone(),
+        headline: if running + waiting == 0 {
+            tx.t("studio.videos.idle")
+        } else {
+            tx.count("studio.videos.working", running + waiting)
+        },
+        health: if running + waiting == 0 {
+            Health::Up
+        } else {
+            Health::Degraded
+        },
+        facts: vec![
+            Fact {
+                value: running.to_string(),
+                label: tx.t("studio.images.running"),
+            },
+            Fact {
+                value: waiting.to_string(),
+                label: tx.t("studio.images.waiting"),
+            },
+            Fact {
+                value: view.presets.len().to_string(),
+                label: tx.t("studio.videos.presets"),
+            },
+        ],
+    }];
+    if jobs.is_empty() {
+        blocks.push(tx.empty(tx.t("studio.videos.jobs")));
+    } else {
+        blocks.push(pool_jobs_table(tx, tx.t("studio.videos.jobs"), jobs));
+    }
+    blocks.push(Block::Table {
+        title: tx.t("studio.videos.presets_title"),
+        note: Some(tx.t("studio.videos.presets_note")),
+        columns: vec![
+            Column::text(tx.t("studio.videos.col.preset")),
+            Column::text(tx.t("studio.videos.col.kind")),
+        ],
+        rows: view
+            .presets
+            .iter()
+            .map(|preset| {
+                vec![
+                    Cell::text(preset.name.clone()),
+                    Cell::text(tx.t(match preset.kind {
+                        paapeos_core::studio::videos::JobKind::Transcode => {
+                            "studio.videos.kind.transcode"
+                        }
+                        paapeos_core::studio::videos::JobKind::Cut => "studio.videos.kind.cut",
+                        paapeos_core::studio::videos::JobKind::Thumbnail => {
+                            "studio.videos.kind.thumbnail"
+                        }
+                    })),
+                ]
+            })
+            .collect(),
+    });
+    blocks
+}
+
+/// Video jobs as a screen (`GET /api/v1/studio/videos/ui`).
+#[must_use]
+pub fn videos(tx: &Texts, view: &VideosView) -> Screen {
+    screen(tx.t("studio.videos.title"), videos_blocks(tx, view))
+}
+
 /// Everything the Studio's first screen is drawn from.
 #[derive(Debug, Clone, Default)]
 pub struct StudioView {
@@ -380,6 +540,15 @@ pub struct StudioView {
     pub photos: PhotosView,
     /// The image generators.
     pub images: ImagesView,
+    /// The video jobs, when the part is configured.
+    pub videos: Option<VideosView>,
+}
+
+/// Adds a fact to the Studio's hero, the first block.
+fn facts_push(blocks: &mut [Block], fact: Fact) {
+    if let Some(Block::Hero { facts, .. }) = blocks.first_mut() {
+        facts.push(fact);
+    }
 }
 
 /// The Studio's first screen: one line per part first, then the parts.
@@ -431,6 +600,22 @@ pub fn studio_blocks(tx: &Texts, view: &StudioView) -> Vec<Block> {
     }
     blocks.extend(photos_blocks(tx, &view.photos));
     blocks.extend(images_blocks(tx, &view.images));
+    if let Some(videos) = &view.videos {
+        if let Section::Ready(jobs) = &videos.jobs {
+            facts_push(
+                &mut blocks,
+                Fact {
+                    value: jobs
+                        .iter()
+                        .filter(|job| active(job.state))
+                        .count()
+                        .to_string(),
+                    label: tx.t("studio.videos.working_fact"),
+                },
+            );
+        }
+        blocks.extend(videos_blocks(tx, videos));
+    }
     blocks
 }
 

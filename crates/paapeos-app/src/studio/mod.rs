@@ -3,7 +3,9 @@
 //! command line and MCP only pass on who is asking.
 
 pub mod images;
+pub mod jobs;
 pub mod photos;
+pub mod videos;
 
 use paapeos_core::studio::images::Workflow;
 
@@ -13,6 +15,8 @@ use paapeos_core::studio::images::Workflow;
 pub struct Studio {
     /// The workflows of `[studio.images]`, loaded and checked.
     pub workflows: Vec<Workflow>,
+    /// `[studio.videos]`.
+    pub videos: paapeos_core::studio::videos::VideosSettings,
 }
 
 /// What kind of refusal a Studio action met.
@@ -80,10 +84,16 @@ impl Service {
     /// part. A declared section whose id is
     /// [`SECTION`](paapeos_core::studio::SECTION) shows them before its apps.
     pub async fn studio_blocks(&self, tx: &Texts<'_>, reader: Option<&Principal>) -> Vec<Block> {
-        let (photos, images) = tokio::join!(self.photos(reader), self.images());
+        let (photos, images, videos) =
+            tokio::join!(self.photos(reader), self.images(), self.videos());
+        let videos = (videos.configured || videos.pool).then_some(videos);
         crate::screens::studio::studio_blocks(
             tx,
-            &crate::screens::studio::StudioView { photos, images },
+            &crate::screens::studio::StudioView {
+                photos,
+                images,
+                videos,
+            },
         )
     }
 

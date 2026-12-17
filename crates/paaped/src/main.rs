@@ -599,7 +599,15 @@ fn studio_settings(
             Workflow::load(declaration.clone(), &text).map_err(|error| format!("{at}: {error}"))?,
         );
     }
-    Ok(paapeos_app::studio::Studio { workflows })
+    let videos = config.studio.videos.clone();
+    if let Some(profile) = &videos.profile {
+        if !config.pool.profiles.contains_key(profile) {
+            return Err(format!(
+                "[studio.videos] profile \"{profile}\" is not a [pool.profiles] profile"
+            ));
+        }
+    }
+    Ok(paapeos_app::studio::Studio { workflows, videos })
 }
 
 #[cfg(test)]

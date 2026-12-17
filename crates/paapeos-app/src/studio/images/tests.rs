@@ -79,6 +79,7 @@ fn lab() -> (Service, Arc<Generator>, Arc<MemoryStore>) {
         .with_audit(store.clone())
         .with_studio(Studio {
             workflows: vec![workflow],
+            ..Studio::default()
         });
     (service, generator, store)
 }
