@@ -30,6 +30,9 @@ use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
+use paapeos_core::exposure::certs::CertificateIssuer;
+use paapeos_core::exposure::enforce::ReachEnforcer;
+use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
@@ -109,6 +112,12 @@ pub struct Plug {
     pub access: Option<Arc<dyn AccessPath>>,
     /// A firewall, read only.
     pub firewall: Option<Arc<dyn Firewall>>,
+    /// Who issues the house's certificates (ADR 33).
+    pub issuer: Option<Arc<dyn CertificateIssuer>>,
+    /// What a proxy or a tunnel publishes (ADR 33).
+    pub routes: Option<Arc<dyn PublishedRoutes>>,
+    /// What applies a reach; comes with the routes it reads.
+    pub enforcer: Option<Arc<dyn ReachEnforcer>>,
 }
 
 impl Plug {
@@ -139,6 +148,8 @@ impl Plug {
             (Capability::DnsFilter, self.filter.is_some()),
             (Capability::Access, self.access.is_some()),
             (Capability::Firewall, self.firewall.is_some()),
+            (Capability::Certificates, self.issuer.is_some()),
+            (Capability::Routes, self.routes.is_some()),
         ];
         present
             .into_iter()
@@ -196,8 +207,8 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "kubernetes",
-        summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes",
-        capabilities: &[Capability::Cluster, Capability::Volumes],
+        summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
+        capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
         needs_url: false,
         options: &["ca_file", "discover_ingresses", "longhorn"],
         token: TokenUse::Optional,
@@ -430,6 +441,24 @@ pub const ADAPTERS: &[Adapter] = &[
         build: opnsense,
     },
     Adapter {
+        name: "cert-manager",
+        summary: "Issuers and certificates of cert-manager in a Kubernetes cluster, and the house's authority from a file or a ConfigMap; never a Secret",
+        capabilities: &[Capability::Certificates],
+        needs_url: false,
+        options: &["ca_file", "authority_file", "authority_config_map"],
+        token: TokenUse::Optional,
+        build: cert_manager,
+    },
+    Adapter {
+        name: "certificate-files",
+        summary: "The house's authority and the certificates it issued, from PEM files; a file with a private key is refused",
+        capabilities: &[Capability::Certificates],
+        needs_url: false,
+        options: &["authority_file", "issued_dir"],
+        token: TokenUse::None,
+        build: certificate_files,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -507,10 +536,15 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     };
     let kubernetes =
         Arc::new(Kubernetes::from_config(&cluster, cx.http).map_err(|error| error.to_string())?);
+    let reach = Arc::new(crate::exposure::cluster::ClusterReach::new(
+        kubernetes.clone(),
+    ));
     let volumes = cluster
         .longhorn
         .then(|| kubernetes.clone() as Arc<dyn VolumeProvider>);
     Ok(Plug {
+        routes: Some(reach.clone()),
+        enforcer: Some(reach),
         cluster: Some(kubernetes.clone()),
         control: Some(kubernetes.clone()),
         diagnostics: Some(kubernetes),
@@ -783,6 +817,61 @@ fn comfyui(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn cert_manager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::issuers::{AuthoritySource, CertManager};
+    let cluster = KubernetesSettings {
+        url: entry.url.clone(),
+        token_file: entry.token_file.clone(),
+        ca_file: entry
+            .string("ca_file")
+            .map_err(|e| e.to_string())?
+            .map(PathBuf::from),
+        discover_ingresses: false,
+        longhorn: false,
+    };
+    let file = entry.string("authority_file").map_err(|e| e.to_string())?;
+    let map = entry
+        .string("authority_config_map")
+        .map_err(|e| e.to_string())?;
+    let authority = match (file, map) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "give options.authority_file or options.authority_config_map, not both".into(),
+            )
+        }
+        (Some(file), None) => AuthoritySource::File(PathBuf::from(file)),
+        (None, Some(map)) => AuthoritySource::config_map(&map).ok_or(
+            "options.authority_config_map is namespace/name/key, such as trust/house-bundle/ca.crt",
+        )?,
+        (None, None) => AuthoritySource::None,
+    };
+    let kubernetes =
+        Arc::new(Kubernetes::from_config(&cluster, cx.http).map_err(|error| error.to_string())?);
+    Ok(Plug {
+        issuer: Some(Arc::new(CertManager::new(kubernetes, authority))),
+        ..Plug::default()
+    })
+}
+
+fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    let authority = entry
+        .string("authority_file")
+        .map_err(|e| e.to_string())?
+        .ok_or("the certificate-files adapter needs options.authority_file")?;
+    let issued = entry
+        .string("issued_dir")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    Ok(Plug {
+        issuer: Some(Arc::new(crate::exposure::issuers::CertificateFiles::new(
+            entry.display_name(),
+            PathBuf::from(authority),
+            issued,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn adguard_home(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let username = entry.string("username").map_err(|e| e.to_string())?;
     let login = match (username, entry.token_file.clone()) {
@@ -1033,6 +1122,23 @@ pub fn build(
                 .access
                 .push(Source::new(entry.id.clone(), entry.display_name(), access));
         }
+        if let Some(issuer) = plug.issuer.take() {
+            providers
+                .issuers
+                .push(Source::new(entry.id.clone(), entry.display_name(), issuer));
+        }
+        if let Some(routes) = plug.routes.take() {
+            providers
+                .routes
+                .push(Source::new(entry.id.clone(), entry.display_name(), routes));
+        }
+        if let Some(enforcer) = plug.enforcer.take() {
+            providers.enforcers.push(Source::new(
+                entry.id.clone(),
+                entry.display_name(),
+                enforcer,
+            ));
+        }
         if let Some(filter) = plug.filter.take() {
             providers
                 .filters
@@ -1247,6 +1353,22 @@ mod tests {
     }
 
     #[test]
+    fn issuers_and_routes_are_sources_of_their_own() {
+        let raw = "[[services]]\nid = \"cluster\"\nadapter = \"kubernetes\"\nurl = \"https://192.0.2.5:6443\"\ntoken_file = \"/run/k\"\n\
+            [[services]]\nid = \"house-ca\"\nadapter = \"certificate-files\"\n[services.options]\nauthority_file = \"/run/ca.pem\"\n\
+            [[services]]\nid = \"certs\"\nadapter = \"cert-manager\"\nurl = \"https://192.0.2.5:6443\"\ntoken_file = \"/run/k\"\n[services.options]\nauthority_config_map = \"trust/house/ca.crt\"\n";
+        let (providers, _) = built(raw).unwrap();
+        assert_eq!(providers.routes.len(), 1);
+        assert_eq!(providers.enforcers.len(), 1);
+        let ids: Vec<&str> = providers.issuers.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["house-ca", "certs"]);
+        let both = "[[services]]\nid = \"c\"\nadapter = \"cert-manager\"\n[services.options]\nauthority_file = \"/a\"\nauthority_config_map = \"a/b/c\"\n";
+        assert!(built(both).err().unwrap().contains("not both"));
+        let bad = "[[services]]\nid = \"c\"\nadapter = \"cert-manager\"\n[services.options]\nauthority_config_map = \"../x\"\n";
+        assert!(built(bad).err().unwrap().contains("namespace/name/key"));
+    }
+
+    #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
             let mut raw = format!(
@@ -1264,6 +1386,9 @@ mod tests {
             }
             if adapter.options.contains(&"person") {
                 raw.push_str("[services.options]\nperson = \"someone\"\n");
+            }
+            if adapter.name == "certificate-files" {
+                raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
             }
             let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
             for capability in &services[0].capabilities {

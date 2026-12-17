@@ -54,6 +54,7 @@ every read tool, and another checks that this table lists each of them.
 | `infra` | Infrastructure | Machines with CPU, memory and disk; cluster nodes; workloads of every source (`source`, `scope`, `name`, a neutral `kind`, ready and desired instances, the `verbs` its adapter declares), and how each source answered (`sources`). |
 | `storage` | Storage | Filesystems with free space and replicated volumes with their health. |
 | `network` | Network | Each DNS server and how it resolves every name that matters. |
+| `security` | Security | Who may reach each service against what is published, each finding, and the house's certificates (ADR 33). |
 | `monitoring` | Monitoring | Alerts firing now and every health check. |
 | `media` | Media | Media libraries with their size and what is playing. |
 | `code` | Code | Repositories on the code host. |
@@ -153,6 +154,8 @@ something is no action of the catalog.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. |
+| `exposure_declare` | Declare how far a service may be reached | `service`, `reach` (`house`, `vpn`, `internet`), `reason`, `days`, `confirm`. Operators; opening beyond the house needs a reason, `confirm: true` and sign-in seen in front of the service. Changes no network; audited (ADR 33). |
+| `exposure_apply` | Apply a reach | `service`, `reach`, `confirm`. Off unless `[exposure] apply`; without `confirm` it answers the exact change and writes nothing; with it, writes, checks the service and paapeOS still answer, and undoes by itself when one does not. Refused behind a proxy that loses the client's address. |
 | `network_act` | Act on a network service | `POST /api/v1/network/actions`: `action`, `confirm`. Operators; refused (and audited) without `confirm: true`; limited like a restart. Never enrols a device (`enrol_device` is refused before the use case): a device's key must not enter an agent's context. |
 | `studio_image_generate` | Generate an image | `POST /api/v1/studio/images`: `workflow`, `prompt` and the parameters the workflow takes. Operators; audited without the prompt. |
 | `studio_video_submit` | Start a video job | `POST /api/v1/studio/videos`: `preset`, `source` (`bundle`, `file`), `start_ms`, `end_ms`, `at_ms`. A task of the pool: operators; audited. |

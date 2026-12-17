@@ -137,6 +137,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "network" => {
             r#"<path class="s" d="M12 6.2 5.8 17.6h12.4z"/><circle class="b" cx="12" cy="6.2" r="3.1"/><circle class="b" cx="5.8" cy="17.6" r="3.1"/><circle class="b" cx="18.2" cy="17.6" r="3.1"/>"#
         }
+        "security" => {
+            r#"<path class="a" d="M12 2.8 4.5 5.6v5.8c0 4.6 3.1 8.5 7.5 9.8 4.4-1.3 7.5-5.2 7.5-9.8V5.6z"/><path class="k" d="m8.8 12 2.2 2.2 4.2-4.4"/>"#
+        }
         "monitoring" => r#"<path class="k" d="M3.4 12.6h3.8l2.4-6 4.6 11 2.4-5h4"/>"#,
         "ml" => {
             r#"<path class="s" d="M9.4 3.8h5.2M10.4 4v5.6l-5.2 8.3a1.7 1.7 0 0 0 1.4 2.5h10.8a1.7 1.7 0 0 0 1.4-2.5l-5.2-8.3V4"/><path class="b" d="M8.3 14.6h7.4l2 3.3a.7.7 0 0 1-.6 1.1H6.9a.7.7 0 0 1-.6-1.1z"/>"#
@@ -204,6 +207,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "pool" => "pool",
         "storage" => "storage",
         "network" => "network",
+        "security" => "security",
         "monitoring" => "monitoring",
         "ml" => "ml",
         "vault" => "vault",

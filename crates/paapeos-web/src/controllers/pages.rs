@@ -191,6 +191,20 @@ pub(crate) async fn place_screen(
             screen,
         ));
     }
+    if let Target::SecurityService { service } = target {
+        return Some(
+            match state.service.security_service_screen(service, tx).await {
+                Some(screen) => (StatusCode::OK, screen),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    paapeos_app::screens::security::not_found(tx, service),
+                ),
+            },
+        );
+    }
+    if let Target::Trust = target {
+        return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
+    }
     if let Target::NetworkFirewall { source } = target {
         return Some(
             match state.service.network_firewall_screen(source, tx).await {
@@ -454,6 +468,33 @@ pub(crate) async fn pool_task(
         return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
     };
     place_page(&state, &caller, &cx, &Target::Task { task: id }, false).await
+}
+
+/// `GET /security`: who may reach each service (ADR 33).
+pub(crate) async fn security(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Security).await
+}
+
+/// `GET /security/services/{id}`: one service's reach.
+pub(crate) async fn security_service(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Security));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::SecurityService { service: id },
+        true,
+    )
+    .await
 }
 
 /// `GET /network/filters/{id}`: one DNS filter in detail.

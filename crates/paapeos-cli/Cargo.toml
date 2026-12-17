@@ -31,6 +31,10 @@ paapeos-docs.workspace = true
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 ratatui-bubbletea-theme = "0.2"
 reqwest.workspace = true
+# The SHA-1 thumbprint macOS and Windows name a certificate by, for
+# `paapeos trust remove` and `status`; and its SHA-256 fingerprint.
+sha1 = "0.11"
+sha2.workspace = true
 rpassword = "7.4"
 serde.workspace = true
 serde_json.workspace = true

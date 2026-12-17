@@ -106,6 +106,9 @@ pub enum Module {
     Storage,
     /// Every name, as each DNS server resolves it.
     Network,
+    /// Who may reach each service, and the certificates the house trusts
+    /// (ADR 33).
+    Security,
     /// Firing alerts and health checks.
     Monitoring,
     /// Machine-learning models.
@@ -126,7 +129,7 @@ impl Module {
     }
 
     /// Every module, in navigation order.
-    pub const ALL: [Module; 13] = [
+    pub const ALL: [Module; 14] = [
         Module::Overview,
         Module::Apps,
         Module::Media,
@@ -136,6 +139,7 @@ impl Module {
         Module::Pool,
         Module::Storage,
         Module::Network,
+        Module::Security,
         Module::Monitoring,
         Module::Ml,
         Module::Vault,
@@ -152,6 +156,7 @@ impl Module {
             Module::Code => "code",
             Module::Agents => "agents",
             Module::Network => "network",
+            Module::Security => "security",
             Module::Infra => "infra",
             Module::Pool => "pool",
             Module::Storage => "storage",

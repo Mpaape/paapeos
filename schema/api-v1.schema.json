@@ -572,6 +572,16 @@
           "type": "string"
         },
         {
+          "const": "certificates",
+          "description": "Who issues the house's certificates, and what they issued (ADR 33).",
+          "type": "string"
+        },
+        {
+          "const": "routes",
+          "description": "The routes a reverse proxy or a tunnel publishes (ADR 33).",
+          "type": "string"
+        },
+        {
           "const": "unknown",
           "description": "A capability this build does not know, sent by a newer server. It is\nnot in [`Capability::ALL`], feeds no module and no adapter has it.",
           "type": "string"
@@ -1966,6 +1976,11 @@
           "type": "string"
         },
         {
+          "const": "security",
+          "description": "Who may reach each service, and the certificates the house trusts\n(ADR 33).",
+          "type": "string"
+        },
+        {
           "const": "monitoring",
           "description": "Firing alerts and health checks.",
           "type": "string"
@@ -2788,6 +2803,37 @@
           "required": [
             "kind",
             "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One service's reach in detail: what is declared, what is observed,\neach finding with its correction (ADR 33).",
+          "properties": {
+            "kind": {
+              "const": "security_service",
+              "type": "string"
+            },
+            "service": {
+              "description": "The service's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "service"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Trust this device: the house's authority and the one right step for\nthe reader's system (ADR 33).",
+          "properties": {
+            "kind": {
+              "const": "trust",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },

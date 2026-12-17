@@ -44,3 +44,5 @@ sha2.workspace = true
 tar.workspace = true
 # Image layers of the fake registry of the updates tests.
 flate2.workspace = true
+# ADR 33 end to end: an internal authority with name constraints.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }

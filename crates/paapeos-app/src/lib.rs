@@ -40,6 +40,7 @@ pub mod people;
 pub mod personal;
 pub mod pool;
 pub mod screens;
+pub mod security;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
@@ -373,6 +374,8 @@ pub struct Service {
     interface: paapeos_core::settings::Interface,
     /// Reads the certificates the settings screens watch.
     certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
+    /// The Security module (ADR 33).
+    security: security::SecurityPart,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -503,6 +506,7 @@ impl Service {
             people: None,
             interface: paapeos_core::settings::Interface::default(),
             certificates: None,
+            security: security::SecurityPart::default(),
         }
     }
 
@@ -1564,6 +1568,7 @@ impl Service {
                 screen.blocks = blocks;
                 screen
             }
+            Module::Security => screens::security::overview(tx, &*self.security().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),

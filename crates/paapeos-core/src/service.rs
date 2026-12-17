@@ -71,6 +71,10 @@ pub enum Capability {
     Access,
     /// A firewall's zones, rules and port forwards, read only.
     Firewall,
+    /// Who issues the house's certificates, and what they issued (ADR 33).
+    Certificates,
+    /// The routes a reverse proxy or a tunnel publishes (ADR 33).
+    Routes,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -81,7 +85,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 20] = [
+    pub const ALL: [Capability; 22] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -102,6 +106,8 @@ impl Capability {
         Capability::DnsFilter,
         Capability::Access,
         Capability::Firewall,
+        Capability::Certificates,
+        Capability::Routes,
     ];
 
     /// Every personal capability: each feeds no module, and a declared
@@ -141,6 +147,8 @@ impl Capability {
             Capability::DnsFilter => "dns_filter",
             Capability::Access => "access",
             Capability::Firewall => "firewall",
+            Capability::Certificates => "certificates",
+            Capability::Routes => "routes",
             Capability::Unknown => "unknown",
         }
     }
@@ -181,6 +189,7 @@ impl Capability {
             // declared section's, is under the apps.
             Capability::Photos | Capability::Images => &[Module::Apps],
             Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
+            Capability::Certificates | Capability::Routes => &[Module::Security],
             Capability::Unknown => &[],
         }
     }
