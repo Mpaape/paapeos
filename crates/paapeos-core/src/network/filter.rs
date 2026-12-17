@@ -188,7 +188,7 @@ pub struct QueryEntry {
     pub blocked: bool,
 }
 
-/// A DNS filter: AdGuard Home, Pi-hole or anything like them. An
+/// A DNS filter: a resolver that blocks names for the whole lab. An
 /// **outbound** port; adapters translate each product's API.
 ///
 /// Reads are cheap and safe for every viewer. Writes are only ever called

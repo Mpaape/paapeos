@@ -25,6 +25,7 @@ pub mod apps;
 pub mod comms;
 pub mod device_login;
 pub mod events;
+pub mod network;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
@@ -912,6 +913,7 @@ impl Service {
             dns,
             load_balancers,
             ingresses,
+            filters: self.filter_views().await,
         }
     }
 
@@ -2393,6 +2395,7 @@ mod tests {
                 .collect(),
             names: names.iter().map(|name| name.to_string()).collect(),
             check_app_hosts: true,
+            query_log: false,
         }
     }
 
