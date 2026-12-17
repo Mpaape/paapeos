@@ -126,7 +126,8 @@ pub(crate) async fn section_apps(
     let apps = apps(&state)?;
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
-    apps.section_screen(&id, &texts)
+    let lead = state.service.section_lead(&id, &texts).await;
+    apps.section_screen_led(&id, &texts, lead)
         .await
         .map(ok)
         .map_err(failure)
@@ -152,19 +153,24 @@ pub(crate) async fn section_page(
         )
         .await;
     };
+    let lead = state.service.section_lead(&id, &texts).await;
     let failed = |detail: Option<String>| Screen {
         module: module.unwrap_or(Module::Apps),
         title: section.names.get(cx.lang.code()).to_string(),
-        blocks: vec![Block::Notice {
-            title: String::new(),
-            tone: Tone::Failed,
-            text: texts.t("apps.section_failed"),
-            detail,
-            code: None,
-        }],
+        blocks: lead
+            .iter()
+            .cloned()
+            .chain([Block::Notice {
+                title: String::new(),
+                tone: Tone::Failed,
+                text: texts.t("apps.section_failed"),
+                detail,
+                code: None,
+            }])
+            .collect(),
     };
     let (status, screen) = match state.service.installed_apps() {
-        Some(apps) => match apps.section_screen(&id, &texts).await {
+        Some(apps) => match apps.section_screen_led(&id, &texts, lead.clone()).await {
             Ok(screen) => (StatusCode::OK, screen),
             // The section exists: what failed is reading the apps, which
             // is not "no such page".

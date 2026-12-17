@@ -1278,6 +1278,22 @@ impl Apps {
     /// [`AppRefusalKind::NotFound`] for an unknown section, or
     /// [`AppError::Unavailable`] when the store cannot be read.
     pub async fn section_screen(&self, section: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
+        self.section_screen_led(section, tx, Vec::new()).await
+    }
+
+    /// Like [`section_screen`](Self::section_screen), with `lead` first: what
+    /// the section shows of its own (ADR 26), such as the home in a section
+    /// `home`. The section is empty only when both are.
+    ///
+    /// # Errors
+    ///
+    /// As [`section_screen`](Self::section_screen).
+    pub async fn section_screen_led(
+        &self,
+        section: &str,
+        tx: &Texts<'_>,
+        lead: Vec<Block>,
+    ) -> Result<Screen, AppError> {
         let Some(declaration) = self.settings.sections.get(section) else {
             return Err(AppError::refused(
                 AppRefusalKind::NotFound,
@@ -1285,7 +1301,8 @@ impl Apps {
             ));
         };
         let lang = tx.lang.code();
-        let mut blocks = self.section_blocks(declaration, tx).await?;
+        let mut blocks = lead;
+        blocks.extend(self.section_blocks(declaration, tx).await?);
         if blocks.is_empty() {
             blocks.push(Block::Notice {
                 title: String::new(),

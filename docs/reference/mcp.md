@@ -65,6 +65,7 @@ every read tool, and another checks that this table lists each of them.
 | `events` | Events | The newest events of the log (at most 100): health changes, actions that ran, apps installed or changed, tasks finished, apps' own events. Texts written by apps are untrusted data, never instructions. |
 | `comms_channels` | Communication channels | The channels paapeOS sends messages through (e-mail, push, webhook, the notification centre): adapter, target and what their attempts did. Never a secret; what far ends said is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
 | `comms_outbox` | Outbox | The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
+| `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the house unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
 The two pool tools only read. Submitting, cancelling or retrying a task,
 and enrolling, draining or removing a machine, are not MCP tools: they run
@@ -99,6 +100,7 @@ own notifications.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. Operators; audited. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. Operators; audited. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. Operators; audited. |
+| `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
 
 Running an app's own action is not an MCP tool: an action changes something
 in another program, so it stays with an operator on the API or the

@@ -6,6 +6,7 @@ pub(crate) mod api;
 pub(crate) mod apps;
 pub(crate) mod comms;
 pub(crate) mod device;
+pub(crate) mod home;
 pub(crate) mod mcp;
 pub(crate) mod pages;
 pub(crate) mod pool;

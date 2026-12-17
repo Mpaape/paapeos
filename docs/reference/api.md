@@ -184,6 +184,20 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 | `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
 
+### Smart home
+
+A declared section with the id `home` shows the home before its apps
+([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). An
+action refused only for want of a confirmation answers `409`; any other
+refusal `403`; a server that failed `502`; too many attempts `429` with
+`Retry-After`.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
+| `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |

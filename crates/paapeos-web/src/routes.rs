@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, device, home, mcp, pages, pool, session, sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -806,6 +806,28 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited",
             || post(comms::retry),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/home",
+            Api,
+            "The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26)",
+            || get(home::home),
+        ),
+        route(
+            "GET",
+            "/api/v1/home/ui",
+            Api,
+            "The smart home as a screen of generic blocks, translated",
+            || get(home::home_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/home/actions",
+            Api,
+            "Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited",
+            || post(home::act),
         )
         .with(Access::Act),
         route(

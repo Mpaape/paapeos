@@ -24,6 +24,7 @@ use tokio::sync::Mutex;
 pub mod apps;
 pub mod comms;
 pub mod device_login;
+pub mod domains;
 pub mod events;
 pub mod home;
 pub mod pool;
