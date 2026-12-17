@@ -1378,6 +1378,8 @@
 "adapter.matrix" = "One person's Matrix inbox (Client-Server API): conversations, unread, read and reply; only that person sees it"
 "messages.title" = "Messages"
 "messages.sign_in" = "Sign in to see your messages. They are only ever shown to you."
+"messages.none_yours" = "Messages are not set up for you yet."
+"messages.none_yours_hint" = "Only you would see them. Whoever runs paapeOS links your account to you; nobody else's is ever shown in its place."
 "messages.all_read" = "Nothing unread"
 "messages.unread.one" = "{count} message unread"
 "messages.unread.other" = "{count} messages unread"

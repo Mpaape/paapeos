@@ -69,7 +69,18 @@ pub fn messages_blocks(tx: &Texts, view: &MessagesView) -> Vec<Block> {
         }];
     };
     if view.inboxes.is_empty() {
-        return vec![tx.not_configured(title, messages_hint(person))];
+        // Whoever runs the lab sees what to add; anyone else, that their
+        // inbox is not linked yet (ADR 31): never somebody else's.
+        if tx.caller.is_none_or(|caller| caller.role.may_act()) {
+            return vec![tx.not_configured(title, messages_hint(person))];
+        }
+        return vec![Block::Notice {
+            title,
+            tone: Tone::Empty,
+            text: tx.t("messages.none_yours"),
+            detail: Some(tx.t("messages.none_yours_hint")),
+            code: None,
+        }];
     }
     let ready: Vec<&Conversation> = view
         .inboxes
@@ -231,6 +242,30 @@ mod tests {
         );
         assert!(
             matches!(&unconfigured[0], Block::Notice { code: Some(code), .. } if code.contains("person = \"ana\""))
+        );
+    }
+
+    #[test]
+    fn a_member_without_an_inbox_is_told_it_is_not_set_up_never_how() {
+        let i18n = I18n::load().unwrap();
+        let kid = paapeos_core::model::Principal {
+            name: "kid".into(),
+            role: paapeos_core::model::Role::Member,
+        };
+        let tx = Texts {
+            caller: Some(&kid),
+            ..texts(&i18n)
+        };
+        let blocks = messages_blocks(
+            &tx,
+            &MessagesView {
+                person: Some("kid".into()),
+                inboxes: Vec::new(),
+            },
+        );
+        assert!(
+            matches!(&blocks[0], Block::Notice { code: None, tone: Tone::Empty, text, .. } if text.contains("not set up for you")),
+            "{blocks:?}"
         );
     }
 

@@ -1378,6 +1378,8 @@
 "adapter.matrix" = "La bandeja de Matrix de una persona (API cliente-servidor): conversaciones, no leídos, leer y responder; solo esa persona la ve"
 "messages.title" = "Mensajes"
 "messages.sign_in" = "Inicia sesión para ver tus mensajes. Solo se te muestran a ti."
+"messages.none_yours" = "Los mensajes aún no están configurados para ti."
+"messages.none_yours_hint" = "Solo tú los verías. Quien administra paapeOS vincula tu cuenta contigo; nunca se muestra la de otra persona en su lugar."
 "messages.all_read" = "Nada sin leer"
 "messages.unread.one" = "{count} mensaje sin leer"
 "messages.unread.other" = "{count} mensajes sin leer"

@@ -1378,6 +1378,8 @@
 "adapter.matrix" = "A caixa de entrada Matrix de uma pessoa (API cliente-servidor): conversas, não lidas, ler e responder; só essa pessoa a vê"
 "messages.title" = "Mensagens"
 "messages.sign_in" = "Entre para ver suas mensagens. Elas só são mostradas a você."
+"messages.none_yours" = "As mensagens ainda não estão configuradas para você."
+"messages.none_yours_hint" = "Só você as veria. Quem administra o paapeOS liga a sua conta a você; nunca se mostra a de outra pessoa no lugar."
 "messages.all_read" = "Nada por ler"
 "messages.unread.one" = "{count} mensagem por ler"
 "messages.unread.other" = "{count} mensagens por ler"
