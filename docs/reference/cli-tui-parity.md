@@ -116,6 +116,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/studio/photos/ui` | `paapeos studio photos` | TUI | tab **studio** |
 | `GET` | `/api/v1/studio/photos/search` | `paapeos studio photos` | Gap | the tab shows the Studio; paapeos studio photos --search |
 | `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | `paapeos studio thumbnail` | Gap | a terminal draws no images; paapeos studio thumbnail writes it to a file |
+| `GET` | `/api/v1/studio/images` | `paapeos studio images` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/images/ui` | `paapeos studio images` | TUI | tab **studio** |
+| `POST` | `/api/v1/studio/images` | `paapeos studio generate` | Gap | the tab only reads the Studio; the command acts |
+| `GET` | `/api/v1/studio/images/{service}/{job}` | `paapeos studio image` | Gap | the tab only reads the Studio; the command acts |
+| `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | `paapeos studio image` | Gap | a terminal draws no images; paapeos studio thumbnail writes it to a file |
 | `POST` | `/api/v1/pool/enrolments` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/api/v1/pool/machines` | `paapeos pool machines` | TUI | tab **pool**: the machines, with CPU and memory meters |
 | `GET` | `/api/v1/pool/machines/{id}` | `paapeos pool show` | TUI | tab **pool**: Enter on a machine |

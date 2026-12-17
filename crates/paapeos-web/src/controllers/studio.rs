@@ -3,14 +3,17 @@
 
 use crate::auth::Caller;
 use crate::{lang_from, Shared};
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::screens::studio as screens;
 use paapeos_app::studio::photos::PhotoError;
+use paapeos_app::studio::{StudioError, StudioErrorKind};
 use paapeos_core::model::Principal;
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::studio::images::{GenerateRequest, ImagesView};
 use paapeos_core::studio::photos::PhotosView;
 use serde::Deserialize;
 
@@ -102,30 +105,118 @@ pub(crate) async fn photo_thumbnail(
         .photo_thumbnail(reader(&caller), &service, &id)
         .await
     {
-        Ok(thumbnail) => {
-            let content_type = HeaderValue::from_str(&thumbnail.content_type)
-                .unwrap_or(HeaderValue::from_static("application/octet-stream"));
-            let mut response = thumbnail.bytes.into_response();
-            let headers = response.headers_mut();
-            headers.insert(header::CONTENT_TYPE, content_type);
-            headers.insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=300"),
-            );
-            headers.insert(
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            );
-            headers.insert(
-                "cross-origin-resource-policy",
-                HeaderValue::from_static("same-origin"),
-            );
-            response
-        }
+        Ok(thumbnail) => image_response(thumbnail.content_type, thumbnail.bytes),
         Err(PhotoError::NotFound) => {
             error(StatusCode::NOT_FOUND, &PhotoError::NotFound.to_string())
         }
         Err(PhotoError::Invalid(why)) => error(StatusCode::UNPROCESSABLE_ENTITY, &why),
         Err(PhotoError::Failed(failure)) => error(StatusCode::BAD_GATEWAY, &failure.to_string()),
     }
+}
+
+// ------------------------------------------------------------------ images
+
+fn studio_failure(error: &StudioError) -> Response {
+    let status = match error.kind {
+        StudioErrorKind::Forbidden => StatusCode::FORBIDDEN,
+        StudioErrorKind::NotFound => StatusCode::NOT_FOUND,
+        StudioErrorKind::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
+        StudioErrorKind::NotConfigured => StatusCode::CONFLICT,
+        StudioErrorKind::TooMany => StatusCode::TOO_MANY_REQUESTS,
+        StudioErrorKind::Failed => StatusCode::BAD_GATEWAY,
+        StudioErrorKind::NotAudited => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    (
+        status,
+        Json(serde_json::json!({ "error": error.message, "kind": error.kind })),
+    )
+        .into_response()
+}
+
+/// `GET /api/v1/studio/images`: the workflows, the generators, their jobs.
+pub(crate) async fn images(State(state): State<Shared>) -> Json<ImagesView> {
+    Json(state.service.images().await)
+}
+
+/// `GET /api/v1/studio/images/ui`.
+pub(crate) async fn images_ui(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Json<Screen> {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    Json(screens::images(&texts, &state.service.images().await))
+}
+
+/// `POST /api/v1/studio/images`: an operator runs a workflow.
+pub(crate) async fn generate(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let actor = match crate::controllers::pool::person(&caller, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let request: GenerateRequest = match paapeos_core::strict::json(&body) {
+        Ok(request) => request,
+        Err(why) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!("the body is not what this route takes: {why}"),
+            )
+        }
+    };
+    match state.service.generate_image(&actor, &request).await {
+        Ok(generated) => (StatusCode::ACCEPTED, Json(generated)).into_response(),
+        Err(why) => studio_failure(&why),
+    }
+}
+
+/// `GET /api/v1/studio/images/{service}/{job}`: one job.
+pub(crate) async fn image_job(
+    State(state): State<Shared>,
+    Path((service, job)): Path<(String, String)>,
+) -> Response {
+    match state.service.image_job(&service, &job).await {
+        Ok(job) => Json(job).into_response(),
+        Err(why) => studio_failure(&why),
+    }
+}
+
+/// `GET /api/v1/studio/images/{service}/{job}/{index}`: one image a job
+/// made, as its own result names it.
+pub(crate) async fn image_result(
+    State(state): State<Shared>,
+    Path((service, job, index)): Path<(String, String, u32)>,
+) -> Response {
+    match state.service.image_result(&service, &job, index).await {
+        Ok(image) => image_response(image.content_type, image.bytes),
+        Err(why) => studio_failure(&why),
+    }
+}
+
+/// An image the server passes on: its own media type, never sniffed, never
+/// embedded by another site.
+fn image_response(content_type: String, bytes: Vec<u8>) -> Response {
+    let content_type = HeaderValue::from_str(&content_type)
+        .unwrap_or(HeaderValue::from_static("application/octet-stream"));
+    let mut response = bytes.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, content_type);
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=300"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    response
 }

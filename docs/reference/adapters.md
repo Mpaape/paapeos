@@ -23,6 +23,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
+| `comfyui` | images | required | refused (ComfyUI has none) | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -186,6 +187,17 @@ One person's photo library on an Immich server, read only, written from Immich's
 | Leaves out | Places (EXIF location), faces and people: never asked for, never read |
 | Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
 | Logs | Nothing; an error names `immich` and the HTTP status, never a value |
+
+## comfyui
+
+An image generator on a ComfyUI server, written from its server routes ([docs.comfy.org](https://docs.comfy.org/development/comfyui-server/comms_routes) and `server.py` of release 0.49.2). It runs the workflows of [`[studio.images]`](configuration.md#studioimagesworkflows) ([ADR 29](../adr/0029-studio.md)). **ComfyUI has no authentication of its own**: keep it on a network only paapeOS reaches.
+
+| | |
+|---|---|
+| Reads | `GET /models/checkpoints` (the models a workflow may name), `GET /queue` (running, then waiting in order), `GET /history?max_items=N` and `GET /history/{id}` (state, times from `execution_start` to `execution_success`, `execution_error` or `execution_interrupted`, results) |
+| Writes | `POST /prompt` with the filled workflow, `client_id: "paapeos"` and `extra_data.paapeos` (who asked and the workflow's id) |
+| Results | `GET /view?filename=&subfolder=&type=output`, only for a file the job's own `outputs` name (never a temporary preview, never a name with `..`), at most 32 MiB, only `image/*` |
+| Content | paapeOS adds no filter; what the generator makes is the operator's policy |
 
 ## web
 

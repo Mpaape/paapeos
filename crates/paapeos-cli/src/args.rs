@@ -601,6 +601,48 @@ pub enum StudioCommand {
         #[arg(long, short = 'o', value_name = "FILE")]
         out: PathBuf,
     },
+    /// The image generators: their workflows, models and jobs.
+    Images,
+    /// Run one of the operator's workflows. Operator token only; audited
+    /// (without the prompt). paapeOS adds no content filter.
+    Generate {
+        /// The workflow's id, as `paapeos studio images` lists it.
+        workflow: String,
+        /// What to make.
+        #[arg(long)]
+        prompt: String,
+        /// What to avoid.
+        #[arg(long)]
+        negative: Option<String>,
+        /// A seed, to make the same image again.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// The width, in pixels (a multiple of 8).
+        #[arg(long)]
+        width: Option<u32>,
+        /// The height, in pixels (a multiple of 8).
+        #[arg(long)]
+        height: Option<u32>,
+        /// How many steps.
+        #[arg(long)]
+        steps: Option<u32>,
+        /// A model the generator lists.
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// One image job; with `--out`, save one of its images.
+    Image {
+        /// The generator's service id.
+        service: String,
+        /// The job's id.
+        job: String,
+        /// Which image of the job, from 0.
+        #[arg(long, default_value_t = 0)]
+        index: u32,
+        /// Where to write the image.
+        #[arg(long, short = 'o', value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
 }
 
 /// What `paapeos comms` does.

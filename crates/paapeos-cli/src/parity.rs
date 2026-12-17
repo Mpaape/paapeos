@@ -62,6 +62,8 @@ const COMMS: &str = "no screen yet; paapeos comms, which asks first before it se
 
 /// Why a search is a command only.
 const STUDIO_SEARCH: &str = "the tab shows the Studio; paapeos studio photos --search";
+/// Why the Studio's actions are commands only.
+const STUDIO_ACTS: &str = "the tab only reads the Studio; the command acts";
 /// Why an image is a command only.
 const STUDIO_IMAGE: &str =
     "a terminal draws no images; paapeos studio thumbnail writes it to a file";
@@ -527,6 +529,21 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/studio/photos/{service}/{id}/thumbnail",
         "studio thumbnail",
+        Tui::Gap(STUDIO_IMAGE),
+    ),
+    entry("GET", "/api/v1/studio/images", "studio images", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/images/ui", "studio images", Tui::Module("studio")),
+    entry("POST", "/api/v1/studio/images", "studio generate", Tui::Gap(STUDIO_ACTS)),
+    entry(
+        "GET",
+        "/api/v1/studio/images/{service}/{job}",
+        "studio image",
+        Tui::Gap(STUDIO_ACTS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/studio/images/{service}/{job}/{index}",
+        "studio image",
         Tui::Gap(STUDIO_IMAGE),
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),

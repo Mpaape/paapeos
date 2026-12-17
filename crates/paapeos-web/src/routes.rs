@@ -212,6 +212,42 @@ fn studio_catalog() -> Vec<Route> {
             "A small image of one of the caller's own photos, through the server",
             || get(studio::photo_thumbnail),
         ),
+        route(
+            "GET",
+            "/api/v1/studio/images",
+            Api,
+            "The image generators: their workflows, models and jobs",
+            || get(studio::images),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/images/ui",
+            Api,
+            "The image generators as a screen of generic blocks, translated",
+            || get(studio::images_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/studio/images",
+            Api,
+            "Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited",
+            || post(studio::generate),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/studio/images/{service}/{job}",
+            Api,
+            "One image job: where it stands, who asked, how many images it made",
+            || get(studio::image_job),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/images/{service}/{job}/{index}",
+            Api,
+            "One image a job made, through the server, as the job's result names it",
+            || get(studio::image_result),
+        ),
     ]
 }
 

@@ -337,6 +337,25 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
+## `[studio]`
+
+The Studio ([ADR 29](../adr/0029-studio.md)): what it offers beyond the services it reads. Empty by default; each part then says it is not configured. A declared section whose id is `studio` shows it.
+
+### `[[studio.images.workflows]]`
+
+A workflow people may run on an image generator (a `comfyui` service). Each file is read and checked when the server starts and by `paaped --check`.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | A lowercase letter, then lowercase letters, digits and `-`, at most 32; unique. |
+| `name` | yes | What people read, 1 to 120 characters. |
+| `service` | when there are several generators | The `[[services]]` id of the generator it runs on. |
+| `file` | yes | The workflow in the generator's own format, a JSON object of at most 1 MiB (for ComfyUI: Export (API)). |
+| `slots.prompt` | yes | A JSON pointer (RFC 6901) to where the prompt goes, such as `/6/inputs/text`. |
+| `slots.negative`, `slots.seed`, `slots.width`, `slots.height`, `slots.steps`, `slots.model` | no | Where each of those goes. A parameter the workflow has no slot for is refused. Each pointer must point at a value already in the file. |
+
+Every value is checked before it is written: a prompt of at most 2000 characters without control characters, a seed up to 2^53−1, sides from 64 to 4096 pixels in multiples of 8, 1 to 200 steps, and a model only by a name the generator lists. paapeOS adds no content filter: what the generator makes is the operator's policy.
+
 ## `[[services]]`
 
 One block per service. See [add a service](../how-to/add-a-service.md).

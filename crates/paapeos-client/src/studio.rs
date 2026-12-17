@@ -4,7 +4,9 @@
 use crate::apps::encode;
 use crate::{Client, ClientError};
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::studio::images::{GenerateRequest, Generated, ImageJob, ImagesView};
 use paapeos_core::studio::photos::{PhotoSearch, PhotosView};
+use reqwest::Method;
 
 impl Client {
     /// `GET /api/v1/studio/ui`: the Studio as a screen.
@@ -74,6 +76,77 @@ impl Client {
             "api/v1/studio/photos/{}/{}/thumbnail",
             encode(service),
             encode(id)
+        ))
+        .await
+    }
+
+    /// `GET /api/v1/studio/images`: the workflows, the generators and
+    /// their jobs.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_images(&self) -> Result<ImagesView, ClientError> {
+        self.get("api/v1/studio/images").await
+    }
+
+    /// `GET /api/v1/studio/images/ui`: the same as a screen.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_images_screen(&self) -> Result<Screen, ClientError> {
+        self.get("api/v1/studio/images/ui").await
+    }
+
+    /// `POST /api/v1/studio/images`: runs a workflow. Needs an operator's
+    /// token; audited.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; the server's refusal in its message.
+    pub async fn studio_generate(
+        &self,
+        request: &GenerateRequest,
+    ) -> Result<Generated, ClientError> {
+        self.send_json(Method::POST, "api/v1/studio/images", Some(request))
+            .await
+    }
+
+    /// `GET /api/v1/studio/images/{service}/{job}`: one job.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_image_job(
+        &self,
+        service: &str,
+        job: &str,
+    ) -> Result<ImageJob, ClientError> {
+        self.get(&format!(
+            "api/v1/studio/images/{}/{}",
+            encode(service),
+            encode(job)
+        ))
+        .await
+    }
+
+    /// `GET /api/v1/studio/images/{service}/{job}/{index}`: one image a job
+    /// made, with its media type.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_image(
+        &self,
+        service: &str,
+        job: &str,
+        index: u32,
+    ) -> Result<(String, Vec<u8>), ClientError> {
+        self.bytes(&format!(
+            "api/v1/studio/images/{}/{}/{index}",
+            encode(service),
+            encode(job)
         ))
         .await
     }

@@ -186,7 +186,7 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 
 ### Studio
 
-Where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). A declared section with the id `studio` shows the Studio first (`/sections/studio`, `GET /api/v1/sections/studio/apps`); these routes answer whether or not it is declared. Photos are the caller's own: a library is shown only to the person its service names in `options.person`, never to anyone else (operators included), and another person's library reads as one that does not exist (`404`).
+Where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). A declared section with the id `studio` shows the Studio first (`/sections/studio`, `GET /api/v1/sections/studio/apps`); these routes answer whether or not it is declared. Photos are the caller's own: a library is shown only to the person its service names in `options.person`, never to anyone else (operators included), and another person's library reads as one that does not exist (`404`). Image jobs are run by operators only, with the parameters the workflow's slots take; a refusal is `{"error", "kind"}` with `kind` `forbidden` (403), `not_found` (404), `invalid` (422), `not_configured` (409), `too_many` (429), `failed` (502) or `not_audited` (503). paapeOS adds no content filter.
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
@@ -195,6 +195,11 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | `GET` | `/api/v1/studio/photos/ui` | api | read | The caller's own photos as a screen of generic blocks, translated |
 | `GET` | `/api/v1/studio/photos/search` | api | read | Search the caller's own photos (q=...; view=ui for a screen) |
 | `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | api | read | A small image of one of the caller's own photos, through the server |
+| `GET` | `/api/v1/studio/images` | api | read | The image generators: their workflows, models and jobs |
+| `GET` | `/api/v1/studio/images/ui` | api | read | The image generators as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited |
+| `GET` | `/api/v1/studio/images/{service}/{job}` | api | read | One image job: where it stands, who asked, how many images it made |
+| `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | api | read | One image a job made, through the server, as the job's result names it |
 
 ### MCP (AI agents)
 

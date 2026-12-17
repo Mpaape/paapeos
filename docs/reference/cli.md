@@ -305,12 +305,15 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
 
-### `paapeos studio [photos|thumbnail]`
+### `paapeos studio [photos|thumbnail|images|generate|image]`
 
 The Studio, where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). `paapeos studio` alone shows what each part holds; the terminal interface has it as the **studio** tab. `--json` prints the data as the server sent it.
 
 - `paapeos studio photos [--search TEXT]`: your own photo libraries: how many photos and videos, the newest, the albums; with `--search`, what matches. Only yours: a library is shown only to the person its service names, never to anyone else, operators included.
 - `paapeos studio thumbnail <service> <id> --out FILE`: writes the thumbnail of one of your own photos to `FILE`.
+- `paapeos studio images`: the image generators, what they are making, their jobs and the workflows the operator offers, with the parameters each takes.
+- `paapeos studio generate <workflow> --prompt TEXT [--negative TEXT] [--seed N] [--width PX] [--height PX] [--steps N] [--model NAME]`: runs a workflow; only the parameters its slots take are accepted. Operator token only, audited without the prompt. paapeOS adds no content filter.
+- `paapeos studio image <service> <job> [--index N] [--out FILE]`: where a job stands; with `--out`, writes its image `N` (from 0).
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
