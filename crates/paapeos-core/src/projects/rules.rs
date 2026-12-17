@@ -69,43 +69,75 @@ pub fn closing_references(text: &str) -> Vec<u64> {
     found
 }
 
-/// Whether a branch's name names issue `number`: a part of the name (the
-/// parts are separated by `/`) starts with the number (`12-title`,
-/// `feat/12-title`), or says `issue-12`, `issues-12` or `gh-12`.
+/// Whether a branch's name names the issue `number`, titled `title`. A
+/// number alone is not enough: `release/2-0` and `2026-roadmap` name no
+/// issue. The name must have the shape of a branch made for an issue, in
+/// one of its parts (the parts are separated by `/`):
+///
+/// - the number, then words of which the first is a word of the issue's
+///   title, as a code host names the branch it makes for an issue
+///   (`12-dark-mode` for "Dark mode");
+/// - or the number said outright: `issue-12`, `issues-12`, `gh-12`, or the
+///   part `issue` or `issues` followed by a part that starts with it
+///   (`issue/12-anything`).
 ///
 /// # Examples
 ///
 /// ```
 /// use paapeos_core::projects::branch_names_issue;
 ///
-/// assert!(branch_names_issue("12-dark-mode", 12));
-/// assert!(branch_names_issue("feat/12_dark_mode", 12));
-/// assert!(branch_names_issue("fix/issue-12", 12));
-/// assert!(!branch_names_issue("release-0.12", 12));
-/// assert!(!branch_names_issue("123-other", 12));
+/// assert!(branch_names_issue("12-dark-mode", 12, "Dark mode"));
+/// assert!(branch_names_issue("feat/12_dark_mode", 12, "Dark mode"));
+/// assert!(branch_names_issue("fix/issue-12", 12, "Dark mode"));
+/// // A number that happens to be an issue's is not a link.
+/// assert!(!branch_names_issue("release/12-0", 12, "Dark mode"));
+/// assert!(!branch_names_issue("12-roadmap", 12, "Dark mode"));
+/// assert!(!branch_names_issue("123-dark-mode", 12, "Dark mode"));
 /// ```
 #[must_use]
-pub fn branch_names_issue(branch: &str, number: u64) -> bool {
+pub fn branch_names_issue(branch: &str, number: u64, title: &str) -> bool {
     let number = number.to_string();
-    branch.to_ascii_lowercase().split('/').any(|part| {
-        let words: Vec<&str> = part.split(['-', '_']).collect();
-        words.first() == Some(&number.as_str())
-            || words.windows(2).any(|pair| {
-                matches!(pair[0], "issue" | "issues" | "gh") && pair[1] == number.as_str()
-            })
+    let title = title.to_lowercase();
+    let in_title = |word: &str| {
+        word.starts_with(|c: char| c.is_alphabetic())
+            && title
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|own| own == word)
+    };
+    let branch = branch.to_lowercase();
+    let parts: Vec<Vec<&str>> = branch
+        .split('/')
+        .map(|part| part.split(['-', '_']).collect())
+        .collect();
+    parts.iter().enumerate().any(|(at, words)| {
+        let made_for_it =
+            words.first() == Some(&number.as_str()) && words.get(1).is_some_and(|w| in_title(w));
+        let said = words
+            .windows(2)
+            .any(|pair| matches!(pair[0], "issue" | "issues" | "gh") && pair[1] == number.as_str());
+        let after_issue = at > 0
+            && matches!(parts[at - 1].as_slice(), ["issue" | "issues"])
+            && words.first() == Some(&number.as_str());
+        made_for_it || said || after_issue
     })
 }
 
-/// What links issue `number` to work: an open pull request that closes it
-/// or comes from a branch that names it, else a branch that names it.
-pub(super) fn work_for(number: u64, pulls: &[Pull], branches: &[String]) -> Option<Work> {
+/// What links the issue `number`, titled `title`, to work: an open pull
+/// request that closes it or comes from a branch that names it, else a
+/// branch that names it.
+pub(super) fn work_for(
+    number: u64,
+    title: &str,
+    pulls: &[Pull],
+    branches: &[String],
+) -> Option<Work> {
     pulls
         .iter()
         .find(|pull| pull.closes.contains(&number))
         .or_else(|| {
             pulls
                 .iter()
-                .find(|pull| branch_names_issue(&pull.branch, number))
+                .find(|pull| branch_names_issue(&pull.branch, number, title))
         })
         .map(|pull| Work::Pull {
             number: pull.number,
@@ -115,7 +147,7 @@ pub(super) fn work_for(number: u64, pulls: &[Pull], branches: &[String]) -> Opti
         .or_else(|| {
             branches
                 .iter()
-                .find(|branch| branch_names_issue(branch, number))
+                .find(|branch| branch_names_issue(branch, number, title))
                 .map(|branch| Work::Branch {
                     name: branch.clone(),
                 })

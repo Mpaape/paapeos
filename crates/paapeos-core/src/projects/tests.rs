@@ -44,7 +44,13 @@ fn read() -> ProjectRead {
             issue(4, &[]),
         ]),
         pulls: Listed::whole(vec![pull(10, "topic", &[3], Checks::Failing)]),
-        branches: Listed::whole(vec!["4-new-page".into(), "topic".into()]),
+        branches: Listed::whole(vec![
+            "4-issue-page".into(),
+            "topic".into(),
+            // Numbers that are issues' numbers by chance.
+            "release/1-0".into(),
+            "1-roadmap".into(),
+        ]),
         ..ProjectRead::default()
     }
 }
@@ -77,7 +83,7 @@ fn an_issue_is_in_progress_only_with_a_pull_request_or_a_branch() {
         (
             Stage::InProgress,
             Some(Work::Branch {
-                name: "4-new-page".into()
+                name: "4-issue-page".into()
             })
         )
     );
@@ -193,10 +199,22 @@ fn closing_words_and_branch_names_are_read_strictly() {
     );
     assert!(closing_references("fixes #12abc, fix # 3, fixes#").is_empty());
     assert!(closing_references("café closes").is_empty());
-    assert!(branch_names_issue("GH-7-thing", 7));
-    assert!(branch_names_issue("user/issues_7", 7));
-    assert!(!branch_names_issue("v7", 7));
-    assert!(!branch_names_issue("fix-7", 7));
+    assert!(branch_names_issue("GH-7-thing", 7, ""));
+    assert!(branch_names_issue("user/issues_7", 7, ""));
+    assert!(branch_names_issue("issue/7-anything", 7, ""));
+    assert!(branch_names_issue(
+        "7-Search-Page",
+        7,
+        "search page, at last"
+    ));
+    assert!(!branch_names_issue("v7", 7, "v7"));
+    assert!(!branch_names_issue("fix-7", 7, "fix"));
+    // A number alone, a version, a year: not a branch made for an issue.
+    assert!(!branch_names_issue("7", 7, "Search page"));
+    assert!(!branch_names_issue("release/7-0", 7, "Search page"));
+    assert!(!branch_names_issue("7-roadmap", 7, "Search page"));
+    assert!(!branch_names_issue("2026-roadmap", 2026, "Search page"));
+    assert!(!branch_names_issue("7-12-search", 7, "Search page"));
 }
 
 #[test]

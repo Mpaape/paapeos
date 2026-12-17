@@ -261,7 +261,9 @@ async fn a_token_comes_from_its_file_and_never_reaches_an_error() {
     assert!(error.message().contains("code host token"), "{error:?}");
     assert!(
         !error.message().contains("paapeos-projects-no-such-token")
-            && !error.message().contains(&std::env::temp_dir().display().to_string()),
+            && !error
+                .message()
+                .contains(&std::env::temp_dir().display().to_string()),
         "{error:?}"
     );
 }

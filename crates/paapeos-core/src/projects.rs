@@ -444,7 +444,12 @@ impl Project {
             .items
             .iter()
             .map(|issue| {
-                let work = rules::work_for(issue.number, &read.pulls.items, &read.branches.items);
+                let work = rules::work_for(
+                    issue.number,
+                    &issue.title,
+                    &read.pulls.items,
+                    &read.branches.items,
+                );
                 let stage = match (issue.state, &work) {
                     (ItemState::Closed, _) => Stage::Done,
                     (ItemState::Unknown, _) => Stage::Unknown,
