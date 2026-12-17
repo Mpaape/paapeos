@@ -15,7 +15,7 @@
 //! changes as little as it can to make a theme pass.
 //!
 //! Two built-in themes, Cyberpunk and Tokyo Night, are derived from the
-//! terminal's palettes ([`palette::BUILT_IN`](crate::presentation::palette::BUILT_IN)),
+//! terminal's palettes ([`palette::BUILT_IN`]),
 //! so the shell and the terminal share one source for their colours.
 //!
 //! # Examples
