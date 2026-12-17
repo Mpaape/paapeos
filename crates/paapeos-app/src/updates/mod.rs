@@ -20,7 +20,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
-pub use lab::{ProvidersLab, ServerInventory};
+pub use lab::{PoolPackages, ProvidersLab, ServerInventory};
 
 use crate::comms::Comms;
 use crate::{ActionLimit, Admission, Throttle};

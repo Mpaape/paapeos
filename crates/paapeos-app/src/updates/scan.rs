@@ -373,7 +373,23 @@ impl Updates {
                     Err(coverage) => status.coverage = coverage,
                 }
                 let pending: Vec<_> = report.pending.iter().filter(|p| p.security).collect();
-                if !pending.is_empty() {
+                let fixable: Vec<String> = status
+                    .advisories
+                    .iter()
+                    .filter(|a| !a.fixed.is_empty())
+                    .map(|a| a.name().to_string())
+                    .collect();
+                if pending.is_empty() && !fixable.is_empty() {
+                    // The advisories name versions that fix them: updating
+                    // the system's packages would.
+                    status.candidate = Some(Candidate {
+                        class: ChangeClass::Patch,
+                        version: format!("{} fixed versions", fixable.len()),
+                        target: String::new(),
+                        beyond: None,
+                    });
+                    status.fixes = fixable;
+                } else if !pending.is_empty() {
                     status.candidate = Some(Candidate {
                         class: ChangeClass::Patch,
                         version: format!("{} security updates", pending.len()),

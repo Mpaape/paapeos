@@ -473,6 +473,12 @@ async fn serve(
                 "CARGO_PKG_VERSION"
             ))),
         ));
+        if let Some(pool) = service.pool() {
+            inventories.push((
+                "pool".to_string(),
+                Arc::new(paapeos_app::updates::PoolPackages::new(pool.clone())),
+            ));
+        }
         let adapters = paapeos_app::updates::Adapters {
             inventories,
             registry: built.registry,

@@ -709,6 +709,47 @@ pub struct Registration {
     /// The version of the agent that sent it.
     #[serde(default)]
     pub agent_version: Option<String>,
+    /// The system's packages, as the agent read them from the package
+    /// database when it started, for updates (ADR 32). `None` from an
+    /// older agent, or a system whose database it does not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packages: Option<crate::updates::packages::PackageReport>,
+}
+
+/// Checks a package report an agent sent: bounded, plain text.
+fn validate_packages(
+    report: &crate::updates::packages::PackageReport,
+) -> Result<(), ValidationError> {
+    use crate::updates::packages::{FIELD_MAX, MAX_PACKAGES};
+    if report.packages.len() > MAX_PACKAGES || report.pending.len() > MAX_PACKAGES {
+        return Err(ValidationError::TooMany {
+            field: "packages".into(),
+            max: MAX_PACKAGES,
+        });
+    }
+    let texts = [
+        &report.os.id,
+        &report.os.version_id,
+        &report.os.pretty,
+        &report.format,
+    ]
+    .into_iter()
+    .chain(
+        report
+            .packages
+            .iter()
+            .flat_map(|p| [&p.name, &p.version].into_iter().chain(p.source.as_ref())),
+    )
+    .chain(
+        report
+            .pending
+            .iter()
+            .flat_map(|p| [&p.name, &p.installed, &p.candidate]),
+    );
+    for text in texts {
+        validate_text("packages", text, FIELD_MAX)?;
+    }
+    Ok(())
 }
 
 impl Registration {
@@ -746,6 +787,7 @@ impl Registration {
             allocatable: None,
             storage_group: None,
             agent_version: None,
+            packages: None,
         }
     }
 
@@ -791,6 +833,9 @@ impl Registration {
         }
         if let Some(version) = &self.agent_version {
             validate_text("agent_version", version, limits::DESCRIPTION_MAX)?;
+        }
+        if let Some(report) = &self.packages {
+            validate_packages(report)?;
         }
         if let Some(group) = &self.storage_group {
             validate_name("storage_group", group)?;
@@ -958,6 +1003,9 @@ pub struct Machine {
     pub last_seen_unix: u64,
     /// The version of its agent, when it runs one.
     pub agent_version: Option<String>,
+    /// Its system's packages, when its agent reported them (ADR 32).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packages: Option<crate::updates::packages::PackageReport>,
     /// The record's version, one higher on every change. A reservation is
     /// committed only if the machine is still at the version the scheduler
     /// saw.
@@ -994,6 +1042,7 @@ impl Machine {
             joined_unix: now,
             last_seen_unix: now,
             agent_version: registration.agent_version,
+            packages: registration.packages,
             version: 1,
         }
     }

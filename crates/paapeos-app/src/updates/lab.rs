@@ -144,3 +144,44 @@ impl crate::Service {
         ))
     }
 }
+
+/// The packages machines of the pool reported: one item per machine whose
+/// agent read its package database.
+pub struct PoolPackages {
+    pool: std::sync::Arc<crate::pool::Pool>,
+}
+
+impl PoolPackages {
+    /// Over `pool`.
+    #[must_use]
+    pub fn new(pool: std::sync::Arc<crate::pool::Pool>) -> PoolPackages {
+        PoolPackages { pool }
+    }
+}
+
+#[paapeos_core::async_trait]
+impl Inventory for PoolPackages {
+    async fn installed(&self) -> ProviderResult<Vec<InstalledItem>> {
+        let list = self.pool.machines().await.map_err(|error| {
+            paapeos_core::ports::ProviderError::Unreachable(format!("the pool: {error}"))
+        })?;
+        Ok(list
+            .machines
+            .into_iter()
+            .filter_map(|view| {
+                let machine = view.machine;
+                let report = machine.packages?;
+                Some(InstalledItem {
+                    item: ItemRef::new(ItemKind::Packages, "pool", "machines", &machine.name, None),
+                    installed: Installed::Packages(report),
+                    traits: paapeos_core::updates::Traits {
+                        stateful: true,
+                        database: false,
+                        exposed: None,
+                    },
+                    health: None,
+                })
+            })
+            .collect())
+    }
+}

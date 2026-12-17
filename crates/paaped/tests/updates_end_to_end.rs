@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::{eventually, toml_string, Lab, LabOptions, TempDir};
+use support::{eventually, registration, toml_string, Lab, LabOptions, Scripted, TempDir};
 
 const TOKEN: &str = "pull-token-of-the-fake-registry";
 const SITE: &str = "image:cluster/web/site/app";
@@ -592,6 +592,29 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
     assert!(world.patches.lock().unwrap().is_empty());
     let audit = lab.audit().await;
     assert!(audit.iter().any(|e| e.action == "updates.apply"));
+    // A machine of the pool reports its packages: they are checked too.
+    let mut machine = registration("nas");
+    machine.packages = Some(paapeos_core::updates::packages::PackageReport {
+        os: paapeos_core::updates::packages::parse_os_release("ID=debian\nVERSION_ID=12\n"),
+        format: "dpkg".into(),
+        packages: paapeos_core::updates::packages::parse_dpkg_status(
+            "Package: libssl3\nSource: openssl\nVersion: 3.0.11-1\n",
+        ),
+        pending: Vec::new(),
+        reboot_required: true,
+        at: 0,
+    });
+    let _agent = Scripted::join(&lab, machine).await;
+    let overview = scan(&lab).await;
+    let nas = item(&overview, "packages:pool/machines/nas");
+    assert!(nas.coverage.checked());
+    assert_eq!(nas.advisories[0].exploited, Some(true));
+    assert_eq!(nas.fixes, ["CVE-2026-99999"]);
+    assert_eq!(
+        nas.decision.when,
+        When::Manual,
+        "a machine's packages are not applied by paapeOS yet"
+    );
     // A viewer reads the screen but may not act.
     let screen = lab.viewer.updates_screen().await.unwrap();
     assert!(!screen.blocks.is_empty());
