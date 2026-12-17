@@ -31,6 +31,7 @@ pub mod messages;
 pub mod network;
 pub mod personal;
 pub mod pool;
+pub mod projects;
 pub mod security;
 pub mod settings;
 pub mod studio;

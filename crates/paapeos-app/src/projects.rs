@@ -2,10 +2,12 @@
 //! no tasks: every answer is what the code hosts say now, or said last,
 //! judged by the core's rules.
 
+use crate::screens::Texts;
 use crate::{section, Service};
 use futures::future::join_all;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
+use paapeos_core::presentation::ui::Screen;
 use paapeos_core::projects::{Project, ProjectEntry, ProjectRef, ProjectSource, ProjectsView};
 
 /// One project of `source`, read now or as kept, under `limit`.
@@ -78,6 +80,13 @@ impl Service {
             .into_iter()
             .find(|own| *own == wanted.repository)?;
         Some(entry(source, repository, self.limit).await)
+    }
+
+    /// The screen of the project `id`, for the asker of `tx` (the place
+    /// `Target::Project`); `None` when there is no such project for them.
+    pub async fn project_screen(&self, id: &str, tx: &Texts<'_>) -> Option<Screen> {
+        let entry = self.project_for(tx.asker, id).await?;
+        Some(crate::screens::projects::project(tx, &entry))
     }
 }
 
