@@ -39,6 +39,7 @@ crate documentation.
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
+- [Keep the lab patched](how-to/keep-the-lab-patched.md): newer versions and vulnerabilities, fixed at night or once a month, put back when worse
 - [Set up the Studio](how-to/set-up-the-studio.md): each person's photos, image generation, video jobs and game builds on the machine pool
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
@@ -64,6 +65,7 @@ crate documentation.
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
+- [Updates](reference/updates.md): items, version rules, coverage, decisions, runs and what a restart does with them
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
 - [Compatibility](reference/compatibility.md): the public contract, what a release may change, versions and features, the schema
 
@@ -75,6 +77,7 @@ crate documentation.
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
 - [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
+- [How paapeOS keeps the lab patched](explanation/updates.md): three ports, one pure decision, runs that can always be finished
 - [The pool and its scheduler](explanation/pool-and-scheduler.md): machines, tasks and attempts, how a machine is chosen, what happens when something fails
 - [Terminal interface design](explanation/tui-design.md)
 - [Use cases](explanation/use-cases.md): the question each module answers

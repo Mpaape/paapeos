@@ -49,6 +49,9 @@ Not promises; the order the work makes sense in. What has shipped is in
   ([ADR 28](adr/0028-network-services.md)) (0.10).
 - **The visual shell**, desktop and phone, drawn from the API
   ([ADR 27](adr/0027-visual-shell.md)), off by default (0.10).
+- **Updates**: what is installed, newer and vulnerable, fixed at night or
+  once a month by policy, checked after and put back when worse
+  ([ADR 32](adr/0032-updates.md)), off by default (unreleased).
 
 ## Next
 
@@ -69,5 +72,11 @@ Not promises; the order the work makes sense in. What has shipped is in
    decks.
 6. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
-7. **Update notice.** An opt-in check for a newer release. Off by default:
-   paapeOS makes no outbound call you did not configure.
+7. **Updates, further.** Applying a machine's security packages through
+   its agent (one machine at a time, never two control planes together,
+   draining first), a snapshot adapter (CSI volume snapshots) so stateful
+   items can be updated alone, the agent reporting its packages
+   periodically and not only when it starts, SBOM attestations and
+   language packages inside images, release notes from the images'
+   source, and more updaters (Docker Compose). paapeOS's own new
+   releases are already seen through `[updates] self_image`.

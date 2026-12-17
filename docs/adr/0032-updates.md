@@ -235,8 +235,9 @@ else is sent.
 Blocks built in the use case, like the updates page of a phone: one
 sentence ("Everything is up to date", "3 updates on Sunday at 03:00",
 "1 update needs you"), the list, then each item's detail (what changes,
-which advisories it fixes, the release notes link when the registry gives
-one, its history of runs). Actions are buttons from the catalog. The same
+which advisories it fixes with a link to each, the newest version beyond
+what the rule follows, its history of runs). Release notes are not linked
+yet: no registry answer carries them in a form every image follows. Actions are buttons from the catalog. The same
 in `paapeos updates ...`, the terminal interface (the screen through
 `/api/v1/ui/updates`), the API (`/api/v1/updates/...`) and MCP. English,
 Spanish and Portuguese.
@@ -252,9 +253,16 @@ Spanish and Portuguese.
   is a file, EPSS receives CVE ids.
 - Reading an image's layers downloads them; the limits keep that bounded,
   and a cache keyed by digest reads each image once.
-- Machines' packages are reported and checked against advisories, but not
-  yet applied: the agent's task protocol needs a privileged, built-in task
-  kind, which is a change to ADR 10 of its own.
+- Machines' packages are reported (when the agent starts, in its
+  registration) and checked against advisories, but not yet applied: the
+  agent's task protocol needs a privileged, built-in task kind, which is a
+  change to ADR 10 of its own. Until then such an item waits for a person
+  (`no_updater`), and an exploited advisory on it is an alert.
+- Exposure is not told by any adapter yet, so "critical and exposed" is
+  "critical" until one does.
+- What is shown read-only is what would happen once applying is on: an
+  item a listed namespace or a managed pattern covers is shown with its
+  slot, not as a person's.
 - Snapshots have the port and no adapter yet: with no snapshot adapter every
   stateful item is refused unless its rule allows it. A CSI `VolumeSnapshot`
   adapter is the natural first one.

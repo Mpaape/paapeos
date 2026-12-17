@@ -557,7 +557,8 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `home_act`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build` and `notifications_read`, each listed while its module is on.
+`studio_build`, `notifications_read` and the nine `updates_*` actions
+(ADR 32), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
 ### `POST /api/v1/actions/{id}`

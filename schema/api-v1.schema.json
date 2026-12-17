@@ -2599,6 +2599,24 @@
           "type": "object"
         },
         {
+          "description": "One item of updates in detail: what changes, which advisories it\nfixes, its history and what can be done (ADR 32).",
+          "properties": {
+            "item": {
+              "description": "The item, `kind:source/scope/name[/part]`.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "updates_item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A place this build does not know, sent by a newer server; drawn as\nplain text. The kernel never builds one.",
           "properties": {
             "kind": {

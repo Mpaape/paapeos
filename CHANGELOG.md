@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Updates** ([ADR 32](docs/adr/0032-updates.md), [how to](docs/how-to/keep-the-lab-patched.md), [reference](docs/reference/updates.md), [explanation](docs/explanation/updates.md)), off by default: `[updates] enabled = true` is read-only, `apply = true` is a second switch, and every outbound source (`registries`, `image_contents`, `osv`, `kev`, `epss`) is off until named. paapeOS lists what is installed (each container image of a Kubernetes cluster with the digest its pods run, each machine's system packages as its agent reports them, and the server's own version), asks the images' registries for newer tags and digests over the OCI distribution API (anonymous pull tokens, `ETag` caching, a pause when a registry limits the rate), reads the package databases (dpkg, `status.d`, apk) from images' layers, and checks them against OSV.dev, CISA's known exploited catalogue and EPSS. Tags are read as versions only of the same shape and variant; each item follows `digest`, `patch` (default), `minor`, `major` or `none`, and a floating tag is proposed pinned to the digest it runs. What was not checked says so, never "no vulnerabilities".
+- A pure decision per item: a person's pin, skip or postponement first; majors, databases, floating tags, stateful items with no snapshot and items with automatic updates off wait for a person; what fixes a known exploited (or critical and exposed, or likely exploited) vulnerability goes at the next quiet night (02:00 to 05:00 UTC); the rest at the monthly window (the first Sunday, 03:00 UTC, three hours). `[[updates.rules]]` and the operator's choices on the screen change all of it.
+- Applying, one item at a time, pinned to an exact tag and digest: nothing starts while a critical alert fires or another workload of the namespace is down, a stateful item with no snapshot is refused, the change is checked against the health before it and the exact previous reference is put back when the new version cannot start or is not healthy in time; then nothing else is applied until an operator resumes. Each run is journaled before each step, and a server that stops in the middle finishes, verifies again or undoes it at start; every crash point is tested. The first updater changes Kubernetes workloads with a credential of its own, limited to the namespaces `[[updates.clusters]]` lists, from the opt-in manifest `deploy/kubernetes/updates.yaml`. An item declared in git (`[[updates.managed]]`) gets a branch and a pull request in Forgejo or Gitea instead of a change the next sync would undo.
+- Nine actions of the catalog, operators only and audited (`updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume`); `GET /api/v1/updates`, `/api/v1/updates/ui` and `/api/v1/updates/runs`; the pages `/updates` and `/updates/items/{item}` (a new `Target::UpdatesItem`); the MCP read tool `updates`; `paapeos updates` with every action; an Updates tab in the terminal interface; a declared section with id `updates`. One monthly summary through `[comms]` to `[updates] notify`, and an alert only for an exploited vulnerability that will not be fixed alone. English, Spanish and Portuguese.
+- The machine agent reads its system's package database when it starts and sends it in its registration (an optional field, bounded and checked by the server).
+- For this repository: Dependabot proposes version updates monthly, grouped per ecosystem, and security updates at once, grouped too; a daily `cargo deny check advisories` run. Nothing merges by itself.
+
+### Changed
+
+- `paapeos_core::model::time::days_from_civil` and `civil_from_days` are public.
+
 ## [0.10.0] - 2026-12-17
 
 ### Added

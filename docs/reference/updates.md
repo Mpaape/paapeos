@@ -1,0 +1,143 @@
+# Updates
+
+What paapeOS knows about what is installed, what is newer and what is
+vulnerable, and how it applies updates. The design is
+[ADR 32](../adr/0032-updates.md); setting it up is
+[Keep the lab patched](../how-to/keep-the-lab-patched.md).
+
+## Items
+
+An item is one thing that can be updated, written
+`kind:source/scope/name[/part]`:
+
+| Kind | Example | What | From |
+|---|---|---|---|
+| `image` | `image:cluster/web/site/app` | the image of one container of a workload | each `[[services]]` of adapter `kubernetes`: Deployments, StatefulSets and DaemonSets, with the digest their pods run |
+| `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts |
+| `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image` |
+
+Traits an adapter tells: `stateful` (a StatefulSet, or a workload with
+persistent volume claims; a machine), `database` (the image's repository is
+a well-known database's) and `exposed` (not told by any adapter yet: unknown
+counts as exposed).
+
+## Versions
+
+`track` (per item, from `[[updates.rules]]` or a person's choice):
+
+| Track | Offers |
+|---|---|
+| `digest` | the same tag, rebuilt (a newer digest) |
+| `patch` (default) | the newest `x.y.z` with the same `x.y` |
+| `minor` | the newest with the same `x` |
+| `major` | the newest of all |
+| `none` | nothing |
+
+A tag is a version when it is one to four numbers, with an optional leading
+`v` and an optional `-suffix`. A suffix that starts with `alpha`, `beta`,
+`rc`, `pre`, `dev`, `preview`, `snapshot` or `nightly` is a pre-release and
+is never offered to a stable tag; any other suffix is a variant (`alpine`,
+`bookworm`), compared only with the same variant. Tags compare only with
+tags of the same number of numbers and the same `v`. A tag that is not a
+version (`latest`) is floating: the offer is to pin it to the digest it
+runs. Every update is written as an exact tag and digest.
+
+## Coverage
+
+What `coverage` says about an item's vulnerabilities:
+
+| State | Means |
+|---|---|
+| `checked` | its system packages were checked (`scope: os_packages`); libraries inside applications are not read yet |
+| `not_checked` | the source that would check it is off |
+| `unsupported` | nothing this build reads can tell: no package database (a static image), a system OSV does not cover, or a digest it does not know |
+| `too_large` | the image is above `[updates.limits]` |
+| `failed` | checking failed, with the reason |
+
+Only `checked` with no advisory means "none known".
+
+Systems OSV is asked about: Debian, Ubuntu, Alpine, Rocky Linux and
+AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
+
+## Decisions
+
+| `when` | `why` |
+|---|---|
+| `tonight` (the next quiet night) | `exploited` (known exploited, CISA KEV), `critical_exposed` (critical, exposed or exposure unknown), `likely_exploited` (high, EPSS ≥ 0.5) |
+| `window` (the next monthly window) | `routine`, or `managed` (proposed in git then) |
+| `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater` |
+| `held` | `pinned`, `skipped`, `postponed` |
+| `up_to_date` | `up_to_date` |
+
+Read in this order: a person's choices, then what is never automatic,
+then risk. `urgent` is set whenever an advisory the update fixes is urgent,
+even when the update waits for a person.
+
+## Runs
+
+A run updates one item, journaled in the state store before each step.
+
+| State | Ended | Means |
+|---|---|---|
+| `planned` | | written, nothing done |
+| `checked` | | the lab and the item were healthy |
+| `snapshotting` | | a snapshot is being taken |
+| `applying` | | the change is being made |
+| `verifying` | | the change was accepted; health is watched for `health_minutes` |
+| `restoring` | | it got worse; the previous image is being put back |
+| `succeeded` | yes | done and healthy |
+| `restored` | yes | put back and healthy; stops updates until `resume` |
+| `proposed` | yes | a change request was opened where the item is declared |
+| `failed` | yes | nothing changed |
+| `skipped` | yes | not started: the lab, the item, a snapshot or a rule |
+| `broken` | yes | the previous image could not be put back healthy; stops updates |
+
+"Worse" is: an instance of the new version cannot start (an image pull
+error, a crash loop, the rollout gave up), or after `health_minutes` it has
+not rolled out with at least as many instances ready as before.
+
+At start, the server finishes or undoes every run it finds unfinished,
+asking the cluster what the item runs now:
+
+| Found in | Runs the target | Runs what it ran before | Runs something else |
+|---|---|---|---|
+| `planned`, `checked`, `snapshotting` | put back | failed | put back |
+| `applying`, `verifying` | verify again | failed | put back |
+| `restoring` | put back | put back | put back |
+
+The lab is unhealthy, and nothing starts, while a `critical` alert fires,
+or another workload of the item's namespace has not rolled out, or the item
+itself is not healthy.
+
+## Audit
+
+| Action | When |
+|---|---|
+| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume` | an operator's action: refused once, else `requested` then its result |
+| `updates.run.<state>` | every step of a run; the actor is the person who asked, or `updates` for the window and the nights |
+
+## Configuration
+
+`[updates]` and its tables are in
+[configuration](configuration.md#updates). All times are UTC.
+
+## API
+
+| Route | |
+|---|---|
+| `GET /api/v1/updates` | `Overview`: `enabled`, `apply`, `stopped`, `window` and `night` (start, end), `scan` (`at`, `items`, `sources`), `running` |
+| `GET /api/v1/updates/ui` | the same as a screen |
+| `GET /api/v1/updates/runs?item=&limit=` | runs, newest first |
+| `POST /api/v1/ui/open` with `{"kind": "updates_item", "item": "..."}` | one item as a screen |
+| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume` |
+
+MCP: the read tool `updates` and one tool per action. Command line:
+[`paapeos updates`](cli.md).
+
+## Messages
+
+Through `[comms]`, to the users of `[updates] notify`: one `digest` after
+each monthly window (updated, proposed, undone, not started, and what waits
+for a person), and an `alert` once per item and advisory for a known
+exploited vulnerability that will not be fixed alone, and when a run is
+undone or broken.
