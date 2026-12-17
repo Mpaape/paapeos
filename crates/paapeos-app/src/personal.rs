@@ -102,6 +102,15 @@ impl Service {
                 }))
                 .await,
             },
+            Capability::Fitness => SectionData::Fitness {
+                sources: join_all(p.fitness.iter().map(|provider| async move {
+                    Source {
+                        name: provider.name(),
+                        data: section(Some(provider.fitness()), limit).await,
+                    }
+                }))
+                .await,
+            },
             _ => SectionData::Unknown,
         }
     }

@@ -273,3 +273,104 @@ async fn a_section_or_data_that_does_not_exist_is_not_found() {
     let (status, _) = get_text(&router, "/api/v1/sections/nope/screen", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// A server whose section `body` shows fitness from a fake wger server.
+async fn health_lab(audience: &str) -> Router {
+    let wger = axum::Router::new()
+        .route(
+            "/api/v2/userprofile/",
+            get(|| async { axum::Json(json!({ "weight_unit": "kg" })) }),
+        )
+        .route(
+            "/api/v2/weightentry/",
+            get(|| async {
+                axum::Json(json!({ "count": 1, "next": null, "previous": null,
+                    "results": [{ "id": 1, "date": "2026-12-15", "weight": "77.70", "user": 1 }] }))
+            }),
+        )
+        .route(
+            "/api/v2/workoutsession/",
+            get(|| async {
+                axum::Json(json!({ "count": 0, "next": null, "previous": null, "results": [] }))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, wger).await.unwrap() });
+    let raw = format!(
+        "mode = \"token\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER)
+    );
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let body: paapeos_core::sections::SectionDeclaration = toml::from_str(&format!(
+        "id = \"body\"\nicon = \"heart\"\norder = 36\nnames = {{ en = \"Health\", es = \"Salud\", pt = \"Saúde\" }}\nshows = \"fitness\"\n{audience}"
+    ))
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "paapeos-health-{}-{}",
+        std::process::id(),
+        rand_suffix()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("key"), "key").unwrap();
+    let provider: Arc<dyn paapeos_core::ports::FitnessProvider> =
+        Arc::new(paapeos_providers::wger::Wger::new(
+            reqwest::Client::new(),
+            &format!("http://{address}"),
+            None,
+            dir.join("key"),
+        ));
+    let service = Service::new(
+        Providers {
+            fitness: vec![provider],
+            ..Providers::default()
+        },
+        Vec::new(),
+        Duration::from_secs(2),
+    );
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings).unwrap(),
+        i18n: I18n::load().unwrap(),
+        sections: SectionCatalog::new(vec![body]).unwrap(),
+        version: "test",
+    })
+}
+
+#[tokio::test]
+async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_whom_it_names() {
+    let closed = health_lab("").await;
+    for token in [OPERATOR, VIEWER] {
+        let (status, _) = get_text(&closed, "/api/v1/sections/body/data", Some(token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for path in [
+            "/sections/body",
+            "/api/v1/sections/body/screen",
+            "/context.md",
+        ] {
+            let (_, text) = get_text(&closed, path, Some(token)).await;
+            assert!(!text.contains("77"), "{path}: {text}");
+        }
+    }
+    let open = health_lab("[audience]\npeople = [\"tv\"]\n").await;
+    let (status, body) = get_text(&open, "/api/v1/sections/body/data", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(data["shows"], "fitness");
+    assert_eq!(
+        data["sources"][0]["data"]["data"]["weighings"][0]["weight"],
+        "77.7"
+    );
+    let (_, page) = get_text(&open, "/sections/body", Some(VIEWER)).await;
+    assert!(page.contains("77.7 kg"), "{page}");
+    let (status, _) = get_text(&open, "/api/v1/sections/body/data", Some(OPERATOR)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, context) = get_text(&open, "/context.md?detail=full", Some(VIEWER)).await;
+    assert!(!context.contains("77"));
+}

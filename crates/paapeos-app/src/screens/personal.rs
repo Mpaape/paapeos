@@ -5,6 +5,8 @@ use super::Texts;
 use crate::personal::PersonalRefusal;
 use paapeos_core::model::Health;
 use paapeos_core::personal::finance::Finance;
+use paapeos_core::personal::fitness::Fitness;
+use paapeos_core::personal::money::Decimal;
 use paapeos_core::personal::money::Money;
 use paapeos_core::personal::{SectionData, Source};
 use paapeos_core::presentation::i18n::Lang;
@@ -14,11 +16,7 @@ use paapeos_core::service::Capability;
 /// An amount as the reader writes it: `1,234.50 EUR`, `1.234,50 EUR`.
 #[must_use]
 pub fn money(lang: Lang, money: &Money) -> String {
-    let (point, group) = match lang {
-        Lang::En => ('.', ','),
-        Lang::Es | Lang::Pt => (',', '.'),
-        _ => ('.', ','),
-    };
+    let (point, group) = separators(lang);
     format!(
         "{} {}",
         money.amount.format(money.places, point, group),
@@ -37,8 +35,27 @@ pub fn blocks(tx: &Texts<'_>, data: &SectionData) -> Vec<Block> {
                 finance_blocks(tx, &source.name, finance)
             })
         }
+        SectionData::Fitness { sources } => {
+            each(tx, Capability::Fitness, sources, |tx, source, fitness| {
+                fitness_blocks(tx, &source.name, fitness)
+            })
+        }
         _ => vec![tx.note(String::new(), Tone::Empty, "common.empty")],
     }
+}
+
+/// The point and the group separator the reader writes numbers with.
+fn separators(lang: Lang) -> (char, char) {
+    match lang {
+        Lang::Es | Lang::Pt => (',', '.'),
+        _ => ('.', ','),
+    }
+}
+
+/// A number as recorded, with the reader's separators: `80.1`, `80,1`.
+fn number(lang: Lang, value: Decimal) -> String {
+    let (point, group) = separators(lang);
+    value.format(value.parts().1, point, group)
 }
 
 /// What a refused reader sees: that the section is private, nothing more.
@@ -155,6 +172,87 @@ fn finance_blocks(tx: &Texts<'_>, name: &str, finance: &Finance) -> Vec<Block> {
     ]
 }
 
+fn fitness_blocks(tx: &Texts<'_>, name: &str, fitness: &Fitness) -> Vec<Block> {
+    let unit = fitness.unit.symbol();
+    let weight = |value: Decimal| {
+        format!("{} {unit}", number(tx.lang, value))
+            .trim()
+            .to_string()
+    };
+    let mut facts = Vec::new();
+    let headline = match fitness.latest() {
+        Some((newest, change)) => {
+            facts.push(Fact {
+                value: weight(newest.weight),
+                label: tx.t("fitness.weight"),
+            });
+            if let (Some(change), Some(oldest)) = (change, fitness.weighings.last()) {
+                let sign = if change.is_negative() || change.is_zero() {
+                    ""
+                } else {
+                    "+"
+                };
+                facts.push(Fact {
+                    value: format!("{sign}{}", weight(change)),
+                    label: tx.t("fitness.since").replace("{date}", &oldest.date),
+                });
+            }
+            tx.t("fitness.headline")
+                .replace("{weight}", &weight(newest.weight))
+                .replace("{date}", &newest.date)
+        }
+        None => tx.t("fitness.no_weighing"),
+    };
+    facts.push(Fact {
+        value: fitness.workouts.len().to_string(),
+        label: tx.t("fitness.workouts_listed"),
+    });
+    let mut blocks = vec![Block::Hero {
+        eyebrow: name.to_string(),
+        headline,
+        health: Health::Up,
+        facts,
+    }];
+    if !fitness.weighings.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("fitness.weighings"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("fitness.date")),
+                Column::number(tx.t("fitness.weight")),
+            ],
+            rows: fitness
+                .weighings
+                .iter()
+                .map(|w| vec![Cell::text(w.date.as_str()), Cell::text(weight(w.weight))])
+                .collect(),
+        });
+    }
+    blocks.push(if fitness.workouts.is_empty() {
+        tx.note(tx.t("fitness.workouts"), Tone::Empty, "fitness.no_workouts")
+    } else {
+        Block::Table {
+            title: tx.t("fitness.workouts"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("fitness.date")),
+                Column::text(tx.t("fitness.impression")),
+            ],
+            rows: fitness
+                .workouts
+                .iter()
+                .map(|w| {
+                    vec![
+                        Cell::text(w.date.as_str()),
+                        Cell::text(tx.known("fitness.impression", w.impression.slug())),
+                    ]
+                })
+                .collect(),
+        }
+    });
+    blocks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +365,49 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_newest_weight_comes_first_then_the_details() {
+        use paapeos_core::personal::fitness::{Impression, Weighing, WeightUnit, Workout};
+        let data = SectionData::Fitness {
+            sources: vec![Source {
+                name: "Body".into(),
+                data: Section::Ready(Fitness {
+                    unit: WeightUnit::Kg,
+                    weighings: vec![
+                        Weighing {
+                            date: "2026-12-15".into(),
+                            weight: "80.1".parse().unwrap(),
+                        },
+                        Weighing {
+                            date: "2026-12-01".into(),
+                            weight: "80.3".parse().unwrap(),
+                        },
+                    ],
+                    workouts: vec![Workout {
+                        date: "2026-12-16".into(),
+                        impression: Impression::Good,
+                    }],
+                }),
+            }],
+        };
+        let shown = with(Lang::Pt, |tx| blocks(tx, &data));
+        let Block::Hero {
+            headline, facts, ..
+        } = &shown[0]
+        else {
+            panic!("a hero first: {shown:?}");
+        };
+        assert!(
+            headline.contains("80,1 kg") && headline.contains("2026-12-15"),
+            "{headline}"
+        );
+        assert_eq!(facts[1].value, "-0,2 kg");
+        assert_eq!(facts[2].value, "1");
+        assert_eq!(shown.len(), 3, "weighings, then workouts");
+        let json = serde_json::to_string(&shown[2]).unwrap();
+        assert!(json.contains("Bom") || json.contains("Boa"), "{json}");
     }
 
     #[test]
