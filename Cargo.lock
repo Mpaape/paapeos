@@ -1598,6 +1598,7 @@ dependencies = [
  "axum",
  "clap",
  "clap_mangen",
+ "flate2",
  "futures",
  "paapeos-agent",
  "paapeos-app",

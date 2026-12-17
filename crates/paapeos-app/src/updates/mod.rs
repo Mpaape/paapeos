@@ -357,9 +357,16 @@ impl Updates {
         if item.kind != ItemKind::Image {
             return false;
         }
+        // Read-only, nothing is built to change items: what the
+        // configuration would let change is shown as what would happen.
         match self.settings.managed_for(item) {
-            Some(managed) => self.adapters.proposers.contains_key(&managed.forge),
-            None => self.updater_for(item).is_some(),
+            Some(managed) => {
+                self.adapters.proposers.contains_key(&managed.forge) || !self.settings.apply
+            }
+            None => {
+                self.updater_for(item).is_some()
+                    || (!self.settings.apply && self.settings.may_change(&item.source, &item.scope))
+            }
         }
     }
 

@@ -471,14 +471,11 @@ impl Updater for KubernetesUpdater {
     }
 
     async fn apply(&self, item: &ItemRef, target: &str) -> ProviderResult<()> {
-        let image: ImageRef = target
+        // An update is pinned to a digest by the use case; putting back what
+        // ran before writes it exactly as it was, pinned or not.
+        let _: ImageRef = target
             .parse()
             .map_err(|e| ProviderError::Invalid(format!("{e}")))?;
-        if image.digest.is_none() {
-            return Err(ProviderError::Invalid(format!(
-                "{target}: an update is always pinned to a digest"
-            )));
-        }
         let (resource, _) = self.workload(item).await?;
         let part = item.part.as_deref().unwrap_or("");
         self.api

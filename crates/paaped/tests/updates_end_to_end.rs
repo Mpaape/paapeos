@@ -1,0 +1,751 @@
+//! Updates end to end (ADR 32): the real `paaped` binary against one fake
+//! server that plays a container registry (with pull tokens), OSV.dev,
+//! CISA's catalogue of exploited vulnerabilities and a Kubernetes API.
+//!
+//! It finds the newer image and the exploited vulnerability it fixes by
+//! reading the images' layers; applies it pinned to a digest; puts back
+//! what got worse and stops; refuses to start in an unhealthy lab and on a
+//! stateful item without a snapshot; and finishes a run a killed server
+//! left in the middle.
+
+mod support;
+
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use paapeos_client::ClientError;
+use paapeos_core::updates::policy::When;
+use paapeos_core::updates::run::{Run, RunState};
+use paapeos_core::updates::view::{ItemStatus, Overview};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use support::{eventually, toml_string, Lab, LabOptions, TempDir};
+
+const TOKEN: &str = "pull-token-of-the-fake-registry";
+const SITE: &str = "image:cluster/web/site/app";
+const DB: &str = "image:cluster/web/db/db";
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex(&Sha256::digest(bytes)))
+}
+
+/// A gzip tar layer holding a Debian system with `openssl` at `version`.
+fn layer(version: &str) -> Vec<u8> {
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::fast(),
+    ));
+    let files: [(&str, String); 2] = [
+        (
+            "etc/os-release",
+            "ID=debian\nVERSION_ID=\"12\"\nPRETTY_NAME=\"Debian GNU/Linux 12\"\n".to_string(),
+        ),
+        (
+            "var/lib/dpkg/status",
+            format!(
+                "Package: libssl3\nStatus: install ok installed\nSource: openssl\nVersion: {version}\n\n\
+                 Package: base-files\nStatus: install ok installed\nVersion: 12.4\n"
+            ),
+        ),
+    ];
+    for (path, content) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, path, content.as_bytes())
+            .unwrap();
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+/// One image of the fake registry.
+struct Image {
+    manifest: Vec<u8>,
+    digest: String,
+    layer: Vec<u8>,
+}
+
+fn image(openssl: &str) -> Image {
+    let layer = layer(openssl);
+    let manifest = json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": digest(b"{}"), "size": 2},
+        "layers": [{
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "digest": digest(&layer),
+            "size": layer.len(),
+        }],
+    })
+    .to_string()
+    .into_bytes();
+    Image {
+        digest: digest(&manifest),
+        manifest,
+        layer,
+    }
+}
+
+/// How a workload does once it runs an image.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Behaviour {
+    Healthy,
+    /// The new pods cannot pull their image.
+    Failing,
+    /// The rollout does not finish (until changed).
+    Slow,
+}
+
+/// The fake world: registry, advisories and cluster.
+struct World {
+    port: Mutex<u16>,
+    images: BTreeMap<String, Image>,
+    /// Workload name → its container image, as declared.
+    declared: Mutex<BTreeMap<String, String>>,
+    /// Image reference → how it behaves.
+    behaviour: Mutex<BTreeMap<String, Behaviour>>,
+    /// Whether the unrelated workload `other` is ready.
+    other_ready: Mutex<bool>,
+    patches: Mutex<Vec<(String, Value)>>,
+    tokens_issued: Mutex<u32>,
+    osv_queries: Mutex<u32>,
+}
+
+impl World {
+    fn new() -> Arc<World> {
+        let mut images = BTreeMap::new();
+        images.insert("1.0.0".to_string(), image("3.0.11-1"));
+        images.insert("1.0.1".to_string(), image("3.0.13-1"));
+        images.insert("2.0.0".to_string(), image("3.0.13-1"));
+        Arc::new(World {
+            port: Mutex::new(0),
+            images,
+            declared: Mutex::new(BTreeMap::new()),
+            behaviour: Mutex::new(BTreeMap::new()),
+            other_ready: Mutex::new(true),
+            patches: Mutex::new(Vec::new()),
+            tokens_issued: Mutex::new(0),
+            osv_queries: Mutex::new(0),
+        })
+    }
+
+    fn host(&self) -> String {
+        format!("127.0.0.1:{}", self.port.lock().unwrap())
+    }
+
+    fn reference(&self, tag: &str, pinned: bool) -> String {
+        let mut text = format!("{}/lab/site:{tag}", self.host());
+        if pinned {
+            text.push('@');
+            text.push_str(&self.images[tag].digest);
+        }
+        text
+    }
+
+    fn behaviour(&self, image: &str) -> Behaviour {
+        self.behaviour
+            .lock()
+            .unwrap()
+            .get(image)
+            .copied()
+            .unwrap_or(Behaviour::Healthy)
+    }
+
+    fn digest_of(&self, image: &str) -> Option<String> {
+        if let Some((_, digest)) = image.split_once('@') {
+            return Some(digest.to_string());
+        }
+        let tag = image.rsplit(':').next()?;
+        self.images.get(tag).map(|i| i.digest.clone())
+    }
+}
+
+fn authorized(headers: &HeaderMap) -> bool {
+    headers.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {TOKEN}"))
+}
+
+fn challenge(world: &World) -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(
+            "www-authenticate",
+            format!(
+                "Bearer realm=\"http://{}/token\",service=\"fake\",scope=\"repository:lab/site:pull\"",
+                world.host()
+            ),
+        )],
+    )
+        .into_response()
+}
+
+async fn token(State(world): State<Arc<World>>) -> Json<Value> {
+    *world.tokens_issued.lock().unwrap() += 1;
+    Json(json!({"token": TOKEN, "expires_in": 300}))
+}
+
+async fn tags(State(world): State<Arc<World>>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return challenge(&world);
+    }
+    Json(json!({"name": "lab/site", "tags": world.images.keys().collect::<Vec<_>>()}))
+        .into_response()
+}
+
+async fn manifest(
+    State(world): State<Arc<World>>,
+    headers: HeaderMap,
+    Path(reference): Path<String>,
+) -> Response {
+    if !authorized(&headers) {
+        return challenge(&world);
+    }
+    let found = world
+        .images
+        .iter()
+        .find(|(tag, image)| **tag == reference || image.digest == reference);
+    match found {
+        Some((_, image)) => (
+            StatusCode::OK,
+            [
+                (
+                    "content-type",
+                    "application/vnd.oci.image.manifest.v1+json".to_string(),
+                ),
+                ("docker-content-digest", image.digest.clone()),
+            ],
+            image.manifest.clone(),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn blob(
+    State(world): State<Arc<World>>,
+    headers: HeaderMap,
+    Path(wanted): Path<String>,
+) -> Response {
+    if !authorized(&headers) {
+        return challenge(&world);
+    }
+    match world.images.values().find(|i| digest(&i.layer) == wanted) {
+        Some(image) => image.layer.clone().into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn querybatch(State(world): State<Arc<World>>, Json(body): Json<Value>) -> Json<Value> {
+    *world.osv_queries.lock().unwrap() += 1;
+    let results: Vec<Value> = body["queries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| {
+            let vulnerable = q["package"]["name"] == "openssl"
+                && q["package"]["ecosystem"] == "Debian:12"
+                && q["version"] == "3.0.11-1";
+            if vulnerable {
+                json!({"vulns": [{"id": "DSA-9999-1"}]})
+            } else {
+                json!({})
+            }
+        })
+        .collect();
+    Json(json!({"results": results}))
+}
+
+async fn vuln(Path(id): Path<String>) -> Response {
+    if id != "DSA-9999-1" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(json!({
+        "id": "DSA-9999-1",
+        "aliases": ["CVE-2026-99999"],
+        "summary": "openssl: a flaw for the test",
+        "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+        "affected": [{
+            "package": {"name": "openssl", "ecosystem": "Debian:12"},
+            "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.0.13-1"}]}]
+        }]
+    }))
+    .into_response()
+}
+
+async fn kev() -> Json<Value> {
+    Json(json!({"vulnerabilities": [{"cveID": "CVE-2026-99999"}]}))
+}
+
+fn workload(world: &World, kind: &str, name: &str) -> Option<Value> {
+    let image = world.declared.lock().unwrap().get(name)?.clone();
+    let behaviour = world.behaviour(&image);
+    let (ready, updated, observed) = match (name, behaviour) {
+        ("other", _) if !*world.other_ready.lock().unwrap() => (0, 1, 1),
+        (_, Behaviour::Healthy) => (2, 2, 1),
+        (_, Behaviour::Failing) => (1, 1, 1),
+        (_, Behaviour::Slow) => (2, 1, 1),
+    };
+    let container = if name == "db" { "db" } else { "app" };
+    let mut value = json!({
+        "metadata": {"namespace": "web", "name": name, "generation": 1},
+        "spec": {
+            "replicas": 2,
+            "selector": {"matchLabels": {"app": name}},
+            "template": {"spec": {"containers": [{"name": container, "image": image}]}}
+        },
+        "status": {"readyReplicas": ready, "updatedReplicas": updated, "observedGeneration": observed, "replicas": 2, "availableReplicas": ready}
+    });
+    if kind == "statefulsets" {
+        value["spec"]["volumeClaimTemplates"] = json!([{"metadata": {"name": "data"}}]);
+    }
+    Some(value)
+}
+
+fn kind_of(name: &str) -> &'static str {
+    if name == "db" {
+        "statefulsets"
+    } else {
+        "deployments"
+    }
+}
+
+async fn list(State(world): State<Arc<World>>, Path(resource): Path<String>) -> Json<Value> {
+    let names: Vec<String> = world.declared.lock().unwrap().keys().cloned().collect();
+    let items: Vec<Value> = names
+        .iter()
+        .filter(|n| kind_of(n) == resource)
+        .filter_map(|n| workload(&world, &resource, n))
+        .collect();
+    Json(json!({"items": items, "metadata": {}}))
+}
+
+fn pods_of(world: &World) -> Vec<Value> {
+    let declared = world.declared.lock().unwrap().clone();
+    declared
+        .iter()
+        .map(|(name, image)| {
+            let container = if name == "db" { "db" } else { "app" };
+            let mut status = json!({
+                "name": container,
+                "image": image,
+                "imageID": format!("docker-pullable://lab/site@{}", world.digest_of(image).unwrap_or_default()),
+                "ready": true,
+            });
+            if world.behaviour(image) == Behaviour::Failing {
+                status["state"] = json!({"waiting": {"reason": "ImagePullBackOff"}});
+            }
+            json!({
+                "metadata": {"namespace": "web", "name": format!("{name}-0"), "labels": {"app": name}},
+                "status": {"containerStatuses": [status]}
+            })
+        })
+        .collect()
+}
+
+async fn pods(State(world): State<Arc<World>>) -> Json<Value> {
+    Json(json!({"items": pods_of(&world), "metadata": {}}))
+}
+
+async fn namespaced_pods(
+    State(world): State<Arc<World>>,
+    Path(_namespace): Path<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Json<Value> {
+    let app = query
+        .get("labelSelector")
+        .and_then(|s| s.strip_prefix("app="))
+        .unwrap_or("")
+        .to_string();
+    let items: Vec<Value> = pods_of(&world)
+        .into_iter()
+        .filter(|p| p["metadata"]["labels"]["app"] == app.as_str())
+        .collect();
+    Json(json!({"items": items, "metadata": {}}))
+}
+
+async fn one(
+    State(world): State<Arc<World>>,
+    Path((namespace, resource, name)): Path<(String, String, String)>,
+) -> Response {
+    if namespace != "web" || kind_of(&name) != resource {
+        return (StatusCode::NOT_FOUND, Json(json!({"kind": "Status"}))).into_response();
+    }
+    match workload(&world, &resource, &name) {
+        Some(value) => Json(value).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({"kind": "Status"}))).into_response(),
+    }
+}
+
+async fn patch(
+    State(world): State<Arc<World>>,
+    headers: HeaderMap,
+    Path((namespace, resource, name)): Path<(String, String, String)>,
+    body: Bytes,
+) -> Response {
+    assert_eq!(
+        headers.get("authorization").and_then(|v| v.to_str().ok()),
+        Some("Bearer the-updater-token"),
+        "a change is made with the updater's own credential"
+    );
+    assert_eq!(
+        headers.get("content-type").and_then(|v| v.to_str().ok()),
+        Some("application/strategic-merge-patch+json")
+    );
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let image = body["spec"]["template"]["spec"]["containers"][0]["image"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    world
+        .patches
+        .lock()
+        .unwrap()
+        .push((format!("{namespace}/{resource}/{name}"), body));
+    world.declared.lock().unwrap().insert(name.clone(), image);
+    match workload(&world, &resource, &name) {
+        Some(value) => Json(value).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn fake(world: Arc<World>) -> u16 {
+    let app = Router::new()
+        .route("/token", get(token))
+        .route("/v2/lab/site/tags/list", get(tags))
+        .route("/v2/lab/site/manifests/{reference}", get(manifest))
+        .route("/v2/lab/site/blobs/{digest}", get(blob))
+        .route("/v1/querybatch", post(querybatch))
+        .route("/v1/vulns/{id}", get(vuln))
+        .route("/kev.json", get(kev))
+        .route("/apis/apps/v1/{resource}", get(list))
+        .route("/api/v1/pods", get(pods))
+        .route("/api/v1/namespaces/{namespace}/pods", get(namespaced_pods))
+        .route(
+            "/apis/apps/v1/namespaces/{namespace}/{resource}/{name}",
+            get(one).patch(patch),
+        )
+        .with_state(world.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    *world.port.lock().unwrap() = port;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    port
+}
+
+/// A lab with updates on, and the fake world declared.
+async fn lab(tag: &str, world: &Arc<World>, secrets: &TempDir, apply: bool) -> Lab {
+    let port = fake(world.clone()).await;
+    {
+        let mut declared = world.declared.lock().unwrap();
+        declared.insert("site".into(), world.reference("1.0.0", false));
+        declared.insert("db".into(), world.reference("1.0.0", false));
+        declared.insert("other".into(), format!("{}/lab/site:1.0.1", world.host()));
+    }
+    let reader = secrets.path().join("reader-token");
+    let updater = secrets.path().join("updater-token");
+    std::fs::write(&reader, "the-reader-token\n").unwrap();
+    std::fs::write(&updater, "the-updater-token\n").unwrap();
+    let extra = format!(
+        r#"
+[[services]]
+id = "cluster"
+adapter = "kubernetes"
+url = "http://127.0.0.1:{port}"
+token_file = {reader}
+options = {{ discover_ingresses = false }}
+
+[updates]
+enabled = true
+apply = {apply}
+health_minutes = 1
+
+[updates.sources]
+registries = true
+image_contents = true
+osv = true
+kev = true
+osv_url = "http://127.0.0.1:{port}"
+kev_url = "http://127.0.0.1:{port}/kev.json"
+
+[[updates.registries]]
+host = "127.0.0.1:{port}"
+allow_http = true
+
+[[updates.clusters]]
+service = "cluster"
+namespaces = ["web"]
+token_file = {updater}
+"#,
+        reader = toml_string(&reader.display().to_string()),
+        updater = toml_string(&updater.display().to_string()),
+    );
+    Lab::start_with(
+        tag,
+        LabOptions {
+            extra,
+            ..LabOptions::default()
+        },
+    )
+    .await
+}
+
+fn arguments(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+async fn act(lab: &Lab, id: &str, args: Value) -> Result<Value, ClientError> {
+    lab.operator
+        .updates_action(id, arguments(args))
+        .await
+        .map(|answer| answer.operation.result.unwrap_or(Value::Null))
+}
+
+async fn scan(lab: &Lab) -> Overview {
+    act(lab, "updates_scan", json!({})).await.unwrap();
+    lab.viewer.updates().await.unwrap()
+}
+
+fn item<'a>(overview: &'a Overview, item: &str) -> &'a ItemStatus {
+    overview
+        .scan
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find(|s| s.installed.item.to_string() == item)
+        .unwrap_or_else(|| panic!("no {item} in {overview:#?}"))
+}
+
+async fn last_run(lab: &Lab, of: &str) -> Run {
+    eventually(
+        &format!("a finished run of {of}"),
+        Duration::from_secs(90),
+        || async {
+            lab.viewer
+                .updates_runs(Some(of), 1)
+                .await
+                .ok()
+                .and_then(|runs| runs.into_iter().next())
+                .filter(|run| run.state.ended())
+        },
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
+    let world = World::new();
+    let secrets = TempDir::new("updates-read-secrets");
+    let lab = lab("updates-read", &world, &secrets, false).await;
+    let overview = scan(&lab).await;
+    assert!(overview.enabled && !overview.apply);
+    let site = item(&overview, SITE);
+    let candidate = site.candidate.as_ref().expect("a newer version");
+    assert_eq!(
+        candidate.version, "1.0.1",
+        "patch is followed, 2.0.0 is not"
+    );
+    assert_eq!(candidate.target, world.reference("1.0.1", true));
+    assert_eq!(candidate.beyond.as_deref(), Some("2.0.0"));
+    assert!(site.coverage.checked(), "{:?}", site.coverage);
+    let advisory = &site.advisories[0];
+    assert_eq!(advisory.name(), "CVE-2026-99999");
+    assert_eq!(advisory.exploited, Some(true));
+    assert_eq!(advisory.severity, paapeos_core::updates::Severity::Critical);
+    assert_eq!(
+        site.fixes,
+        ["CVE-2026-99999"],
+        "the new image does not carry it"
+    );
+    assert_eq!(
+        site.decision.when,
+        When::Tonight,
+        "exploited: the next quiet night"
+    );
+    assert!(
+        *world.tokens_issued.lock().unwrap() > 0,
+        "anonymous pull tokens"
+    );
+    // The stateful database waits for a person.
+    let db = item(&overview, DB);
+    assert!(db.installed.traits.stateful);
+    assert_eq!(db.decision.when, When::Manual);
+    // Read-only: nothing is applied, and the refusal is audited.
+    let refused = act(&lab, "updates_apply", json!({"item": SITE})).await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(world.patches.lock().unwrap().is_empty());
+    let audit = lab.audit().await;
+    assert!(audit.iter().any(|e| e.action == "updates.apply"));
+    // A viewer reads the screen but may not act.
+    let screen = lab.viewer.updates_screen().await.unwrap();
+    assert!(!screen.blocks.is_empty());
+    assert!(lab
+        .viewer
+        .updates_action("updates_scan", Map::new())
+        .await
+        .is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_is_applied_pinned_and_a_bad_one_is_put_back() {
+    let world = World::new();
+    let secrets = TempDir::new("updates-apply-secrets");
+    let lab = lab("updates-apply", &world, &secrets, true).await;
+    scan(&lab).await;
+    act(&lab, "updates_apply", json!({"item": SITE}))
+        .await
+        .unwrap();
+    let run = last_run(&lab, SITE).await;
+    assert_eq!(
+        run.state,
+        RunState::Succeeded,
+        "{run:?}\n{}",
+        lab.server_log()
+    );
+    assert_eq!(
+        world.declared.lock().unwrap()["site"],
+        world.reference("1.0.1", true),
+        "an exact tag and digest"
+    );
+    let audit = lab.audit().await;
+    for action in [
+        "updates.run.applying",
+        "updates.run.verifying",
+        "updates.run.succeeded",
+    ] {
+        assert!(audit.iter().any(|e| e.action == action), "{action}");
+    }
+    // The next version breaks: it is put back, and updates stop.
+    world
+        .behaviour
+        .lock()
+        .unwrap()
+        .insert(world.reference("1.0.1", true), Behaviour::Failing);
+    world
+        .declared
+        .lock()
+        .unwrap()
+        .insert("site".into(), world.reference("1.0.0", false));
+    scan(&lab).await;
+    act(&lab, "updates_apply", json!({"item": SITE}))
+        .await
+        .unwrap();
+    let run = eventually("a restored run", Duration::from_secs(90), || async {
+        lab.viewer
+            .updates_runs(Some(SITE), 1)
+            .await
+            .ok()
+            .and_then(|r| r.into_iter().next())
+            .filter(|r| r.state.ended() && r.state != RunState::Succeeded)
+    })
+    .await;
+    assert_eq!(
+        run.state,
+        RunState::Restored,
+        "{run:?}\n{}",
+        lab.server_log()
+    );
+    assert_eq!(
+        world.declared.lock().unwrap()["site"],
+        world.reference("1.0.0", false),
+        "exactly what it ran before"
+    );
+    let overview = lab.viewer.updates().await.unwrap();
+    assert!(overview.stopped.is_some());
+    act(&lab, "updates_resume", json!({})).await.unwrap();
+    assert!(lab.viewer.updates().await.unwrap().stopped.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unhealthy_lab_and_a_stateful_item_without_a_snapshot_are_refused() {
+    let world = World::new();
+    let secrets = TempDir::new("updates-refuse-secrets");
+    let lab = lab("updates-refuse", &world, &secrets, true).await;
+    scan(&lab).await;
+    // Another workload of the same namespace is down: nothing starts.
+    *world.other_ready.lock().unwrap() = false;
+    act(&lab, "updates_apply", json!({"item": SITE}))
+        .await
+        .unwrap();
+    let run = last_run(&lab, SITE).await;
+    assert_eq!(run.state, RunState::Skipped, "{run:?}");
+    assert!(run.detail.unwrap().contains("not healthy"));
+    *world.other_ready.lock().unwrap() = true;
+    // The database keeps data and nothing can snapshot it.
+    act(&lab, "updates_apply", json!({"item": DB}))
+        .await
+        .unwrap();
+    let run = last_run(&lab, DB).await;
+    assert_eq!(run.state, RunState::Skipped, "{run:?}");
+    assert!(run.detail.unwrap().contains("snapshot"));
+    assert!(
+        world.patches.lock().unwrap().is_empty(),
+        "nothing was changed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_killed_while_checking_health_finishes_the_run_after_a_restart() {
+    let world = World::new();
+    let secrets = TempDir::new("updates-crash-secrets");
+    let mut lab = lab("updates-crash", &world, &secrets, true).await;
+    scan(&lab).await;
+    let target = world.reference("1.0.1", true);
+    world
+        .behaviour
+        .lock()
+        .unwrap()
+        .insert(target.clone(), Behaviour::Slow);
+    act(&lab, "updates_apply", json!({"item": SITE}))
+        .await
+        .unwrap();
+    eventually(
+        "the run checking health",
+        Duration::from_secs(30),
+        || async {
+            lab.viewer
+                .updates_runs(Some(SITE), 1)
+                .await
+                .ok()
+                .and_then(|r| r.into_iter().next())
+                .filter(|r| r.state == RunState::Verifying)
+        },
+    )
+    .await;
+    lab.kill().await;
+    // While the server is down the rollout ends well.
+    world.behaviour.lock().unwrap().remove(&target);
+    lab.restart().await;
+    let run = last_run(&lab, SITE).await;
+    assert_eq!(
+        run.state,
+        RunState::Succeeded,
+        "{run:?}\n{}",
+        lab.server_log()
+    );
+    let patches: BTreeSet<String> = world
+        .patches
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, body)| body.to_string())
+        .collect();
+    assert_eq!(patches.len(), 1, "the change was made once");
+    assert!(lab.server_log().contains("finished or undone"));
+}
