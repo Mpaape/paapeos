@@ -72,7 +72,8 @@ enum TokenAction {
         /// Who will hold it; the audit log records this name.
         #[arg(long)]
         name: String,
-        /// viewer (reads) or operator (reads and acts).
+        /// member (sees what is shown to members), viewer (reads) or
+        /// operator (reads and acts).
         #[arg(long, value_parser = parse_role, default_value = "viewer")]
         role: Role,
     },
@@ -82,9 +83,10 @@ enum TokenAction {
 
 fn parse_role(text: &str) -> Result<Role, String> {
     match text {
+        "member" => Ok(Role::Member),
         "viewer" => Ok(Role::Viewer),
         "operator" => Ok(Role::Operator),
-        _ => Err("expected viewer or operator".to_string()),
+        _ => Err("expected member, viewer or operator".to_string()),
     }
 }
 

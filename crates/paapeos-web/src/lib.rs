@@ -173,9 +173,9 @@ pub fn router(state: AppState) -> Router {
     let shared: Shared = Arc::new(state);
     let mut router: Router<Shared> = Router::new();
     for route in routes::catalog() {
-        let (access, kind) = (route.access, route.kind);
+        let (access, kind, members) = (route.access, route.kind, route.members);
         let handler = (route.handler)().route_layer(middleware::from_fn(
-            move |request: Request, next: Next| guard(access, kind, request, next),
+            move |request: Request, next: Next| guard(access, kind, members, request, next),
         ));
         router = router.route(route.path, handler);
     }
@@ -436,8 +436,15 @@ fn may_carry_a_session(response: &Response) -> bool {
 
 /// Applies one route's access rule to the caller `identify` found. A
 /// caller who is known but may not use the route (a machine on any other
-/// route, a person on a machine's route) is refused with 403.
-async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Response {
+/// route, a person on a machine's route, a member on a route that is not
+/// open to members) is refused with 403.
+async fn guard(
+    access: Access,
+    kind: Kind,
+    members: bool,
+    request: Request,
+    next: Next,
+) -> Response {
     if access != Access::App
         && request
             .extensions()
@@ -449,9 +456,19 @@ async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Resp
         return unauthorized("invalid_token", "the bearer token is not valid");
     }
     let caller = request.extensions().get::<Caller>().cloned();
+    let member = caller.as_ref().is_some_and(Caller::is_member);
+    if member && !members && access != Access::Public {
+        // A member reaches only the routes opened to members, whose use
+        // cases show them what is in their audience (ADR 22).
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "a member may not use this route" })),
+        )
+            .into_response();
+    }
     let allowed = match (access, &caller) {
         (Access::Public, _) => true,
-        (Access::Read, Some(caller)) => caller.may_read(),
+        (Access::Read, Some(caller)) => caller.may_read() || (members && member),
         (Access::Act, Some(caller)) => caller.is_person(),
         (Access::Machine, Some(caller)) => caller.machine.is_some(),
         (Access::App, _) => request

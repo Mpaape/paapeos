@@ -276,8 +276,17 @@ impl Caller {
         }
     }
 
-    /// Whether a person signed in: a token or a session of a viewer or an
-    /// operator, not a machine.
+    /// Whether a member signed in: a person who sees only what is shown to
+    /// members (ADR 22).
+    #[must_use]
+    pub fn is_member(&self) -> bool {
+        self.principal
+            .as_ref()
+            .is_some_and(|principal| principal.role.for_people() && !principal.role.may_read())
+    }
+
+    /// Whether a person signed in: a token or a session of a member, a
+    /// viewer or an operator, not a machine.
     #[must_use]
     pub fn is_person(&self) -> bool {
         self.principal
