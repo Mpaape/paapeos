@@ -137,6 +137,7 @@ pub(crate) mod contract {
             action: "workload.restart".to_string(),
             target: "Deployment web/site".to_string(),
             outcome,
+            operation: None,
         }
     }
 

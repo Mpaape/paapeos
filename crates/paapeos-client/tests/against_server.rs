@@ -379,3 +379,62 @@ async fn a_device_signs_in_when_another_approves_it_and_is_revoked() {
         Err(ClientError::NotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn the_action_catalog_runs_once_per_key_and_refuses_with_its_envelope() {
+    use paapeos_client::Called;
+    use paapeos_core::api::actions::{CallRequest, ErrorKind, OperationState};
+    let url = serve().await;
+    let operator = client(&url, Some(OPERATOR));
+    let catalog = operator.actions().await.unwrap();
+    assert!(catalog
+        .actions
+        .iter()
+        .any(|spec| spec.id == "restart_workload" && spec.dry_run));
+    let request = CallRequest {
+        arguments: json!({ "namespace": "web", "kind": "Deployment", "name": "site" })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        dry_run: false,
+    };
+    let Called::Ran(first) = operator
+        .call_action("restart_workload", &request, Some("site-1"))
+        .await
+        .unwrap()
+    else {
+        panic!("not a run")
+    };
+    assert_eq!(first.operation.state, OperationState::Running);
+    let Called::Ran(again) = operator
+        .call_action("restart_workload", &request, Some("site-1"))
+        .await
+        .unwrap()
+    else {
+        panic!("not a run")
+    };
+    assert!(again.replayed);
+    let read = operator.operation(&first.operation.id.0).await.unwrap();
+    assert_eq!(read.id, first.operation.id);
+    let dry = CallRequest {
+        dry_run: true,
+        ..request.clone()
+    };
+    assert!(matches!(
+        operator
+            .call_action("restart_workload", &dry, None)
+            .await
+            .unwrap(),
+        Called::DryRun(_)
+    ));
+    let viewer = client(&url, Some(VIEWER));
+    let refused = viewer
+        .call_action("restart_workload", &request, None)
+        .await
+        .unwrap_err();
+    let envelope = refused.envelope().expect("the error envelope");
+    assert_eq!(envelope.kind, ErrorKind::Forbidden);
+    assert_eq!(envelope.needs.as_deref(), Some("role operator"));
+    let missing = viewer.operation("op-0000000000000000").await.unwrap_err();
+    assert_eq!(missing.envelope().unwrap().kind, ErrorKind::NotFound);
+}

@@ -3,8 +3,8 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, contract, credentials, device, mcp, pages, pool, session, sso,
-    system,
+    actions, api, apps, catalog, comms, contract, credentials, device, mcp, pages, pool, session,
+    sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -669,6 +669,29 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Rolling restart of a workload ({namespace, kind, name}); operator only, audited",
             || post(actions::api_restart),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/actions",
+            Api,
+            "The action catalog: every action this server offers now (native, and those granted to apps), with its parameters, role, confirmation, whether it is destructive and can be dry run",
+            || get(catalog::list),
+        ),
+        route(
+            "POST",
+            "/api/v1/actions/{id}",
+            Api,
+            "Run an action of the catalog ({arguments, dry_run?}; Idempotency-Key runs it once): answers its operation, or what a dry run would do; refusals are the error envelope",
+            || post(catalog::call),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/operations/{id}",
+            Api,
+            "Where an operation of the caller stands (requested, running, succeeded, failed, refused, uncertain)",
+            || get(catalog::operation),
         )
         .with(Access::Act),
         route(

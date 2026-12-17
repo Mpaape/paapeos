@@ -400,6 +400,7 @@ fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome, now: u6
         action: action.to_string(),
         target: target.to_string(),
         outcome,
+        operation: None,
     }
 }
 

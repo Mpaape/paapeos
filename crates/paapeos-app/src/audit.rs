@@ -121,6 +121,7 @@ mod tests {
             outcome: AuditOutcome::Succeeded,
             via: None,
             reason: None,
+            operation: None,
         }
     }
 

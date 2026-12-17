@@ -346,6 +346,7 @@ impl Comms {
                     .take(300)
                     .collect(),
                 outcome,
+                operation: None,
             })
             .await
             .map_err(|error| {

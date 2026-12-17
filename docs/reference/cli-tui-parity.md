@@ -78,6 +78,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `DELETE` | `/api/v1/credentials/{id}` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `GET` | `/api/v1/history/{service}` | `paapeos history` | Gap | no screen yet; paapeos history |
 | `POST` | `/api/v1/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
+| `GET` | `/api/v1/actions` | `paapeos actions list` | Gap | the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run |
+| `POST` | `/api/v1/actions/{id}` | `paapeos actions run` | Gap | the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run |
+| `GET` | `/api/v1/operations/{id}` | `paapeos actions operation` | Gap | the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run |
 | `GET` | `/api/v1/overview` | `paapeos status` | TUI | module **overview** |
 | `GET` | `/api/v1/apps` | `paapeos apps` | TUI | module **apps** |
 | `GET` | `/api/v1/media` | `paapeos media` | TUI | module **media** |

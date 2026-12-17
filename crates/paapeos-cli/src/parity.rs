@@ -57,6 +57,9 @@ const NOTIFICATIONS: &str = "a person's own list, with the command";
 /// Why a route has no command: only an installed app calls it.
 const APP_SECRET: &str = "called by an installed app, with its own secret";
 
+/// Why the action catalog is a command only.
+const ACTIONS: &str = "the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run";
+
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
@@ -295,6 +298,14 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/actions/restart",
         "restart",
         Tui::RestartDialog,
+    ),
+    entry("GET", "/api/v1/actions", "actions list", Tui::Gap(ACTIONS)),
+    entry("POST", "/api/v1/actions/{id}", "actions run", Tui::Gap(ACTIONS)),
+    entry(
+        "GET",
+        "/api/v1/operations/{id}",
+        "actions operation",
+        Tui::Gap(ACTIONS),
     ),
     entry("GET", "/api/v1/overview", "status", Tui::Module("overview")),
     entry("GET", "/api/v1/apps", "apps", Tui::Module("apps")),

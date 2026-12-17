@@ -947,6 +947,29 @@
           "type": "object"
         },
         {
+          "description": "Run an action of the catalog (`GET /api/v1/actions`) by its id,\nwith these arguments and a form's fields (ADR 23). Every action a\nserver offers tomorrow reaches a front end built today this way.",
+          "properties": {
+            "action": {
+              "const": "call",
+              "type": "string"
+            },
+            "arguments": {
+              "additionalProperties": true,
+              "description": "Arguments fixed by the screen; a form's fields are added.",
+              "type": "object"
+            },
+            "id": {
+              "description": "The action's id; `id` in JSON, since `action` names the command.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "An action this build does not know, sent by a newer server. A front\nend shows the cell's label without a button. The kernel never builds\none.",
           "properties": {
             "action": {

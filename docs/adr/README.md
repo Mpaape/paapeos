@@ -30,6 +30,7 @@ a new status.
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
 | [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed |
 | [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed |
+| [23](0023-action-catalog.md) | One action catalog, one execution path, operations that can be asked | 2026-12-17 | Proposed |
 
 ## Writing a new record
 

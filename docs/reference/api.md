@@ -118,6 +118,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `DELETE` | `/api/v1/credentials/{id}` | api | act | Revoke a credential: its next request is refused; audited |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
 | `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({namespace, kind, name}); operator only, audited |
+| `GET` | `/api/v1/actions` | api | read | The action catalog: every action this server offers now (native, and those granted to apps), with its parameters, role, confirmation, whether it is destructive and can be dry run |
+| `POST` | `/api/v1/actions/{id}` | api | act | Run an action of the catalog ({arguments, dry_run?}; Idempotency-Key runs it once): answers its operation, or what a dry run would do; refusals are the error envelope |
+| `GET` | `/api/v1/operations/{id}` | api | act | Where an operation of the caller stands (requested, running, succeeded, failed, refused, uncertain) |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
@@ -328,6 +331,115 @@ curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: appl
 | 503 | the audit log cannot be written; when the request itself could not be recorded nothing was done |
 
 A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.
+
+Since 0.10 it runs through the [action catalog](#action-catalog), like
+`restart_workload` there: the answer and its statuses are the same, and the
+restart gets an operation, followed until every replica is ready again.
+
+## Action catalog
+
+Every action paapeOS can carry out is described once, as an `ActionSpec`
+([ADR 23](../adr/0023-action-catalog.md)): the native ones and the actions
+operators granted to enabled apps. The MCP action tools and `paapeos call`
+are generated from it, so a client shows an action created tomorrow without
+a new build.
+
+### `GET /api/v1/actions`
+
+```json
+{ "actions": [ {
+  "id": "restart_workload",
+  "title": "Restart a workload",
+  "description": "Rolling restart of a cluster workload: ...",
+  "params": [
+    { "name": "namespace", "type": "string", "description": "The workload's namespace", "required": true },
+    { "name": "kind", "type": "choice", "choices": ["Deployment", "StatefulSet", "DaemonSet"], "required": true },
+    { "name": "name", "type": "string", "required": true }
+  ],
+  "role": "operator",
+  "confirm": "Restart {kind} {namespace}/{name}? Every replica is replaced, one at a time.",
+  "destructive": true, "dry_run": true, "follows": true,
+  "source": { "kind": "native" }
+} ] }
+```
+
+| Field | What |
+|---|---|
+| `id` | A word for a native action; `app.<app>.<action>` for an app's |
+| `params` | Each with `type` `string`, `integer`, `boolean`, `choice` (the types of an [app manifest](app-manifest.md)) or `object` (a structured value of a native action, with its JSON Schema in `schema`); `required`, `max_length`, `minimum`, `maximum`, `choices` |
+| `role` | The least role that may run it; the use case checks it again and audits |
+| `confirm` | The question a person answers first, with `{param}` placeholders |
+| `destructive` | Whether it changes or removes something not easily put back |
+| `dry_run` | Whether it can be tried without changing anything |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready) |
+| `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
+
+The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
+`pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
+`app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
+`comms_retry` and `notifications_read`, each listed while its module is on.
+An app's texts (title, confirmation, parameter labels) are untrusted.
+
+### `POST /api/v1/actions/{id}`
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -H 'Idempotency-Key: restart-wiki-1' \
+  -d '{"arguments": {"namespace":"apps","kind":"Deployment","name":"wiki"}}' \
+  https://paapeos.homelab.example/api/v1/actions/restart_workload
+```
+
+The body is `{"arguments": {...}, "dry_run": false}`, both optional. A token,
+or a browser session with its CSRF token in `X-CSRF-Token`; the use case
+checks the role and audits every attempt, refusals included, as on the
+action's own route. Each audit event of the run carries the operation's id
+(`"operation": "op-..."`).
+
+The answer is `{"operation": {...}, "replayed": false}`: `202` while the
+operation goes on, `200` once it succeeded, `502` when it failed. The
+operation's `result` is what the action's own route answers (the audit event,
+the task submitted, the app installed...).
+
+- **`Idempotency-Key`**: 1 to 128 visible ASCII characters. The same caller
+  with the same key gets the first call's operation (`replayed: true`,
+  `200`) and nothing runs again, also when both arrive at once. The same key
+  for another action or other arguments is `idempotency_conflict`. A key
+  whose call was refused (nothing changed) may be sent again.
+- **`dry_run`**: for an action whose spec says it can, checks the role and
+  the arguments and answers what would happen, storing and recording
+  nothing: `{"action", "dry_run": true, "would_run", "reason", "plan"}`.
+  `restart_workload` says whether it would be allowed and the replicas ready
+  now; `pool_submit` runs the scheduler's pure plan over the machines and the
+  queue as they are and answers the machine it would choose (`plan.machine`)
+  with every machine's verdict, or why it would wait.
+
+Refusals are the [error envelope](errors.md):
+`{kind, message, hint, retry_after?, needs?, docs?}`, with the status of its
+kind and `Retry-After` when it says when to ask again.
+
+### `GET /api/v1/operations/{id}`
+
+Where an operation stands, for the caller who started it (another caller
+gets `404`, as for an id that does not exist):
+
+```json
+{ "id": "op-3f2a9c0d1e4b5a67", "action": "restart_workload", "actor": "phone",
+  "state": "running", "detail": "1 of 2 replicas ready",
+  "created_unix": 1797523200, "updated_unix": 1797523206 }
+```
+
+| State | Means |
+|---|---|
+| `requested` | written down; nothing changed yet |
+| `running` | carried out, and followed (a restart whose replicas are not all ready again) |
+| `succeeded` | done, and seen done: for a restart, ready equals desired |
+| `failed` | tried, and it failed; a restart not ready within 10 minutes |
+| `refused` | refused before anything changed |
+| `uncertain` | carried out, but its end could not be seen (nothing reads the cluster). Look before trying again |
+
+An operation is kept in memory for a day after it ends, and not across a
+restart of the server; the audit log is the durable record. A secret an
+action hands out once (a new app's secret) is in the first answer only.
 
 ### `POST /actions/command`
 
@@ -585,6 +697,8 @@ enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 An unknown address answers 404: a page with the navigation, or
 `{"error": "not_found"}` under `/api/` and for clients that ask for JSON.
+The routes of the action catalog answer every refusal with the
+[error envelope](errors.md), which keeps `error` too.
 Every answer, errors included, carries the content security policy,
 `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (files of the
 interface excepted) and `Referrer-Policy: same-origin`.

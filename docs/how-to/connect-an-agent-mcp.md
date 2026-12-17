@@ -64,6 +64,13 @@ An agent can also read `GET /api/v1/context` (Markdown) and any
 - `restart_workload` is annotated destructive. It needs an operator's bearer
   token (a browser session is not accepted), a namespace you allowed and a
   role that grants `patch`; every call is audited.
+- Every action of the [catalog](../reference/api.md#action-catalog) is a
+  tool too (the pool's, the apps', the messages', and those you granted to
+  apps), with the same rule: a person's bearer token, the role checked and
+  every attempt audited. Each call answers an operation; when a call times
+  out, the agent asks the `operations` tool, or sends the same
+  `idempotency_key` again, instead of acting twice. `dry_run` tries a
+  restart or a task's placement without changing anything.
 - A request with an `Origin` header from another site is refused, so a web
   page the owner visits cannot drive the endpoint.
 

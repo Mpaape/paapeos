@@ -54,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             action: "workload.restart".into(),
             target: "Deployment web/site".into(),
             outcome: AuditOutcome::Succeeded,
+            operation: None,
         };
         store.audit.record(event.clone()).await?;
         // The log gives each event its id as it writes it.
