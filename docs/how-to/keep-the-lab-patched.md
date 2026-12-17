@@ -77,9 +77,23 @@ From now on:
   keeps data with no way to snapshot it wait for you.
 
 Every update is pinned to an exact tag and digest. It does not start when an
-alert is critical or another workload of the namespace is down; it is put
-back when the new version cannot start or is not healthy in ten minutes,
-and then nothing else is applied until you run `paapeos updates resume`.
+alert is critical or another workload of the namespace is down. It counts as
+done once the rollout finished as `kubectl rollout status` would say and
+then stayed healthy for two minutes (`settle_seconds`) with no container
+restarting; otherwise it is put back, at the exact digest that ran before,
+that version is skipped from then on, and nothing else is applied until you
+run `paapeos updates resume`. `paapeos updates restore` works even when the
+lab is unhealthy: that is when you need it.
+
+Two kinds of workload are never updated alone: the one paapeOS runs in
+(a person may still update it), and a StatefulSet whose instances start one
+after the other (`podManagementPolicy` other than `Parallel`), which
+paapeOS does not update at all, because a broken version would block
+putting the previous one back.
+
+If paapeOS runs in the cluster with `deploy/kubernetes/paapeos.yaml`, its
+`/tmp` is a 1 GiB `emptyDir`, where images' layers are read one at a time;
+raise its `sizeLimit` if you raise `[updates.limits] layer_mib`.
 
 ## 3. Choose, per item
 

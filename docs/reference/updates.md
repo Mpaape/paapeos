@@ -16,10 +16,18 @@ An item is one thing that can be updated, written
 | `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts |
 | `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image` |
 
-Traits an adapter tells: `stateful` (a StatefulSet, or a workload with
-persistent volume claims; a machine), `database` (the image's repository is
-a well-known database's) and `exposed` (not told by any adapter yet: unknown
-counts as exposed).
+Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
+volume but `configMap`, `secret`, `projected`, `downwardAPI` and
+`emptyDir`; a machine), `database` (the image's repository is a well-known
+database's), `exposed` (not told by any adapter yet: unknown counts as
+exposed) and `caution`: `runs_paapeos` (the workload paapeOS runs in, by
+its own pod or `[updates] self_image`: only a person updates it) or
+`ordered_start` (a StatefulSet whose `podManagementPolicy` is not
+`Parallel`: never updated by paapeOS).
+
+A machine's package report is kept under a key of its own in the state
+store, written only when it changed and only while `[updates]` is on; it is
+never part of the machine's record or of `GET /api/v1/pool/machines`.
 
 ## Versions
 
@@ -53,8 +61,11 @@ What `coverage` says about an item's vulnerabilities:
 | `unsupported` | nothing this build reads can tell: no package database (a static image), a system OSV does not cover, or a digest it does not know |
 | `too_large` | the image is above `[updates.limits]` |
 | `failed` | checking failed, with the reason |
+| `partial` | checked, but the source had more than one scan reads (more than ten pages of one package, or 2000 advisories): what is listed is true, and there may be more |
 
-Only `checked` with no advisory means "none known".
+Only `checked` with no advisory means "none known". What an image holds
+is kept by digest (`updates.contents/<digest>` in the state store) and read
+once; it is forgotten when no item runs or could become that digest.
 
 Systems OSV is asked about: Debian, Ubuntu, Alpine, Rocky Linux and
 AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
@@ -65,7 +76,7 @@ AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
 |---|---|
 | `tonight` (the next quiet night) | `exploited` (known exploited, CISA KEV), `critical_exposed` (critical, exposed or exposure unknown), `likely_exploited` (high, EPSS ≥ 0.5) |
 | `window` (the next monthly window) | `routine`, or `managed` (proposed in git then) |
-| `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater` |
+| `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater`, `runs_paapeos`, `ordered_start` |
 | `held` | `pinned`, `skipped`, `postponed` |
 | `up_to_date` | `up_to_date` |
 
@@ -92,9 +103,28 @@ A run updates one item, journaled in the state store before each step.
 | `skipped` | yes | not started: the lab, the item, a snapshot or a rule |
 | `broken` | yes | the previous image could not be put back healthy; stops updates |
 
+"Rolled out" is what `kubectl rollout status` waits for: the new definition
+observed, every wanted instance updated, no instance of the old version
+left, and every wanted one available (a StatefulSet also waits for its
+revisions to match); ready instances of the old version count for nothing.
 "Worse" is: an instance of the new version cannot start (an image pull
-error, a crash loop, the rollout gave up), or after `health_minutes` it has
-not rolled out with at least as many instances ready as before.
+error, a crash loop, the rollout gave up), after `health_minutes` it has not
+rolled out with at least as many instances available as before, or, once it
+did, it stops being so or a container of the new version restarts within
+`settle_seconds`.
+
+Putting back writes what the item ran: its reference, or, for a tag that
+was not pinned, the tag at the digest it ran (`Run::restore`). The version
+put back, and the one a person returned from, is added to the item's
+skipped versions. Putting back and the reading a restart needs are tried
+again, waiting longer each time, until the run's deadline. Returning to the
+previous version (`updates_restore`) is not held by the lab's health, the
+item's or a missing snapshot.
+
+Every update of a night or a window is decided again, with a person's
+choices as they are then, just before it starts. References are compared by
+what they name, so `nginx:1.25` in the cluster is
+`docker.io/library/nginx:1.25` in the inventory.
 
 At start, the server finishes or undoes every run it finds unfinished,
 asking the cluster what the item runs now:

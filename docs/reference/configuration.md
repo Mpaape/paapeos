@@ -390,6 +390,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `apply` | boolean | `false` | Change items. Needs `enabled`. |
 | `scan_hours` | integer | `6` | Hours between two scans, 1 to 168. |
 | `health_minutes` | integer | `10` | Minutes a changed item has to be healthy again, 1 to 120. |
+| `settle_seconds` | integer | `120` | Seconds it must then stay healthy, with no container of the new version restarting, 0 to 3600. |
 | `notify` | list of strings | `[]` | Users of `[comms]` who get the monthly summary and the alerts. |
 | `self_image` | string | none | The image paapeOS is published as, to tell a newer server version. |
 

@@ -38,13 +38,21 @@ name, part}`, written `kind:source/scope/name[/part]`:
 | Kind | What | First adapter |
 |---|---|---|
 | `image` | one container of a workload: the image reference as declared (registry, repository, tag) and the digest it runs | Kubernetes: Deployments, StatefulSets and DaemonSets with their containers, the digest from the pods' `imageID` |
-| `packages` | the packages of one machine: distribution, version, the installed packages, pending security updates, reboot needed | the machine agent (`paapeos-agent`), which reads the system's own package database |
+| `packages` | the packages of one machine: distribution, version, the installed packages, pending security updates, reboot needed | the machine agent (`paapeos-agent`), which reads the system's own package database when it starts and sends it in its registration; the server keeps it under a key of its own, written only when it changed and only while updates are on, never in the machine's record (written on every heartbeat, listed by the pool's API) |
 | `paapeos` | paapeOS itself: the server, and each agent's version | the server's build and the pool's registrations |
 
 An item also carries `traits`: `stateful` (it keeps data: a replicated
 workload, one with volumes), `database` (the adapter recognised a database:
-adapters may know product names, the core does not), and `exposed` (reached
-from outside the lab, when the adapter can tell; unknown counts as exposed).
+adapters may know product names, the core does not), `exposed` (reached
+from outside the lab, when the adapter can tell; unknown counts as exposed),
+and `caution`: `runs_paapeos` for the workload paapeOS itself runs in (its
+own pod, or `[updates] self_image`), which only a person updates, since
+nothing would be left to put it back; `ordered_start` for a StatefulSet
+whose instances start one after the other, which paapeOS never updates,
+since a broken version blocks putting the previous one back until a person
+removes the stuck instance. A workload keeps data when it has a claim
+template or any volume but `configMap`, `secret`, `projected`,
+`downwardAPI` and `emptyDir`.
 
 ### 2. What is newer: OCI registries
 
@@ -116,8 +124,12 @@ adapters of the same port.
 `checked` (with when), `not_checked` (the source is off), `unsupported`
 (an image with no package database the reader knows: a static binary on
 `scratch`, a distribution OSV does not cover), `too_large`, or `failed`
-(with the reason). Screens show "not checked" and never "no
-vulnerabilities" for anything but `checked` with none found. Language
+(with the reason), or `partial` (checked, but the source had more than one
+scan reads: every page of OSV is followed, up to ten, and what is listed is
+true). Screens show "not checked" and never "no vulnerabilities" for
+anything but `checked` with none found. What an image holds is kept by
+digest across scans and restarts, and forgotten once no item runs it or
+could become it. Language
 packages inside an image (a `go.sum`, a `package-lock.json`) are not read
 yet: the coverage says `os packages only`.
 
@@ -177,16 +189,32 @@ planned → checked → snapshotting → applying → verifying → succeeded
 ```
 
 - **Nothing starts when the lab is unhealthy**: a critical alert firing, a
-  workload of the item's source not rolled out, or the item itself unhealthy.
+  workload of the item's namespace not rolled out, or the item itself
+  unhealthy. Returning to the previous version is the exception: it is what
+  a broken lab needs, so neither the lab's health, the item's nor a missing
+  snapshot holds it.
   The run is `skipped` with the reason, audited, and tried at the next slot.
 - **A snapshot before**, through the `Snapshots` port, when the item is
   stateful and the storage adapter can. A stateful item with no way to
   snapshot is **refused** unless its rule says `without_snapshot = true`.
 - **Health after, against health before**: the run records the item's ready
   and desired instances before; after the change it waits (10 minutes by
-  default) for the rollout to finish with at least as many ready. Anything
-  worse **restores the previous image** (the exact reference it had) and
-  waits for that to be healthy too.
+  default) for the rollout to finish as `kubectl rollout status` judges it
+  (the new definition observed, every wanted instance updated, none of the
+  old version left, every wanted one available: ready instances of the old
+  version count for nothing), then for it to stay so for `settle_seconds`
+  (two minutes by default) with no container of the new version restarting.
+  Anything worse **restores the previous image**: the reference it had, or,
+  for a tag that was not pinned, that tag at the digest it ran, since the
+  tag may point at the broken image by then; and waits for that to be
+  healthy too. The version put back, or returned from by a person, is
+  skipped from then on. Putting back and recovering keep trying, waiting
+  longer each time, until the run's deadline: an API server that is not up
+  yet after a power cut does not end them as broken.
+- **A person's choices win to the last moment**: a pin, skip or
+  postponement made while a scan runs is kept, and every update of a night
+  or a window is decided again just before it starts. Images are compared
+  by what they name (`nginx:1.25` is `docker.io/library/nginx:1.25`).
 - **One at a time; a failure stops the window**: after a restored or failed
   run nothing else is applied until the next window (or an operator's
   `resume`), and an alert says so.
@@ -294,6 +322,7 @@ on the first Sunday at 03:00 UTC for three hours; quiet nights 02:00 to
 05:00 UTC; urgent = known exploited, or critical and exposed (unknown counts
 as exposed), or high with an exploit prediction of at least 0.5; majors,
 databases, floating tags and stateful items without a snapshot never
-automatic; ten minutes for health after a change; a failure stops the
+automatic; ten minutes for health after a change, then two minutes of
+settling; a failure stops the
 window; a scan every six hours; layers above 512 MiB and images above
 2 GiB not read; KEV downloaded at most once a day; times in UTC.
