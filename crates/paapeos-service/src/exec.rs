@@ -391,14 +391,21 @@ fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
 #[cfg(unix)]
 fn ids(owner: &Owner) -> Result<(u32, u32), String> {
     let id = |flag: &str, account: &str| -> Result<u32, String> {
-        let output = Command::new("id")
-            .args([flag, account])
-            .output()
-            .map_err(|error| format!("cannot run id: {error}"))?;
-        String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .parse()
-            .map_err(|_| format!("the account {account} does not exist"))
+        // A new account may take a moment to be seen (macOS's directory
+        // services cache).
+        for attempt in 0..20 {
+            let output = Command::new("id")
+                .args([flag, account])
+                .output()
+                .map_err(|error| format!("cannot run id: {error}"))?;
+            if let Ok(id) = String::from_utf8_lossy(&output.stdout).trim().parse() {
+                return Ok(id);
+            }
+            if attempt < 19 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+        Err(format!("the account {account} does not exist"))
     };
     match owner {
         Owner::Root => Ok((0, 0)),

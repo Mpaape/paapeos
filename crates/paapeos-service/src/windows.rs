@@ -188,12 +188,22 @@ pub fn stop(name: &str, timeout: Duration) -> Result<(), String> {
 /// What the service control manager said.
 pub fn delete(name: &str) -> Result<(), String> {
     let manager = manager(ServiceManagerAccess::CONNECT)?;
-    let service = manager
+    let result = manager
         .open_service(name, ServiceAccess::DELETE)
-        .map_err(|error| format!("cannot open the service {name}: {}", said(&error)))?;
-    service
-        .delete()
-        .map_err(|error| format!("cannot remove the service {name}: {}", said(&error)))
+        .and_then(|service| service.delete());
+    match result {
+        Ok(()) => Ok(()),
+        // Already gone, or already marked for deletion.
+        Err(windows_service::Error::Winapi(error))
+            if matches!(error.raw_os_error(), Some(1060 | 1072)) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(format!(
+            "cannot remove the service {name}: {}",
+            said(&error)
+        )),
+    }
 }
 
 /// What runs as the service: it gets a receiver that yields once when the

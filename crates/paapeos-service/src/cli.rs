@@ -16,13 +16,16 @@ pub const EXIT_FAILED: i32 = 1;
 /// service manager known, a package owns the service, an unsafe directory.
 pub const EXIT_REFUSED: i32 = 4;
 
+/// Decides what runs once while installing (the agent's join), from the
+/// layout and the facts; may refuse.
+pub type DecideSetup<'a> = dyn Fn(&Layout, &Facts) -> Result<Option<Setup>, Refusal> + 'a;
+
 /// What to do.
 pub enum Action<'a> {
     /// Install, or upgrade what is installed.
     Install {
-        /// Decides what runs once while installing (the agent's join), from
-        /// the layout and the facts; may refuse.
-        setup: &'a dyn Fn(&Layout, &Facts) -> Result<Option<Setup>, Refusal>,
+        /// Decides what runs once while installing.
+        setup: &'a DecideSetup<'a>,
         /// The secrets a setup step may be handed.
         secrets: &'a [Secret<'a>],
     },
