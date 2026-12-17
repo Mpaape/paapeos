@@ -49,6 +49,12 @@ Not promises; the order the work makes sense in. What has shipped is in
   ([ADR 28](adr/0028-network-services.md)) (0.10).
 - **The visual shell**, desktop and phone, drawn from the API
   ([ADR 27](adr/0027-visual-shell.md)), off by default (0.10).
+- **The household reaches its own things**: members open their own
+  messages, photos and decks, and the house and the games the owner shows
+  them; programs read a person's things only with that person's grant
+  ([ADR 31](adr/0031-household-people.md)). **Buttons** on the home,
+  messages and study screens, and **the outbox screen** with a retention
+  setting ([ADR 32](adr/0032-outbox-and-section-buttons.md)).
 
 ## Next
 
@@ -56,17 +62,17 @@ Not promises; the order the work makes sense in. What has shipped is in
    written from the products' API documentation and tested against fake
    servers.
 2. **Settings in the interface.** Network, DNS, certificates, people and
-   sections, changed from a screen instead of the configuration file; a
-   screen for the outbox of messages; buttons where a section still asks for
-   a command.
+   sections, changed from a screen instead of the configuration file.
 3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
 4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-5. **The household.** Members reaching their own photos, messages and
-   decks.
+5. **The household, further.** A member giving their own agent their own
+   things (only operators issue credentials today), a grant chosen when a
+   program is approved from another device, and the terminal interface
+   opening a conversation and a deck.
 6. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
 7. **Update notice.** An opt-in check for a newer release. Off by default:

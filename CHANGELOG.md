@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The household reaches its own things** ([ADR 31](docs/adr/0031-household-people.md), [how to](docs/how-to/open-the-household-to-its-people.md)). A member opens their own messages, photos and study decks, and the home and the games when the owner declares those sections for members (`audience = "member"`, and `[sections.readers]`, now also on `home` and `games`). Whose things a section shows is decided in the use case from who asks (`paapeos_core::people::Asker`): a person reads their own, whatever their role, and nobody else's; an operator reads no one's. The account behind a person's section is the one whose `options.person` names them, never matched by a name or an address the product knows; without one the section says it is not set up for them. `[home] people` names members who may switch what `[home] allow` allows, never a lock, an alarm or a door.
+- **Programs read a person's things only with a grant**: a credential carries `reads` (`messages`, `photos`, `study`; nothing by default), granted only by a person signed in as themselves and only for their own things (`paapeos agents new … --reads study`, `POST /api/v1/credentials`, the MCP tool `credential_create`). A credential with a person's name, a device-approved program and a machine read nobody's.
+- **Buttons where a section asked for a command** ([ADR 32](docs/adr/0032-outbox-and-section-buttons.md)): the home has a button per device that does the obvious thing and asks first for what opens or guards the house; a conversation is a place with "mark read" and a reply; a deck is a place with a review one card at a time (the front, then the answer and four grades), "add a card" and "remove", which asks first; the deck list makes decks. They run the action catalog's actions with the session's CSRF token, on the classic pages, in `/shell` windows on a computer and a phone, and, for the home, in the terminal interface. `Command::Call` gains `confirm` and `then` (additive); new places `conversation`, `study_deck`, `study_review` and `outbox`, with pages `/messages/{inbox}/thread`, `/study/decks/{deck}` and `.../review`.
+- **The outbox screen** (`/outbox`, `GET /api/v1/comms/outbox/ui`, the shell's launcher): what needs a person first, a filter by state, each delivery's channel, state and why it failed; subjects and "Send again" (asked first, and said when a copy may arrive twice) for operators only.
+- `[comms] outbox_days` (30 by default, 0 keeps everything): a message leaves the outbox once every delivery of it has settled (delivered, merged or dead) for that many days; what is pending, batched, sending or uncertain is never removed.
+- What changes a person's study decks is audited (`study.deck.create`, `study.deck.delete`, `study.card.add`, `study.card.review`, `study.card.delete`), never what a card says.
+- `RunOptions::load` in `paapeos-agent`'s library: measured (the default, what `paapeos-agent` uses) or fixed, for machines that share one host.
+
+### Changed
+
+- The routes of the home, the games, messages, study, photos, a conversation's and a deck's pages, and the routes that press a screen's buttons (`POST /actions/command`, `POST /api/v1/actions/{id}`, `GET /api/v1/operations/{id}`) are open to members, each cut by its use case. `GET /api/v1/home` and `/api/v1/games` answer `404` to a member the declared section does not admit.
+- The catalog's actions on a person's own things (`messages_*`, `study_*`) have the least role `member`.
+- A credential issued for a program no longer reads the messages, photos or decks of a person who happens to have its name.
+
+### Fixed
+
+- The acceptance test A1 of the pool failed now and then on a loaded machine: every machine of the end-to-end tests is the same computer, and the agents measured that computer's load, so a busy one read as a full machine and the scheduler rightly held the task past the test's wait. The lab's agents now announce a fixed load. The tests' relay also let a connection through a cut that came while it was being registered; it registers under the cut's lock.
+
 ## [0.10.0] - 2026-12-17
 
 ### Added

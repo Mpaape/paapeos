@@ -28,6 +28,22 @@ paapeos agents revoke <id> --reason "rotated"
 
 After `revoke`, the program's next request gets `401`.
 
+## Let it read your own messages, photos or decks
+
+A program reads no one's messages, photos or study decks, yours included,
+unless its credential was granted them ([ADR 31](../adr/0031-household-people.md)).
+Grant only what it needs, signed in as yourself:
+
+```sh
+paapeos agents new study-coach --kind agent --reads study \
+  --reason "quizzes me from my decks"
+```
+
+It then reads your decks, and only yours: the grant is for whoever issued
+it, never for a name in the request. A program cannot pass a grant on, and
+a machine's credential is never granted one. Do not hand a program your
+own token instead: it would then be you, for everything.
+
 ## From the web interface
 
 Open **Programs** (`/credentials`), fill in the form and copy the token from

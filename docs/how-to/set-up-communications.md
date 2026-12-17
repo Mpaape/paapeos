@@ -156,3 +156,21 @@ paapeos comms outbox --state dead
   checks them drops a duplicate.
 
 Both are in the audit log as `comms.delivery`.
+
+The **Outbox** (`/outbox`, the account links of the web pages, or "Outbox"
+in the shell's launcher) shows the same: first whether anything needs you,
+then each delivery's channel, state and why it failed, filtered by state.
+An operator sees the subjects and a "Send again" button on what is dead or
+uncertain; it asks first, and says when a copy may arrive twice
+([ADR 32](../adr/0032-outbox-and-section-buttons.md)).
+
+## Keep the outbox small
+
+A message leaves the outbox 30 days after every delivery of it settled
+(delivered, sent in a digest, or dead). What is still on its way, or
+uncertain and waiting for you, stays however old. Change it in `[comms]`:
+
+```toml
+[comms]
+outbox_days = 90   # 0 keeps everything
+```

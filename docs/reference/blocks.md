@@ -541,6 +541,7 @@ An action a `command` cell asks for. Tagged by `action`.
 | `drain_machine` | `machine: MachineId`, `drain: bool` | Drains a machine (it finishes what it runs and takes nothing new), or lets it take work again. | An `operator`. |
 | `network` | `act: NetworkAction` (as `POST /api/v1/network/actions` takes it) | Acts on a network service: pause or resume filtering, remove a local record, take a name off the lists. The button's confirmation is the person's. | An `operator` ([ADR 28](../adr/0028-network-services.md)). |
 | `network_form` | `source: String`, `form: add_record \| list_name \| enrol_device`; its arguments are the fields of a `form` (`name` and `answer`, `name` and `list`, or `device`) | Adds a local record, allows or blocks a name, or lets a device in (answered with a `secret` block). Sending the form is the confirmation. | An `operator`; enrolling only with `[network] remote_access = true`. |
+| `call` | `id: String` (an action of the catalog), `arguments` (fixed by the screen; a `form`'s fields are added), `confirm: String?` (the question to ask first, already translated), `then: Target?` (where to go once it succeeded) | Runs the action through the catalog (ADR 23). Without `confirm` a button sends it when pressed; with it, the front end asks first. A front end that does not know `then` says it was done ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | Whoever the action's use case allows: the home's `home_act`, a person's own `messages_*` and `study_*`, an operator's `comms_retry`. |
 
 The kernel only puts a command on a screen built for a caller who may carry
 it out. The server checks again when it is pressed, and writes the request
@@ -549,7 +550,9 @@ and its outcome to the audit log before it answers
 
 | Front end | How it sends the command |
 |---|---|
-| Web | `restart_workload`: `POST /actions/restart` (form, with the CSRF token). Every other command: `POST /actions/command`, with `csrf`, `command` (the command as JSON) and, for a form, its fields |
+| Web | `restart_workload`: `POST /actions/restart` (form, with the CSRF token). Every other command: `POST /actions/command`, with `csrf`, `command` (the command as JSON) and, for a form, its fields. A `call` without `confirm` is a plain button; with it, a confirmation that shows the question |
+| Shell, native clients | `POST /api/v1/commands` with `{command, fields}`; a browser session sends its CSRF token in `X-CSRF-Token`. A `call` with `then` answers `{"outcome": "done", "target"}` |
+| Terminal interface | A `call` is a line Enter runs, after a yes when it has `confirm` |
 | JSON clients, CLI, TUI | `POST /api/v1/actions/restart` with `{"namespace", "kind", "name"}` and an operator token; for the pool, `POST /api/v1/pool/enrolments`, `POST /api/v1/tasks`, `POST /api/v1/tasks/{id}/cancel`, `POST /api/v1/tasks/{id}/retry` and `POST /api/v1/pool/machines/{id}/drain` |
 | MCP | The `restart_workload` tool. The pool's commands have no MCP tool: an agent reads the pool, it does not run tasks |
 
@@ -577,6 +580,10 @@ never writes a route.
 | `network_filter` | `source: String` | One DNS filter: what it blocks most, its local records, its lists, its leases, and forms for operators. | `/network/filters/{source}` |
 | `network_access` | `source: String` | One way in from outside: whether it can work, its devices, and the enrol form for operators. | `/network/access/{source}` |
 | `network_firewall` | `source: String` | One firewall, read only: what is open to the outside, its certificates, zones, rules, forwards and leases. | `/network/firewalls/{source}` |
+| `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
+| `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
+| `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
+| `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
 
 ```json
 [
@@ -584,7 +591,10 @@ never writes a route.
   { "kind": "task", "task": 7 },
   { "kind": "task_form" },
   { "kind": "enrolment_form" },
-  { "kind": "studio", "part": "videos" }
+  { "kind": "studio", "part": "videos" },
+  { "kind": "conversation", "inbox": "ana-matrix", "conversation": "!family:example.org" },
+  { "kind": "study_review", "deck": 3, "card": 12 },
+  { "kind": "outbox", "state": "dead" }
 ]
 ```
 
