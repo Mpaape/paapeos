@@ -305,6 +305,16 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
 
+### `paapeos net [filter|queries|pause|resume|add-record|remove-record|allow|block|unlist]`
+
+The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SOURCE` and `ID` are a service's id from `[[services]]`. Reading needs a viewer's token (or none in open mode); every action needs an operator's, asks first (`--yes` skips the question), is audited and limited like a restart.
+
+- `paapeos net filter <id>`: one DNS filter: whether it blocks, its counts, the names it blocks most, its local records, its allow and block lists and its DHCP leases.
+- `paapeos net queries <id> [--limit N]`: what each device asked for. Operators only, and only when the server has `[network] query_log = true`; the read is audited. Off by default.
+- `paapeos net pause <source> <minutes>` and `paapeos net resume <source>`: stop blocking for 1 to 1440 minutes (it comes back by itself), or block again now.
+- `paapeos net add-record <source> <name> <address>` and `paapeos net remove-record <source> <name> <address>`: a name the filter answers with an address of the lab.
+- `paapeos net allow <source> <name>`, `paapeos net block <source> <name>` and `paapeos net unlist <source> <name>`: a name never blocked, always blocked, or back to what the lists say.
+
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
 Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.

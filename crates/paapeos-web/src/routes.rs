@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, device, mcp, network, pages, pool, session, sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -806,6 +806,29 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited",
             || post(comms::retry),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/network/filters/{id}",
+            Api,
+            "One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases",
+            || get(network::filter),
+        ),
+        route(
+            "GET",
+            "/api/v1/network/filters/{id}/queries",
+            Api,
+            "What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited",
+            || get(network::queries),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/network/actions",
+            Api,
+            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name; operator only, audited",
+            || post(network::act),
         )
         .with(Access::Act),
         route(

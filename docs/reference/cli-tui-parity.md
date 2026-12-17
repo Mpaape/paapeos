@@ -16,6 +16,8 @@ Each row is classified for the terminal interface:
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
 
+The network services map to `paapeos net`: a DNS filter in detail, its query log (only when the server allows it) and every action on it, each asked first. The Network tab shows every filter's state.
+
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
 
 Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
@@ -106,6 +108,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
 | `POST` | `/api/v1/ui/open` | `paapeos open` | Gap | the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open |
 | `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
+| `GET` | `/api/v1/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter; details and actions with paapeos net, which asks first |
+| `GET` | `/api/v1/network/filters/{id}/queries` | `paapeos net queries` | Gap | the Network tab shows every filter; details and actions with paapeos net, which asks first |
+| `POST` | `/api/v1/network/actions` | `paapeos net pause` | Gap | the Network tab shows every filter; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/comms/channels` | `paapeos comms channels` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `GET` | `/api/v1/comms/outbox` | `paapeos comms outbox` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/comms/send` | `paapeos comms send` | Gap | no screen yet; paapeos comms, which asks first before it sends |

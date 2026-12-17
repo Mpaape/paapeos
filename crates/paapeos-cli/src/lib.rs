@@ -5,6 +5,7 @@ pub mod args;
 pub mod commands;
 pub mod comms;
 pub mod config;
+pub mod network;
 pub mod parity;
 pub mod pool;
 pub mod render;

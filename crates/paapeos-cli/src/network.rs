@@ -1,0 +1,237 @@
+//! `paapeos net`: the network services of the lab (ADR 28). Reads a DNS
+//! filter in detail, reads its query log when the server allows it, and
+//! acts on it, asking first.
+
+use crate::apps::{ask, draw, json_of, table};
+use crate::args::NetCommand;
+use crate::commands::Ctx;
+use crate::render::{Line, Role};
+use crate::text::clean;
+use crate::CliError;
+use paapeos_client::Client;
+use paapeos_core::model::{time, AuditOutcome};
+use paapeos_core::network::{ActionRequest, ListKind, NetworkAction, Protection};
+use paapeos_core::presentation::ui::{Block, Cell};
+use paapeos_core::Section;
+
+fn rows<T>(
+    ctx: &Ctx<'_>,
+    section: &Section<Vec<T>>,
+    row: impl Fn(&T) -> Vec<Cell>,
+) -> Vec<Vec<Cell>> {
+    match section {
+        Section::Ready(items) => items.iter().map(row).collect(),
+        Section::NotConfigured => vec![vec![Cell::text(ctx.t("cli.net.none"))]],
+        Section::Failed(failure) => vec![vec![Cell::text(clean(&failure.message))]],
+    }
+}
+
+fn protection(ctx: &Ctx<'_>, protection: Protection) -> String {
+    ctx.t(match protection {
+        Protection::On => "cli.net.on",
+        Protection::Paused => "cli.net.paused",
+        Protection::Off => "cli.net.off",
+        _ => "cli.net.unknown",
+    })
+}
+
+/// Runs `paapeos net ...`.
+pub(crate) async fn run(
+    client: &Client,
+    command: &NetCommand,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let action = match command {
+        NetCommand::Filter { id } => return filter(client, id, ctx).await,
+        NetCommand::Queries { id, limit } => {
+            let queries = client.network_queries(id, *limit).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&queries));
+            }
+            let rows = queries
+                .iter()
+                .map(|query| {
+                    vec![
+                        Cell::text(query.at.map(time::rfc3339).unwrap_or_default()),
+                        Cell::text(clean(&query.client)),
+                        Cell::text(clean(&query.name)),
+                        Cell::text(if query.blocked { "✕" } else { "" }),
+                    ]
+                })
+                .collect();
+            let block = table(
+                ctx,
+                "cli.net.queries",
+                &[
+                    "cli.net.when",
+                    "cli.net.client",
+                    "cli.net.name",
+                    "cli.net.blocked",
+                ],
+                rows,
+            );
+            return draw(ctx, vec![block]);
+        }
+        NetCommand::Pause {
+            source, minutes, ..
+        } => NetworkAction::PauseFiltering {
+            source: source.clone(),
+            minutes: *minutes,
+        },
+        NetCommand::Resume { source, .. } => NetworkAction::ResumeFiltering {
+            source: source.clone(),
+        },
+        NetCommand::AddRecord {
+            source,
+            name,
+            address,
+            ..
+        } => NetworkAction::AddRecord {
+            source: source.clone(),
+            name: name.clone(),
+            answer: address.clone(),
+        },
+        NetCommand::RemoveRecord {
+            source,
+            name,
+            address,
+            ..
+        } => NetworkAction::RemoveRecord {
+            source: source.clone(),
+            name: name.clone(),
+            answer: address.clone(),
+        },
+        NetCommand::Allow { source, name, .. } => NetworkAction::ListName {
+            source: source.clone(),
+            name: name.clone(),
+            list: ListKind::Allow,
+        },
+        NetCommand::Block { source, name, .. } => NetworkAction::ListName {
+            source: source.clone(),
+            name: name.clone(),
+            list: ListKind::Block,
+        },
+        NetCommand::Unlist { source, name, .. } => NetworkAction::UnlistName {
+            source: source.clone(),
+            name: name.clone(),
+        },
+    };
+    act(client, action, command.yes(), ctx).await
+}
+
+/// Asks first, then carries out `action` and says how it ended.
+async fn act(
+    client: &Client,
+    action: NetworkAction,
+    yes: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let what = clean(&format!(
+        "{} {}",
+        action.audit_name(),
+        action.audit_target()
+    ));
+    ask(
+        ctx,
+        yes,
+        ctx.texts.fill("cli.net.ask", &[("action", &what)]),
+    )?;
+    let outcome = client
+        .network_act(&ActionRequest {
+            action,
+            confirm: true,
+        })
+        .await?;
+    if ctx.json {
+        return ctx.json_value(&json_of(&outcome.answer));
+    }
+    let event = &outcome.answer.event;
+    let line = match &event.outcome {
+        AuditOutcome::Succeeded => Line::of(ctx.t("cli.net.done"), Role::Good),
+        AuditOutcome::Refused(reason) => Line::of(
+            ctx.texts
+                .fill("cli.net.refused", &[("reason", &clean(reason))]),
+            Role::Bad,
+        ),
+        AuditOutcome::Failed(reason) => Line::of(
+            ctx.texts
+                .fill("cli.net.failed", &[("reason", &clean(reason))]),
+            Role::Bad,
+        ),
+        _ => Line::of(ctx.t("cli.net.done"), Role::Muted),
+    };
+    ctx.lines(&[line])
+}
+
+/// `paapeos net filter ID`: state first, then the details.
+async fn filter(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let detail = client.network_filter(id).await?;
+    if ctx.json {
+        return ctx.json_value(&json_of(&detail));
+    }
+    let headline = match &detail.status {
+        Section::Ready(status) => {
+            let mut line = format!(
+                "{} · {}: {} · {}: {} ({:.1} %)",
+                clean(&detail.name),
+                ctx.t("cli.net.status"),
+                protection(ctx, status.protection),
+                ctx.t("cli.net.queries"),
+                status.queries,
+                status.blocked_percent()
+            );
+            if let Some(seconds) = status.resumes_in_seconds {
+                line.push_str(&format!(" · {} {} s", ctx.t("cli.net.resumes"), seconds));
+            }
+            line
+        }
+        Section::NotConfigured => ctx.t("cli.net.none"),
+        Section::Failed(failure) => clean(&failure.message),
+    };
+    let blocks: Vec<Block> = vec![
+        table(
+            ctx,
+            "cli.net.top_blocked",
+            &["cli.net.name", "cli.net.count"],
+            rows(ctx, &detail.top_blocked, |item| {
+                vec![
+                    Cell::text(clean(&item.name)),
+                    Cell::text(item.count.to_string()),
+                ]
+            }),
+        ),
+        table(
+            ctx,
+            "cli.net.records",
+            &["cli.net.name", "cli.net.address"],
+            rows(ctx, &detail.records, |item| {
+                vec![
+                    Cell::text(clean(&item.name)),
+                    Cell::code(clean(&item.answer)),
+                ]
+            }),
+        ),
+        table(
+            ctx,
+            "cli.net.rules",
+            &["cli.net.name", "cli.net.list"],
+            rows(ctx, &detail.rules, |item| {
+                vec![Cell::text(clean(&item.name)), Cell::text(item.list.slug())]
+            }),
+        ),
+        table(
+            ctx,
+            "cli.net.leases",
+            &["cli.net.address", "cli.net.host", "cli.net.expires"],
+            rows(ctx, &detail.leases, |item| {
+                vec![
+                    Cell::code(clean(&item.address)),
+                    Cell::text(clean(item.host.as_deref().unwrap_or_default())),
+                    Cell::text(item.expires.map(time::rfc3339).unwrap_or_default()),
+                ]
+            }),
+        ),
+    ];
+    ctx.lines(&[Line::of(headline, Role::Strong)])?;
+    draw(ctx, blocks)
+}

@@ -60,6 +60,10 @@ const APP_SECRET: &str = "called by an installed app, with its own secret";
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
+/// Why the network services act from the command only.
+const NETWORK: &str =
+    "the Network tab shows every filter; details and actions with paapeos net, which asks first";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -409,6 +413,19 @@ pub const ROUTES: &[Entry] = &[
         "command",
         Tui::Gap("the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command"),
     ),
+    entry(
+        "GET",
+        "/api/v1/network/filters/{id}",
+        "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/filters/{id}/queries",
+        "net queries",
+        Tui::Gap(NETWORK),
+    ),
+    entry("POST", "/api/v1/network/actions", "net pause", Tui::Gap(NETWORK)),
     entry(
         "GET",
         "/api/v1/comms/channels",

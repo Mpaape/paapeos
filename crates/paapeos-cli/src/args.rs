@@ -256,6 +256,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
+    /// The network services: a DNS filter in detail, its query log, and
+    /// acting on it (operators; asks first).
+    Net {
+        /// What to do.
+        #[command(subcommand)]
+        command: NetCommand,
+    },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
         /// What to do; nothing to list them.
@@ -572,6 +579,115 @@ pub struct GrantArgs {
     /// of an app served over HTTP is read by the server).
     #[arg(long = "grant-all")]
     pub all: bool,
+}
+
+/// What `paapeos net` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum NetCommand {
+    /// One DNS filter in detail: state, top blocked names, local records,
+    /// allow and block lists, DHCP leases.
+    Filter {
+        /// The filter's service id.
+        id: String,
+    },
+    /// What each device asked a filter for (operators; only when the
+    /// server allows it in its configuration).
+    Queries {
+        /// The filter's service id.
+        id: String,
+        /// How many, at most (200).
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Stop blocking for a while; it comes back by itself (operators).
+    Pause {
+        /// The filter's service id.
+        source: String,
+        /// For how long, in minutes (1 to 1440).
+        minutes: u32,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Block again now (operators).
+    Resume {
+        /// The filter's service id.
+        source: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Answer a name with an address of the lab (operators).
+    AddRecord {
+        /// The filter's service id.
+        source: String,
+        /// The name, such as nas.home.example.org.
+        name: String,
+        /// The IP address it answers.
+        address: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Stop answering a local record (operators).
+    RemoveRecord {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// The IP address it answers.
+        address: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Never block a name (operators).
+    Allow {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Always block a name (operators).
+    Block {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Take a name off the allow and block lists (operators).
+    Unlist {
+        /// The filter's service id.
+        source: String,
+        /// The name.
+        name: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+impl NetCommand {
+    /// Whether the person said not to ask first.
+    #[must_use]
+    pub fn yes(&self) -> bool {
+        match self {
+            NetCommand::Filter { .. } | NetCommand::Queries { .. } => false,
+            NetCommand::Pause { yes, .. }
+            | NetCommand::Resume { yes, .. }
+            | NetCommand::AddRecord { yes, .. }
+            | NetCommand::RemoveRecord { yes, .. }
+            | NetCommand::Allow { yes, .. }
+            | NetCommand::Block { yes, .. }
+            | NetCommand::Unlist { yes, .. } => *yes,
+        }
+    }
 }
 
 /// What `paapeos comms` does.

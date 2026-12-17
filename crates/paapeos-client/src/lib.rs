@@ -4,11 +4,13 @@ mod apps;
 mod commands;
 mod comms;
 mod error;
+mod network;
 mod pool;
 mod types;
 
 pub use commands::{Opened, Ran};
 pub use error::ClientError;
+pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
