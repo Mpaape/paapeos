@@ -1386,6 +1386,8 @@ pub struct Providers {
     pub requests: Vec<Arc<dyn RequestProvider>>,
     /// Every DNS filter, in configuration order, by its service id.
     pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
+    /// Every way into the lab from outside, in configuration order.
+    pub access: Vec<crate::network::Source<dyn crate::network::AccessPath>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

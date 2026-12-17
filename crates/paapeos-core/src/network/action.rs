@@ -65,6 +65,21 @@ pub enum NetworkAction {
         /// The name.
         name: String,
     },
+    /// Let a new device in through a way into the lab. Gives back a
+    /// one-time configuration; refused unless `[network] remote_access`.
+    EnrolDevice {
+        /// The way in.
+        source: String,
+        /// The device's name.
+        device: String,
+    },
+    /// Take a device out: it cannot come in any more.
+    RevokePeer {
+        /// The way in.
+        source: String,
+        /// The peer's id.
+        peer: String,
+    },
 }
 
 impl NetworkAction {
@@ -77,7 +92,9 @@ impl NetworkAction {
             | NetworkAction::AddRecord { source, .. }
             | NetworkAction::RemoveRecord { source, .. }
             | NetworkAction::ListName { source, .. }
-            | NetworkAction::UnlistName { source, .. } => source,
+            | NetworkAction::UnlistName { source, .. }
+            | NetworkAction::EnrolDevice { source, .. }
+            | NetworkAction::RevokePeer { source, .. } => source,
         }
     }
 
@@ -91,6 +108,8 @@ impl NetworkAction {
             NetworkAction::RemoveRecord { .. } => "network.record.remove",
             NetworkAction::ListName { .. } => "network.name.list",
             NetworkAction::UnlistName { .. } => "network.name.unlist",
+            NetworkAction::EnrolDevice { .. } => "network.access.enrol",
+            NetworkAction::RevokePeer { .. } => "network.access.revoke",
         }
     }
 
@@ -120,6 +139,12 @@ impl NetworkAction {
             NetworkAction::UnlistName { source, name } => {
                 format!("{}: {}", clean(source), clean(name))
             }
+            NetworkAction::EnrolDevice { source, device } => {
+                format!("{}: device {}", clean(source), clean(device))
+            }
+            NetworkAction::RevokePeer { source, peer } => {
+                format!("{}: peer {}", clean(source), clean(peer))
+            }
         }
     }
 }
@@ -133,6 +158,8 @@ pub enum NetworkForm {
     AddRecord,
     /// Fields `name` and `list`: [`NetworkAction::ListName`].
     ListName,
+    /// Field `device`: [`NetworkAction::EnrolDevice`].
+    EnrolDevice,
     /// A form this build does not know. Refused.
     #[serde(other)]
     Unknown,
@@ -189,6 +216,10 @@ impl NetworkForm {
                     (name, list) => Err([name.err(), list.err()].into_iter().flatten().collect()),
                 }
             }
+            NetworkForm::EnrolDevice => match field("device") {
+                Ok(device) => Ok(NetworkAction::EnrolDevice { source, device }),
+                Err(missing) => Err(vec![missing]),
+            },
             NetworkForm::Unknown => Err(Vec::new()),
         }
     }
@@ -207,11 +238,17 @@ pub struct ActionRequest {
     pub confirm: bool,
 }
 
-/// What an action did: the last audit event written for it.
+/// What an action did: the last audit event written for it, and for an
+/// enrolment that succeeded, its one-time configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionAnswer {
-    /// The event: refused, failed or succeeded, with the reason.
+    /// The event: refused, failed or succeeded, with the reason. It never
+    /// holds a secret.
     pub event: AuditEvent,
+    /// The new device's configuration: shown once to the caller, never
+    /// stored, logged or audited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enrolment: Option<super::access::Enrolment>,
 }
 
 #[cfg(test)]

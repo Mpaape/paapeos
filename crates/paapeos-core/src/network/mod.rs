@@ -16,10 +16,12 @@
 //! ([`crate::config::Network::query_log`]), never by the context for agents,
 //! the logs or the audit log.
 
+pub mod access;
 pub mod action;
 pub mod address;
 pub mod filter;
 
+pub use access::{AccessKind, AccessPath, AccessView, Enrolment, Peer, Probe};
 pub use action::{ActionAnswer, ActionRequest, NetworkAction};
 pub use filter::{
     DnsFilter, FilterDetail, FilterStatus, FilterView, Lease, ListKind, LocalRecord, NameCount,

@@ -69,6 +69,9 @@ async fn handle(
     let (status, value) = (fake.answer)(&fake, &seen);
     if value.is_null() {
         status.into_response()
+    } else if let Value::String(file) = value {
+        // A file, as `application/octet-stream`.
+        (status, file).into_response()
     } else {
         (status, axum::Json(value)).into_response()
     }
@@ -418,4 +421,184 @@ fn pihole_queries_say_what_was_blocked() {
     assert!(queries[0].blocked && !queries[1].blocked);
     assert_eq!(queries[1].client, "desk");
     assert!(pihole::parse_status(&json!({"blocking": "failed"}), &json!({})).is_err());
+}
+
+// Headscale v0.29.8, as `headscale.swagger.json` describes `/api/v1`.
+fn headscale_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
+    if seen.auth.as_deref() != Some("Bearer hs-api-key") {
+        return (
+            StatusCode::UNAUTHORIZED,
+            json!({"code": 16, "message": "Unauthorized"}),
+        );
+    }
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", "/api/v1/node") => (
+            StatusCode::OK,
+            json!({"nodes": [
+                {"id": "12", "name": "laptop", "givenName": "ana-laptop", "user": {"id": "3", "name": "ana"},
+                 "ipAddresses": ["100.64.0.1", "fd7a:115c:a1e0::1"], "online": true,
+                 "lastSeen": "2026-12-17T10:00:00Z", "expiry": "0001-01-01T00:00:00Z"},
+                {"id": "13", "name": "old-phone", "givenName": "", "user": {"id": "3", "name": "ana"},
+                 "ipAddresses": ["100.64.0.2"], "online": false,
+                 "lastSeen": "2026-01-01T10:00:00Z", "expiry": "2026-02-01T00:00:00Z"}]}),
+        ),
+        ("GET", "/api/v1/user?name=family") => (
+            StatusCode::OK,
+            json!({"users": [{"id": "7", "name": "family"}]}),
+        ),
+        ("POST", "/api/v1/preauthkey")
+            if seen.body["user"] == "7" && seen.body["reusable"] == false =>
+        {
+            (
+                StatusCode::OK,
+                json!({"preAuthKey": {"user": {"id": "7", "name": "family"}, "id": "9", "key": "hskey-ONE-TIME-SECRET",
+                   "reusable": false, "ephemeral": false, "used": false}}),
+            )
+        }
+        ("DELETE", "/api/v1/node/12") => (StatusCode::OK, json!({})),
+        ("DELETE", _) => (
+            StatusCode::NOT_FOUND,
+            json!({"code": 5, "message": "node not found"}),
+        ),
+        _ => (StatusCode::NOT_FOUND, Value::Null),
+    }
+}
+
+#[tokio::test]
+async fn headscale_lists_enrols_with_a_single_use_key_and_revokes() {
+    use super::headscale::Headscale;
+    use paapeos_core::network::AccessPath;
+    let (url, fake) = serve(headscale_answer, &[]).await;
+    let mesh = Headscale::new(
+        reqwest::Client::new(),
+        &url,
+        Some("https://vpn.example.org"),
+        Some("family".into()),
+        password_file("headscale", "hs-api-key"),
+    );
+    let peers = mesh.peers().await.unwrap();
+    assert_eq!(peers[0].name, "ana-laptop");
+    assert_eq!(peers[0].owner.as_deref(), Some("ana"));
+    assert_eq!(peers[0].online, Some(true));
+    assert!(peers[0].enabled, "year 1 means it never expires");
+    assert_eq!(peers[1].name, "old-phone");
+    assert!(!peers[1].enabled, "an expired node cannot come in");
+    let enrolment = mesh.enrol("tablet").await.unwrap();
+    assert_eq!(
+        enrolment.config,
+        "tailscale up --login-server https://vpn.example.org --authkey hskey-ONE-TIME-SECRET --hostname tablet"
+    );
+    assert!(enrolment.expires.is_some());
+    let asked = fake
+        .seen()
+        .into_iter()
+        .find(|seen| seen.path == "/api/v1/preauthkey")
+        .unwrap();
+    assert_eq!(asked.body["ephemeral"], false);
+    assert!(asked.body["expiration"].as_str().unwrap().ends_with('Z'));
+    mesh.revoke("12").await.unwrap();
+    assert!(matches!(
+        mesh.revoke("99").await,
+        Err(ProviderError::NotFound(_))
+    ));
+    let endpoint = mesh.endpoint().await.unwrap().unwrap();
+    assert_eq!(endpoint.host, "vpn.example.org");
+}
+
+#[tokio::test]
+async fn headscale_without_a_user_does_not_enrol() {
+    use super::headscale::Headscale;
+    use paapeos_core::network::AccessPath;
+    let (url, fake) = serve(headscale_answer, &[]).await;
+    let mesh = Headscale::new(
+        reqwest::Client::new(),
+        &url,
+        None,
+        None,
+        password_file("headscale-2", "hs-api-key"),
+    );
+    assert!(matches!(
+        mesh.enrol("x").await,
+        Err(ProviderError::Invalid(_))
+    ));
+    assert!(fake.seen().is_empty(), "nothing was asked");
+}
+
+const WG_CONFIG: &str = "[Interface]\nPrivateKey = WG-PRIVATE-KEY-SECRET\nAddress = 10.8.0.3/24\n\n[Peer]\nPublicKey = abc\nEndpoint = vpn.example.org:51820\n";
+
+// wg-easy v15.5.0, as its server's routes under `src/server/api/client` answer.
+fn wg_easy_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
+    // "admin:wg-password" in base64.
+    if seen.auth.as_deref() != Some("Basic YWRtaW46d2ctcGFzc3dvcmQ=") {
+        return (StatusCode::UNAUTHORIZED, json!({"statusCode": 401}));
+    }
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", "/api/client") => (
+            StatusCode::OK,
+            json!([
+                {"id": 1, "name": "phone", "ipv4Address": "10.8.0.2", "ipv6Address": "fdcc::2", "enabled": true,
+                 "publicKey": "pk", "latestHandshakeAt": "2026-12-17T10:00:00.000Z", "transferRx": 1, "transferTx": 2},
+                {"id": 2, "name": "laptop", "ipv4Address": "10.8.0.4", "enabled": false, "latestHandshakeAt": null}
+            ]),
+        ),
+        ("POST", "/api/client") if seen.body["name"] == "tablet" => {
+            (StatusCode::OK, json!({"success": true, "clientId": 5}))
+        }
+        ("POST", "/api/client") => (StatusCode::OK, json!({"success": true, "clientId": 6})),
+        ("GET", "/api/client/5/configuration") => (StatusCode::OK, json!(WG_CONFIG)),
+        ("GET", "/api/client/6/configuration") => (StatusCode::INTERNAL_SERVER_ERROR, Value::Null),
+        ("DELETE", "/api/client/1" | "/api/client/6") => (StatusCode::OK, json!({"success": true})),
+        _ => (StatusCode::NOT_FOUND, Value::Null),
+    }
+}
+
+#[tokio::test]
+async fn wg_easy_lists_enrols_with_a_configuration_and_revokes() {
+    use super::wg_easy::{Login, WgEasy};
+    use paapeos_core::network::AccessPath;
+    let (url, fake) = serve(wg_easy_answer, &[]).await;
+    let tunnel = WgEasy::new(
+        reqwest::Client::new(),
+        &url,
+        Some("192.0.2.80:51820".into()),
+        Login {
+            username: "admin".into(),
+            password_file: password_file("wg", "wg-password"),
+        },
+    );
+    let peers = tunnel.peers().await.unwrap();
+    assert_eq!(peers[0].id, "1");
+    assert_eq!(peers[0].addresses, vec!["10.8.0.2", "fdcc::2"]);
+    assert_eq!(peers[1].online, Some(false));
+    assert!(!peers[1].enabled);
+    let enrolment = tunnel.enrol("tablet").await.unwrap();
+    assert_eq!(enrolment.peer.as_deref(), Some("5"));
+    assert_eq!(enrolment.config, WG_CONFIG);
+    // A configuration that cannot be read leaves no device behind.
+    assert!(tunnel.enrol("broken").await.is_err());
+    assert!(fake.paths().contains(&"DELETE /api/client/6".to_string()));
+    tunnel.revoke("1").await.unwrap();
+    let endpoint = tunnel.endpoint().await.unwrap().unwrap();
+    assert_eq!(
+        endpoint.addresses,
+        vec!["192.0.2.80".parse::<std::net::IpAddr>().unwrap()]
+    );
+}
+
+#[test]
+fn hosts_and_ports_are_read_from_urls_and_pairs() {
+    use super::host_and_port;
+    assert_eq!(
+        host_and_port("https://vpn.example.org", 1),
+        Some(("vpn.example.org".into(), 443))
+    );
+    assert_eq!(
+        host_and_port("vpn.example.org:51820", 1),
+        Some(("vpn.example.org".into(), 51820))
+    );
+    assert_eq!(
+        host_and_port("[2001:db8::1]:5", 1),
+        Some(("2001:db8::1".into(), 5))
+    );
+    assert_eq!(host_and_port("192.0.2.1", 7), Some(("192.0.2.1".into(), 7)));
 }

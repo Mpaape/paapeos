@@ -133,6 +133,10 @@ pub struct Network {
     /// is configured. Details on demand: `GET /api/v1/network/filters/{id}`.
     #[serde(default)]
     pub filters: Vec<crate::network::FilterView>,
+    /// Every way into the lab from outside, with its devices and whether
+    /// it can work; empty when none is configured.
+    #[serde(default)]
+    pub access: Vec<crate::network::AccessView>,
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.

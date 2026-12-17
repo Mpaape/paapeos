@@ -914,6 +914,7 @@ impl Service {
             load_balancers,
             ingresses,
             filters: self.filter_views().await,
+            access: self.access_views().await,
         }
     }
 
@@ -2404,6 +2405,7 @@ mod tests {
             names: names.iter().map(|name| name.to_string()).collect(),
             check_app_hosts: true,
             query_log: false,
+            remote_access: false,
         }
     }
 

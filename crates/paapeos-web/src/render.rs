@@ -452,6 +452,26 @@ fn block(cx: &Ctx, block: &Block) -> Markup {
             error.as_deref(),
         ),
         Block::Log { title, note, lines } => log(title, note.as_deref(), lines),
+        Block::Secret {
+            title,
+            note,
+            text,
+            qr,
+        } => {
+            let code = if *qr {
+                crate::qr::svg(text, title)
+            } else {
+                None
+            };
+            html! {
+                section class="shelf" {
+                    (heading(title))
+                    p class="note" { (note) }
+                    @if let Some(code) = code { div class="qr-link" { (maud::PreEscaped(code)) } }
+                    (copyable(cx, text))
+                }
+            }
+        }
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
     }

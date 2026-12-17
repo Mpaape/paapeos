@@ -436,6 +436,11 @@ pub struct Network {
     /// route. Even when on, queries never reach the context for agents, the
     /// MCP tools, the logs or the audit log (ADR 28).
     pub query_log: bool,
+    /// Whether operators may enrol devices through a way into the lab
+    /// (a mesh, a tunnel). A new device can reach the lab from outside, so
+    /// `false` (the default) refuses every enrolment; revoking a device is
+    /// always allowed (ADR 28).
+    pub remote_access: bool,
 }
 
 impl Default for Network {
@@ -445,6 +450,7 @@ impl Default for Network {
             names: Vec::new(),
             check_app_hosts: true,
             query_log: false,
+            remote_access: false,
         }
     }
 }

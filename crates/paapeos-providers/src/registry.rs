@@ -20,7 +20,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
-use paapeos_core::network::{DnsFilter, Source};
+use paapeos_core::network::{AccessPath, DnsFilter, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
@@ -74,6 +74,8 @@ pub struct Plug {
     pub requests: Option<Arc<dyn RequestProvider>>,
     /// A DNS filter (ad blocking).
     pub filter: Option<Arc<dyn DnsFilter>>,
+    /// A way into the lab from outside.
+    pub access: Option<Arc<dyn AccessPath>>,
 }
 
 impl Plug {
@@ -93,6 +95,7 @@ impl Plug {
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
             (Capability::DnsFilter, self.filter.is_some()),
+            (Capability::Access, self.access.is_some()),
         ];
         present
             .into_iter()
@@ -265,6 +268,24 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Optional,
         build: pihole,
+    },
+    Adapter {
+        name: "headscale",
+        summary: "Devices of a Headscale mesh (Tailscale clients): who is online, enrolling with a one-time key, revoking",
+        capabilities: &[Capability::Access],
+        needs_url: true,
+        options: &["user", "public_url"],
+        token: TokenUse::Required,
+        build: headscale,
+    },
+    Adapter {
+        name: "wg-easy",
+        summary: "Devices of a WireGuard tunnel managed by wg-easy 15: last handshake, enrolling with a one-time configuration, revoking",
+        capabilities: &[Capability::Access],
+        needs_url: true,
+        options: &["username", "endpoint"],
+        token: TokenUse::Required,
+        build: wg_easy,
     },
     Adapter {
         name: "web",
@@ -543,6 +564,43 @@ fn pihole(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn headscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let public_url = entry.string("public_url").map_err(|e| e.to_string())?;
+    if let Some(public) = &public_url {
+        if !(public.starts_with("https://") || public.starts_with("http://")) {
+            return Err("options.public_url must be an http or https address".into());
+        }
+    }
+    Ok(Plug {
+        access: Some(Arc::new(crate::network::headscale::Headscale::new(
+            cx.client.clone(),
+            url(entry),
+            public_url.as_deref(),
+            entry.string("user").map_err(|e| e.to_string())?,
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn wg_easy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let Some(username) = entry.string("username").map_err(|e| e.to_string())? else {
+        return Err("options.username (a user of the web interface) is required".into());
+    };
+    Ok(Plug {
+        access: Some(Arc::new(crate::network::wg_easy::WgEasy::new(
+            cx.client.clone(),
+            url(entry),
+            entry.string("endpoint").map_err(|e| e.to_string())?,
+            crate::network::wg_easy::Login {
+                username,
+                password_file: required_token(entry)?,
+            },
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -659,6 +717,11 @@ pub fn build(
         }
         let mut plug = (adapter.build)(entry, &cx).map_err(&fail)?;
         let capabilities = plug.capabilities();
+        if let Some(access) = plug.access.take() {
+            providers
+                .access
+                .push(Source::new(entry.id.clone(), entry.display_name(), access));
+        }
         if let Some(filter) = plug.filter.take() {
             providers
                 .filters
@@ -832,6 +895,9 @@ mod tests {
             );
             if adapter.token == TokenUse::Required {
                 raw.push_str("token_file = \"/run/k\"\n");
+            }
+            if adapter.name == "wg-easy" {
+                raw.push_str("[services.options]\nusername = \"admin\"\n");
             }
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");

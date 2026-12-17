@@ -45,6 +45,8 @@ pub enum Capability {
     Requests,
     /// A DNS filter (ad blocking): its state, local records and lists.
     DnsFilter,
+    /// A way into the lab from outside (a mesh, a tunnel): its devices.
+    Access,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -53,7 +55,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 13] = [
+    pub const ALL: [Capability; 14] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -67,6 +69,7 @@ impl Capability {
         Capability::Wanted,
         Capability::Requests,
         Capability::DnsFilter,
+        Capability::Access,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -86,6 +89,7 @@ impl Capability {
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
             Capability::DnsFilter => "dns_filter",
+            Capability::Access => "access",
             Capability::Unknown => "unknown",
         }
     }
@@ -114,7 +118,7 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
-            Capability::DnsFilter => &[Module::Network],
+            Capability::DnsFilter | Capability::Access => &[Module::Network],
             Capability::Unknown => &[],
         }
     }
@@ -134,6 +138,7 @@ impl Capability {
                 | Capability::Wanted
                 | Capability::Requests
                 | Capability::DnsFilter
+                | Capability::Access
         )
     }
 }

@@ -15,13 +15,15 @@
 use crate::{section, ActionError, Admission, Service, TARGET_LIMIT};
 use futures::future::join_all;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::network::access::{probe, valid_device, valid_peer};
 use paapeos_core::network::action::{PAUSE_MAX_MINUTES, PAUSE_MIN_MINUTES};
 use paapeos_core::network::address::{normal_name, valid_name};
 use paapeos_core::network::{
-    find, ActionAnswer, ActionRequest, DnsFilter, FilterDetail, FilterView, ListKind, LocalRecord,
-    NetworkAction, QueryEntry, Source,
+    find, AccessPath, AccessView, ActionAnswer, ActionRequest, DnsFilter, Enrolment, FilterDetail,
+    FilterView, ListKind, LocalRecord, NetworkAction, QueryEntry, Source,
 };
 use paapeos_core::ports::ProviderResult;
+use paapeos_core::Section;
 use std::time::{Duration, Instant};
 
 /// How many blocked names the detail of a filter lists.
@@ -85,6 +87,46 @@ impl Service {
             }
         }))
         .await
+    }
+
+    /// Every way into the lab from outside, with its devices and whether
+    /// it can work from outside.
+    pub(crate) async fn access_views(&self) -> Vec<AccessView> {
+        join_all(self.providers.access.iter().map(|source| async move {
+            let port = &source.port;
+            let (peers, endpoint) = tokio::join!(
+                section(Some(port.peers()), self.limit),
+                section(Some(port.endpoint()), self.limit),
+            );
+            let probe = match endpoint {
+                Section::Ready(endpoint) => Section::Ready(probe(endpoint.as_ref())),
+                Section::NotConfigured => Section::Ready(probe(None)),
+                Section::Failed(error) => Section::Failed(error),
+            };
+            AccessView {
+                id: source.id.clone(),
+                name: source.name.clone(),
+                kind: port.kind(),
+                peers,
+                probe,
+            }
+        }))
+        .await
+    }
+
+    /// One way in; `None` when none has the id `id`.
+    pub async fn network_access(&self, id: &str) -> Option<AccessView> {
+        let wanted = find(&self.providers.access, id)?.id.clone();
+        self.access_views()
+            .await
+            .into_iter()
+            .find(|view| view.id == wanted)
+    }
+
+    /// Whether the owner lets operators enrol devices.
+    #[must_use]
+    pub fn remote_access_on(&self) -> bool {
+        self.network.remote_access
     }
 
     /// One DNS filter in detail; `None` when no filter has the id `id`.
@@ -245,7 +287,10 @@ impl Service {
             Ok(run) => run,
             Err(reason) => {
                 let refused = record(event(AuditOutcome::Refused(reason)), "the refusal").await?;
-                return Ok(ActionAnswer { event: refused });
+                return Ok(ActionAnswer {
+                    event: refused,
+                    enrolment: None,
+                });
             }
         };
         audit
@@ -256,8 +301,14 @@ impl Service {
                     "the request could not be recorded, so nothing was done: {error}"
                 ))
             })?;
+        // The enrolment's secret stays in this variable: never in an event,
+        // a log line or a cache.
+        let mut enrolment = None;
         let outcome = match tokio::time::timeout(self.limit, run.go()).await {
-            Ok(Ok(())) => AuditOutcome::Succeeded,
+            Ok(Ok(given)) => {
+                enrolment = given;
+                AuditOutcome::Succeeded
+            }
             Ok(Err(error)) => AuditOutcome::Failed(error.to_string()),
             Err(_) => AuditOutcome::Failed("timed out".to_string()),
         };
@@ -265,7 +316,10 @@ impl Service {
             self.caches.network.clear();
         }
         let done = record(event(outcome), "the result").await?;
-        Ok(ActionAnswer { event: done })
+        Ok(ActionAnswer {
+            event: done,
+            enrolment,
+        })
     }
 
     /// What `action` will do, or why it is refused.
@@ -274,6 +328,11 @@ impl Service {
             find(&self.providers.filters, id)
                 .cloned()
                 .ok_or_else(|| format!("no DNS filter has the id \"{}\"", id.escape_default()))
+        };
+        let access = |id: &str| {
+            find(&self.providers.access, id).cloned().ok_or_else(|| {
+                format!("no way into the lab has the id \"{}\"", id.escape_default())
+            })
         };
         let name = |name: &str| {
             let name = normal_name(name);
@@ -337,6 +396,21 @@ impl Service {
                 source,
                 name: named,
             } => Run::Rule(filter(source)?, name(named)?, None),
+            NetworkAction::EnrolDevice { source, device } => {
+                if !self.network.remote_access {
+                    return Err("a new device could reach the lab from outside, and enrolling is off: the owner turns it on with [network] remote_access = true".to_string());
+                }
+                if !valid_device(device) {
+                    return Err("a device's name is 1 to 63 letters, digits, - and _".to_string());
+                }
+                Run::Enrol(access(source)?, device.clone())
+            }
+            NetworkAction::RevokePeer { source, peer } => {
+                if !valid_peer(peer) {
+                    return Err("a peer's id is 1 to 64 letters, digits, - and _".to_string());
+                }
+                Run::Revoke(access(source)?, peer.clone())
+            }
             _ => return Err("this build does not know that action".to_string()),
         })
     }
@@ -349,16 +423,23 @@ enum Run {
     AddRecord(Source<dyn DnsFilter>, LocalRecord),
     RemoveRecord(Source<dyn DnsFilter>, LocalRecord),
     Rule(Source<dyn DnsFilter>, String, Option<ListKind>),
+    Enrol(Source<dyn AccessPath>, String),
+    Revoke(Source<dyn AccessPath>, String),
 }
 
 impl Run {
-    async fn go(self) -> ProviderResult<()> {
+    /// Carries the action out; an enrolment gives back its configuration.
+    async fn go(self) -> ProviderResult<Option<Enrolment>> {
         match self {
-            Run::Pause(source, duration) => source.port.pause(duration).await,
-            Run::Resume(source) => source.port.resume().await,
-            Run::AddRecord(source, record) => source.port.add_record(&record).await,
-            Run::RemoveRecord(source, record) => source.port.remove_record(&record).await,
-            Run::Rule(source, name, list) => source.port.set_rule(&name, list).await,
+            Run::Pause(source, duration) => source.port.pause(duration).await.map(|()| None),
+            Run::Resume(source) => source.port.resume().await.map(|()| None),
+            Run::AddRecord(source, record) => source.port.add_record(&record).await.map(|()| None),
+            Run::RemoveRecord(source, record) => {
+                source.port.remove_record(&record).await.map(|()| None)
+            }
+            Run::Rule(source, name, list) => source.port.set_rule(&name, list).await.map(|()| None),
+            Run::Enrol(source, device) => source.port.enrol(&device).await.map(Some),
+            Run::Revoke(source, peer) => source.port.revoke(&peer).await.map(|()| None),
         }
     }
 }

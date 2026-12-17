@@ -148,6 +148,20 @@ pub enum Block {
         /// The lines, oldest first.
         lines: Vec<LogLine>,
     },
+    /// Something shown once and never kept, such as a new device's
+    /// configuration with its private key. A front end shows the text,
+    /// offers to copy it, draws it as a QR code when `qr` is set, and never
+    /// stores it (no cache, no history).
+    Secret {
+        /// The heading.
+        title: String,
+        /// A sentence that says what it is and that it is shown once.
+        note: String,
+        /// The text itself.
+        text: String,
+        /// Whether a phone may read it as a QR code.
+        qr: bool,
+    },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
     /// nothing. The kernel never builds one.
