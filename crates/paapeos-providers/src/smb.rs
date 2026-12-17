@@ -383,19 +383,42 @@ impl Smb {
             })
     }
 
-    /// What `path` is, refusing a link.
+    /// What `path` is, refusing a link at any of its components: a link
+    /// the server marks as one (a junction, a symbolic link of a Windows
+    /// server) in the middle of a path leads elsewhere as much as at its
+    /// end. Every component is asked at once, in one round of requests.
     async fn stat(&self, path: &RelPath) -> ProviderResult<FileInfo> {
-        let remote = self.remote(path);
-        let info = self
+        let mut prefix = RelPath::root();
+        let mut chain = Vec::with_capacity(path.depth());
+        for name in path.components() {
+            prefix = prefix
+                .join(name)
+                .map_err(|_| ProviderError::NotFound(format!("{ADAPTER}: no such entry")))?;
+            chain.push(self.remote(&prefix));
+        }
+        if chain.is_empty() {
+            chain.push(self.remote(path));
+        }
+        let infos = self
             .with_session(|session| {
-                let remote = remote.clone();
-                Box::pin(async move { session.client.stat(&mut session.tree, &remote).await })
+                let chain = chain.clone();
+                Box::pin(async move {
+                    let refs: Vec<&str> = chain.iter().map(String::as_str).collect();
+                    let mut infos = Vec::with_capacity(refs.len());
+                    for info in session.client.stat_files(&session.tree, &refs).await {
+                        infos.push(info?);
+                    }
+                    Ok(infos)
+                })
             })
             .await?;
-        if info.is_link() {
+        if infos.iter().any(FileInfo::is_link) {
             return Err(ProviderError::NotFound(format!("{ADAPTER}: no such entry")));
         }
-        Ok(info)
+        infos
+            .into_iter()
+            .last()
+            .ok_or_else(|| ProviderError::NotFound(format!("{ADAPTER}: no such entry")))
     }
 }
 

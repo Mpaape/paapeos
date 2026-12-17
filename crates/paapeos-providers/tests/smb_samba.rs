@@ -145,3 +145,54 @@ async fn a_folder_longer_than_list_max_is_read_up_to_it_and_says_so() {
     assert_eq!(page.total, LIST_MAX);
     assert_eq!(page.entries.len(), 10);
 }
+
+#[tokio::test]
+async fn a_link_in_a_persons_folder_does_not_lead_to_another_persons() {
+    let Some(server) = server() else {
+        eprintln!("skipped: no Samba to test against");
+        return;
+    };
+    // The share `people` holds a folder per person, and does not follow
+    // links (`follow symlinks = no`); Ana's source is its folder `ana`.
+    let homes = server.dir.join("people");
+    std::fs::create_dir_all(homes.join("ana")).expect("ana");
+    std::fs::create_dir_all(homes.join("bruno")).expect("bruno");
+    std::fs::write(homes.join("ana/own.txt"), "ana's").expect("a file");
+    std::fs::write(homes.join("bruno/plan.txt"), "bruno's").expect("a file");
+    #[cfg(unix)]
+    {
+        let link = homes.join("ana/x");
+        if std::fs::symlink_metadata(&link).is_err() {
+            std::os::unix::fs::symlink("../bruno", &link).expect("a link");
+        }
+    }
+    let ana = Server {
+        url: server.url.replace("/contract", "/people/ana"),
+        ..server
+    };
+    let share = smb(
+        &ana,
+        &ana.user,
+        ana.password_file.clone(),
+        Encryption::WhenOffered,
+    );
+    let own = share
+        .read(&RelPath::parse("own.txt").expect("a path"), 0, 100)
+        .await
+        .expect("her own file");
+    assert_eq!(own.bytes, b"ana's");
+    for path in ["x/plan.txt", "x"] {
+        let path = RelPath::parse(path).expect("a path");
+        assert!(
+            matches!(share.item(&path).await, Err(ProviderError::NotFound(_))),
+            "{path}"
+        );
+        assert!(share.read(&path, 0, 100).await.is_err(), "{path}");
+    }
+    let listed = share
+        .list(&RelPath::root(), 0, 100)
+        .await
+        .expect("her folder");
+    let names: Vec<&str> = listed.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["own.txt"], "a link is listed: {names:?}");
+}

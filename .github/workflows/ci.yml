@@ -292,6 +292,12 @@ jobs:
             read only = yes
             guest ok = no
             valid users = paapeos-test
+          [people]
+            path = /tmp/paapeos-smb/people
+            read only = yes
+            guest ok = no
+            valid users = paapeos-test
+            follow symlinks = no
           CONF
           # Debian 12, pinned by digest.
           docker run -d --name samba -p 127.0.0.1:4450:445 \
