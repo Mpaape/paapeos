@@ -42,6 +42,9 @@ async fn github(uri: Uri, headers: HeaderMap) -> Response {
     match uri.path().strip_prefix("/repos/example/site") {
         Some("") => json(fixture!("github", "repository")),
         Some("/milestones") => json(fixture!("github", "milestones")),
+        Some("/issues") if uri.query().is_some_and(|q| q.contains("state=closed")) => {
+            json(fixture!("github", "issues-closed"))
+        }
         Some("/issues") => json(fixture!("github", "issues")),
         Some("/pulls") => json(fixture!("github", "pulls")),
         Some("/branches") => json(fixture!("github", "branches")),
@@ -69,6 +72,11 @@ async fn forgejo(uri: Uri, headers: HeaderMap) -> Response {
     match uri.path().strip_prefix("/api/v1/repos/ana/site") {
         Some("") => json(fixture!("forgejo-projects", "repository")),
         Some("/milestones") => json(fixture!("forgejo-projects", "milestones")),
+        Some("/issues") if uri.query().is_some_and(|q| q.contains("state=closed")) => (
+            [("x-total-count", "1"), ("content-type", "application/json")],
+            "[]",
+        )
+            .into_response(),
         Some("/issues") => json(fixture!("forgejo-projects", "issues")),
         Some("/pulls") => json(fixture!("forgejo-projects", "pulls")),
         Some("/branches") => json(fixture!("forgejo-projects", "branches")),
@@ -185,7 +193,7 @@ names = {{ en = "Projects", es = "Proyectos", pt = "Projetos" }}
     let lines = table(&screen, "Projects");
     assert_eq!(
         lines[0][1],
-        Cell::text("0.12: 3 of 8 done, 1 waiting for you, 1 pull request failing its checks")
+        Cell::text("0.12: 3 of 6 done, 1 waiting for you, 1 pull request failing its checks")
     );
     assert_eq!(
         lines[1][1],
@@ -207,7 +215,7 @@ names = {{ en = "Projects", es = "Proyectos", pt = "Projetos" }}
     let opened = lab.viewer.open(target).await.unwrap();
     let detail = &opened.screen;
     assert_eq!(detail.title, "ana/site");
-    assert!(table(detail, "Roadmap").len() == 2);
+    assert_eq!(table(detail, "Roadmap").len(), 1);
     let progress = table(detail, "In progress");
     assert!(
         matches!(&progress[0][2], Cell::Status { label, .. } if label == "running"),
@@ -235,7 +243,7 @@ names = {{ en = "Projects", es = "Proyectos", pt = "Projetos" }}
         missing.screen
     );
 
-    // Everything above was one reading of the public host: ten requests,
-    // none of them repeated for the later screens.
-    assert_eq!(asked.load(Ordering::SeqCst), 10);
+    // Everything above was one reading of the public host: eleven
+    // requests, none of them repeated for the later screens.
+    assert_eq!(asked.load(Ordering::SeqCst), 11);
 }

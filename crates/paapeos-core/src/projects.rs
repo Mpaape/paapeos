@@ -17,7 +17,7 @@ mod rules;
 #[cfg(test)]
 mod tests;
 
-pub use rules::{branch_names_issue, closing_references, version_order};
+pub use rules::{branch_names_issue, closing_references, roadmap_order, version_order};
 
 /// The label that marks an issue as waiting for the owner's decision, when
 /// a service does not name another.
@@ -181,6 +181,11 @@ impl<T> Listed<T> {
 }
 
 /// A milestone: a version or a goal that issues are planned for.
+///
+/// Its two counts are of issues only, and of what the screens list: a
+/// host's own counters of a milestone also count pull requests, and count
+/// an issue closed as "not planned" among the closed, so they are never
+/// used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Milestone {
     /// Its title, such as `0.12`.
@@ -189,10 +194,15 @@ pub struct Milestone {
     pub url: Option<String>,
     /// Open or closed.
     pub state: ItemState,
-    /// How many of its issues are open, when the host says.
+    /// How many open issues it has: the ones of the project's own list
+    /// that carry it. An adapter leaves it `None`;
+    /// [`Project::from_read`] counts it, and leaves it `None` when the list
+    /// of open issues was cut.
     pub open: Option<u64>,
-    /// How many of its issues are closed, when the host says.
-    pub closed: Option<u64>,
+    /// How many of its issues are done: closed, and not as "not planned"
+    /// or as a duplicate. Pull requests are not issues. `None` when the
+    /// adapter did not read them, or not all of them.
+    pub done: Option<u64>,
     /// When it is due, as RFC 3339, when it has a date.
     pub due: Option<String>,
 }
@@ -200,21 +210,21 @@ pub struct Milestone {
 /// How far a milestone is: issues done out of all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
-    /// Closed issues.
+    /// Issues done.
     pub done: u64,
-    /// Every issue, open and closed.
+    /// The issues done and the open ones.
     pub total: u64,
 }
 
 impl Milestone {
-    /// How far it is; `None` when the host did not give both counts, which
-    /// is not "nothing left".
+    /// How far it is; `None` when either count is not known, which is not
+    /// "nothing left".
     #[must_use]
     pub fn progress(&self) -> Option<Progress> {
-        let (open, closed) = (self.open?, self.closed?);
+        let (open, done) = (self.open?, self.done?);
         Some(Progress {
-            done: closed,
-            total: open.saturating_add(closed),
+            done,
+            total: open.saturating_add(done),
         })
     }
 }
@@ -292,7 +302,8 @@ pub struct ProjectRead {
     pub url: Option<String>,
     /// Its description. Untrusted text.
     pub description: String,
-    /// Its milestones, open and closed.
+    /// Its milestones, each with how many of its issues are done when the
+    /// adapter read them; their `open` is counted by [`Project::from_read`].
     pub milestones: Listed<Milestone>,
     /// Its open issues (pull requests are not issues here). When the list
     /// is cut, the ones with the decision label are still all in it.
@@ -476,6 +487,19 @@ impl Project {
             (rank, task.issue.number)
         });
         let mut roadmap = read.milestones.items;
+        for milestone in &mut roadmap {
+            // The same issues the lists show: the count and the list agree.
+            milestone.open = read.issues.complete.then(|| {
+                read.issues
+                    .items
+                    .iter()
+                    .filter(|issue| {
+                        issue.state == ItemState::Open
+                            && issue.milestone.as_deref() == Some(milestone.title.as_str())
+                    })
+                    .count() as u64
+            });
+        }
         roadmap.sort_by(rules::roadmap_order);
         let partial = [
             ("milestones", read.milestones.complete),

@@ -222,7 +222,8 @@ pub fn version_order(a: &str, b: &str) -> Ordering {
 /// The roadmap's order: open milestones first (the one due first, then the
 /// lowest version), then those in a state that is not known, then closed
 /// ones, highest version first.
-pub(super) fn roadmap_order(a: &Milestone, b: &Milestone) -> Ordering {
+#[must_use]
+pub fn roadmap_order(a: &Milestone, b: &Milestone) -> Ordering {
     let rank = |state| match state {
         ItemState::Open => 0,
         ItemState::Unknown => 1,

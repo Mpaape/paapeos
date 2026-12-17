@@ -28,8 +28,8 @@ fn milestone(title: &str, state: ItemState, due: Option<&str>) -> Milestone {
         title: title.into(),
         url: None,
         state,
-        open: Some(5),
-        closed: Some(3),
+        open: None,
+        done: Some(3),
         due: due.map(str::to_string),
     }
 }
@@ -129,17 +129,41 @@ fn what_was_not_read_is_not_known_and_never_done() {
     assert!(project.at(Stage::Done).next().is_none());
     assert_eq!(project.partial, ["branches"]);
     assert_eq!(project.summary().todo, 0);
+}
 
-    // A milestone without its counts has no progress.
-    let bare = Milestone {
-        open: None,
-        ..milestone("1.0", ItemState::Open, None)
-    };
-    assert_eq!(bare.progress(), None);
+#[test]
+fn a_milestone_counts_the_issues_the_lists_show() {
+    let mut read = read();
+    read.milestones = Listed::whole(vec![
+        milestone("0.12", ItemState::Open, None),
+        Milestone {
+            done: None,
+            ..milestone("1.0", ItemState::Open, None)
+        },
+    ]);
+    for (at, issue) in read.issues.items.iter_mut().enumerate() {
+        issue.milestone = Some(if at < 3 { "0.12" } else { "1.0" }.to_string());
+    }
+    // Whatever a host's own counters say, open is what the list holds.
+    let project = Project::from_read(read.clone(), DECISION_LABEL);
+    assert_eq!(project.roadmap[0].open, Some(3));
     assert_eq!(
-        milestone("1.0", ItemState::Open, None).progress(),
-        Some(Progress { done: 3, total: 8 })
+        project.roadmap[0].progress(),
+        Some(Progress { done: 3, total: 6 })
     );
+    assert_eq!(
+        project.at(Stage::Todo).count() + project.at(Stage::InProgress).count(),
+        4
+    );
+    // Done issues that were not read: no progress, not "nothing done".
+    assert_eq!(project.roadmap[1].open, Some(1));
+    assert_eq!(project.roadmap[1].progress(), None);
+    // A list of open issues that was cut: how many are open is not known.
+    read.issues.complete = false;
+    let project = Project::from_read(read, DECISION_LABEL);
+    assert_eq!(project.roadmap[0].open, None);
+    assert_eq!(project.roadmap[0].progress(), None);
+    assert_eq!(project.summary().progress, None);
 }
 
 #[test]

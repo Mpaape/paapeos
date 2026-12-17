@@ -104,6 +104,7 @@ fn github_reply(asked: &Asked) -> Reply {
     let name = match path.strip_prefix("/repos/example/site") {
         Some("") => "repository",
         Some("/milestones") => "milestones",
+        Some("/issues") if asked.query.contains("state=closed") => "issues-closed",
         Some("/issues") => "issues",
         Some("/pulls") => "pulls",
         Some("/branches") => "branches",
@@ -192,7 +193,17 @@ async fn a_public_github_repository_is_read_with_no_token() {
 
     let project = Project::from_read(read, DECISION_LABEL);
     let titles: Vec<&str> = project.roadmap.iter().map(|m| m.title.as_str()).collect();
-    assert_eq!(titles, ["0.12", "1.0", "0.11"]);
+    assert_eq!(titles, ["0.12", "1.0"]);
+    // The host's own counters say 4 open and 6 closed: they count the pull
+    // requests, and what was closed as not planned or as a duplicate. What
+    // counts is the three issues done and the three the list shows.
+    assert_eq!(
+        (project.roadmap[0].open, project.roadmap[0].done),
+        (Some(3), Some(3))
+    );
+    // Without a token only the current milestone's done issues are read;
+    // the next one's progress is not known, not zero.
+    assert_eq!(project.roadmap[1].progress(), None);
     assert_eq!(stage_of(&project, 18), Stage::InProgress);
     assert_eq!(stage_of(&project, 17), Stage::InProgress);
     assert_eq!(stage_of(&project, 12), Stage::Todo);
@@ -202,7 +213,7 @@ async fn a_public_github_repository_is_read_with_no_token() {
     ));
     let summary = project.summary();
     assert_eq!(summary.milestone.as_deref(), Some("0.12"));
-    assert_eq!(summary.progress.map(|p| (p.done, p.total)), Some((3, 8)));
+    assert_eq!(summary.progress.map(|p| (p.done, p.total)), Some((3, 6)));
     assert_eq!(
         (
             summary.waiting,
@@ -215,8 +226,14 @@ async fn a_public_github_repository_is_read_with_no_token() {
     assert!(project.partial.is_empty());
 
     let log = log.lock().unwrap();
-    // Six lists, and two kinds of checks for each of two pull requests.
-    assert_eq!(log.len(), 10, "{log:#?}");
+    // Six lists, the current milestone's closed issues, and two kinds of
+    // checks for each of two pull requests.
+    assert_eq!(log.len(), 11, "{log:#?}");
+    let closed = log
+        .iter()
+        .find(|a| a.query.contains("state=closed"))
+        .unwrap();
+    assert!(closed.query.contains("milestone=3"), "{}", closed.query);
     assert!(log.iter().all(|asked| asked.authorization.is_none()));
     assert!(log
         .iter()
@@ -303,8 +320,8 @@ async fn an_answer_that_did_not_change_is_not_sent_again() {
         .all(|a| a.if_none_match.is_none()));
     let second = source.project("example/site").await.unwrap();
     let log = log.lock().unwrap();
-    assert_eq!(log.len(), 20);
-    assert!(log[10..].iter().all(|a| a.if_none_match.is_some()));
+    assert_eq!(log.len(), 22);
+    assert!(log[11..].iter().all(|a| a.if_none_match.is_some()));
     assert_eq!(
         ProjectRead {
             read_at: 0,
@@ -364,7 +381,7 @@ async fn a_host_that_limits_the_rate_is_left_alone_and_the_last_reading_served()
 #[tokio::test]
 async fn a_long_backlog_is_cut_and_still_shows_what_waits_for_a_decision() {
     let (url, log) = serve(|asked| {
-        if asked.path.ends_with("/issues") {
+        if asked.path.ends_with("/issues") && asked.query.contains("state=open") {
             if asked.query.contains("labels=needs-decision") {
                 return Reply::json(
                     r#"[{"number": 21, "title": "Pick one", "state": "open",
@@ -395,7 +412,10 @@ async fn a_long_backlog_is_cut_and_still_shows_what_waits_for_a_decision() {
     assert_eq!(project.partial, ["issues"]);
     assert_eq!(project.summary().waiting, 1);
     let log = log.lock().unwrap();
-    let issue_pages = log.iter().filter(|a| a.path.ends_with("/issues")).count();
+    let issue_pages = log
+        .iter()
+        .filter(|a| a.path.ends_with("/issues") && a.query.contains("state=open"))
+        .count();
     assert_eq!(issue_pages, 4, "three pages, then the labelled ones");
     // The next page is asked by number at the service's own address, never
     // at the address a header names.
@@ -455,7 +475,7 @@ async fn a_reading_ends_even_when_whoever_asked_stopped_waiting() {
     assert!(gave_up.is_err(), "the first asker stops waiting");
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let asked = log.lock().unwrap().len();
-    assert_eq!(asked, 10, "the reading went on to its end");
+    assert_eq!(asked, 11, "the reading went on to its end");
     // The next asker gets it at once, and the host is not asked again.
     let read = tokio::time::timeout(Duration::from_millis(50), source.project("example/site"))
         .await
@@ -495,6 +515,10 @@ async fn a_forgejo_repository_is_read_with_its_token() {
         let name = match asked.path.strip_prefix("/api/v1/repos/ana/site") {
             Some("") => "repository",
             Some("/milestones") => "milestones",
+            // What is done in a milestone: one issue, and the count.
+            Some("/issues") if asked.query.contains("state=closed") => {
+                return Reply::json("[]").header("x-total-count", "1")
+            }
             Some("/issues") => "issues",
             Some("/pulls") => "pulls",
             Some("/branches") => "branches",
@@ -503,7 +527,11 @@ async fn a_forgejo_repository_is_read_with_its_token() {
             _ => return Reply::status(404),
         };
         // Each list says how long it is, as the server does.
-        let total = if name == "pulls" { "1" } else { "2" };
+        let total = if matches!(name, "pulls" | "milestones") {
+            "1"
+        } else {
+            "2"
+        };
         Reply::json(fixture("forgejo-projects", name)).header("x-total-count", total)
     })
     .await;
@@ -526,6 +554,14 @@ async fn a_forgejo_repository_is_read_with_its_token() {
     assert_eq!(read.pulls.items[0].checks, Checks::Running);
     let project = Project::from_read(read, DECISION_LABEL);
     assert_eq!(project.current().unwrap().title, "Spring");
+    assert_eq!(
+        project
+            .current()
+            .unwrap()
+            .progress()
+            .map(|p| (p.done, p.total)),
+        Some((1, 3))
+    );
     // The label's case does not matter.
     assert_eq!(
         project
@@ -538,7 +574,16 @@ async fn a_forgejo_repository_is_read_with_its_token() {
     assert_eq!(project.releases[0].name.as_deref(), Some("Winter"));
 
     let log = log.lock().unwrap();
-    assert_eq!(log.len(), 7, "{log:#?}");
+    assert_eq!(log.len(), 8, "{log:#?}");
+    let closed = log
+        .iter()
+        .find(|a| a.query.contains("state=closed"))
+        .unwrap();
+    assert!(
+        closed.query.contains("milestones=Spring") && closed.query.contains("type=issues"),
+        "{}",
+        closed.query
+    );
     assert!(log
         .iter()
         .all(|a| a.authorization.as_deref() == Some("token abc123")));

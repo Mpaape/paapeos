@@ -10,8 +10,12 @@
 //! - `GET` the repository itself: `html_url`, `description`,
 //!   `default_branch`;
 //! - `GET /milestones?state=open&sort=due_on&direction=asc`: `title`,
-//!   `html_url`, `state`,
-//!   `open_issues`, `closed_issues`, `due_on`;
+//!   `html_url`, `state`, `due_on`, `number` (its own `open_issues` and
+//!   `closed_issues` count pull requests and issues closed as not planned,
+//!   and are not used);
+//! - for the current milestone, and with a token the next two,
+//!   `GET /issues?milestone=<number>&state=closed`: what is done is the
+//!   issues whose `state_reason` is not `not_planned` or `duplicate`;
 //! - `GET /issues?state=open`: issues and pull requests together; an entry
 //!   with a `pull_request` key is a pull request and is left out. When the
 //!   page limit cuts the list, `GET /issues?state=open&labels=<label>`
@@ -65,6 +69,10 @@ const PULL_PAGES: usize = 1;
 const BRANCH_PAGES: usize = 3;
 /// The newest releases shown.
 const RELEASES: usize = 5;
+/// Most pages of one milestone's closed issues (200).
+const DONE_PAGES: usize = 2;
+/// Milestones whose done issues are counted, with and without a token.
+const COUNTED: (usize, usize) = (3, 1);
 /// Pull requests whose checks are read, with and without a token.
 const CHECKED: (usize, usize) = (10, 3);
 
@@ -119,22 +127,47 @@ fn state(value: &Value) -> ItemState {
     }
 }
 
-/// Reads the items of `GET /milestones`. One without a title is skipped.
+/// Reads the items of `GET /milestones`: each milestone, and the number
+/// its issues are asked for by. One without a title is skipped.
+///
+/// The milestone's own `open_issues` and `closed_issues` are not read:
+/// they count pull requests too, and an issue closed as "not planned"
+/// among the closed. What is done is counted from the issues
+/// ([`parse_done`]).
 #[must_use]
-pub fn parse_milestones(items: &[Value]) -> Vec<Milestone> {
+pub fn parse_milestones(items: &[Value]) -> Vec<(Milestone, Option<u64>)> {
     items
         .iter()
         .filter_map(|item| {
-            Some(Milestone {
+            let milestone = Milestone {
                 title: text(item, "title")?,
                 url: link(item, "html_url"),
                 state: state(item),
-                open: item.get("open_issues").and_then(Value::as_u64),
-                closed: item.get("closed_issues").and_then(Value::as_u64),
+                open: None,
+                done: None,
                 due: text(item, "due_on"),
-            })
+            };
+            Some((milestone, item.get("number").and_then(Value::as_u64)))
         })
         .collect()
+}
+
+/// Counts what is done among the items of
+/// `GET /issues?milestone=<number>&state=closed`: the issues (an entry
+/// with a `pull_request` key is a pull request) whose `state_reason` is
+/// not `not_planned` or `duplicate`.
+#[must_use]
+pub fn parse_done(items: &[Value]) -> u64 {
+    items
+        .iter()
+        .filter(|item| item.get("pull_request").is_none_or(Value::is_null))
+        .filter(|item| {
+            !matches!(
+                item.get("state_reason").and_then(Value::as_str),
+                Some("not_planned" | "duplicate")
+            )
+        })
+        .count() as u64
 }
 
 /// Reads the items of `GET /issues`: the issues, without the pull
@@ -431,6 +464,39 @@ impl Host for GitHub {
                 ..pull
             })
             .collect();
+        // What is done is read for the milestones the first screens show:
+        // the current one, and with a token the next ones.
+        let mut milestone_items = parse_milestones(&milestones.items);
+        milestone_items.sort_by(|a, b| paapeos_core::projects::roadmap_order(&a.0, &b.0));
+        let counted = if matches!(auth, Auth::Anonymous) {
+            COUNTED.1
+        } else {
+            COUNTED.0
+        };
+        let done = join_all(milestone_items.iter().take(counted).map(|(_, number)| {
+            let number = number.map(|number| number.to_string());
+            async move {
+                let number = number?;
+                let closed = list(
+                    at("/issues", &[("milestone", &number), ("state", "closed")]),
+                    DONE_PAGES,
+                    "issue",
+                )
+                .await
+                .ok()?;
+                // A list that was cut is not a count.
+                closed.complete.then(|| parse_done(&closed.items))
+            }
+        }))
+        .await;
+        let milestone_items = milestone_items
+            .into_iter()
+            .enumerate()
+            .map(|(at, (milestone, _))| Milestone {
+                done: done.get(at).copied().flatten(),
+                ..milestone
+            })
+            .collect();
         let default = text(&repo.body, "default_branch");
         let releases = releases.body.as_array().ok_or_else(|| {
             ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no release list"))
@@ -440,7 +506,7 @@ impl Host for GitHub {
             url: link(&repo.body, "html_url"),
             description: text(&repo.body, "description").unwrap_or_default(),
             milestones: Listed {
-                items: parse_milestones(&milestones.items),
+                items: milestone_items,
                 complete: milestones.complete,
             },
             issues: Listed {

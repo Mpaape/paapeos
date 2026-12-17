@@ -8,8 +8,12 @@
 //!
 //! - `GET` the repository itself: `html_url`, `description`,
 //!   `default_branch`;
-//! - `GET /milestones?state=open`: `id`, `title`, `state`, `open_issues`,
-//!   `closed_issues`, `due_on`;
+//! - `GET /milestones?state=open`: `id`, `title`, `state`, `due_on` (its
+//!   own `open_issues` and `closed_issues` count pull requests and are not
+//!   used);
+//! - for the first three milestones of the roadmap,
+//!   `GET /issues?state=closed&type=issues&milestones=<title>&limit=1`:
+//!   what is done is the list's length, `X-Total-Count`;
 //! - `GET /issues?state=open&type=issues`: `number`, `title`, `html_url`,
 //!   `state`, `labels[].name`, `milestone.title`. When the page limit cuts
 //!   the list, the same with `labels=<label>` adds the ones waiting for a
@@ -58,6 +62,8 @@ const ISSUE_PAGES: usize = 6;
 const PULL_PAGES: usize = 2;
 /// Most pages of branches (300).
 const BRANCH_PAGES: usize = 6;
+/// Milestones whose done issues are counted.
+const COUNTED: usize = 3;
 /// Pull requests whose checks are read.
 const CHECKED: usize = 10;
 
@@ -96,15 +102,22 @@ pub(crate) fn build(
     )
 }
 
-/// Reads the items of `GET /milestones`. A milestone has no address of
-/// its own in the answer: it is `<repository>/milestone/<id>`.
+/// Reads the items of `GET /milestones`: each milestone, and its id. A
+/// milestone has no address of its own in the answer: it is
+/// `<repository>/milestone/<id>`.
+///
+/// The milestone's own `open_issues` and `closed_issues` are not read:
+/// they count pull requests too. What is done is asked for as issues.
 #[must_use]
-pub fn parse_milestones(items: &[Value], repository_url: Option<&str>) -> Vec<Milestone> {
+pub fn parse_milestones(
+    items: &[Value],
+    repository_url: Option<&str>,
+) -> Vec<(Milestone, Option<u64>)> {
     items
         .iter()
         .filter_map(|item| {
             let id = item.get("id").and_then(Value::as_u64);
-            Some(Milestone {
+            let milestone = Milestone {
                 title: text(item, "title")?,
                 url: repository_url
                     .zip(id)
@@ -114,10 +127,11 @@ pub fn parse_milestones(items: &[Value], repository_url: Option<&str>) -> Vec<Mi
                     Some("closed") => ItemState::Closed,
                     _ => ItemState::Unknown,
                 },
-                open: item.get("open_issues").and_then(Value::as_u64),
-                closed: item.get("closed_issues").and_then(Value::as_u64),
+                open: None,
+                done: None,
                 due: text(item, "due_on"),
-            })
+            };
+            Some((milestone, id))
         })
         .collect()
 }
@@ -226,6 +240,43 @@ impl Host for Forgejo {
             .collect();
         let default = text(&repo.body, "default_branch");
         let url = link(&repo.body, "html_url");
+        // What is done is asked for the first milestones of the roadmap:
+        // one closed issue, and the list's length from its header.
+        let mut milestone_items = parse_milestones(&milestones.items, url.as_deref());
+        milestone_items.sort_by(|a, b| paapeos_core::projects::roadmap_order(&a.0, &b.0));
+        let done = join_all(milestone_items.iter().take(COUNTED).map(|(milestone, id)| {
+            // The filter takes names separated by commas, or ids: a title
+            // with a comma is asked for by its id.
+            let named = if milestone.title.contains(',') {
+                id.map(|id| id.to_string())
+            } else {
+                Some(milestone.title.clone())
+            };
+            async move {
+                let named = named?;
+                let url = at(
+                    "/issues",
+                    &[
+                        ("state", "closed"),
+                        ("type", "issues"),
+                        ("milestones", &named),
+                        ("limit", "1"),
+                    ],
+                )
+                .ok()?;
+                // Without the header the count is not known.
+                fetch.get(url, auth).await.ok()?.total
+            }
+        }))
+        .await;
+        let milestone_items = milestone_items
+            .into_iter()
+            .enumerate()
+            .map(|(at, (milestone, _))| Milestone {
+                done: done.get(at).copied().flatten(),
+                ..milestone
+            })
+            .collect();
         let releases = releases.body.as_array().ok_or_else(|| {
             ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no release list"))
         })?;
@@ -233,7 +284,7 @@ impl Host for Forgejo {
             repository: repository.to_string(),
             description: text(&repo.body, "description").unwrap_or_default(),
             milestones: Listed {
-                items: parse_milestones(&milestones.items, url.as_deref()),
+                items: milestone_items,
                 complete: milestones.complete,
             },
             url,

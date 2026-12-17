@@ -37,7 +37,7 @@ fn progress_line(tx: &Texts, summary: &Summary, open: u64) -> String {
     }
 }
 
-/// A project's one line: "0.12: 3 of 8 done, 1 waiting for you".
+/// A project's one line: "0.12: 3 of 6 done, 1 waiting for you".
 #[must_use]
 pub fn line(tx: &Texts, project: &Project) -> String {
     let summary = project.summary();
@@ -519,8 +519,8 @@ mod tests {
                 title: "0.12".into(),
                 url: None,
                 state: ItemState::Open,
-                open: Some(5),
-                closed: Some(3),
+                open: None,
+                done: Some(3),
                 due: None,
             }]),
             issues: Listed::whole(vec![
@@ -616,7 +616,7 @@ mod tests {
             ));
             assert_eq!(
                 rows[0][1],
-                Cell::text("0.12: 3 of 8 done, 1 waiting for you")
+                Cell::text("0.12: 3 of 6 done, 1 waiting for you")
             );
             // A project that could not be read says why, in its own line.
             assert!(matches!(&rows[1][1], Cell::Warning { text } if text == "timed out"));
@@ -629,13 +629,13 @@ mod tests {
         });
         with(Lang::Pt, |tx| {
             let project = Project::from_read(read(), DECISION_LABEL);
-            assert_eq!(line(tx, &project), "0.12: 3 de 8 prontas, 1 esperando você");
+            assert_eq!(line(tx, &project), "0.12: 3 de 6 prontas, 1 esperando você");
         });
         with(Lang::Es, |tx| {
             let project = Project::from_read(read(), DECISION_LABEL);
             assert_eq!(
                 line(tx, &project),
-                "0.12: 3 de 8 listas, 1 esperando por ti"
+                "0.12: 3 de 6 listas, 1 esperando por ti"
             );
         });
     }
@@ -687,7 +687,7 @@ mod tests {
             assert_eq!(
                 titles(&blocks),
                 [
-                    "hero: 0.12: 3 of 8 done",
+                    "hero: 0.12: 3 of 6 done",
                     "Waiting for you",
                     "Roadmap",
                     "In progress",
@@ -714,7 +714,7 @@ mod tests {
             let mut partial = read();
             partial.stale = Some("github: the host limits how often it is asked".into());
             partial.branches.complete = false;
-            partial.milestones.items[0].closed = None;
+            partial.milestones.items[0].done = None;
             let blocks = project_blocks(tx, &entry(partial));
             let titles = titles(&blocks);
             assert_eq!(titles[0], "hero: 0.12: progress not known");
@@ -745,10 +745,13 @@ mod tests {
     fn a_milestone_named_like_a_placeholder_is_shown_as_it_is() {
         let mut odd = read();
         odd.milestones.items[0].title = "{done} of {total} {milestone}".into();
+        for issue in &mut odd.issues.items {
+            issue.milestone = Some("{done} of {total} {milestone}".into());
+        }
         with(Lang::En, |tx| {
             let project = Project::from_read(odd, DECISION_LABEL);
             assert!(
-                line(tx, &project).starts_with("{done} of {total} {milestone}: 3 of 8 done"),
+                line(tx, &project).starts_with("{done} of {total} {milestone}: 3 of 6 done"),
                 "{}",
                 line(tx, &project)
             );
