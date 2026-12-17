@@ -1566,6 +1566,7 @@ dependencies = [
  "futures",
  "paapeos-agent",
  "paapeos-app",
+ "paapeos-cli",
  "paapeos-client",
  "paapeos-core",
  "paapeos-providers",

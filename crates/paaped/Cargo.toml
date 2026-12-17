@@ -34,6 +34,8 @@ tracing-subscriber.workspace = true
 futures.workspace = true
 paapeos-agent.workspace = true
 paapeos-client.workspace = true
+# The app SDK end to end: `paapeos app new`, `validate` and `check`.
+paapeos-cli.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true

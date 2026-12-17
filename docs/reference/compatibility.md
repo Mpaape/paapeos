@@ -13,7 +13,7 @@ and its reasons are [ADR 21](../adr/0021-public-contract-and-extension.md).
 | The JSON of screen blocks, events, sections and the error envelope | [blocks.md](blocks.md), `GET /api/v1/schema` | `crates/paapeos-core/tests/schema_snapshot.rs` |
 | The agent protocol | [pool-api.md](pool-api.md), [agent.md](agent.md) | `crates/paaped/tests/pool_*.rs` |
 | MCP at `/mcp` | [mcp.md](mcp.md) | the MCP tests of `paapeos-web` |
-| The app SDK, crate `paapeos-app-sdk` | its documentation (`cargo doc`) | `crates/paapeos-cli/tests/app_sdk.rs` |
+| The app SDK, crate `paapeos-app-sdk` | its documentation (`cargo doc`) | `crates/paaped/tests/app_sdk_end_to_end.rs` |
 
 Not public, and free to change in any release: the HTML pages and their
 forms, the Rust API of every crate but the SDK (`paapeos-core` included),
