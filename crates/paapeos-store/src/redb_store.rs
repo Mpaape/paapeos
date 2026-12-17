@@ -715,6 +715,92 @@ impl TaskStore for RedbStore {
 }
 
 #[async_trait]
+impl paapeos_core::study::StudyStore for RedbStore {
+    async fn decks(&self, owner: &str) -> ProviderResult<Vec<paapeos_core::study::Deck>> {
+        let owner = owner.to_string();
+        self.pool(move |tables| crate::study::decks(tables, &owner))
+            .await
+    }
+
+    async fn create_deck(
+        &self,
+        owner: &str,
+        name: &str,
+        now: u64,
+    ) -> ProviderResult<paapeos_core::study::Deck> {
+        let (owner, name) = (owner.to_string(), name.to_string());
+        self.pool_write(move |tables| crate::study::create_deck(tables, &owner, &name, now))
+            .await
+    }
+
+    async fn delete_deck(
+        &self,
+        owner: &str,
+        deck: paapeos_core::study::DeckId,
+    ) -> ProviderResult<bool> {
+        let owner = owner.to_string();
+        self.pool_write(move |tables| crate::study::delete_deck(tables, &owner, deck))
+            .await
+    }
+
+    async fn cards(
+        &self,
+        owner: &str,
+        deck: paapeos_core::study::DeckId,
+    ) -> ProviderResult<Option<Vec<paapeos_core::study::Card>>> {
+        let owner = owner.to_string();
+        self.pool(move |tables| crate::study::cards(tables, &owner, deck))
+            .await
+    }
+
+    async fn add_card(
+        &self,
+        owner: &str,
+        deck: paapeos_core::study::DeckId,
+        front: &str,
+        back: &str,
+        now: u64,
+    ) -> ProviderResult<Option<paapeos_core::study::Card>> {
+        let (owner, front, back) = (owner.to_string(), front.to_string(), back.to_string());
+        self.pool_write(move |tables| {
+            crate::study::add_card(tables, &owner, deck, &front, &back, now)
+        })
+        .await
+    }
+
+    async fn card(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+    ) -> ProviderResult<Option<paapeos_core::study::Card>> {
+        let owner = owner.to_string();
+        self.pool(move |tables| crate::study::card(tables, &owner, card))
+            .await
+    }
+
+    async fn reschedule(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+        schedule: paapeos_core::study::Schedule,
+    ) -> ProviderResult<bool> {
+        let owner = owner.to_string();
+        self.pool_write(move |tables| crate::study::reschedule(tables, &owner, card, schedule))
+            .await
+    }
+
+    async fn delete_card(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+    ) -> ProviderResult<bool> {
+        let owner = owner.to_string();
+        self.pool_write(move |tables| crate::study::delete_card(tables, &owner, card))
+            .await
+    }
+}
+
+#[async_trait]
 impl OutboxStore for RedbStore {
     async fn enqueue(&self, new: NewMessage) -> ProviderResult<Enqueued> {
         self.pool_write(move |tables| outbox::enqueue(tables, &new))
@@ -887,6 +973,16 @@ mod tests {
     async fn keeps_state() {
         let file = TempFile::new("state");
         contract::state(&RedbStore::open(&file.0).unwrap()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn keeps_each_persons_study_decks_apart() {
+        let file = TempFile::new("study");
+        crate::study::contract::study(&RedbStore::open(&file.0).unwrap()).await;
+        // And over a restart.
+        let store = RedbStore::open(&file.0).unwrap();
+        use paapeos_core::study::StudyStore;
+        assert_eq!(store.decks("bo").await.unwrap().len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

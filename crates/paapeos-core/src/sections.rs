@@ -31,6 +31,8 @@
 //! ```
 
 use crate::model::{Audience, Module, Principal};
+use crate::personal::readers::{Reader, Readers};
+use crate::service::Capability;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
@@ -267,14 +269,27 @@ pub struct SectionDeclaration {
     /// sees none of the apps placed in it.
     #[serde(default)]
     pub audience: Audience,
+    /// The personal capability whose data the section shows, above the
+    /// apps placed in it, such as `finance` (ADR 25). At most one section
+    /// shows each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Capability>,
+    /// Who among its audience may read what it shows, when it shows
+    /// something (ADR 25); the default depends on what it shows (see
+    /// [`SectionDeclaration::readers`]). Never served: the names stay in
+    /// the configuration.
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
+    pub readers: Option<Readers>,
 }
 
 impl SectionDeclaration {
     /// Whether `caller` sees it; anyone anonymous in open mode reads as a
-    /// viewer.
+    /// viewer. A section that shows personal data is seen only by the
+    /// readers it admits too (ADR 25).
     #[must_use]
     pub fn shown_to(&self, caller: Option<&Principal>) -> bool {
-        self.audience.admits(caller)
+        self.admits(caller, Reader::Person)
     }
 
     /// Checks what serde cannot: the names' lengths and characters, and that
@@ -287,7 +302,41 @@ impl SectionDeclaration {
         if self.module.is_none() && RESERVED.contains(&self.id.as_str()) {
             return Err(SectionError::new("id", SectionRule::Reserved));
         }
+        if let Some(shows) = self.shows {
+            if !shows.personal() {
+                return Err(SectionError::new("shows", SectionRule::NotPersonal));
+            }
+        }
+        match &self.readers {
+            Some(_) if self.shows.is_none() => {
+                return Err(SectionError::new("readers", SectionRule::NotAllowed));
+            }
+            Some(readers) => readers.validate()?,
+            None => {}
+        }
         self.names.check("names", NAME_MAX)
+    }
+
+    /// Who among its audience may read it: the declared readers, or the
+    /// default of what it shows: nobody for a sensitive capability, every
+    /// reader otherwise (as every section that shows nothing personal).
+    #[must_use]
+    pub fn readers(&self) -> Readers {
+        match (&self.readers, self.shows) {
+            (Some(readers), _) => readers.clone(),
+            (None, Some(shows)) if shows.sensitive() => Readers::nobody(),
+            (None, _) => Readers::everyone(),
+        }
+    }
+
+    /// Whether `who`, reading as `reader`, may see this section: its
+    /// audience (ADR 22) admits them, and so do its readers (ADR 25).
+    #[must_use]
+    pub fn admits(&self, who: Option<&Principal>, reader: Reader) -> bool {
+        self.audience.admits(who)
+            && self
+                .readers()
+                .admits(who, reader, self.shows.is_some_and(Capability::sensitive))
     }
 }
 
@@ -347,6 +396,8 @@ pub fn builtin() -> Vec<SectionDeclaration> {
                 order: place * 10,
                 module: Some(*module),
                 audience: Audience::Viewer,
+                shows: None,
+                readers: None,
             }
         })
         .collect()
@@ -374,6 +425,11 @@ pub enum SectionRule {
     Control,
     /// The field may not be set here, such as `module` in `[[sections]]`.
     NotAllowed,
+    /// `shows` names a capability that is not personal: it already feeds
+    /// a built-in module.
+    NotPersonal,
+    /// Another section already shows the same capability.
+    AlreadyShown,
 }
 
 impl fmt::Display for SectionRule {
@@ -391,6 +447,10 @@ impl fmt::Display for SectionRule {
                 f.write_str("must not contain control or invisible direction characters")
             }
             SectionRule::NotAllowed => f.write_str("may not be set here"),
+            SectionRule::NotPersonal => f.write_str(
+                "must name a personal capability (finance, ...), not one a built-in module shows",
+            ),
+            SectionRule::AlreadyShown => f.write_str("is already shown by another section"),
         }
     }
 }
@@ -451,6 +511,10 @@ impl SectionCatalog {
             if sections.iter().any(|known| known.id == section.id) {
                 return Err(at(SectionError::new("id", SectionRule::Duplicate)));
             }
+            if section.shows.is_some() && sections.iter().any(|known| known.shows == section.shows)
+            {
+                return Err(at(SectionError::new("shows", SectionRule::AlreadyShown)));
+            }
             sections.push(section);
         }
         sections.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
@@ -469,6 +533,14 @@ impl SectionCatalog {
         self.sections
             .iter()
             .find(|section| section.id.as_str() == id)
+    }
+
+    /// The section that shows `capability`, when one does.
+    #[must_use]
+    pub fn showing(&self, capability: Capability) -> Option<&SectionDeclaration> {
+        self.sections
+            .iter()
+            .find(|section| section.shows == Some(capability))
     }
 
     /// The sections `caller` sees, in order (see
@@ -635,5 +707,74 @@ mod tests {
         assert!(json.get("module").is_none());
         let json = serde_json::to_value(&builtin()[0]).unwrap();
         assert_eq!(json["module"], "overview");
+    }
+
+    #[test]
+    fn a_section_shows_a_personal_capability_once() {
+        let money = format!("{FINANCE}\nshows = \"finance\"\n");
+        let catalog = SectionCatalog::new(vec![declared(&money)]).unwrap();
+        assert_eq!(
+            catalog.showing(Capability::Finance).map(|s| s.id.as_str()),
+            Some("finance")
+        );
+        let other = money.replacen("id = \"finance\"", "id = \"money\"", 1);
+        let error = SectionCatalog::new(vec![declared(&money), declared(&other)]).unwrap_err();
+        assert_eq!(
+            (error.field.as_str(), error.rule),
+            ("sections[1].shows", SectionRule::AlreadyShown)
+        );
+        let media = format!("{FINANCE}\nshows = \"media\"\n");
+        let error = SectionCatalog::new(vec![declared(&media)]).unwrap_err();
+        assert_eq!(
+            (error.field.as_str(), error.rule),
+            ("sections[0].shows", SectionRule::NotPersonal)
+        );
+        let unknown = format!("{FINANCE}\nshows = \"crystal_ball\"\n");
+        assert!(SectionCatalog::new(vec![declared(&unknown)]).is_err());
+    }
+
+    #[test]
+    fn a_sensitive_section_admits_nobody_until_the_owner_names_who() {
+        use crate::model::{Principal, Role};
+        use crate::personal::readers::Reader;
+        let operator = Principal {
+            name: "alice".into(),
+            role: Role::Operator,
+        };
+        let money = declared(&format!("{FINANCE}\nshows = \"finance\"\n"));
+        assert!(!money.admits(Some(&operator), Reader::Person,));
+        let named = declared(&format!(
+            "{FINANCE}\nshows = \"finance\"\n[readers]\npeople = [\"alice\"]\n"
+        ));
+        assert!(named.admits(Some(&operator), Reader::Person));
+        assert!(!named.admits(Some(&operator), Reader::Agent));
+        assert!(!named.admits(None, Reader::Person));
+        // A section that shows nothing personal is what it was before.
+        let plain = declared(FINANCE);
+        assert!(plain.admits(None, Reader::Person));
+        let error = SectionCatalog::new(vec![declared(&format!(
+            "{FINANCE}\n[readers]\npeople = [\"alice\"]\n"
+        ))])
+        .unwrap_err();
+        assert_eq!(
+            (error.field.as_str(), error.rule),
+            ("sections[0].readers", SectionRule::NotAllowed)
+        );
+        let machine = declared(&format!(
+            "{FINANCE}\nshows = \"finance\"\n[readers]\nroles = [\"machine\"]\n"
+        ));
+        let error = SectionCatalog::new(vec![machine]).unwrap_err();
+        assert_eq!(error.field, "sections[0].readers.roles[0]");
+    }
+
+    #[test]
+    fn the_readers_are_never_served() {
+        let named = declared(&format!(
+            "{FINANCE}\nshows = \"finance\"\n[readers]\npeople = [\"alice\"]\n"
+        ));
+        let json = serde_json::to_value(&named).unwrap();
+        assert_eq!(json["shows"], "finance");
+        assert!(json.get("readers").is_none());
+        assert!(!json.to_string().contains("alice"));
     }
 }

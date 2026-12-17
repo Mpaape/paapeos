@@ -6,8 +6,10 @@ use axum::http::Request;
 use paapeos_app::Providers;
 use paapeos_core::async_trait;
 use paapeos_core::config::Actions;
-use paapeos_core::model::{App, AuditOutcome, ClusterNode, Workload, WorkloadKind, WorkloadRef};
-use paapeos_core::ports::{AuditLog, ClusterProvider, ProviderResult, WorkloadControl};
+use paapeos_core::model::{
+    App, AuditOutcome, ClusterNode, Workload, WorkloadKind, WorkloadRef, WorkloadVerb,
+};
+use paapeos_core::ports::{AuditLog, ClusterProvider, ProviderResult, Sourced, WorkloadControl};
 use paapeos_store::MemoryStore;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -25,11 +27,18 @@ impl ClusterProvider for Cluster {
     }
     async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
         Ok(vec![Workload {
-            namespace: "web".to_string(),
+            source: "cluster".to_string(),
+            scope: "web".to_string(),
             name: "site".to_string(),
-            kind: "Deployment".to_string(),
+            kind: WorkloadKind::Service,
             ready: 1,
             desired: 1,
+            verbs: vec![
+                WorkloadVerb::Restart,
+                WorkloadVerb::Diagnose,
+                WorkloadVerb::Logs,
+            ],
+            rollout: None,
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
@@ -66,13 +75,14 @@ fn lab(mode: &str) -> Lab {
     let control = Arc::new(Control::default());
     let audit = Arc::new(MemoryStore::default());
     let providers = Providers {
-        cluster: Some(Arc::new(Cluster)),
-        control: Some(control.clone()),
+        cluster: vec![Sourced::new("cluster", Arc::new(Cluster))],
+        control: vec![Sourced::new("cluster", control.clone())],
         ..Providers::default()
     };
     let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
         .with_actions(Actions {
             restart_namespaces: vec!["web".to_string()],
+            ..Actions::default()
         })
         .with_audit(paapeos_app::audit::stamped(audit.clone()));
     let router = router(AppState {
@@ -341,7 +351,10 @@ async fn an_operator_restarts_and_the_audit_log_shows_it() {
     assert_eq!(restart.status, StatusCode::OK, "{}", restart.body);
     assert_eq!(restart.json()["outcome"]["result"], "succeeded");
     assert_eq!(restart.json()["actor"], "phone");
-    assert_eq!(*lab.control.0.lock().unwrap(), vec!["Deployment web/site"]);
+    assert_eq!(
+        *lab.control.0.lock().unwrap(),
+        vec!["service cluster/web/site"]
+    );
     let audit = call(
         &lab,
         "GET",

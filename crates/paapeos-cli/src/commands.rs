@@ -187,6 +187,11 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             }
         }
         Command::Restart { target, yes } => restart(&client, target, *yes, &mut ctx).await,
+        Command::Workload {
+            workload,
+            logs,
+            tail,
+        } => crate::workload::show(&client, workload, *logs, *tail, &mut ctx).await,
         Command::Call { tool, arguments } => {
             call(&client, tool.as_deref(), arguments.as_deref(), &mut ctx).await
         }
@@ -197,7 +202,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::pool::commands::tasks(&client, command, &mut ctx).await
         }
         Command::App { command } => crate::apps::app(&client, command, &mut ctx).await,
-        Command::Sections { id } => crate::apps::sections(&client, id.as_deref(), &mut ctx).await,
+        Command::Sections { id, data } => {
+            crate::apps::sections(&client, id.as_deref(), *data, &mut ctx).await
+        }
         Command::Events {
             after,
             limit,
@@ -208,6 +215,16 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Games => crate::games::run(&client, &mut ctx).await,
+        Command::Study { command } => crate::study::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Home { command } => crate::home::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Messages { command } => {
+            crate::messages::run(&client, command.as_ref(), &mut ctx).await
+        }
+        Command::Studio { command } => {
+            crate::studio::run(&client, command.as_ref(), &mut ctx).await
+        }
+        Command::Net { command } => crate::network::run(&client, command, &mut ctx).await,
         Command::Actions { command } => {
             crate::actions::run(&client, command.as_ref(), &mut ctx).await
         }

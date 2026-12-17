@@ -1,0 +1,29 @@
+[
+  {
+    "id": 31,
+    "name": "Short Stories of Example Town",
+    "originalName": "Short Stories of Example Town",
+    "sortName": "Short Stories of Example Town",
+    "pages": 120,
+    "pagesRead": 12,
+    "latestReadDate": "0001-01-01T00:00:00",
+    "format": 3,
+    "libraryId": 1,
+    "libraryName": "Books",
+    "wordCount": 30000
+  },
+  {
+    "id": 12,
+    "name": "The Example Saga",
+    "originalName": "The Example Saga",
+    "sortName": "Example Saga, The",
+    "pages": 350,
+    "pagesRead": 140,
+    "latestReadDate": "2026-12-16T21:40:00",
+    "lastChapterAdded": "2026-11-02T10:00:00",
+    "format": 3,
+    "libraryId": 1,
+    "libraryName": "Books",
+    "wordCount": 120000
+  }
+]

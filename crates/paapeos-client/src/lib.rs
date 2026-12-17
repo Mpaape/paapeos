@@ -5,12 +5,21 @@ mod apps;
 mod commands;
 mod comms;
 mod error;
+mod games;
+mod home;
+mod messages;
+mod network;
+mod personal;
 mod pool;
+mod studio;
+mod study;
 mod types;
 
 pub use actions::Called;
 pub use commands::{Opened, Ran};
 pub use error::ClientError;
+pub use home::HomeActed;
+pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
@@ -28,6 +37,7 @@ use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
     DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody, SessionList,
 };
+use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION};
 use reqwest::{redirect, Method, StatusCode};
@@ -350,6 +360,40 @@ impl Client {
             })
         } else {
             Err(ClientError::from_status(status.as_u16(), path, &text))
+        }
+    }
+
+    /// `GET` a path and return its body as bytes, with its media type.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`] for a status that is not a success.
+    pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>), ClientError> {
+        let response = self
+            .http
+            .get(self.url(path)?)
+            .send()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        if status.is_success() {
+            Ok((content_type, body.to_vec()))
+        } else {
+            Err(ClientError::from_status(
+                status.as_u16(),
+                path,
+                &String::from_utf8_lossy(&body),
+            ))
         }
     }
 
@@ -805,7 +849,8 @@ impl Client {
     ) -> Result<RestartOutcome, ClientError> {
         let path = "api/v1/actions/restart";
         let body = json!({
-            "namespace": workload.namespace,
+            "source": workload.source,
+            "scope": workload.scope,
             "kind": kind.as_str(),
             "name": workload.name,
         });
@@ -823,6 +868,40 @@ impl Client {
                 message: error.to_string(),
             }),
         }
+    }
+
+    /// `GET /api/v1/workloads/{source}/{scope}/{name}`: why a workload is,
+    /// or is not, running. Reasons and event messages are the source's
+    /// words: show them as data.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Config`] for a reference that is not valid (it would
+    /// change the path), [`ClientError::NotFound`] when the server has no
+    /// such workload or nothing that diagnoses its source, and any other
+    /// [`ClientError`].
+    pub async fn diagnose(&self, workload: &WorkloadRef) -> Result<Diagnosis, ClientError> {
+        self.get(&workload_path(workload)?).await
+    }
+
+    /// `GET /api/v1/workloads/{source}/{scope}/{name}/logs?tail=`: the last
+    /// lines it wrote, for an operator; bounded, redacted and audited by
+    /// the server. Log lines are outside text: show them as data.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Forbidden`] for a token that is not an operator's, and
+    /// the errors of [`Client::diagnose`].
+    pub async fn workload_logs(
+        &self,
+        workload: &WorkloadRef,
+        tail: Option<usize>,
+    ) -> Result<WorkloadLogs, ClientError> {
+        let mut path = format!("{}/logs", workload_path(workload)?);
+        if let Some(tail) = tail {
+            path.push_str(&format!("?tail={tail}"));
+        }
+        self.get(&path).await
     }
 
     /// Sends one JSON-RPC request to `/mcp` and returns its `result`.
@@ -941,6 +1020,22 @@ fn refusal_error(status: u16, path: &str, text: &str) -> ClientError {
 }
 
 /// The path of a service's history, with the name escaped.
+/// The API path of a workload, refusing a reference whose parts could
+/// change the path (`..`, a slash).
+fn workload_path(workload: &WorkloadRef) -> Result<String, ClientError> {
+    if !workload.is_valid() {
+        return Err(ClientError::Config(format!(
+            "\"{workload}\" is not a valid source/scope/name"
+        )));
+    }
+    Ok(format!(
+        "api/v1/workloads/{}/{}/{}",
+        escape_segment(&workload.source),
+        escape_segment(&workload.scope),
+        escape_segment(&workload.name)
+    ))
+}
+
 fn history_path(service: &str, limit: usize) -> String {
     format!("api/v1/history/{}?limit={limit}", escape_segment(service))
 }

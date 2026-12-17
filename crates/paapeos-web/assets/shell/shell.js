@@ -871,7 +871,7 @@
     if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
     win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
     if (open.startsWith('module:')) loadScreen(win, '/api/v1/ui/' + encodeURIComponent(open.slice(7)));
-    else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/apps');
+    else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
     else if (open === 'settings') S.settings(win);
     else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);

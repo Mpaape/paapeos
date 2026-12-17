@@ -113,7 +113,10 @@ and answers `next`; `actions` and `operations` are new read tools.
   after the cluster accepted a restart could still see the old replicas all
   ready; the first look waits an interval for that reason, and a finer test
   (replicas updated, the generation observed) needs the workload port to
-  grow, which belongs to the work on neutral workloads.
+  grow, which belongs to the work on neutral workloads. It did, in
+  [ADR 24](0024-neutral-workloads.md): a workload carries its `rollout`
+  when the source says, and a restart ends once every replica is ready,
+  updated and the new generation observed.
 - The MCP answers of the action tools change shape a little: they keep the
   fields they had (the audit event of a restart, the app installed...) and
   add `operation`, `replayed` and the `untrusted` note; wrong arguments are

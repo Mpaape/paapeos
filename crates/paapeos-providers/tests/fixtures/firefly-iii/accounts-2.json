@@ -1,0 +1,41 @@
+{
+  "data": [
+    {
+      "type": "accounts",
+      "id": "4",
+      "attributes": {
+        "active": true,
+        "name": "Wallet",
+        "type": "asset",
+        "account_role": "cashWalletAsset",
+        "currency_code": "EUR",
+        "currency_decimal_places": 2,
+        "current_balance": "0.100000000000",
+        "include_net_worth": true
+      }
+    },
+    {
+      "type": "accounts",
+      "id": "5",
+      "attributes": {
+        "active": true,
+        "name": "Coin jar",
+        "type": "asset",
+        "account_role": null,
+        "currency_code": "EUR",
+        "currency_decimal_places": 2,
+        "current_balance": "0.200000000000",
+        "include_net_worth": true
+      }
+    }
+  ],
+  "meta": {
+    "pagination": {
+      "total": 5,
+      "count": 2,
+      "per_page": 100,
+      "current_page": 2,
+      "total_pages": 2
+    }
+  }
+}

@@ -18,7 +18,9 @@ front end draws it. Why the contract exists is in
 > `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,
 > `LogLine` and `Stream` types, the module `pool` and the commands
 > `create_enrolment`, `submit_task`, `cancel_task`, `retry_task` and
-> `drain_machine`. The machine pool's page is built from them.
+> `drain_machine`. The machine pool's page is built from them. Later, the
+> `secret` block, the commands `network` and `network_form` and the places
+> `network_filter`, `network_access` and `network_firewall` (ADR 28).
 
 ## Where screens come from
 
@@ -47,7 +49,7 @@ type on this page.
 | Targets are tagged by `kind`, field kinds by `type` | `{"kind": "task", "task": 7}`, `{"type": "number", "min": 1, "max": null}`. |
 | Identifiers of the pool are numbers | `TaskId` and `MachineId` are written as plain integers: `"task": 7`. |
 | Enums of words are `snake_case` | `CardStyle`, `Tone`, `Health`, `Module`. |
-| `WorkloadKind` keeps the cluster's spelling | `"Deployment"`, `"StatefulSet"`, `"DaemonSet"`. |
+| `WorkloadKind` is a neutral word | `"service"`, `"replicated"`, `"per_machine"`, `"unit"`, `"virtual_machine"`; the older `"Deployment"`, `"StatefulSet"` and `"DaemonSet"` are still read ([ADR 24](../adr/0024-neutral-workloads.md)). |
 | `None` is `null` | No field is skipped. `Option` fields are written as `null` when empty. |
 | Lists are always written | An empty `Vec` is `[]`. |
 | Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` is the exception that was added later: a card without it reads as `null`. |
@@ -361,6 +363,29 @@ Lines a program wrote, oldest first: the output of a task.
 | Web | `<section class="shelf">`, `<h2>` title, note, then one `<pre class="log" tabindex="0">` that scrolls by itself, one `span.line` per line: `line err` (bad colour) for `error`, `line sys` (muted, italic) for `system`. No lines is `–`. |
 | Text and TUI | Not drawn in this build: `paapeos tasks logs` prints a task's output. |
 
+### `secret`
+
+Something shown once and never kept, such as a new device's configuration
+with its private key ([ADR 28](../adr/0028-network-services.md)). A front
+end shows it, offers to copy it, draws it as a QR code when `qr` is set,
+and stores it nowhere: no cache, no history, no log.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `note` | `String` | What it is, and that it is shown once. |
+| `text` | `String` | The text itself. |
+| `qr` | `bool` | Whether a phone may read it as a QR code. |
+
+```json
+{ "type": "secret", "title": "Configuration for ana-phone", "note": "Shown once: paapeOS keeps no copy.", "text": "[Interface]\nPrivateKey = ...", "qr": true }
+```
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf">`, `<h2>` title, the note, the QR code (an SVG drawn by the server, dark on light whatever the theme) and the text with a copy button. The page is served `Cache-Control: no-store`, as every page. |
+| Text and TUI | The heading, the note as a warning, then the text indented. |
+
 ## `Tone`
 
 What a `notice` stands for.
@@ -480,7 +505,9 @@ shown, not obeyed.
     "label": "Restart",
     "command": {
       "action": "restart_workload",
-      "kind": "Deployment",
+      "kind": "service",
+      "source": "cluster",
+      "scope": "web",
       "namespace": "web",
       "name": "site"
     }
@@ -506,12 +533,14 @@ An action a `command` cell asks for. Tagged by `action`.
 
 | `action` | Fields | What it does | Who may |
 |---|---|---|---|
-| `restart_workload` | `kind: WorkloadKind`, `namespace: String`, `name: String` | Rolling restart of a cluster workload, one replica at a time. | An `operator`, in a namespace listed in `[actions] restart_namespaces`. |
+| `restart_workload` | `kind: WorkloadKind` (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`), `source: String`, `scope: String`, `namespace: String` (the same as `scope`, still written for clients of 0.9), `name: String` | Rolling restart of a workload, one instance at a time. A command with only `namespace`, and the older kinds (`Deployment`), are still read. | An `operator`, in a scope allowed for that source in `[actions.allowed_scopes]`. |
 | `create_enrolment` | none; its arguments are the fields of a `form` | Creates a single-use token for a machine to join the pool. | An `operator`, with `[pool] enabled = true`. |
 | `submit_task` | none; its arguments are the fields of a `form` | Submits a task under a profile of `[pool.profiles]`; the scheduler picks the machine. | An `operator`, under a profile that allows what the task asks for. |
 | `cancel_task` | `task: TaskId` | Cancels a task; one that runs stops when its machine confirms. | An `operator`. |
 | `retry_task` | `task: TaskId` | Runs again a task whose last attempt's outcome is not known, knowing that it may then have run twice. | An `operator`. |
 | `drain_machine` | `machine: MachineId`, `drain: bool` | Drains a machine (it finishes what it runs and takes nothing new), or lets it take work again. | An `operator`. |
+| `network` | `act: NetworkAction` (as `POST /api/v1/network/actions` takes it) | Acts on a network service: pause or resume filtering, remove a local record, take a name off the lists. The button's confirmation is the person's. | An `operator` ([ADR 28](../adr/0028-network-services.md)). |
+| `network_form` | `source: String`, `form: add_record \| list_name \| enrol_device`; its arguments are the fields of a `form` (`name` and `answer`, `name` and `list`, or `device`) | Adds a local record, allows or blocks a name, or lets a device in (answered with a `secret` block). Sending the form is the confirmation. | An `operator`; enrolling only with `[network] remote_access = true`. |
 
 The kernel only puts a command on a screen built for a caller who may carry
 it out. The server checks again when it is pressed, and writes the request
@@ -544,13 +573,18 @@ never writes a route.
 | `task` | `task: TaskId` | One task of the pool: its attempts and its output. | `/pool/tasks/{task}` |
 | `task_form` | none | The form that submits a task. | `/pool/tasks/new` |
 | `enrolment_form` | none | The form that creates an enrolment token. | `/pool/enrol` |
+| `studio` | `part`: `photos`, `images`, `videos` or `games` | One part of the Studio, with its details ([ADR 29](../adr/0029-studio.md)). | `/studio/{part}` |
+| `network_filter` | `source: String` | One DNS filter: what it blocks most, its local records, its lists, its leases, and forms for operators. | `/network/filters/{source}` |
+| `network_access` | `source: String` | One way in from outside: whether it can work, its devices, and the enrol form for operators. | `/network/access/{source}` |
+| `network_firewall` | `source: String` | One firewall, read only: what is open to the outside, its certificates, zones, rules, forwards and leases. | `/network/firewalls/{source}` |
 
 ```json
 [
   { "kind": "module", "module": "pool" },
   { "kind": "task", "task": 7 },
   { "kind": "task_form" },
-  { "kind": "enrolment_form" }
+  { "kind": "enrolment_form" },
+  { "kind": "studio", "part": "videos" }
 ]
 ```
 

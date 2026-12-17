@@ -1768,6 +1768,7 @@ dependencies = [
  "redb",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "toml",
 ]
@@ -1785,8 +1786,10 @@ dependencies = [
  "paapeos-app",
  "paapeos-core",
  "paapeos-docs",
+ "paapeos-providers",
  "paapeos-store",
  "qrcodegen",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

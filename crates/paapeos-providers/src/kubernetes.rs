@@ -1,7 +1,13 @@
 //! Nodes, workloads (`Deployment`, `StatefulSet`, `DaemonSet`), scheduled and
 //! failed jobs, storage claims, load balancers, ingresses, exposed apps and
-//! Longhorn volumes from the Kubernetes API, and rolling restarts of
-//! workloads.
+//! Longhorn volumes from the Kubernetes API, rolling restarts of workloads,
+//! and their diagnosis: pods, why each is not running, recent events and
+//! bounded logs ([`diagnostics`]).
+//!
+//! In neutral words (ADR 24) a namespace is a workload's scope; a
+//! `Deployment` is a [`WorkloadKind::Service`], a `StatefulSet` a
+//! [`WorkloadKind::Replicated`] and a `DaemonSet` a
+//! [`WorkloadKind::PerMachine`]; a pod is an instance.
 //!
 //! Reading makes only `list` calls, paged with `continue`. The resources read
 //! and the verbs needed are listed in `deploy/kubernetes/paapeos.yaml`. The one write is
@@ -14,7 +20,7 @@ use crate::http::{self, base, expect, json, secret, text, HttpSettings};
 use async_trait::async_trait;
 use paapeos_core::model::{
     time, App, AppSource, ClusterNode, FailedJob, Health, IngressRoute, Jobs, LoadBalancer,
-    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef,
+    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef, WorkloadVerb,
 };
 use paapeos_core::ports::{
     ClusterProvider, ProviderError, ProviderResult, VolumeProvider, WorkloadControl,
@@ -22,6 +28,8 @@ use paapeos_core::ports::{
 use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
+
+pub mod diagnostics;
 
 const IN_CLUSTER_URL: &str = "https://kubernetes.default.svc";
 const IN_CLUSTER_TOKEN: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
@@ -146,10 +154,10 @@ impl ClusterProvider for Kubernetes {
             self.list("/apis/apps/v1/statefulsets"),
             self.list("/apis/apps/v1/daemonsets"),
         )?;
-        let mut workloads = parse_workloads(&deployments, "Deployment");
-        workloads.extend(parse_workloads(&statefulsets, "StatefulSet"));
+        let mut workloads = parse_workloads(&deployments, WorkloadKind::Service);
+        workloads.extend(parse_workloads(&statefulsets, WorkloadKind::Replicated));
         workloads.extend(parse_daemonsets(&daemonsets));
-        workloads.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+        workloads.sort_by(|a, b| a.scope.cmp(&b.scope).then(a.name.cmp(&b.name)));
         Ok(workloads)
     }
 
@@ -210,9 +218,10 @@ impl WorkloadControl for Kubernetes {
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`] for a namespace or name that is not a valid
-/// cluster name, and [`ProviderError::Unsupported`] for a kind that cannot
-/// be restarted (only deployments, stateful sets and daemon sets can).
+/// [`ProviderError::Invalid`] for a scope (namespace) or name that is not a
+/// valid cluster name, and [`ProviderError::Unsupported`] for a kind this
+/// adapter does not run (only services, replicated workloads and workloads
+/// per machine: deployments, stateful sets and daemon sets).
 ///
 /// # Examples
 ///
@@ -220,34 +229,57 @@ impl WorkloadControl for Kubernetes {
 /// use paapeos_core::model::{WorkloadKind, WorkloadRef};
 /// use paapeos_providers::kubernetes::restart_path;
 ///
-/// let workload = WorkloadRef { namespace: "media".into(), name: "player".into() };
+/// let workload = WorkloadRef::new("cluster", "media", "player");
 /// assert_eq!(
-///     restart_path(WorkloadKind::Deployment, &workload)?,
+///     restart_path(WorkloadKind::Service, &workload)?,
 ///     "/apis/apps/v1/namespaces/media/deployments/player",
 /// );
 /// # Ok::<(), paapeos_core::ports::ProviderError>(())
 /// ```
 pub fn restart_path(kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<String> {
-    if !workload.is_valid() {
-        return Err(ProviderError::Invalid(format!(
-            "kubernetes: \"{workload}\" is not a valid namespace/name"
-        )));
-    }
-    let resource = match kind {
-        WorkloadKind::Deployment => "deployments",
-        WorkloadKind::StatefulSet => "statefulsets",
-        WorkloadKind::DaemonSet => "daemonsets",
-        _ => {
-            return Err(ProviderError::Unsupported(format!(
-                "kubernetes: {kind} cannot be restarted"
-            )))
-        }
-    };
+    let resource = resource_of(kind).ok_or_else(|| {
+        ProviderError::Unsupported(format!("kubernetes: a {kind} workload cannot be restarted"))
+    })?;
     Ok(format!(
-        "/apis/apps/v1/namespaces/{}/{resource}/{}",
-        workload.namespace, workload.name
+        "{}/{}",
+        collection_path(workload, resource)?,
+        workload.name
     ))
 }
+
+/// The API resource that holds workloads of `kind`.
+fn resource_of(kind: WorkloadKind) -> Option<&'static str> {
+    match kind {
+        WorkloadKind::Service => Some("deployments"),
+        WorkloadKind::Replicated => Some("statefulsets"),
+        WorkloadKind::PerMachine => Some("daemonsets"),
+        _ => None,
+    }
+}
+
+/// `/apis/apps/v1/namespaces/<scope>/<resource>`, after checking that the
+/// scope and the name are cluster names.
+fn collection_path(workload: &WorkloadRef, resource: &str) -> ProviderResult<String> {
+    let namespace_ok =
+        WorkloadRef::is_cluster_name(&workload.scope) && !workload.scope.contains('.');
+    if !namespace_ok || !WorkloadRef::is_cluster_name(&workload.name) {
+        return Err(ProviderError::Invalid(format!(
+            "kubernetes: \"{}/{}\" is not a valid namespace/name",
+            workload.scope, workload.name
+        )));
+    }
+    Ok(format!(
+        "/apis/apps/v1/namespaces/{}/{resource}",
+        workload.scope
+    ))
+}
+
+/// What this adapter can do to each workload it lists.
+const VERBS: [WorkloadVerb; 3] = [
+    WorkloadVerb::Restart,
+    WorkloadVerb::Diagnose,
+    WorkloadVerb::Logs,
+];
 
 /// The patch `kubectl rollout restart` sends: a new value for the pod
 /// template's `restartedAt` annotation makes the controller replace every
@@ -311,16 +343,19 @@ pub fn parse_nodes(items: &[Value]) -> Vec<ClusterNode> {
 }
 
 /// Reads the `items` of a deployment or stateful set list into workloads of
-/// the given `kind` (the object kind, such as `"Deployment"`). Items without
-/// a namespace or name are skipped.
-pub fn parse_workloads(items: &[Value], kind: &str) -> Vec<Workload> {
+/// the given `kind`. Items without a namespace or name are skipped; the
+/// source is left for the use case to fill.
+pub fn parse_workloads(items: &[Value], kind: WorkloadKind) -> Vec<Workload> {
     items
         .iter()
         .filter_map(|item| {
             Some(Workload {
-                namespace: text(item, "/metadata/namespace")?,
+                source: String::new(),
+                scope: text(item, "/metadata/namespace")?,
                 name: text(item, "/metadata/name")?,
-                kind: kind.to_string(),
+                kind,
+                verbs: VERBS.to_vec(),
+                rollout: rollout(item, "/status/updatedReplicas"),
                 ready: item
                     .pointer("/status/readyReplicas")
                     .and_then(Value::as_u64)
@@ -340,14 +375,38 @@ pub fn parse_daemonsets(items: &[Value]) -> Vec<Workload> {
         .iter()
         .filter_map(|item| {
             Some(Workload {
-                namespace: text(item, "/metadata/namespace")?,
+                source: String::new(),
+                scope: text(item, "/metadata/namespace")?,
                 name: text(item, "/metadata/name")?,
-                kind: "DaemonSet".to_string(),
+                kind: WorkloadKind::PerMachine,
+                verbs: VERBS.to_vec(),
+                rollout: rollout(item, "/status/updatedNumberScheduled"),
                 ready: number(item, "/status/numberReady").unwrap_or(0),
                 desired: number(item, "/status/desiredNumberScheduled").unwrap_or(0),
             })
         })
         .collect()
+}
+
+/// How far the object's latest definition has rolled out: its updated
+/// replicas (at `updated`), and whether its controller has seen its
+/// latest generation. `None` when the cluster says neither.
+#[must_use]
+pub fn rollout(item: &Value, updated: &str) -> Option<paapeos_core::workload::Rollout> {
+    let generation = number(item, "/metadata/generation");
+    let observed = number(item, "/status/observedGeneration");
+    let updated = number(item, updated);
+    if generation.is_none() && updated.is_none() {
+        return None;
+    }
+    Some(paapeos_core::workload::Rollout {
+        updated: updated.unwrap_or(0),
+        observed: match (generation, observed) {
+            (Some(generation), Some(observed)) => observed >= generation,
+            (Some(_), None) => false,
+            (None, _) => true,
+        },
+    })
 }
 
 fn number(item: &Value, pointer: &str) -> Option<u64> {
@@ -701,26 +760,47 @@ mod tests {
         let items = vec![
             json!({"metadata": {"namespace": "web", "name": "site"}, "spec": {"replicas": 2}, "status": {"readyReplicas": 1}}),
         ];
-        let workloads = parse_workloads(&items, "Deployment");
+        let workloads = parse_workloads(&items, WorkloadKind::Service);
         assert_eq!((workloads[0].ready, workloads[0].desired), (1, 2));
+        assert_eq!(workloads[0].rollout, None, "the cluster said nothing of it");
+        // Right after a restart: the old replicas are all ready, but none is
+        // updated yet and the controller has not seen the new generation.
+        let restarting = vec![json!({
+            "metadata": {"namespace": "web", "name": "site", "generation": 8},
+            "spec": {"replicas": 2},
+            "status": {"readyReplicas": 2, "updatedReplicas": 0, "observedGeneration": 7}
+        })];
+        let workload = &parse_workloads(&restarting, WorkloadKind::Service)[0];
+        assert!(!workload.rolled_out());
+        let done = vec![json!({
+            "metadata": {"namespace": "web", "name": "site", "generation": 8},
+            "spec": {"replicas": 2},
+            "status": {"readyReplicas": 2, "updatedReplicas": 2, "observedGeneration": 8}
+        })];
+        assert!(parse_workloads(&done, WorkloadKind::Service)[0].rolled_out());
+        assert_eq!(workloads[0].scope, "web");
+        assert!(workloads[0].can(WorkloadVerb::Restart) && workloads[0].can(WorkloadVerb::Logs));
     }
 
     #[test]
     fn a_restart_patches_the_workload_of_its_kind() {
-        let workload: WorkloadRef = "web/site".parse().unwrap();
+        let workload: WorkloadRef = "cluster/web/site".parse().unwrap();
         assert_eq!(
-            restart_path(WorkloadKind::Deployment, &workload).unwrap(),
+            restart_path(WorkloadKind::Service, &workload).unwrap(),
             "/apis/apps/v1/namespaces/web/deployments/site"
         );
         assert_eq!(
-            restart_path(WorkloadKind::DaemonSet, &workload).unwrap(),
+            restart_path(WorkloadKind::PerMachine, &workload).unwrap(),
             "/apis/apps/v1/namespaces/web/daemonsets/site"
         );
-        let sneaky = WorkloadRef {
-            namespace: "web".to_string(),
-            name: "site?dryRun=All".to_string(),
-        };
-        assert!(restart_path(WorkloadKind::StatefulSet, &sneaky).is_err());
+        let sneaky = WorkloadRef::new("cluster", "web", "site?dryRun=All");
+        assert!(restart_path(WorkloadKind::Replicated, &sneaky).is_err());
+        let upper = WorkloadRef::new("cluster", "Web", "site");
+        assert!(restart_path(WorkloadKind::Replicated, &upper).is_err());
+        assert!(matches!(
+            restart_path(WorkloadKind::Unit, &workload),
+            Err(ProviderError::Unsupported(_))
+        ));
         let patch = restart_patch("2026-01-01T00:00:00Z");
         assert_eq!(
             patch["spec"]["template"]["metadata"]["annotations"]
@@ -776,7 +856,7 @@ mod tests {
     fn daemonsets_count_their_scheduled_nodes() {
         let workloads = parse_daemonsets(&fixture("daemonsets"));
         assert_eq!(workloads.len(), 2);
-        assert_eq!(workloads[0].kind, "DaemonSet");
+        assert_eq!(workloads[0].kind, WorkloadKind::PerMachine);
         assert_eq!((workloads[0].ready, workloads[0].desired), (3, 3));
         assert_eq!(workloads[1].health(), Health::Degraded);
     }

@@ -148,6 +148,20 @@ pub enum Block {
         /// The lines, oldest first.
         lines: Vec<LogLine>,
     },
+    /// Something shown once and never kept, such as a new device's
+    /// configuration with its private key. A front end shows the text,
+    /// offers to copy it, draws it as a QR code when `qr` is set, and never
+    /// stores it (no cache, no history).
+    Secret {
+        /// The heading.
+        title: String,
+        /// A sentence that says what it is and that it is shown once.
+        note: String,
+        /// The text itself.
+        text: String,
+        /// Whether a phone may read it as a QR code.
+        qr: bool,
+    },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
     /// nothing. The kernel never builds one.
@@ -278,11 +292,20 @@ pub enum Cell {
 #[serde(tag = "action", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Command {
-    /// Restart a cluster workload, one replica at a time.
+    /// Restart a workload, one instance at a time.
     RestartWorkload {
         /// Its kind.
         kind: WorkloadKind,
-        /// Its namespace.
+        /// The service that reports it; empty from an older server, which
+        /// had one source.
+        #[serde(default)]
+        source: String,
+        /// Its scope in that source; empty from an older server, which
+        /// sent `namespace` only.
+        #[serde(default)]
+        scope: String,
+        /// The same as `scope`, still written for clients of 0.9: read
+        /// `scope` when it is not empty.
         namespace: String,
         /// Its name.
         name: String,
@@ -312,6 +335,19 @@ pub enum Command {
         /// `true` to drain it, `false` to let it take work again.
         drain: bool,
     },
+    /// An action on a network service, complete as it is (ADR 28). The
+    /// button's confirmation is the person's confirmation.
+    Network {
+        /// The action.
+        act: crate::network::NetworkAction,
+    },
+    /// A form of a network service; its fields complete the action.
+    NetworkForm {
+        /// The service's id.
+        source: String,
+        /// Which form.
+        form: crate::network::action::NetworkForm,
+    },
     /// Run an action of the catalog (`GET /api/v1/actions`) by its id,
     /// with these arguments and a form's fields (ADR 23). Every action a
     /// server offers tomorrow reaches a front end built today this way.
@@ -331,6 +367,41 @@ pub enum Command {
 }
 
 impl Command {
+    /// A restart of the workload `workload` of `kind`, with `namespace`
+    /// written as its scope for clients of 0.9.
+    #[must_use]
+    pub fn restart(kind: WorkloadKind, workload: &crate::model::WorkloadRef) -> Command {
+        Command::RestartWorkload {
+            kind,
+            source: workload.source.clone(),
+            scope: workload.scope.clone(),
+            namespace: workload.scope.clone(),
+            name: workload.name.clone(),
+        }
+    }
+
+    /// What a restart command restarts: its kind and its workload, the
+    /// scope read from `namespace` when an older server sent no `scope`.
+    #[must_use]
+    pub fn restart_target(&self) -> Option<(WorkloadKind, crate::model::WorkloadRef)> {
+        match self {
+            Command::RestartWorkload {
+                kind,
+                source,
+                scope,
+                namespace,
+                name,
+            } => {
+                let scope = if scope.is_empty() { namespace } else { scope };
+                Some((
+                    *kind,
+                    crate::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone()),
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// The id of the action of the catalog this command runs (ADR 23):
     /// every command is one, so a test checks that each has a spec.
     /// `None` for one this build does not know.
@@ -343,6 +414,7 @@ impl Command {
             Command::CancelTask { .. } => Some("pool_cancel"),
             Command::RetryTask { .. } => Some("pool_retry"),
             Command::DrainMachine { .. } => Some("pool_drain"),
+            Command::Network { .. } | Command::NetworkForm { .. } => Some("network_act"),
             Command::Call { action, .. } => Some(action),
             Command::Unknown => None,
         }
@@ -489,6 +561,28 @@ pub enum Target {
     TaskForm,
     /// The form that creates an enrolment token for a machine.
     EnrolmentForm,
+    /// One part of the Studio (ADR 29): its own screen, with its details.
+    Studio {
+        /// The part.
+        part: crate::studio::StudioPart,
+    },
+    /// One DNS filter in detail, with its lists and forms (ADR 28).
+    NetworkFilter {
+        /// The filter's service id.
+        source: String,
+    },
+    /// One way into the lab from outside: its devices, whether it can
+    /// work, and enrolling (ADR 28).
+    NetworkAccess {
+        /// The service id.
+        source: String,
+    },
+    /// One firewall, read only: what is open to the outside, its rules,
+    /// forwards, leases and certificates (ADR 28).
+    NetworkFirewall {
+        /// The service id.
+        source: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]
@@ -734,7 +828,9 @@ mod tests {
                         Cell::Command {
                             label: "Restart".to_string(),
                             command: Command::RestartWorkload {
-                                kind: WorkloadKind::Deployment,
+                                kind: WorkloadKind::Service,
+                                source: "cluster".to_string(),
+                                scope: "web".to_string(),
                                 namespace: "web".to_string(),
                                 name: "site".to_string(),
                             },
@@ -986,7 +1082,21 @@ mod tests {
         let command = &json["blocks"][1]["rows"][0][7];
         assert_eq!(command["type"], "command");
         assert_eq!(command["command"]["action"], "restart_workload");
-        assert_eq!(command["command"]["kind"], "Deployment");
+        assert_eq!(command["command"]["kind"], "service");
+        assert_eq!(command["command"]["source"], "cluster");
+        assert_eq!(command["command"]["scope"], "web");
+        assert_eq!(
+            command["command"]["namespace"], "web",
+            "still written for 0.9"
+        );
+        // A command from an older server, with its namespace, still reads.
+        let older: Command = serde_json::from_value(serde_json::json!({
+            "action": "restart_workload", "kind": "Deployment", "namespace": "web", "name": "site"
+        }))
+        .unwrap();
+        let (kind, workload) = older.restart_target().unwrap();
+        assert_eq!(kind, WorkloadKind::Service);
+        assert_eq!(workload.scope, "web");
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");

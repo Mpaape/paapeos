@@ -5,22 +5,44 @@ use crate::Service;
 use async_trait::async_trait;
 use paapeos_core::api::actions::{CallRequest, ErrorKind, OperationState};
 use paapeos_core::config::Actions;
-use paapeos_core::model::{App, ClusterNode, Role, Workload};
-use paapeos_core::ports::{AuditLog, ClusterProvider, ProviderResult, Providers, WorkloadControl};
+use paapeos_core::model::{App, ClusterNode, Role, Workload, WorkloadVerb};
+use paapeos_core::ports::{
+    AuditLog, ClusterProvider, ProviderResult, Providers, Sourced, WorkloadControl,
+};
 use paapeos_core::presentation::ui::Command;
 use paapeos_store::MemoryStore;
 use std::sync::Mutex;
 
 /// A cluster whose workload `web/site` goes through `steps` of
-/// `(ready, desired)`, one per look, staying at the last.
+/// `(ready, desired)` and how far it rolled out, one per look, staying at
+/// the last.
 struct Rolling {
-    steps: Mutex<Vec<(u64, u64)>>,
+    steps: Mutex<Vec<(u64, u64, Option<paapeos_core::workload::Rollout>)>>,
 }
 
 impl Rolling {
     fn new(steps: &[(u64, u64)]) -> Arc<Rolling> {
         Arc::new(Rolling {
-            steps: Mutex::new(steps.to_vec()),
+            steps: Mutex::new(steps.iter().map(|&(r, d)| (r, d, None)).collect()),
+        })
+    }
+
+    /// Steps that also say how many replicas are updated and whether the
+    /// new generation was observed.
+    fn with_rollout(steps: &[(u64, u64, u64, bool)]) -> Arc<Rolling> {
+        Arc::new(Rolling {
+            steps: Mutex::new(
+                steps
+                    .iter()
+                    .map(|&(ready, desired, updated, observed)| {
+                        (
+                            ready,
+                            desired,
+                            Some(paapeos_core::workload::Rollout { updated, observed }),
+                        )
+                    })
+                    .collect(),
+            ),
         })
     }
 }
@@ -32,16 +54,23 @@ impl ClusterProvider for Rolling {
     }
     async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
         let mut steps = self.steps.lock().unwrap();
-        let (ready, desired) = steps[0];
+        let (ready, desired, rollout) = steps[0];
         if steps.len() > 1 {
             steps.remove(0);
         }
         Ok(vec![Workload {
-            namespace: "web".into(),
+            source: "cluster".to_string(),
+            scope: "web".into(),
             name: "site".into(),
-            kind: "Deployment".into(),
+            kind: WorkloadKind::Service,
             ready,
             desired,
+            verbs: vec![
+                WorkloadVerb::Restart,
+                WorkloadVerb::Diagnose,
+                WorkloadVerb::Logs,
+            ],
+            rollout,
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
@@ -79,13 +108,17 @@ fn lab(cluster: Option<Arc<Rolling>>, deadline_ms: u64) -> Lab {
     let control = Arc::new(Counting::default());
     let store = Arc::new(MemoryStore::default());
     let providers = Providers {
-        cluster: cluster.map(|c| c as Arc<dyn ClusterProvider>),
-        control: Some(control.clone()),
+        cluster: cluster
+            .map(|c| Sourced::new("cluster", c as Arc<dyn ClusterProvider>))
+            .into_iter()
+            .collect(),
+        control: vec![Sourced::new("cluster", control.clone())],
         ..Providers::default()
     };
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_actions(Actions {
             restart_namespaces: vec!["web".into()],
+            ..Actions::default()
         })
         .with_audit(crate::audit::stamped(store.clone()))
         .with_follow(Follow {
@@ -139,11 +172,10 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
     use paapeos_core::pool::{MachineId, TaskId};
     let specs = native();
     let commands = [
-        Command::RestartWorkload {
-            kind: WorkloadKind::Deployment,
-            namespace: "web".into(),
-            name: "site".into(),
-        },
+        Command::restart(
+            WorkloadKind::Service,
+            &WorkloadRef::new("cluster", "web", "site"),
+        ),
         Command::CreateEnrolment,
         Command::SubmitTask,
         Command::CancelTask { task: TaskId(1) },
@@ -151,6 +183,15 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
         Command::DrainMachine {
             machine: MachineId(1),
             drain: true,
+        },
+        Command::Network {
+            act: paapeos_core::network::NetworkAction::ResumeFiltering {
+                source: "dns".into(),
+            },
+        },
+        Command::NetworkForm {
+            source: "dns".into(),
+            form: paapeos_core::network::action::NetworkForm::AddRecord,
         },
         Command::Call {
             action: RESTART.into(),
@@ -218,6 +259,38 @@ async fn a_restart_runs_until_every_replica_is_ready_and_its_events_carry_the_op
         .service
         .operation(&person("other", Role::Operator), &answer.operation.id.0)
         .is_none());
+}
+
+#[tokio::test]
+async fn old_replicas_still_ready_are_not_the_end_of_a_restart() {
+    // Right after the cluster accepted it, every old replica is still ready,
+    // none is updated and the new generation is not seen: not finished.
+    let stuck = lab(Some(Rolling::with_rollout(&[(2, 2, 0, false)])), 60);
+    let ops = person("ops", Role::Operator);
+    let answer = ran(stuck
+        .service
+        .call(&ops, RESTART, restart_args(), None, "en")
+        .await
+        .unwrap());
+    let done = settled(&stuck.service, &ops, &answer.operation.id).await;
+    assert_eq!(done.state, OperationState::Failed, "{done:?}");
+    // Updated one by one, then every replica updated and seen: finished.
+    let rolling = lab(
+        Some(Rolling::with_rollout(&[
+            (2, 2, 0, false),
+            (2, 2, 1, true),
+            (1, 2, 2, true),
+            (2, 2, 2, true),
+        ])),
+        5_000,
+    );
+    let answer = ran(rolling
+        .service
+        .call(&ops, RESTART, restart_args(), None, "en")
+        .await
+        .unwrap());
+    let done = settled(&rolling.service, &ops, &answer.operation.id).await;
+    assert_eq!(done.state, OperationState::Succeeded, "{done:?}");
 }
 
 #[tokio::test]
@@ -321,7 +394,7 @@ async fn a_refusal_is_audited_with_its_operation_and_frees_the_key() {
         .unwrap_err();
     assert_eq!(
         error.body.needs.as_deref(),
-        Some("[actions] restart_namespaces")
+        Some("[actions.allowed_scopes]")
     );
 }
 

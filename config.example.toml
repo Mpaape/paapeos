@@ -63,10 +63,13 @@ remember_max_days = 90
 # reauthenticate_after_hours = 168                    # a sign-in with the provider, and what it approved, lasts a week at most
 
 # ---- Actions ----------------------------------------------------------------
-# Namespaces whose workloads an operator may restart (rolling restart, like
-# `kubectl rollout restart`). Empty, the default, switches restarting off.
-[actions]
-restart_namespaces = []    # e.g. ["apps", "media"]
+# Per source (the id of a [[services]] entry that runs workloads), the scopes
+# (Kubernetes namespaces, Compose projects) whose workloads an operator may
+# restart, one instance at a time. Empty, the default, switches restarting
+# off. The older `restart_namespaces = [...]` is still read for every source;
+# `paaped --check` warns about it.
+[actions.allowed_scopes]
+# cluster = ["apps", "media"]
 
 # ---- State --------------------------------------------------------------------
 # paapeOS's own database: the audit log, the health history, the browser
@@ -194,6 +197,90 @@ url = "https://vault.example.internal"
 # url = "http://requests.example.internal:5055"
 # token_file = "/etc/paapeos/seerr-key"
 
+# Accounts and balances of a Firefly III personal finance manager. Sensitive:
+# shown only by a section with shows = "finance", to the readers it names
+# (ADR 25). The token is a Personal Access Token.
+# [[services]]
+# id = "money"
+# adapter = "firefly-iii"
+# url = "http://finance.example.internal:8080"
+# token_file = "/etc/paapeos/firefly-token"
+
+# Body weight and workouts of a wger Workout Manager. Sensitive, as finance:
+# shown only by a section with shows = "fitness". The key is a permanent API
+# key (User settings, API key).
+# [[services]]
+# id = "health"
+# adapter = "wger"
+# url = "http://health.example.internal:8000"
+# token_file = "/etc/paapeos/wger-key"
+
+# Titles in progress and libraries of a Kavita reading server, shown by a
+# section with shows = "reading". The key is the user's auth key.
+# [[services]]
+# id = "books"
+# adapter = "kavita"
+# url = "http://books.example.internal:5000"
+# token_file = "/etc/paapeos/kavita-key"
+
+# Unread entries and feeds of a Miniflux feed reader, shown by a section with
+# shows = "news". The key is an API key (Settings, API Keys).
+# [[services]]
+# id = "news"
+# adapter = "miniflux"
+# url = "http://news.example.internal:8080"
+# health_path = "/healthcheck"
+# token_file = "/etc/paapeos/miniflux-key"
+
+# DNS filters (ad blocking), side by side: whether each blocks, its counts,
+# local records and allow and block lists; operators pause it or change its
+# lists from the Network page or with `paapeos net` (ADR 28).
+# [[services]]
+# id = "dns"
+# adapter = "adguard-home"
+# url = "http://192.0.2.53:3000"
+# token_file = "/etc/paapeos/adguard-password"
+# [services.options]
+# username = "paapeos"
+#
+# [[services]]
+# id = "dns-backup"
+# adapter = "pihole"                          # Pi-hole 6
+# url = "http://192.0.2.54"
+# token_file = "/etc/paapeos/pihole-app-password"
+
+# Ways into the lab from outside, side by side: their devices, who is
+# online, and why one cannot work from outside (a private address, CGNAT).
+# Letting a new device in needs [network] remote_access = true (off by
+# default); its key is shown once and never kept.
+# [[services]]
+# id = "mesh"
+# adapter = "headscale"                       # Headscale 0.29, /api/v1
+# url = "http://192.0.2.60:8080"
+# token_file = "/etc/paapeos/headscale-api-key"
+# [services.options]
+# user = "family"
+# public_url = "https://vpn.example.org"
+#
+# [[services]]
+# id = "tunnel"
+# adapter = "wg-easy"                         # wg-easy 15
+# url = "http://192.0.2.61:51821"
+# token_file = "/etc/paapeos/wg-easy-password"
+# [services.options]
+# username = "admin"
+# endpoint = "vpn.example.org:51820"
+
+# A firewall, read only: what is open to the outside, in plain words, its
+# rules, port forwards, DHCP leases and certificates that end soon.
+# [[services]]
+# id = "edge"
+# adapter = "opnsense"
+# url = "https://192.0.2.1"
+# token_file = "/etc/paapeos/opnsense-apikey.txt"   # the key= and secret= file
+# [services.options]
+# outside = ["wan"]
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
@@ -232,6 +319,12 @@ url = "http://assistant.example.internal"
 [network]
 names = ["nas.example.internal"]
 check_app_hosts = true
+# What each device asks a DNS filter for shows what people browse: off by
+# default; even on, it is for operators only and never reaches agents.
+query_log = false
+# Letting a device in through a way in from outside makes the lab reachable
+# by that device from anywhere: off by default. Taking one out always works.
+remote_access = false
 
 [[network.resolvers]]
 name = "Main DNS"
@@ -296,6 +389,10 @@ machine_labels = { trust = "builds" }
 # icon = "wallet"
 # order = 35                      # built-in sections are 10, 20, 30...
 # names = { en = "Finance", es = "Finanzas", pt = "Finanças" }
+# shows = "finance"               # a personal capability it shows first (ADR 25)
+# [sections.readers]              # who may read it; finance: nobody until named
+# people = ["alice"]              # token names, or the names people sign in with
+# agents = false                  # an agent may read it over MCP for them
 
 # The event log (ADR 15): how many events it keeps.
 # [events]
@@ -365,3 +462,56 @@ machine_labels = { trust = "builds" }
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]
 # notes_file = "/etc/paapeos/context.md"
+
+# The household (ADR 26): a declared section whose id is home shows the
+# smart home before its apps. Nothing in the house may be acted on unless
+# [home] allow names it; a lock, an alarm, a door, a gate, a garage door or a
+# window only by its exact id, and every action on it asks to be confirmed.
+# [[services]]
+# id = "house"
+# adapter = "home-assistant"
+# url = "http://192.0.2.30:8123"
+# token_file = "/run/secrets/paapeos/home-assistant"   # a long-lived access token
+# [home]
+# allow = ["light.*", "scene.*", "climate.living_room"]
+# [[sections]]
+# id = "home"
+# icon = "home"
+# order = 15
+# names = { en = "Home", es = "Casa", pt = "Casa" }
+
+# A person's messages (ADR 26): one Matrix inbox per person, shown only to
+# the person it names, operators included; a declared section whose id is
+# messages shows the reader's own. Encrypted rooms are not readable.
+# [[services]]
+# id = "matrix-ana"
+# adapter = "matrix"
+# url = "https://matrix.example.org"
+# token_file = "/run/secrets/paapeos/matrix-ana"   # Ana's access token
+# [services.options]
+# person = "ana"                                    # her token's or sign-in's name
+# [[sections]]
+# id = "messages"
+# icon = "chat"
+# order = 16
+# names = { en = "Messages", es = "Mensajes", pt = "Mensagens" }
+
+# Game libraries (ADR 26): a declared section whose id is games shows them.
+# [[services]]
+# id = "romm"
+# adapter = "romm"
+# url = "http://192.0.2.31:8080"
+# token_file = "/run/secrets/paapeos/romm"   # a client API token: platforms.read, roms.read
+# [[sections]]
+# id = "games"
+# icon = "games"
+# order = 17
+# names = { en = "Games", es = "Juegos", pt = "Jogos" }
+
+# Study (ADR 26): each person's decks and cards, kept in [state], reviewed
+# with SM-2. Nothing to configure but the section that shows them.
+# [[sections]]
+# id = "study"
+# icon = "study"
+# order = 18
+# names = { en = "Study", es = "Estudio", pt = "Estudo" }

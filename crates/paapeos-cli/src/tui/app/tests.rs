@@ -29,11 +29,10 @@ fn infra() -> Screen {
                     },
                     Cell::Command {
                         label: "Restart".into(),
-                        command: Command::RestartWorkload {
-                            kind: WorkloadKind::Deployment,
-                            namespace: "web".into(),
-                            name: "site".into(),
-                        },
+                        command: Command::restart(
+                            WorkloadKind::Service,
+                            &WorkloadRef::new("cluster", "web", "site"),
+                        ),
                     },
                 ],
                 vec![
@@ -126,7 +125,13 @@ fn the_pool_has_one_tab_where_the_navigation_lists_it() {
         "the pool is drawn from its JSON, never as a module's screen"
     );
     let listed = Module::ALL.iter().any(|module| module.slug() == "pool");
-    assert_eq!(tabs.len(), Module::ALL.len() + usize::from(!listed));
+    // Every module, the pool when the navigation does not list it, the places
+    // after the modules (ADR 26), and the Studio.
+    assert_eq!(
+        tabs.len(),
+        Module::ALL.len() + usize::from(!listed) + super::Place::ALL.len() + 1
+    );
+    assert_eq!(tabs.last(), Some(&Tab::Studio));
     for tab in &tabs {
         assert_eq!(Tab::from_slug(tab.slug()), Some(*tab));
     }
@@ -156,11 +161,11 @@ fn enter_on_a_restart_row_asks_first_and_y_confirms() {
     app.update(key(KeyCode::Down));
     assert_eq!(
         app.equivalent_command(),
-        "paapeos restart web/deployment/site"
+        "paapeos restart cluster/web/service/site"
     );
     assert!(app.update(key(KeyCode::Enter)).is_empty());
     let dialog = app.dialog.clone().expect("a dialog");
-    assert_eq!(dialog.target(), "Deployment web/site");
+    assert_eq!(dialog.target(), "service cluster/web/site");
     assert_eq!(
         app.update(key(KeyCode::Char('y'))),
         vec![Effect::Restart(dialog)]
@@ -172,11 +177,8 @@ fn enter_on_a_restart_row_asks_first_and_y_confirms() {
 fn escape_cancels_a_restart_without_quitting() {
     let mut app = app();
     app.dialog = Some(Dialog {
-        kind: WorkloadKind::Deployment,
-        workload: WorkloadRef {
-            namespace: "web".into(),
-            name: "site".into(),
-        },
+        kind: WorkloadKind::Service,
+        workload: WorkloadRef::new("cluster", "web", "site"),
     });
     assert!(app.update(key(KeyCode::Esc)).is_empty());
     assert!(app.dialog.is_none());
@@ -320,4 +322,42 @@ fn a_failed_pool_load_says_why() {
     assert!(text.contains("the pool is off"), "{text}");
     assert_eq!(role, Role::Bad);
     assert!(!app.page().unwrap().lines.is_empty(), "the old lines stay");
+}
+
+#[test]
+fn declared_sections_become_tabs_that_load_their_screen() {
+    let on = || {
+        App::new(
+            Texts::new(Lang::En),
+            "https://lab.example".into(),
+            Tab::Module(Module::Overview),
+        )
+    };
+    let mut app = on();
+    let modules = app.tabs.len();
+    app.update(Msg::Sections(Ok(vec![
+        ("money".into(), "Money".into()),
+        ("news".into(), "News".into()),
+    ])));
+    assert_eq!(app.tabs.len(), modules + 2);
+    assert_eq!(app.tab_name(modules), "Money");
+    // From the first tab, back to the last one.
+    let effects = app.update(key(KeyCode::BackTab));
+    assert_eq!(app.tab(), Tab::Section(1));
+    assert_eq!(effects, vec![Effect::Load(View::Section(1))]);
+    assert_eq!(app.section_id(View::Section(1)).as_deref(), Some("news"));
+    assert_eq!(app.equivalent_command(), "paapeos sections news");
+    app.update(Msg::SectionScreen(
+        1,
+        Ok(Screen {
+            module: Module::Apps,
+            title: "News".into(),
+            blocks: Vec::new(),
+        }),
+    ));
+    assert_eq!(app.page().unwrap().title, "News");
+    // An older server without sections keeps the modules' tabs.
+    let mut old = on();
+    old.update(Msg::Sections(Err("not found".into())));
+    assert_eq!(old.tabs.len(), modules);
 }

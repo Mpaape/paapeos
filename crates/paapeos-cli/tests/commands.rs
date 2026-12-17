@@ -8,8 +8,8 @@ use paapeos_cli::config::{Environment, Settings, UserConfig};
 use paapeos_cli::CliError;
 use paapeos_core::async_trait;
 use paapeos_core::config::{Actions, Config};
-use paapeos_core::model::{App, ClusterNode, Workload, WorkloadKind, WorkloadRef};
-use paapeos_core::ports::{ClusterProvider, ProviderResult, WorkloadControl};
+use paapeos_core::model::{App, ClusterNode, Workload, WorkloadKind, WorkloadRef, WorkloadVerb};
+use paapeos_core::ports::{ClusterProvider, ProviderResult, Sourced, WorkloadControl};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
@@ -33,11 +33,18 @@ impl ClusterProvider for Cluster {
     }
     async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
         Ok(vec![Workload {
-            namespace: "web".into(),
+            source: "cluster".to_string(),
+            scope: "web".into(),
             name: "site".into(),
-            kind: "Deployment".into(),
+            kind: WorkloadKind::Service,
             ready: 1,
             desired: 1,
+            verbs: vec![
+                WorkloadVerb::Restart,
+                WorkloadVerb::Diagnose,
+                WorkloadVerb::Logs,
+            ],
+            rollout: None,
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
@@ -54,6 +61,47 @@ impl WorkloadControl for Control {
     }
 }
 
+/// Diagnoses with words that try to drive the terminal.
+struct Doctor;
+
+#[async_trait]
+impl paapeos_core::ports::WorkloadDiagnostics for Doctor {
+    async fn diagnose(
+        &self,
+        workload: &WorkloadRef,
+    ) -> ProviderResult<paapeos_core::workload::Diagnosis> {
+        use paapeos_core::workload::{Diagnosis, Instance, Phase, Reason};
+        Ok(Diagnosis {
+            workload: workload.clone(),
+            kind: WorkloadKind::Service,
+            instances: vec![Instance {
+                name: "site-1".into(),
+                machine: Some("node-1".into()),
+                phase: Phase::Running,
+                ready: false,
+                reason: Some(Reason::Image),
+                detail: Some("pull failed \u{1b}[2J\u{1b}]0;owned\u{7}".into()),
+                restarts: 0,
+                last_termination: None,
+                started_at: None,
+            }],
+            events: Vec::new(),
+            verbs: vec![WorkloadVerb::Diagnose, WorkloadVerb::Logs],
+        })
+    }
+    async fn logs(
+        &self,
+        _: &WorkloadRef,
+        _: paapeos_core::workload::LogLimits,
+    ) -> ProviderResult<Vec<paapeos_core::workload::InstanceLogs>> {
+        Ok(vec![paapeos_core::workload::InstanceLogs {
+            instance: "site-1".into(),
+            lines: vec!["password=hunter2".into()],
+            truncated: false,
+        }])
+    }
+}
+
 async fn serve() -> String {
     let raw = format!(
         "mode = \"token\"\n\
@@ -64,8 +112,9 @@ async fn serve() -> String {
     );
     let settings: AuthSettings = toml::from_str(&raw).unwrap();
     let providers = Providers {
-        cluster: Some(Arc::new(Cluster)),
-        control: Some(Arc::new(Control)),
+        cluster: vec![Sourced::new("cluster", Arc::new(Cluster))],
+        control: vec![Sourced::new("cluster", Arc::new(Control))],
+        diagnostics: vec![Sourced::new("cluster", Arc::new(Doctor))],
         ..Providers::default()
     };
     // Sessions in memory, as a server without `[state] path` keeps them;
@@ -75,6 +124,7 @@ async fn serve() -> String {
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_actions(Actions {
             restart_namespaces: vec!["web".into()],
+            ..Actions::default()
         })
         .with_audit(audit.clone());
     let app = router(AppState {
@@ -385,7 +435,7 @@ async fn an_operator_restarts_and_the_audit_log_shows_it() {
     let audit = run(&[&base[..], &["audit"]].concat(), &config)
         .await
         .unwrap();
-    assert!(audit.contains("Deployment web/site"), "{audit}");
+    assert!(audit.contains("service cluster/web/site"), "{audit}");
     assert!(audit.contains("● Restarted"), "{audit}");
 }
 
@@ -746,6 +796,56 @@ async fn a_place_opens_as_any_front_end_opens_it() {
     assert!(matches!(task, Err(CliError::NotDone(_))), "{task:?}");
     let typo = run(&[&base[..], &["open", "{}"]].concat(), &config).await;
     assert!(matches!(typo, Err(CliError::Usage(_))), "{typo:?}");
+}
+
+#[tokio::test]
+async fn a_workload_is_diagnosed_and_its_words_cannot_drive_the_terminal() {
+    let url = serve().await;
+    let config = scratch("workload").join("config.toml");
+    let viewer = ["--url", url.as_str(), "--token", VIEWER];
+    let text = run(
+        &[&viewer[..], &["workload", "cluster/web/site"]].concat(),
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(text.contains("site-1"), "{text}");
+    assert!(text.contains("Image"), "{text}");
+    assert!(
+        !text.contains('\u{1b}'),
+        "no escape reaches the terminal: {text:?}"
+    );
+    let refused = run(
+        &[&viewer[..], &["workload", "cluster/web/site", "--logs"]].concat(),
+        &config,
+    )
+    .await;
+    assert!(refused.is_err(), "logs are for operators");
+    let operator = ["--url", url.as_str(), "--token", OPERATOR];
+    let json = run(
+        &[
+            &operator[..],
+            &[
+                "workload",
+                "cluster/web/site",
+                "--logs",
+                "--tail",
+                "5",
+                "--json",
+            ],
+        ]
+        .concat(),
+        &config,
+    )
+    .await
+    .unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["diagnosis"]["instances"][0]["reason"], "image");
+    assert_eq!(
+        value["logs"]["instances"][0]["lines"][0],
+        "password=[redacted]"
+    );
+    assert_eq!(value["logs"]["limits"]["lines"], 5);
 }
 
 #[tokio::test]

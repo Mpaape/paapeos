@@ -74,6 +74,39 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
                 danger: *drain,
             }
         }
+        Command::Network { act } => {
+            use paapeos_core::network::NetworkAction;
+            let question = match act {
+                NetworkAction::PauseFiltering { source, minutes } => cx
+                    .t("network.ask_pause")
+                    .replace("{source}", subject.unwrap_or(source))
+                    .replace("{minutes}", &minutes.to_string()),
+                NetworkAction::ResumeFiltering { source } => cx
+                    .t("network.ask_resume")
+                    .replace("{source}", subject.unwrap_or(source)),
+                NetworkAction::RemoveRecord { name, answer, .. } => cx
+                    .t("network.ask_remove_record")
+                    .replace("{name}", name)
+                    .replace("{answer}", answer),
+                NetworkAction::UnlistName { name, .. } => {
+                    cx.t("network.ask_unlist").replace("{name}", name)
+                }
+                NetworkAction::RevokePeer { peer, .. } => cx
+                    .t("network.ask_revoke")
+                    .replace("{name}", subject.unwrap_or(peer)),
+                other => cx
+                    .t("network.ask_other")
+                    .replace("{source}", other.source()),
+            };
+            let pause = matches!(act, NetworkAction::PauseFiltering { .. });
+            Confirm {
+                question,
+                hint: cx.t("network.confirm_hint"),
+                yes: cx.t("network.confirm_yes"),
+                icon: if pause { "pause" } else { "play" },
+                danger: !matches!(act, NetworkAction::ResumeFiltering { .. }),
+            }
+        }
         _ => return None,
     };
     Some(confirm)
@@ -89,12 +122,12 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> M
         return html! { "–" };
     };
     match command {
-        Command::RestartWorkload {
-            kind,
-            namespace,
-            name,
-        } => {
-            let target = format!("{namespace}/{name}");
+        Command::RestartWorkload { kind, .. } => {
+            let Some((_, workload)) = command.restart_target() else {
+                return html! { "–" };
+            };
+            let (source, scope, name) = (&workload.source, &workload.scope, &workload.name);
+            let target = format!("{scope}/{name}");
             let question = cx.t("action.confirm").replace("{target}", &target);
             html! {
                 details class="confirm" {
@@ -107,7 +140,8 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> M
                         form method="post" action="/actions/restart" {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="kind" value=(kind.as_str());
-                            input type="hidden" name="namespace" value=(namespace);
+                            input type="hidden" name="source" value=(source);
+                            input type="hidden" name="scope" value=(scope);
                             input type="hidden" name="name" value=(name);
                             button type="submit" class="button danger" { (cx.t("action.confirm_yes")) }
                         }
@@ -422,6 +456,26 @@ fn block(cx: &Ctx, block: &Block) -> Markup {
             error.as_deref(),
         ),
         Block::Log { title, note, lines } => log(title, note.as_deref(), lines),
+        Block::Secret {
+            title,
+            note,
+            text,
+            qr,
+        } => {
+            let code = if *qr {
+                crate::qr::svg(text, title)
+            } else {
+                None
+            };
+            html! {
+                section class="shelf" {
+                    (heading(title))
+                    p class="note" { (note) }
+                    @if let Some(code) = code { div class="qr-link" { (maud::PreEscaped(code)) } }
+                    (copyable(cx, text))
+                }
+            }
+        }
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
     }
@@ -605,6 +659,20 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use paapeos_core::presentation::ui::{Column, Status};
 
+    #[test]
+    fn a_secret_is_shown_as_text_and_as_a_qr_code() {
+        let block = Block::Secret {
+            title: "Configuration for phone".into(),
+            note: "Shown once".into(),
+            text: "[Interface]\nPrivateKey = KEY".into(),
+            qr: true,
+        };
+        let html = with_cx(None, |cx| super::block(cx, &block).into_string());
+        assert!(html.contains("<svg"), "{html}");
+        assert!(html.contains("PrivateKey = KEY"));
+        assert!(html.contains("Shown once"));
+    }
+
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();
         let sections = paapeos_core::sections::SectionCatalog::default();
@@ -693,16 +761,17 @@ mod tests {
     fn a_restart_asks_for_confirmation_and_needs_a_session() {
         let command = Cell::Command {
             label: "Restart".to_string(),
-            command: Command::RestartWorkload {
-                kind: paapeos_core::model::WorkloadKind::Deployment,
-                namespace: "web".to_string(),
-                name: "blog".to_string(),
-            },
+            command: Command::restart(
+                paapeos_core::model::WorkloadKind::Service,
+                &paapeos_core::model::WorkloadRef::new("cluster", "web", "blog"),
+            ),
         };
         let html = with_cx(Some("token"), |cx| cell(cx, &command, None)).into_string();
         assert!(html.contains("<details class=\"confirm\">"));
         assert!(html.contains("Restart web/blog?"));
         assert!(html.contains("name=\"csrf\" value=\"token\""));
+        assert!(html.contains("name=\"source\" value=\"cluster\""));
+        assert!(html.contains("name=\"kind\" value=\"service\""));
         let html = with_cx(None, |cx| cell(cx, &command, None)).into_string();
         assert!(!html.contains("<form"));
     }

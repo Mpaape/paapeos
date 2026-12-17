@@ -9,9 +9,11 @@ use paapeos_core::model::{
     DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, Pool, Principal,
     Workload, WorkloadKind, WorkloadRef,
 };
-use paapeos_core::ports::{AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult};
+use paapeos_core::ports::{
+    AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced,
+};
 use paapeos_core::presentation::ui::Screen;
-use paapeos_core::section::{Failure, FailureKind};
+use paapeos_core::section::{join, Failure, FailureKind, Joinable, SourceOutcome};
 use paapeos_core::service::{Capability, ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
@@ -27,12 +29,21 @@ pub mod audit;
 pub mod comms;
 pub mod credentials;
 pub mod device_login;
+pub mod domains;
 pub mod events;
+pub mod games;
+pub mod home;
+pub mod messages;
+pub mod network;
+pub mod personal;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
 pub mod shell;
 pub mod sso;
+pub mod studio;
+pub mod study;
+pub mod workloads;
 
 pub use paapeos_core::ports::Providers;
 
@@ -339,6 +350,12 @@ pub struct Service {
     shell: Option<Arc<shell::Shell>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
+    /// The smart home: `[home]` and the last read (ADR 26).
+    home: home::HomePart,
+    /// Where study decks and cards are kept (ADR 26).
+    study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
+    /// The Studio's workflows, presets, engines and projects (ADR 29).
+    studio: studio::Studio,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -358,6 +375,75 @@ where
             Err(_) => Section::Failed(Failure::new(FailureKind::Timeout, "timed out")),
         },
     }
+}
+
+/// Asks every source in `list` with `call`, each under the time limit and
+/// all at once, and joins their answers for `part` (ADR 24): the items of
+/// every source that answered, and how each one did.
+async fn joined<'a, P, T, F, Fut>(
+    list: &'a [Sourced<P>],
+    part: &str,
+    limit: Duration,
+    call: F,
+) -> (Section<T>, Vec<SourceOutcome>)
+where
+    P: ?Sized,
+    T: Joinable,
+    F: Fn(&'a Sourced<P>) -> Fut,
+    Fut: Future<Output = ProviderResult<T>>,
+{
+    let results = join_all(list.iter().map(|source| {
+        let call = call(source);
+        async move { (source.source.clone(), section(Some(call), limit).await) }
+    }))
+    .await;
+    join(part, results)
+}
+
+/// Every workload of every source, each with the id of the source it came
+/// from.
+async fn all_workloads(
+    providers: &Providers,
+    limit: Duration,
+) -> (Section<Vec<Workload>>, Vec<SourceOutcome>) {
+    joined(
+        &providers.cluster,
+        "workloads",
+        limit,
+        |source| async move {
+            let mut workloads = source.workloads().await?;
+            for workload in &mut workloads {
+                workload.source.clone_from(&source.source);
+            }
+            Ok(workloads)
+        },
+    )
+    .await
+}
+
+/// Attention items for the sources that failed while others answered: a
+/// part that failed altogether is reported by the part itself.
+fn partial_failures(
+    outcomes: &[SourceOutcome],
+    module_of: impl Fn(&str) -> Module,
+) -> Vec<Attention> {
+    outcomes
+        .iter()
+        .filter_map(|outcome| {
+            let failure = outcome.section.failure()?;
+            let others_answered = outcomes
+                .iter()
+                .any(|other| other.part == outcome.part && other.section.ready().is_some());
+            others_answered.then(|| Attention {
+                kind: AttentionKind::Provider,
+                severity: Health::Degraded,
+                title: format!("{} · {}", outcome.source, outcome.part),
+                detail: failure.message.clone(),
+                module: module_of(&outcome.part),
+                suggestion: None,
+            })
+        })
+        .collect()
 }
 
 impl Service {
@@ -391,6 +477,9 @@ impl Service {
             events: None,
             shell: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
+            home: home::HomePart::default(),
+            study: None,
+            studio: studio::Studio::default(),
         }
     }
 
@@ -470,6 +559,14 @@ impl Service {
         secret: &str,
         capability: Capability,
     ) -> Result<serde_json::Value, apps::AppError> {
+        // Personal data is never an app's to read, whatever it was granted
+        // (ADR 25).
+        if capability.personal() {
+            return Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::NotGranted,
+                "personal data is never read by apps",
+            )));
+        }
         let Some(apps) = &self.apps else {
             return Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::Off,
@@ -514,6 +611,14 @@ impl Service {
             Capability::Downloads => json(serde_json::to_value(self.media().await.downloads)),
             Capability::Wanted => json(serde_json::to_value(self.media().await.wanted)),
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
+            // What the house is like, without the actions of any person.
+            Capability::Home => json(serde_json::to_value(self.home(None).await.home)),
+            Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
+            // An inbox is its person's, never an app's (ADR 26).
+            Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                "a person's messages are never given to an app",
+            ))),
             _ => Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::NotFound,
                 "this build has no such capability",
@@ -598,13 +703,35 @@ impl Service {
         self
     }
 
-    /// Whether `caller` may restart workloads of `namespace`: an operator,
-    /// a namespace in `[actions] restart_namespaces`, and a service that can.
-    pub fn may_restart(&self, caller: Option<&Principal>, namespace: &str) -> bool {
+    /// Whether `caller` may restart workloads of `scope` in `source`: an
+    /// operator, a scope allowed for that source in `[actions]`, and a
+    /// service that can restart its workloads.
+    pub fn may_restart(&self, caller: Option<&Principal>, source: &str, scope: &str) -> bool {
         caller.is_some_and(|caller| caller.role.may_act())
-            && self.providers.control.is_some()
+            && self.control_of(source).is_some()
             && self.audit_log.is_some()
-            && self.actions.may_restart_in(namespace)
+            && self.actions.may_restart_in(source, scope)
+    }
+
+    /// `workload`, with the source filled in when it names none and one
+    /// service can restart workloads: what a client of one source at a time
+    /// (before ADR 24) sends.
+    #[must_use]
+    pub fn with_source(&self, mut workload: WorkloadRef) -> WorkloadRef {
+        if workload.source.is_empty() && self.providers.control.len() == 1 {
+            workload
+                .source
+                .clone_from(&self.providers.control[0].source);
+        }
+        workload
+    }
+
+    /// What restarts the workloads of `source`, if it can.
+    fn control_of(
+        &self,
+        source: &str,
+    ) -> Option<&Sourced<dyn paapeos_core::ports::WorkloadControl>> {
+        self.providers.control.iter().find(|c| c.source == source)
     }
 
     /// Why `actor` may not restart `workload` now, if they may not: the
@@ -633,30 +760,52 @@ impl Service {
                 )
                 .needs("kind"),
             )
-        } else if !workload.is_valid() {
-            Some(
-                ErrorBody::new(
-                    ErrorKind::Invalid,
-                    "the namespace or the name is not a valid cluster name",
-                )
-                .needs("namespace"),
-            )
-        } else if !self.actions.may_restart_in(&workload.namespace) {
-            Some(
-                ErrorBody::new(
-                    ErrorKind::Forbidden,
-                    format!(
-                        "restarting workloads of namespace \"{}\" is not allowed: add it to [actions] restart_namespaces",
-                        workload.namespace
-                    ),
-                )
-                .needs("[actions] restart_namespaces"),
-            )
-        } else if self.providers.control.is_none() {
+        } else if self.providers.control.is_empty() {
             Some(
                 ErrorBody::new(
                     ErrorKind::NotConfigured,
                     "no configured service can restart workloads",
+                )
+                .needs("a service that can restart workloads"),
+            )
+        } else if workload.source.is_empty() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    "say which source the workload is in: several services can restart workloads",
+                )
+                .needs("source"),
+            )
+        } else if !workload.is_valid() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    "the source, the scope or the name is not a valid name",
+                )
+                .needs("scope"),
+            )
+        } else if !self
+            .actions
+            .may_restart_in(&workload.source, &workload.scope)
+        {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    format!(
+                        "restarting workloads of \"{}\" in \"{}\" is not allowed: add it to [actions.allowed_scopes] {} (restart_namespaces is the older key)",
+                        workload.scope, workload.source, workload.source
+                    ),
+                )
+                .needs("[actions.allowed_scopes]"),
+            )
+        } else if self.control_of(&workload.source).is_none() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::NotConfigured,
+                    format!(
+                        "the service \"{}\" cannot restart workloads",
+                        workload.source
+                    ),
                 )
                 .needs("a service that can restart workloads"),
             )
@@ -690,8 +839,9 @@ impl Service {
         &self,
         actor: &Principal,
         kind: WorkloadKind,
-        workload: WorkloadRef,
+        mut workload: WorkloadRef,
     ) -> Result<AuditEvent, ActionError> {
+        workload = self.with_source(workload);
         let Some(audit) = &self.audit_log else {
             return Err(ActionError::NotAudited(
                 "no audit log is configured, so no action is carried out".to_string(),
@@ -738,7 +888,7 @@ impl Service {
         let refusal = self
             .restart_refusal(actor, kind, &workload)
             .map(|refusal| refusal.message);
-        let control = match (refusal, &self.providers.control) {
+        let control = match (refusal, self.control_of(&workload.source)) {
             (None, Some(control)) => control,
             (refusal, _) => {
                 let refused = event(AuditOutcome::Refused(refusal.unwrap_or_default()));
@@ -888,18 +1038,43 @@ impl Service {
 
     async fn load_overview(&self) -> Overview {
         let p = &self.providers;
-        let (machines, alerts, checks, apps, agents, network, jobs, pools, disks) = tokio::join!(
-            section(p.machines.as_ref().map(|m| m.machines()), self.limit),
-            section(p.alerts.as_ref().map(|a| a.alerts()), self.limit),
-            section(p.checks.as_ref().map(|c| c.checks()), self.limit),
+        let limit = self.limit;
+        let (
+            (machines, from_machines),
+            (alerts, from_alerts),
+            (checks, from_checks),
+            apps,
+            agents,
+            network,
+            (jobs, from_jobs),
+            (pools, from_pools),
+            (disks, from_disks),
+            workloads,
+        ) = tokio::join!(
+            joined(&p.machines, "machines", limit, |m| m.machines()),
+            joined(&p.alerts, "alerts", limit, |a| a.alerts()),
+            joined(&p.checks, "checks", limit, |c| c.checks()),
             self.apps(),
             self.agents(),
             self.network(),
-            section(p.cluster.as_ref().map(|c| c.jobs()), self.limit),
-            section(p.machines.as_ref().map(|m| m.pools()), self.limit),
-            section(p.machines.as_ref().map(|m| m.disks()), self.limit),
+            joined(&p.cluster, "jobs", limit, |c| c.jobs()),
+            joined(&p.machines, "pools", limit, |m| m.pools()),
+            joined(&p.machines, "disks", limit, |m| m.disks()),
+            self.workload_attention(),
         );
+        let mut sources = from_machines;
+        sources.extend(from_alerts);
+        sources.extend(from_checks);
+        sources.extend(from_jobs);
+        sources.extend(from_pools);
+        sources.extend(from_disks);
         let mut attention = attention(&machines, &alerts, &checks, &apps);
+        attention.extend(partial_failures(&sources, |part| match part {
+            "alerts" | "checks" => Module::Monitoring,
+            "pools" | "disks" => Module::Storage,
+            _ => Module::Infra,
+        }));
+        attention.extend(workloads);
         attention.extend(agent_attention(&agents));
         attention.extend(dns_attention(&network.dns));
         attention.extend(job_attention(&jobs));
@@ -922,6 +1097,7 @@ impl Service {
             checks,
             machines,
             apps,
+            sources,
         }
     }
 
@@ -941,11 +1117,7 @@ impl Service {
         }
         let wanted = self.declared_agents.iter().any(|a| a.workload.is_some());
         let workloads = if wanted {
-            section(
-                self.providers.cluster.as_ref().map(|c| c.workloads()),
-                self.limit,
-            )
-            .await
+            all_workloads(&self.providers, self.limit).await.0
         } else {
             Section::NotConfigured
         };
@@ -991,16 +1163,22 @@ impl Service {
     }
 
     async fn load_network(&self) -> Network {
-        let cluster = self.providers.cluster.as_ref();
-        let (dns, load_balancers, ingresses) = tokio::join!(
+        let cluster = &self.providers.cluster;
+        let (dns, (load_balancers, mut sources), (ingresses, from_ingresses)) = tokio::join!(
             self.dns_cache.get(|| self.compare_dns()),
-            section(cluster.map(|c| c.load_balancers()), self.limit),
-            section(cluster.map(|c| c.ingresses()), self.limit),
+            joined(cluster, "load_balancers", self.limit, |c| c
+                .load_balancers()),
+            joined(cluster, "ingresses", self.limit, |c| c.ingresses()),
         );
+        sources.extend(from_ingresses);
         Network {
             dns,
             load_balancers,
             ingresses,
+            sources,
+            filters: self.filter_views().await,
+            access: self.access_views().await,
+            firewalls: self.firewall_views().await,
         }
     }
 
@@ -1070,10 +1248,9 @@ impl Service {
                 health: Health::Unknown,
             })
             .collect();
-        let discovered = section(
-            self.providers.cluster.as_ref().map(|c| c.exposed_apps()),
-            self.limit,
-        )
+        let (discovered, _) = joined(&self.providers.cluster, "apps", self.limit, |c| {
+            c.exposed_apps()
+        })
         .await;
         match discovered {
             Section::Ready(found) => {
@@ -1108,17 +1285,27 @@ impl Service {
 
     async fn load_infra(&self) -> Infra {
         let p = &self.providers;
-        let (machines, nodes, workloads, jobs) = tokio::join!(
-            section(p.machines.as_ref().map(|m| m.machines()), self.limit),
-            section(p.cluster.as_ref().map(|c| c.nodes()), self.limit),
-            section(p.cluster.as_ref().map(|c| c.workloads()), self.limit),
-            section(p.cluster.as_ref().map(|c| c.jobs()), self.limit),
+        let limit = self.limit;
+        let (
+            (machines, mut sources),
+            (nodes, from_nodes),
+            (workloads, from_workloads),
+            (jobs, from_jobs),
+        ) = tokio::join!(
+            joined(&p.machines, "machines", limit, |m| m.machines()),
+            joined(&p.cluster, "nodes", limit, |c| c.nodes()),
+            all_workloads(p, limit),
+            joined(&p.cluster, "jobs", limit, |c| c.jobs()),
         );
+        sources.extend(from_nodes);
+        sources.extend(from_workloads);
+        sources.extend(from_jobs);
         Infra {
             machines,
             nodes,
             workloads,
             jobs,
+            sources,
         }
     }
 
@@ -1129,19 +1316,30 @@ impl Service {
 
     async fn load_storage(&self) -> Storage {
         let p = &self.providers;
-        let (filesystems, pools, disks, claims, volumes) = tokio::join!(
-            section(p.machines.as_ref().map(|m| m.filesystems()), self.limit),
-            section(p.machines.as_ref().map(|m| m.pools()), self.limit),
-            section(p.machines.as_ref().map(|m| m.disks()), self.limit),
-            section(p.cluster.as_ref().map(|c| c.claims()), self.limit),
-            section(p.volumes.as_ref().map(|v| v.volumes()), self.limit),
+        let limit = self.limit;
+        let (
+            (filesystems, mut sources),
+            (pools, from_pools),
+            (disks, from_disks),
+            (claims, from_claims),
+            (volumes, from_volumes),
+        ) = tokio::join!(
+            joined(&p.machines, "filesystems", limit, |m| m.filesystems()),
+            joined(&p.machines, "pools", limit, |m| m.pools()),
+            joined(&p.machines, "disks", limit, |m| m.disks()),
+            joined(&p.cluster, "claims", limit, |c| c.claims()),
+            joined(&p.volumes, "volumes", limit, |v| v.volumes()),
         );
+        for more in [from_pools, from_disks, from_claims, from_volumes] {
+            sources.extend(more);
+        }
         Storage {
             filesystems,
             pools,
             disks,
             claims,
             volumes,
+            sources,
         }
     }
 
@@ -1152,11 +1350,16 @@ impl Service {
 
     async fn load_monitoring(&self) -> Monitoring {
         let p = &self.providers;
-        let (alerts, checks) = tokio::join!(
-            section(p.alerts.as_ref().map(|a| a.alerts()), self.limit),
-            section(p.checks.as_ref().map(|c| c.checks()), self.limit),
+        let ((alerts, mut sources), (checks, from_checks)) = tokio::join!(
+            joined(&p.alerts, "alerts", self.limit, |a| a.alerts()),
+            joined(&p.checks, "checks", self.limit, |c| c.checks()),
         );
-        Monitoring { alerts, checks }
+        sources.extend(from_checks);
+        Monitoring {
+            alerts,
+            checks,
+            sources,
+        }
     }
 
     /// The machine learning module, reused for a few seconds so that every reader shares one load.
@@ -1228,13 +1431,30 @@ impl Service {
             Module::Infra => {
                 let caller = tx.caller;
                 let restartable = |workload: &Workload| {
-                    workload.kind.parse::<WorkloadKind>().is_ok()
-                        && self.may_restart(caller, &workload.namespace)
+                    WorkloadKind::ALL.contains(&workload.kind)
+                        && workload.can(paapeos_core::model::WorkloadVerb::Restart)
+                        && self.may_restart(caller, &workload.source, &workload.scope)
                 };
                 screens::infra(tx, &self.infra().await, &restartable)
             }
             Module::Storage => screens::storage(tx, &self.storage().await),
-            Module::Network => screens::network(tx, &self.network().await),
+            Module::Network => {
+                let data = self.network().await;
+                let mut screen = screens::network(tx, &data);
+                let may_act = self.may_act_on_network(tx.caller);
+                let mut blocks =
+                    screens::network::services(tx, &data.filters, &data.access, may_act);
+                let alone = blocks.is_empty();
+                blocks.extend(screens::network::firewall::blocks(
+                    tx,
+                    &data.firewalls,
+                    paapeos_core::model::time::now_unix(),
+                    alone,
+                ));
+                blocks.append(&mut screen.blocks);
+                screen.blocks = blocks;
+                screen
+            }
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),
@@ -1416,10 +1636,14 @@ impl Service {
 }
 
 fn find_workload(workloads: Option<&[Workload]>, reference: &str) -> Option<Workload> {
-    let (namespace, name) = reference.split_once('/')?;
+    let (source, scope, name) = paapeos_core::config::agent_workload(reference)?;
     workloads?
         .iter()
-        .find(|workload| workload.namespace == namespace && workload.name == name)
+        .find(|workload| {
+            source.is_none_or(|source| workload.source == source)
+                && workload.scope == scope
+                && workload.name == name
+        })
         .cloned()
 }
 
@@ -1488,6 +1712,7 @@ fn agent_attention(agents: &Section<Vec<Agent>>) -> Vec<Attention> {
             title: "agents".to_string(),
             detail: error.to_string(),
             module: Module::Agents,
+            suggestion: None,
         });
     }
     for agent in agents.ready().into_iter().flatten() {
@@ -1498,6 +1723,7 @@ fn agent_attention(agents: &Section<Vec<Agent>>) -> Vec<Attention> {
                 title: agent.name.clone(),
                 detail: agent.workload_ref.clone().unwrap_or_default(),
                 module: Module::Agents,
+                suggestion: None,
             });
         }
     }
@@ -1516,6 +1742,7 @@ fn dns_attention(dns: &Section<Dns>) -> Vec<Attention> {
             title: resolver.name.clone(),
             detail: resolver.address.clone(),
             module: Module::Network,
+            suggestion: None,
         });
     }
     for name in &dns.names {
@@ -1543,6 +1770,7 @@ fn dns_attention(dns: &Section<Dns>) -> Vec<Attention> {
             title: name.name.clone(),
             detail: missing.join(", "),
             module: Module::Network,
+            suggestion: None,
         });
     }
     items
@@ -1562,6 +1790,7 @@ fn job_attention(jobs: &Section<Jobs>) -> Vec<Attention> {
             title: format!("{}/{}", job.namespace, job.name),
             detail: job.last_failure.clone().unwrap_or_default(),
             module: Module::Infra,
+            suggestion: None,
         });
     }
     for job in jobs.failed.iter().filter(|j| j.owner.is_none()) {
@@ -1571,6 +1800,7 @@ fn job_attention(jobs: &Section<Jobs>) -> Vec<Attention> {
             title: format!("{}/{}", job.namespace, job.name),
             detail: job.reason.clone().unwrap_or_default(),
             module: Module::Infra,
+            suggestion: None,
         });
     }
     items
@@ -1588,6 +1818,7 @@ fn storage_attention(pools: &Section<Vec<Pool>>, disks: &Section<Vec<Disk>>) -> 
                 title: format!("{} · {}", pool.machine, pool.name),
                 detail: pool.state.clone(),
                 module: Module::Storage,
+                suggestion: None,
             });
         }
     }
@@ -1600,6 +1831,7 @@ fn storage_attention(pools: &Section<Vec<Pool>>, disks: &Section<Vec<Disk>>) -> 
                 title: format!("{} · {}", disk.machine, disk.device),
                 detail: disk.model.clone().unwrap_or_default(),
                 module: Module::Storage,
+                suggestion: None,
             });
         }
     }
@@ -1639,6 +1871,7 @@ fn attention(
                 title: name.to_string(),
                 detail: error.to_string(),
                 module,
+                suggestion: None,
             });
         }
     };
@@ -1657,6 +1890,7 @@ fn attention(
             title: alert.name.clone(),
             detail: alert.summary.clone(),
             module: Module::Monitoring,
+            suggestion: None,
         });
     }
     for machine in machines.ready().into_iter().flatten().filter(|m| !m.up) {
@@ -1666,6 +1900,7 @@ fn attention(
             title: machine.name.clone(),
             detail: machine.instance.clone(),
             module: Module::Infra,
+            suggestion: None,
         });
     }
     for check in checks.ready().into_iter().flatten().filter(|c| !c.healthy) {
@@ -1675,6 +1910,7 @@ fn attention(
             title: check.name.clone(),
             detail: check.group.clone(),
             module: Module::Monitoring,
+            suggestion: None,
         });
     }
     for app in apps
@@ -1689,6 +1925,7 @@ fn attention(
             title: app.name.clone(),
             detail: app.url.clone(),
             module: Module::Apps,
+            suggestion: None,
         });
     }
     items
@@ -1698,7 +1935,9 @@ fn attention(
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use paapeos_core::model::{ClusterNode, Filesystem, Role, VaultStatus, VolumeClaim};
+    use paapeos_core::model::{
+        ClusterNode, Filesystem, Role, VaultStatus, VolumeClaim, WorkloadVerb,
+    };
     use paapeos_core::ports::{
         AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, ProviderError,
         VaultProvider, WorkloadControl,
@@ -1898,14 +2137,17 @@ mod tests {
     #[tokio::test]
     async fn a_machine_down_and_a_failing_check_need_attention() {
         let providers = Providers {
-            machines: Some(Arc::new(FixedMachines(Ok(vec![
-                machine("a", true),
-                machine("b", false),
-            ])))),
-            checks: Some(Arc::new(FixedChecks(vec![
-                check("ok", true),
-                check("bad", false),
-            ]))),
+            machines: vec![Sourced::new(
+                "metrics",
+                Arc::new(FixedMachines(Ok(vec![
+                    machine("a", true),
+                    machine("b", false),
+                ]))),
+            )],
+            checks: vec![Sourced::new(
+                "checks",
+                Arc::new(FixedChecks(vec![check("ok", true), check("bad", false)])),
+            )],
             ..Providers::default()
         };
         let overview = service(providers).overview().await;
@@ -1928,9 +2170,12 @@ mod tests {
     #[tokio::test]
     async fn a_provider_error_is_shown_instead_of_data() {
         let providers = Providers {
-            machines: Some(Arc::new(FixedMachines(Err(ProviderError::Unreachable(
-                "prometheus: connection failed".to_string(),
-            ))))),
+            machines: vec![Sourced::new(
+                "metrics",
+                Arc::new(FixedMachines(Err(ProviderError::Unreachable(
+                    "prometheus: connection failed".to_string(),
+                )))),
+            )],
             ..Providers::default()
         };
         let overview = service(providers).overview().await;
@@ -2069,19 +2314,20 @@ mod tests {
         workloads: Vec<Workload>,
     ) -> Service {
         let providers = Providers {
-            cluster: Some(Arc::new(FixedCluster(workloads))),
-            control: Some(control.clone()),
+            cluster: vec![Sourced::new("cluster", Arc::new(FixedCluster(workloads)))],
+            control: vec![Sourced::new("cluster", control.clone())],
             ..Providers::default()
         };
         Service::new(providers, Vec::new(), Duration::from_millis(200))
             .with_actions(Actions {
                 restart_namespaces: vec!["web".to_string()],
+                ..Actions::default()
             })
             .with_audit(audit)
     }
 
     fn site() -> WorkloadRef {
-        "web/site".parse().unwrap()
+        "cluster/web/site".parse().unwrap()
     }
 
     #[test]
@@ -2122,14 +2368,14 @@ mod tests {
         let viewer = principal("tv", Role::Viewer);
         for _ in 0..3 {
             let event = service
-                .restart(&viewer, WorkloadKind::Deployment, site())
+                .restart(&viewer, WorkloadKind::Service, site())
                 .await
                 .unwrap();
             assert_eq!(event.outcome.slug(), "refused");
         }
         for _ in 0..50 {
             let error = service
-                .restart(&viewer, WorkloadKind::Deployment, site())
+                .restart(&viewer, WorkloadKind::Service, site())
                 .await
                 .unwrap_err();
             assert!(matches!(error, ActionError::TooMany { .. }), "{error}");
@@ -2143,7 +2389,7 @@ mod tests {
         let event = service
             .restart(
                 &principal("phone", Role::Operator),
-                WorkloadKind::Deployment,
+                WorkloadKind::Service,
                 site(),
             )
             .await
@@ -2159,7 +2405,7 @@ mod tests {
         let event = service
             .restart(
                 &principal("phone", Role::Operator),
-                WorkloadKind::Deployment,
+                WorkloadKind::Service,
                 site(),
             )
             .await
@@ -2167,8 +2413,8 @@ mod tests {
         assert_eq!(event.outcome, AuditOutcome::Succeeded);
         assert_eq!(event.actor, "phone");
         assert_eq!(event.action, RESTART_ACTION);
-        assert_eq!(event.target, "Deployment web/site");
-        assert_eq!(control.calls(), vec!["Deployment web/site"]);
+        assert_eq!(event.target, "service cluster/web/site");
+        assert_eq!(control.calls(), vec!["service cluster/web/site"]);
         let log = store.recent(10).await.unwrap();
         let outcomes: Vec<&str> = log.iter().map(|event| event.outcome.slug()).collect();
         assert_eq!(outcomes, vec!["succeeded", "requested"]);
@@ -2182,7 +2428,7 @@ mod tests {
         let viewer = service
             .restart(
                 &principal("tv", Role::Viewer),
-                WorkloadKind::Deployment,
+                WorkloadKind::Service,
                 site(),
             )
             .await
@@ -2193,8 +2439,8 @@ mod tests {
         let elsewhere = service
             .restart(
                 &principal("phone", Role::Operator),
-                WorkloadKind::StatefulSet,
-                "kube-system/coredns".parse().unwrap(),
+                WorkloadKind::Replicated,
+                "cluster/kube-system/coredns".parse().unwrap(),
             )
             .await
             .unwrap();
@@ -2204,11 +2450,8 @@ mod tests {
         let invalid = service
             .restart(
                 &principal("phone", Role::Operator),
-                WorkloadKind::Deployment,
-                WorkloadRef {
-                    namespace: "web".to_string(),
-                    name: "Site?x=1".to_string(),
-                },
+                WorkloadKind::Service,
+                WorkloadRef::new("cluster", "web".to_string(), "Site?x=1".to_string()),
             )
             .await
             .unwrap();
@@ -2238,7 +2481,7 @@ mod tests {
         let event = service
             .restart(
                 &principal("phone", Role::Operator),
-                WorkloadKind::Deployment,
+                WorkloadKind::Service,
                 site(),
             )
             .await
@@ -2265,34 +2508,42 @@ mod tests {
         let broken = acting_service(&control, Arc::new(BrokenAudit), Vec::new());
         let operator = principal("phone", Role::Operator);
         assert!(broken
-            .restart(&operator, WorkloadKind::Deployment, site())
+            .restart(&operator, WorkloadKind::Service, site())
             .await
             .is_err());
         let providers = Providers {
-            control: Some(control.clone()),
+            control: vec![Sourced::new("cluster", control.clone())],
             ..Providers::default()
         };
         let unaudited = Service::new(providers, Vec::new(), Duration::from_millis(200))
             .with_actions(Actions {
                 restart_namespaces: vec!["web".to_string()],
+                ..Actions::default()
             });
         assert!(unaudited
-            .restart(&operator, WorkloadKind::Deployment, site())
+            .restart(&operator, WorkloadKind::Service, site())
             .await
             .is_err());
         assert!(control.calls().is_empty());
-        assert!(!unaudited.may_restart(Some(&operator), "web"));
+        assert!(!unaudited.may_restart(Some(&operator), "cluster", "web"));
     }
 
     #[tokio::test]
     async fn the_infra_screen_offers_restarts_only_to_operators() {
         let control = FakeControl::answering(Ok(()));
         let workload = |namespace: &str| Workload {
-            namespace: namespace.to_string(),
+            source: "cluster".to_string(),
+            scope: namespace.to_string(),
             name: "site".to_string(),
-            kind: "Deployment".to_string(),
+            kind: WorkloadKind::Service,
             ready: 1,
             desired: 1,
+            verbs: vec![
+                WorkloadVerb::Restart,
+                WorkloadVerb::Diagnose,
+                WorkloadVerb::Logs,
+            ],
+            rollout: None,
         };
         let service = acting_service(
             &control,
@@ -2413,7 +2664,7 @@ mod tests {
         service
             .restart(
                 &principal("phone", Role::Operator),
-                WorkloadKind::Deployment,
+                WorkloadKind::Service,
                 site(),
             )
             .await
@@ -2421,7 +2672,7 @@ mod tests {
         service
             .restart(
                 &principal("tv", Role::Viewer),
-                WorkloadKind::Deployment,
+                WorkloadKind::Service,
                 site(),
             )
             .await
@@ -2456,13 +2707,23 @@ mod tests {
     #[tokio::test]
     async fn an_agent_follows_its_workload_and_a_missing_one_is_down() {
         let providers = Providers {
-            cluster: Some(Arc::new(FixedCluster(vec![Workload {
-                namespace: "ai".to_string(),
-                name: "assistant".to_string(),
-                kind: "StatefulSet".to_string(),
-                ready: 1,
-                desired: 1,
-            }]))),
+            cluster: vec![Sourced::new(
+                "cluster",
+                Arc::new(FixedCluster(vec![Workload {
+                    source: "cluster".to_string(),
+                    scope: "ai".to_string(),
+                    name: "assistant".to_string(),
+                    kind: WorkloadKind::Replicated,
+                    ready: 1,
+                    desired: 1,
+                    verbs: vec![
+                        WorkloadVerb::Restart,
+                        WorkloadVerb::Diagnose,
+                        WorkloadVerb::Logs,
+                    ],
+                    rollout: None,
+                }])),
+            )],
             ..Providers::default()
         };
         let service = service(providers).with_agents(vec![
@@ -2520,6 +2781,8 @@ mod tests {
                 .collect(),
             names: names.iter().map(|name| name.to_string()).collect(),
             check_app_hosts: true,
+            query_log: false,
+            remote_access: false,
         }
     }
 
@@ -2640,14 +2903,14 @@ mod tests {
         busy.root_size_bytes = Some(100 * 1024 * 1024 * 1024);
         busy.root_avail_bytes = Some(40 * 1024 * 1024 * 1024);
         let providers = Providers {
-            machines: Some(Arc::new(FixedMachines(Ok(vec![
-                busy,
-                machine("node-2", false),
-            ])))),
-            checks: Some(Arc::new(FixedChecks(vec![
-                check("web", true),
-                check("db", false),
-            ]))),
+            machines: vec![Sourced::new(
+                "metrics",
+                Arc::new(FixedMachines(Ok(vec![busy, machine("node-2", false)]))),
+            )],
+            checks: vec![Sourced::new(
+                "checks",
+                Arc::new(FixedChecks(vec![check("web", true), check("db", false)])),
+            )],
             vault: Some(Arc::new(RefusingVault)),
             ..Providers::default()
         };
@@ -2769,8 +3032,8 @@ mod tests {
 
     fn lab() -> Service {
         let providers = Providers {
-            cluster: Some(Arc::new(Lab)),
-            machines: Some(Arc::new(Lab)),
+            cluster: vec![Sourced::new("cluster", Arc::new(Lab))],
+            machines: vec![Sourced::new("metrics", Arc::new(Lab))],
             ..Providers::default()
         };
         Service::new(providers, Vec::new(), Duration::from_millis(200))

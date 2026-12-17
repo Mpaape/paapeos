@@ -29,11 +29,17 @@ use serde_json::json;
 /// The header a browser session sends its CSRF token in, for the JSON API.
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
 
-/// What to restart, as the JSON API and the MCP tool take it.
+/// What to restart, as the JSON API and the MCP tool take it:
+/// `{source, scope, kind, name}`. A client of one source at a time may
+/// leave out `source` and write `namespace` for `scope`; the kind is
+/// neutral (`service`) or the older name (`Deployment`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RestartRequest {
-    pub(crate) namespace: String,
+    #[serde(default)]
+    pub(crate) source: String,
+    #[serde(alias = "namespace")]
+    pub(crate) scope: String,
     pub(crate) kind: String,
     pub(crate) name: String,
 }
@@ -44,19 +50,16 @@ impl RestartRequest {
             .kind
             .parse::<WorkloadKind>()
             .map_err(|e| e.to_string())?;
-        Ok((
-            kind,
-            WorkloadRef {
-                namespace: self.namespace,
-                name: self.name,
-            },
-        ))
+        Ok((kind, WorkloadRef::new(self.source, self.scope, self.name)))
     }
 }
 
 #[derive(Deserialize)]
 pub(crate) struct RestartForm {
-    namespace: String,
+    #[serde(default)]
+    source: String,
+    #[serde(alias = "namespace")]
+    scope: String,
     kind: String,
     name: String,
     #[serde(default)]
@@ -95,7 +98,8 @@ pub(crate) async fn restart_through_catalog(
     workload: WorkloadRef,
 ) -> Restarted {
     let mut arguments = serde_json::Map::new();
-    arguments.insert("namespace".into(), json!(workload.namespace));
+    arguments.insert("source".into(), json!(workload.source));
+    arguments.insert("scope".into(), json!(workload.scope));
     arguments.insert("kind".into(), json!(kind.to_string()));
     arguments.insert("name".into(), json!(workload.name));
     let request = paapeos_core::api::actions::CallRequest {
@@ -163,7 +167,7 @@ pub(crate) async fn api_restart(
         Err(problem) => {
             return error(
                 StatusCode::BAD_REQUEST,
-                &format!("expected {{\"namespace\", \"kind\", \"name\"}}: {problem}"),
+                &format!("expected {{\"source\", \"scope\", \"kind\", \"name\"}}: {problem}"),
             )
         }
     };
@@ -222,7 +226,8 @@ pub(crate) async fn form_restart(
         );
     };
     let request = RestartRequest {
-        namespace: form.namespace,
+        source: form.source,
+        scope: form.scope,
         kind: form.kind,
         name: form.name,
     };
@@ -308,15 +313,28 @@ pub(crate) async fn run_command(
     values: Values,
     server: Option<String>,
 ) -> Ran {
-    if let Command::RestartWorkload {
-        kind,
-        namespace,
-        name,
-    } = command
-    {
-        let workload = WorkloadRef { namespace, name };
+    if let Some((kind, workload)) = command.restart_target() {
         let (status, tone, key, detail) = restart_notice(state, principal, kind, workload).await;
         return Ran::Screen(status, notice(tx, Module::Infra, tone, key, detail));
+    }
+    match command {
+        Command::Network { act } => return network(state, tx, principal, act).await,
+        Command::NetworkForm { source, form } => {
+            return match form.action(&source, &values) {
+                Ok(act) => network(state, tx, principal, act).await,
+                Err(missing) => Ran::Screen(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    notice(
+                        tx,
+                        Module::Network,
+                        Tone::Failed,
+                        "action.refused",
+                        Some(missing.join(", ")),
+                    ),
+                ),
+            };
+        }
+        _ => {}
     }
     if let Command::Call { action, arguments } = command {
         return call_from_screen(state, tx, principal, &action, arguments, values).await;
@@ -409,6 +427,68 @@ pub(crate) async fn run_command(
         _ => Ran::Screen(
             StatusCode::BAD_REQUEST,
             notice(tx, Module::Pool, Tone::Failed, "action.refused", None),
+        ),
+    }
+}
+
+/// Carries out a network action from a screen: the button's confirmation,
+/// or the form's sending, is the person's confirmation.
+async fn network(
+    state: &Shared,
+    tx: &Texts<'_>,
+    principal: &Principal,
+    act: paapeos_core::network::NetworkAction,
+) -> Ran {
+    use paapeos_core::network::{ActionAnswer as ActionAnswerParts, ActionRequest, NetworkAction};
+    let back = match &act {
+        NetworkAction::PauseFiltering { .. } | NetworkAction::ResumeFiltering { .. } => {
+            Target::Module {
+                module: Module::Network,
+            }
+        }
+        NetworkAction::EnrolDevice { source, .. } | NetworkAction::RevokePeer { source, .. } => {
+            Target::NetworkAccess {
+                source: source.clone(),
+            }
+        }
+        other => Target::NetworkFilter {
+            source: other.source().to_string(),
+        },
+    };
+    let request = ActionRequest {
+        action: act,
+        confirm: true,
+    };
+    match state.service.network_act(principal, request).await {
+        // A new device's configuration: drawn once, from this answer only.
+        Ok(ActionAnswerParts {
+            enrolment: Some(enrolment),
+            ..
+        }) => Ran::Screen(
+            StatusCode::OK,
+            paapeos_app::screens::network::access::enrolled(tx, &enrolment),
+        ),
+        Ok(answer) if answer.event.outcome == AuditOutcome::Succeeded => Ran::Done(back),
+        Ok(answer) => {
+            let (tone, key, reason) = describe(&answer.event);
+            Ran::Screen(
+                status_of(&answer.event.outcome),
+                notice(tx, Module::Network, tone, key, reason.map(str::to_string)),
+            )
+        }
+        Err(ActionError::TooMany { .. }) => Ran::Screen(
+            StatusCode::TOO_MANY_REQUESTS,
+            notice(tx, Module::Network, Tone::Failed, "action.too_many", None),
+        ),
+        Err(problem) => Ran::Screen(
+            StatusCode::SERVICE_UNAVAILABLE,
+            notice(
+                tx,
+                Module::Network,
+                Tone::Failed,
+                "action.not_audited",
+                Some(problem.to_string()),
+            ),
         ),
     }
 }

@@ -60,7 +60,7 @@ A screen is a list of generic blocks, built by the kernel and already translated
 
 ## Limits
 
-- `machines`, `alerts`, `checks`, `cluster`, `volumes` and `vault` take one service each. `models`, `code`, `media`, `downloads`, `wanted` and `requests` take any number.
+- Every capability but `vault` takes any number of services. For `machines`, `alerts`, `checks`, `cluster` and `volumes`, the use cases ask each service and join the answers: a part is ready when one source answered, every aggregate says how each source did (`sources`), and a source that fails while the others answer is a notice and an attention item, not a blank part ([ADR 24](../adr/0024-neutral-workloads.md)). Workloads carry the id of the service that reports them (`source/scope/name`), so two clusters, or a cluster and a container engine, show side by side.
 - The health shown on the map is "the address answered". It does not yet say whether the adapter could read data; the module screens show that.
 
 ## The inventory

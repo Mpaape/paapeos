@@ -217,6 +217,111 @@ impl<T> Section<T> {
     }
 }
 
+/// How one source answered for one part of a module, when several
+/// services feed the same part (ADR 24): `Ready` with how many items it
+/// gave, or `Failed` with its own error, while the others still show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceOutcome {
+    /// The `[[services]]` id of the source.
+    pub source: String,
+    /// The part of the module, such as `workloads` or `alerts`.
+    pub part: String,
+    /// What it gave: how many items, or why it failed.
+    pub section: Section<usize>,
+}
+
+/// What can be put together from several sources.
+pub trait Joinable {
+    /// How many items it holds.
+    fn count(&self) -> usize;
+    /// Adds another source's items to these.
+    fn absorb(&mut self, other: Self);
+}
+
+impl<T> Joinable for Vec<T> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn absorb(&mut self, other: Self) {
+        self.extend(other);
+    }
+}
+
+/// Joins what several sources gave for one `part` into one section, and
+/// says how each answered.
+///
+/// The section is ready with every ready source's items, in source order,
+/// when at least one source is ready; failed when every configured source
+/// failed (with the first failure, named by its source when there are
+/// several); not configured when no source is. A source that is not
+/// configured for this part (its adapter does not provide it) is left out.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::section::{join, Failure};
+/// use paapeos_core::Section;
+///
+/// let (joined, outcomes) = join("alerts", vec![
+///     ("a".to_string(), Section::Ready(vec![1, 2])),
+///     ("b".to_string(), Section::Failed(Failure::from("b: HTTP 500"))),
+/// ]);
+/// assert_eq!(joined, Section::Ready(vec![1, 2]));
+/// assert_eq!(outcomes[0].section, Section::Ready(2));
+/// assert_eq!(outcomes[1].section.error(), Some("b: HTTP 500"));
+///
+/// let (none, outcomes) = join::<Vec<u8>>("alerts", Vec::new());
+/// assert_eq!(none, Section::NotConfigured);
+/// assert!(outcomes.is_empty());
+/// ```
+pub fn join<T: Joinable>(
+    part: &str,
+    results: Vec<(String, Section<T>)>,
+) -> (Section<T>, Vec<SourceOutcome>) {
+    let configured = results
+        .iter()
+        .filter(|(_, section)| section.is_configured())
+        .count();
+    let mut joined: Option<T> = None;
+    let mut first_failure: Option<Failure> = None;
+    let mut outcomes = Vec::new();
+    for (source, section) in results {
+        let outcome = match section {
+            Section::NotConfigured => continue,
+            Section::Ready(items) => {
+                let count = items.count();
+                match &mut joined {
+                    Some(all) => all.absorb(items),
+                    None => joined = Some(items),
+                }
+                Section::Ready(count)
+            }
+            Section::Failed(failure) => {
+                if first_failure.is_none() {
+                    let mut named = failure.clone();
+                    if configured > 1 {
+                        named.message = format!("{source}: {}", failure.message);
+                    }
+                    first_failure = Some(named);
+                }
+                Section::Failed(failure)
+            }
+        };
+        outcomes.push(SourceOutcome {
+            source,
+            part: part.to_string(),
+            section: outcome,
+        });
+    }
+    let section = match (joined, first_failure) {
+        (Some(all), _) => Section::Ready(all),
+        (None, Some(failure)) => Section::Failed(failure),
+        (None, None) => Section::NotConfigured,
+    };
+    (section, outcomes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

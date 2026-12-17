@@ -1,0 +1,10 @@
+{
+  "count": 3,
+  "next": null,
+  "previous": null,
+  "results": [
+    { "id": 12, "date": "2026-12-08", "weight": "80.40", "user": 1 },
+    { "id": 13, "date": "2026-12-15", "weight": "80.10", "user": 1 },
+    { "id": 11, "date": "2026-12-01", "weight": "80.30", "user": 1 }
+  ]
+}

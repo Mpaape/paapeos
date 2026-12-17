@@ -3,7 +3,8 @@
 The outbound adapters of paapeOS: each module talks to one real service
 (Prometheus, Alertmanager, Gatus, Kubernetes, Vaultwarden, Forgejo, Plex,
 Sonarr, Radarr, qBittorrent, Seerr, OpenAI-compatible model servers, Hugging
-Face hubs, Hangar, DNS resolvers) and implements one or more ports of
+Face hubs, Hangar, DNS resolvers, AdGuard Home, Pi-hole, Headscale, wg-easy,
+OPNsense) and implements one or more ports of
 `paapeos-core`.
 
 ## Place in the architecture
@@ -51,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         url = "http://prometheus.homelab.example:9090"
     "#)?;
     let (providers, services) = registry::build(&config.services, &HttpSettings::default())?;
-    assert!(providers.machines.is_some());
+    assert_eq!(providers.machines.len(), 1);
     assert_eq!(services[0].adapter, "prometheus");
     Ok(())
 }
