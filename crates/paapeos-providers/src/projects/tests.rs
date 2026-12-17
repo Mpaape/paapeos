@@ -223,6 +223,19 @@ async fn a_public_github_repository_is_read_with_no_token() {
         .all(|asked| asked.accept.as_deref() == Some("application/vnd.github+json")));
     let issues = log.iter().find(|a| a.path.ends_with("/issues")).unwrap();
     assert!(issues.query.contains("state=open") && issues.query.contains("per_page=100"));
+    // Only open milestones, the ones due first at the head of the list, so
+    // a long history never pushes the current one past the page limit.
+    let milestones = log
+        .iter()
+        .find(|a| a.path.ends_with("/milestones"))
+        .unwrap();
+    assert!(
+        milestones.query.contains("state=open")
+            && milestones.query.contains("sort=due_on")
+            && milestones.query.contains("direction=asc"),
+        "{}",
+        milestones.query
+    );
 }
 
 #[tokio::test]
@@ -529,6 +542,15 @@ async fn a_forgejo_repository_is_read_with_its_token() {
     assert!(log
         .iter()
         .all(|a| a.authorization.as_deref() == Some("token abc123")));
+    let milestones = log
+        .iter()
+        .find(|a| a.path.ends_with("/milestones"))
+        .unwrap();
+    assert!(
+        milestones.query.contains("state=open"),
+        "{}",
+        milestones.query
+    );
     let issues = log.iter().find(|a| a.path.ends_with("/issues")).unwrap();
     assert!(
         issues.query.contains("type=issues")

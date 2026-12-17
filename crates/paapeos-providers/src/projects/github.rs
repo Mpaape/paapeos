@@ -9,7 +9,8 @@
 //!
 //! - `GET` the repository itself: `html_url`, `description`,
 //!   `default_branch`;
-//! - `GET /milestones?state=all`: `title`, `html_url`, `state`,
+//! - `GET /milestones?state=open&sort=due_on&direction=asc`: `title`,
+//!   `html_url`, `state`,
 //!   `open_issues`, `closed_issues`, `due_on`;
 //! - `GET /issues?state=open`: issues and pull requests together; an entry
 //!   with a `pull_request` key is a pull request and is left out. When the
@@ -368,9 +369,12 @@ impl Host for GitHub {
         let (repo, milestones, issues, pulls, branches, releases) = futures::try_join!(
             repo,
             list(
+                // Only the open ones, the ones due first at the head: the
+                // page limit then cuts the far future, never the current
+                // milestone.
                 at(
                     "/milestones",
-                    &[("state", "all"), ("sort", "due_on"), ("direction", "desc")]
+                    &[("state", "open"), ("sort", "due_on"), ("direction", "asc")]
                 ),
                 MILESTONE_PAGES,
                 "milestone"

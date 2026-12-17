@@ -8,7 +8,7 @@
 //!
 //! - `GET` the repository itself: `html_url`, `description`,
 //!   `default_branch`;
-//! - `GET /milestones?state=all`: `id`, `title`, `state`, `open_issues`,
+//! - `GET /milestones?state=open`: `id`, `title`, `state`, `open_issues`,
 //!   `closed_issues`, `due_on`;
 //! - `GET /issues?state=open&type=issues`: `number`, `title`, `html_url`,
 //!   `state`, `labels[].name`, `milestone.title`. When the page limit cuts
@@ -163,7 +163,7 @@ impl Host for Forgejo {
         let (repo, milestones, issues, pulls, branches, releases) = futures::try_join!(
             repo,
             list(
-                at("/milestones", &[("state", "all")]),
+                at("/milestones", &[("state", "open")]),
                 MILESTONE_PAGES,
                 "milestone"
             ),
