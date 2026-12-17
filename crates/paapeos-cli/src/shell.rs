@@ -207,8 +207,11 @@ const TOOLS: &str = r#"
       source /usr/share/doc/fzf/examples/key-bindings.SHELL_NAME
     fi
   fi
-  command -v zoxide >/dev/null && eval "$(zoxide init --cmd cd SHELL_NAME)"
 "#;
+
+/// The directory changer, which must come after the prompt.
+const ZOXIDE: &str =
+    "  command -v zoxide >/dev/null && eval \"$(zoxide init --cmd cd SHELL_NAME)\"\n";
 
 /// What the shell evaluates when it starts.
 #[must_use]
@@ -254,6 +257,9 @@ pub fn script(kind: ShellKind, config: &ShellConfig, painted: bool) -> String {
                 own()
             );
         }
+    }
+    if on(config.tools) {
+        out.push_str(&ZOXIDE.replace("SHELL_NAME", kind.name()));
     }
     for (name, command) in &config.aliases {
         if valid_alias(name) {

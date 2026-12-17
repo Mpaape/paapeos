@@ -24,10 +24,11 @@ pub const FOOTER_KEYS: &[(&str, &str)] = &[
     ("↑↓", "tui.key.move"),
     ("tab", "tui.key.module"),
     ("enter", "tui.key.open"),
-    ("r", "tui.key.refresh"),
     ("/", "tui.key.filter"),
-    ("y", "tui.key.copy"),
     ("?", "tui.key.help"),
+    ("t", "tui.key.theme"),
+    ("r", "tui.key.refresh"),
+    ("y", "tui.key.copy"),
 ];
 
 /// Every key, for the help.
