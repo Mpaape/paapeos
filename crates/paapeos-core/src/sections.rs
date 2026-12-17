@@ -478,6 +478,8 @@ impl SectionError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionCatalog {
     sections: Vec<SectionDeclaration>,
+    /// Ids left out of the navigation by `[interface]` (ADR 30).
+    hidden: Vec<String>,
 }
 
 impl Default for SectionCatalog {
@@ -485,6 +487,7 @@ impl Default for SectionCatalog {
     fn default() -> SectionCatalog {
         SectionCatalog {
             sections: builtin(),
+            hidden: Vec::new(),
         }
     }
 }
@@ -518,7 +521,38 @@ impl SectionCatalog {
             sections.push(section);
         }
         sections.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
-        Ok(SectionCatalog { sections })
+        Ok(SectionCatalog {
+            sections,
+            hidden: Vec::new(),
+        })
+    }
+
+    /// The same sections laid out as `[interface]` says (ADR 30): each
+    /// given order replaces the declared one, and hidden sections are left
+    /// out of [`SectionCatalog::shown_to`]. [`SectionCatalog::get`] still
+    /// finds a hidden section: its address answers.
+    #[must_use]
+    pub fn laid_out(mut self, interface: &crate::settings::Interface) -> SectionCatalog {
+        for section in &mut self.sections {
+            if let Some(order) = interface.order(section.id.as_str()) {
+                section.order = order;
+            }
+        }
+        self.sections
+            .sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        self.hidden = self
+            .sections
+            .iter()
+            .map(|section| section.id.as_str().to_string())
+            .filter(|id| interface.hidden(id))
+            .collect();
+        self
+    }
+
+    /// Whether `[interface]` leaves the section `id` out of the navigation.
+    #[must_use]
+    pub fn is_hidden(&self, id: &str) -> bool {
+        self.hidden.iter().any(|hidden| hidden == id)
     }
 
     /// Every section, in order.
@@ -549,7 +583,7 @@ impl SectionCatalog {
     pub fn shown_to(&self, caller: Option<&Principal>) -> Vec<SectionDeclaration> {
         self.sections
             .iter()
-            .filter(|section| section.shown_to(caller))
+            .filter(|section| section.shown_to(caller) && !self.is_hidden(section.id.as_str()))
             .cloned()
             .collect()
     }

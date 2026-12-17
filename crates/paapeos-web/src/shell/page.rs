@@ -475,7 +475,12 @@ fn section_name(
 fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
     let lang = input.lang;
     let mut functions: Vec<(&str, &str, &str)> = Vec::new();
-    for section in input.sections.all() {
+    for section in input
+        .sections
+        .all()
+        .iter()
+        .filter(|s| !input.sections.is_hidden(s.id.as_str()))
+    {
         let Some(module) = section.module else {
             continue;
         };

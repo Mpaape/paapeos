@@ -13,6 +13,8 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
+# The router whose state settings replace live (ADR 30).
+tower = { version = "0.5", features = ["util"] }
 axum.workspace = true
 maud.workspace = true
 paapeos-app.workspace = true
@@ -37,4 +39,3 @@ paapeos-store.workspace = true
 reqwest.workspace = true
 toml.workspace = true
 tokio.workspace = true
-tower = { version = "0.5", features = ["util"] }

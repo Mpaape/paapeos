@@ -196,6 +196,44 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(answer_own_probes))
 }
 
+/// A router whose state is replaced while it serves: settings applied live
+/// (ADR 30). Requests already running finish on the state they started
+/// with.
+#[derive(Clone)]
+pub struct Live {
+    current: Arc<std::sync::RwLock<Router>>,
+}
+
+impl Live {
+    /// Serves `state` from now on.
+    pub fn replace(&self, state: AppState) {
+        let next = router(state);
+        if let Ok(mut current) = self.current.write() {
+            *current = next;
+        }
+    }
+}
+
+/// [`router`] over `state`, and the handle that replaces it.
+pub fn live_router(state: AppState) -> (Router, Live) {
+    let live = Live {
+        current: Arc::new(std::sync::RwLock::new(router(state))),
+    };
+    let handle = live.clone();
+    let outer = Router::new().fallback_service(tower::service_fn(move |request: Request| {
+        let inner = handle
+            .current
+            .read()
+            .map(|current| current.clone())
+            .unwrap_or_default();
+        async move {
+            use tower::ServiceExt;
+            inner.oneshot(request).await
+        }
+    }));
+    (outer, live)
+}
+
 /// The headers of a deprecated route (ADR 21), on every answer it gives.
 async fn announce_deprecation(
     deprecation: routes::Deprecation,

@@ -38,13 +38,24 @@ pub struct Settings {
     pub pool_kubernetes: JobRunnerSettings,
     /// Whether the file still uses the deprecated `[providers]` section.
     pub uses_legacy_providers: bool,
+    /// `[settings]`: what may be changed from paapeOS itself (ADR 30).
+    pub policy: paapeos_core::settings::Policy,
 }
 
 impl Settings {
     /// Parses and checks a configuration file.
+    #[cfg(test)]
     pub fn from_toml(raw: &str) -> Result<Settings, ConfigError> {
-        let mut table: toml::Table =
+        let table: toml::Table =
             toml::from_str(raw).map_err(|error| ConfigError::Parse(error.to_string()))?;
+        Settings::from_table(table)
+    }
+
+    /// Checks a parsed file, or the file with the settings changed from
+    /// paapeOS over it (ADR 30): the same reading and the same rules.
+    pub fn from_table(mut table: toml::Table) -> Result<Settings, ConfigError> {
+        let policy: paapeos_core::settings::Policy = section(&mut table, "settings")?;
+        policy.validate().map_err(ConfigError::Invalid)?;
         let server: ServerSettings = section(&mut table, "server")?;
         let http: HttpSettings = section(&mut table, "http")?;
         let auth: AuthSettings = section(&mut table, "auth")?;
@@ -79,6 +90,7 @@ impl Settings {
             state,
             pool_kubernetes,
             uses_legacy_providers,
+            policy,
         })
     }
 }

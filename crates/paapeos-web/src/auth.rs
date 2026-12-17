@@ -1554,6 +1554,57 @@ fn equal(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
+/// The people who sign in, for the settings screens (ADR 30): the same
+/// sessions and credentials the Devices and Programs pages show, ended and
+/// revoked the same way.
+#[paapeos_core::async_trait]
+impl paapeos_app::people::Directory for Auth {
+    fn ways_in(&self) -> paapeos_app::people::WaysIn {
+        paapeos_app::people::WaysIn {
+            tokens: self
+                .tokens
+                .iter()
+                .map(|token| paapeos_app::people::FileToken {
+                    name: token.principal.name.clone(),
+                    role: token.principal.role,
+                })
+                .collect(),
+            provider: self.sso_name.clone().filter(|_| self.sso.is_some()),
+            provider_operators: self
+                .sso
+                .as_ref()
+                .is_some_and(|sso| !sso.config().roles.operator.is_empty()),
+        }
+    }
+
+    async fn sessions(&self, viewer: &Principal) -> Result<Vec<SessionRecord>, String> {
+        self.list(viewer).await
+    }
+
+    async fn end_session(&self, by: &Principal, id: &str) -> Result<Option<AuditEvent>, String> {
+        self.revoke(by, id).await.map_err(|error| error.to_string())
+    }
+
+    async fn credentials(&self, by: &Principal) -> Result<Vec<CredentialRecord>, String> {
+        if self.credentials.is_none() {
+            return Ok(Vec::new());
+        }
+        Auth::credentials(self, by)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn revoke_credential(
+        &self,
+        by: &Principal,
+        id: &str,
+    ) -> Result<Option<AuditEvent>, String> {
+        Auth::revoke_credential(self, by, id)
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
