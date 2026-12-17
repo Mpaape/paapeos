@@ -11,6 +11,7 @@ mod messages;
 mod network;
 mod personal;
 mod pool;
+mod security;
 mod studio;
 mod study;
 mod types;
@@ -22,6 +23,7 @@ pub use home::HomeActed;
 pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
+pub use security::HouseAuthority;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
 
 use paapeos_core::api::{

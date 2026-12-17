@@ -14,12 +14,14 @@ pub mod network;
 pub mod parity;
 pub mod pool;
 pub mod render;
+pub mod security;
 pub mod settings;
 pub mod shell;
 pub mod studio;
 pub mod study;
 pub mod text;
 pub mod themes;
+pub mod trust;
 pub mod tui;
 pub mod workload;
 

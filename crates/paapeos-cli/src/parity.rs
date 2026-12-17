@@ -91,6 +91,9 @@ const STUDIO_IMAGE: &str =
 const NETWORK: &str =
     "the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first";
 
+/// Why the trust downloads are a command.
+const TRUST: &str = "a file for a browser or a phone; paapeos trust install puts it in this machine's store, after comparing its fingerprint";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -107,6 +110,21 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/storage", "storage", Tui::Module("storage")),
     entry("GET", "/network", "dns", Tui::Module("network")),
+    entry("GET", "/security", "security", Tui::Module("security")),
+    entry(
+        "GET",
+        "/security/services/{id}",
+        "security show",
+        Tui::Module("security"),
+    ),
+    entry("GET", "/trust", "trust status", Tui::Module("security")),
+    entry("GET", "/trust/house.crt", "trust install", Tui::Gap(TRUST)),
+    entry(
+        "GET",
+        "/trust/house.mobileconfig",
+        "trust install",
+        Tui::Gap(TRUST),
+    ),
     entry(
         "GET",
         "/network/filters/{id}",
@@ -390,6 +408,14 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/infra", "infra", Tui::Module("infra")),
     entry("GET", "/api/v1/storage", "storage", Tui::Module("storage")),
     entry("GET", "/api/v1/network", "dns", Tui::Module("network")),
+    entry("GET", "/api/v1/security", "security", Tui::Module("security")),
+    entry(
+        "GET",
+        "/api/v1/security/services/{id}",
+        "security show",
+        Tui::Module("security"),
+    ),
+    entry("GET", "/api/v1/trust", "trust status", Tui::Module("security")),
     entry(
         "GET",
         "/api/v1/monitoring",
