@@ -75,6 +75,19 @@ impl PageProber for Pages {
 struct Enforcer {
     calls: Mutex<Vec<String>>,
     breaks: Option<Arc<Pages>>,
+    /// The cluster answers no write.
+    unreachable: AtomicBool,
+}
+
+impl Enforcer {
+    fn written(&self) -> ProviderResult<()> {
+        if self.unreachable.load(Ordering::SeqCst) {
+            return Err(paapeos_core::ports::ProviderError::Unreachable(
+                "no answer".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -100,14 +113,14 @@ impl ReachEnforcer for Enforcer {
         if let Some(pages) = &self.breaks {
             pages.broken.store(true, Ordering::SeqCst);
         }
-        Ok(())
+        self.written()
     }
     async fn undo(&self, _: &Plan) -> ProviderResult<()> {
         self.calls.lock().unwrap().push("undo".into());
         if let Some(pages) = &self.breaks {
             pages.broken.store(false, Ordering::SeqCst);
         }
-        Ok(())
+        self.written()
     }
 }
 
@@ -137,6 +150,7 @@ fn lab(apply: bool, route: Route, pages: Arc<Pages>, breaks: bool) -> Lab {
     let enforcer = Arc::new(Enforcer {
         calls: Mutex::default(),
         breaks: breaks.then(|| pages.clone()),
+        unreachable: AtomicBool::new(false),
     });
     let providers = Providers {
         routes: vec![Source::new(
@@ -562,6 +576,53 @@ async fn a_change_left_unchecked_by_a_stop_is_put_back_at_start() {
     assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["undo"]);
     assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
     assert_eq!(actions(&lab.store).await, ["exposure.undo Succeeded"]);
+}
+
+#[tokio::test]
+async fn a_change_neither_written_whole_nor_put_back_stays_kept() {
+    let lab = lab(true, route(Some(true), None), Arc::default(), false);
+    let operator = who(Role::Operator);
+    lab.enforcer.unreachable.store(true, Ordering::SeqCst);
+    let answer = lab.service.apply_reach(&operator, &apply(true)).await;
+    let outcome = answer.unwrap().outcome;
+    assert!(matches!(outcome, ApplyOutcome::Failed { .. }));
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_some());
+
+    // Nothing new is written over it while it cannot be put back.
+    let refused = lab.service.apply_reach(&operator, &apply(true)).await;
+    assert!(refused.is_err());
+    assert_eq!(
+        *lab.enforcer.calls.lock().unwrap(),
+        ["apply", "undo", "undo"]
+    );
+
+    // Once the cluster answers, the next one puts it back first.
+    lab.enforcer.unreachable.store(false, Ordering::SeqCst);
+    let answer = lab.service.apply_reach(&operator, &apply(true)).await;
+    assert_eq!(answer.unwrap().outcome, ApplyOutcome::Applied);
+    assert_eq!(
+        lab.enforcer.calls.lock().unwrap()[3..],
+        ["undo".to_string(), "apply".to_string()]
+    );
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn one_change_at_a_time() {
+    let pages = Arc::new(Pages {
+        slow: Some(Duration::from_millis(50)),
+        ..Pages::default()
+    });
+    let lab = lab(true, route(Some(true), None), pages, false);
+    let operator = who(Role::Operator);
+    let request = apply(true);
+    let (one, other) = tokio::join!(
+        lab.service.apply_reach(&operator, &request),
+        lab.service.apply_reach(&operator, &request),
+    );
+    assert_eq!(one.unwrap().outcome, ApplyOutcome::Applied);
+    assert!(other.is_err(), "the second waits for nobody: it is refused");
+    assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["apply"]);
 }
 
 #[tokio::test]
