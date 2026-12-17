@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 # The communications layer: mail bodies and SMTP authentication.
-base64 = "0.22"
+base64 = "0.23"
 # SMTP over TLS (STARTTLS and implicit TLS), with the same crypto as the
 # HTTP client.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

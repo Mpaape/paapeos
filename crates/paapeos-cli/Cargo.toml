@@ -21,7 +21,7 @@ clap.workspace = true
 clap_mangen.workspace = true
 clap_complete = "4.6"
 crossterm = { version = "0.29", features = ["osc52"] }
-dirs = "6"
+dirs = "7"
 paapeos-client.workspace = true
 paapeos-core.workspace = true
 # The app protocol's answers, for `paapeos app check`.
