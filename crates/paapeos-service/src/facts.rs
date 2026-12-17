@@ -71,6 +71,17 @@ pub struct Facts {
     pub invoking_uid: Option<u32>,
 }
 
+/// A path without Windows's verbatim prefix (`\\?\C:\...` is `C:\...`), so
+/// it compares with the paths of a layout.
+fn plain(path: PathBuf) -> PathBuf {
+    let stripped = path
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .filter(|rest| !rest.starts_with("UNC\\"))
+        .map(PathBuf::from);
+    stripped.unwrap_or(path)
+}
+
 /// The system this program runs on: its kind and service manager.
 ///
 /// # Errors
@@ -122,6 +133,7 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
 pub fn gather(description: &Description, system: &System, layout: &Layout) -> Facts {
     let current_exe = std::env::current_exe()
         .and_then(|path| path.canonicalize())
+        .map(plain)
         .unwrap_or_default();
     let marker_exists = description
         .marker
@@ -288,3 +300,22 @@ fn windows_facts(description: &Description, facts: &mut Facts) {
 
 #[cfg(not(windows))]
 fn windows_facts(_description: &Description, _facts: &mut Facts) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verbatim_windows_path_compares_with_a_plain_one() {
+        assert_eq!(
+            plain(PathBuf::from(r"\\?\C:\Program Files\paapeOS\paaped.exe")),
+            PathBuf::from(r"C:\Program Files\paapeOS\paaped.exe")
+        );
+        let share = PathBuf::from(r"\\?\UNC\server\share\paaped.exe");
+        assert_eq!(plain(share.clone()), share);
+        assert_eq!(
+            plain(PathBuf::from("/usr/local/bin/paaped")),
+            PathBuf::from("/usr/local/bin/paaped")
+        );
+    }
+}

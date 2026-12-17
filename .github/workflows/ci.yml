@@ -153,9 +153,72 @@ jobs:
         with:
           cache-key: cli
       - name: Test
-        run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent
+        run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent -p paapeos-service
       - name: Build
-        run: cargo build --release --locked -p paapeos-cli -p paapeos-agent
+        run: cargo build --release --locked -p paapeos-cli -p paapeos-agent -p paaped
+      - name: Install the server and the agent as services, check them, remove them
+        # For real, with the runner's root or administrator: systemd on
+        # Linux, launchd on macOS, the service control manager on Windows.
+        # The server gets the pool and token sign-in, and the agent joins it.
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=target/release
+          url=http://127.0.0.1:8080
+          case "$RUNNER_OS" in
+            Linux) config=/etc/paapeos/config.toml data=/var/lib/paapeos-agent ;;
+            macOS) config="/Library/Application Support/paapeos/config.toml" data="/Library/Application Support/paapeos-agent" ;;
+            Windows) config="C:\ProgramData\paapeos\config.toml" data="C:\ProgramData\paapeos-agent" ;;
+          esac
+          # The same files as the shell sees them.
+          file=$config dir=$data
+          if [ "$RUNNER_OS" = Windows ]; then file=$(cygpath -u "$config") dir=$(cygpath -u "$data"); fi
+          root() { if [ "$RUNNER_OS" = Windows ]; then "$@"; else sudo --preserve-env=PAAPEOS_ENROLMENT_TOKEN "$@"; fi; }
+          logs() {
+            case "$RUNNER_OS" in
+              Linux) sudo journalctl --no-pager -u paapeos -u paapeos-agent || true ;;
+              macOS) sudo cat "/Library/Application Support/paapeos/data/paaped.log" "$data/agent.log" || true ;;
+              Windows) cat "$(dirname "$file")/paaped.log" "$dir/agent.log" || true; sc.exe query paapeos || true; sc.exe query paapeos-agent || true ;;
+            esac
+          }
+          trap 'echo "::group::service logs"; logs; echo "::endgroup::"' ERR
+          healthy() { for _ in $(seq 60); do curl -sf "$url/healthz" >/dev/null && return 0; sleep 1; done; return 1; }
+
+          root "$bin/paaped" install --dry-run
+          root "$bin/paaped" install
+          healthy
+          # The pool needs token sign-in: an operator's token, then the
+          # installed configuration with both, and install again (an upgrade).
+          "$bin/paaped" token new --name ci --role operator > token.txt
+          operator=$(sed -n 3p token.txt | tr -d ' ')
+          { root cat "$file" | sed 's/^mode = "open"/mode = "token"/'
+            printf '\n[pool]\nenabled = true\n\n'
+            sed -n '/^\[\[auth.tokens\]\]/,$p' token.txt; } > config.new
+          root cp config.new "$file"
+          root "$bin/paaped" install
+          healthy
+          "$bin/paapeos" --url "$url" --token "$operator" pool machines
+
+          export PAAPEOS_ENROLMENT_TOKEN=$("$bin/paapeos" --url "$url" --token "$operator" pool enroll --note ci | grep -o 'paapeos_enrol_[A-Za-z0-9_-]*' | head -n1)
+          root "$bin/paapeos-agent" install --url "$url" --label zone=ci
+          unset PAAPEOS_ENROLMENT_TOKEN
+          for _ in $(seq 60); do
+            "$bin/paapeos" --url "$url" --token "$operator" pool machines | grep -q Online && break
+            sleep 1
+          done
+          "$bin/paapeos" --url "$url" --token "$operator" pool machines | tee machines.txt
+          grep -q Online machines.txt
+          root "$bin/paapeos-agent" --dir "$data" status
+          # Installing again upgrades it, without a token.
+          root "$bin/paapeos-agent" install
+
+          root "$bin/paapeos-agent" uninstall --purge
+          root "$bin/paaped" uninstall
+          if curl -sf "$url/healthz"; then echo "::error::the server still answers"; exit 1; fi
+          root test -e "$file"      # kept without --purge
+          root "$bin/paaped" uninstall --purge
+          if root test -e "$file"; then echo "::error::--purge left $config"; exit 1; fi
+          if root test -e "$dir"; then echo "::error::--purge left $data"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paapeos-${{ matrix.os }}
