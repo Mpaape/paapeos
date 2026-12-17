@@ -27,6 +27,7 @@ pub mod device_login;
 pub mod domains;
 pub mod events;
 pub mod home;
+pub mod messages;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
@@ -491,6 +492,13 @@ impl Service {
             Capability::Downloads => json(serde_json::to_value(self.media().await.downloads)),
             Capability::Wanted => json(serde_json::to_value(self.media().await.wanted)),
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
+            // What the house is like, without the actions of any person.
+            Capability::Home => json(serde_json::to_value(self.home(None).await.home)),
+            // An inbox is its person's, never an app's (ADR 26).
+            Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                "a person's messages are never given to an app",
+            ))),
             _ => Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::NotFound,
                 "this build has no such capability",

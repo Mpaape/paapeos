@@ -25,6 +25,7 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub mod home;
+pub mod messages;
 pub mod pool;
 
 /// Who a screen is written for: the language, and what this installation is.

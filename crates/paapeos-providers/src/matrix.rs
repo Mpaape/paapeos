@@ -303,7 +303,19 @@ impl InboxProvider for Matrix {
             .filter_map(|event| parse_message(event, me))
             .collect();
         messages.reverse();
-        let last = messages.last().cloned();
+        // In an encrypted room only the newest message's id is kept, to mark
+        // it read; nothing it says.
+        let last = messages.last().cloned().map(|last| {
+            if encrypted {
+                Message {
+                    kind: MessageKind::Encrypted,
+                    text: None,
+                    ..last
+                }
+            } else {
+                last
+            }
+        });
         if encrypted {
             messages.clear();
         }
@@ -319,7 +331,7 @@ impl InboxProvider for Matrix {
                 unread: 0,
                 mentions: 0,
                 encrypted,
-                last: last.filter(|_| !encrypted),
+                last,
             },
             messages,
         })
