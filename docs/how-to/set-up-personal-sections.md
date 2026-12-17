@@ -8,6 +8,7 @@ is [ADR 25](../adr/0025-personal-modules.md).
 | Section shows | Capability | Adapter | Sensitive |
 |---|---|---|---|
 | Accounts and balances | `finance` | `firefly-iii` | yes |
+| Body weight and workouts | `fitness` | `wger` | yes |
 
 A **sensitive** section admits nobody until you name who may see it, is
 never shown to someone who did not sign in, and never reaches an agent
@@ -40,6 +41,17 @@ url = "http://finance.example.internal:8080"
 token_file = "/etc/paapeos/firefly-token"
 ```
 
+A health section works the same way, with a wger permanent API key (User
+settings, API key):
+
+```toml
+[[services]]
+id = "health"
+adapter = "wger"
+url = "http://health.example.internal:8000"
+token_file = "/etc/paapeos/wger-key"
+```
+
 ## 2. Declare the section and who may see it
 
 ```toml
@@ -60,7 +72,11 @@ people = ["alice"]
 | `roles` | `["viewer"]` lets every signed-in reader see it; `["operator"]` only operators. |
 | `agents` | `true` lets an agent read it over MCP, with the token of someone the section admits. `false` by default. |
 
-Without `[sections.audience]`, a finance section admits nobody. When the
+For health, the same with `id = "health"`, `icon = "heart"` and
+`shows = "fitness"`: it shows your newest weight first, then your weighings
+and workouts (never their notes).
+
+Without `[sections.audience]`, a finance or health section admits nobody. When the
 table is there, it is the whole rule: what it leaves out is not granted.
 
 Check the file and restart:
@@ -84,10 +100,10 @@ they open its address, they read only that it is private (`403`).
 
 ## What paapeOS never does with it
 
-- It never writes an amount, an account's name or an answer of Firefly III
-  to a log or to the audit log, and an error says only what went wrong
+- It never writes an amount, an account's name, a weight or an answer of a
+  service to a log or to the audit log, and an error says only what went wrong
   (`firefly-iii: HTTP 401`).
 - It never adds amounts of two currencies, and never rounds the value: a
   screen rounds only the text it shows, to the currency's places.
 - It never lets an installed app read it, whatever the app was granted.
-- It only reads: nothing in Firefly III is changed.
+- It only reads: nothing in Firefly III or wger is changed.

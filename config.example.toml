@@ -202,6 +202,15 @@ url = "https://vault.example.internal"
 # url = "http://finance.example.internal:8080"
 # token_file = "/etc/paapeos/firefly-token"
 
+# Body weight and workouts of a wger Workout Manager. Sensitive, as finance:
+# shown only by a section with shows = "fitness". The key is a permanent API
+# key (User settings, API key).
+# [[services]]
+# id = "health"
+# adapter = "wger"
+# url = "http://health.example.internal:8000"
+# token_file = "/etc/paapeos/wger-key"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"

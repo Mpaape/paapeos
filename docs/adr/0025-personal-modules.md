@@ -69,7 +69,8 @@ not end up in a log line or in the audit log. Money must be exact.
    service is asked; the routes, the page, MCP and the command line only pass
    on who is asking and whether it is an agent.
 4. **Sensitive capabilities are private by default.** `Capability::sensitive`
-   is true for finance and health. A section that shows one:
+   is true for `finance` and `fitness` (a health section). A section that
+   shows one:
    - admits **nobody** until the owner names someone: the narrowest choice;
    - is **never** seen by a reader who did not sign in, even on a server in
      open mode and even if its audience says `viewer`;

@@ -23,6 +23,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
+| `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -187,6 +188,18 @@ Accounts and balances of a [Firefly III](https://www.firefly-iii.org/) personal 
 | Exact | Every amount is read as decimal text (`"1234.560000000000"`); a JSON number is refused as invalid. |
 | Never | An error names the adapter and what was wrong, never an amount, an account's name or the answer's body. |
 | Health | The API specification documents no health route; the service map probes the service's `url`. |
+
+## wger
+
+Body weight and workouts of a [wger Workout Manager](https://wger.de/), written from its official API documentation ([Using the API](https://wger.readthedocs.io/en/latest/api/api.html), REST API v2) and the serializers of wger 2.8. Sensitive: a section that shows `fitness` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/v2/userprofile/` (only `weight_unit`), `GET /api/v2/weightentry/?ordering=-date&limit=30`, `GET /api/v2/workoutsession/?ordering=-datetime_start&limit=20` |
+| Token | A permanent API key (User settings, API key), sent as `Authorization: Token` |
+| Shows | The newest weight and its change since the oldest of the 30 newest weighings; the weighings; the 20 newest workouts with their impression (good, neutral, bad). A session's `date` is read when `datetime_start` is absent (wger before 2.6). |
+| Exact | Weights are read as decimal text (`"80.10"`), in the profile's unit (`kg` or `lb`), never converted; a JSON number is refused. |
+| Never | Workout notes and every other field of the profile are not read. An error names the adapter and what was wrong, never a value or a date. |
 
 ## web
 
