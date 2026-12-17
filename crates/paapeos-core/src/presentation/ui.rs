@@ -312,6 +312,19 @@ pub enum Command {
         /// `true` to drain it, `false` to let it take work again.
         drain: bool,
     },
+    /// An action on a network service, complete as it is (ADR 28). The
+    /// button's confirmation is the person's confirmation.
+    Network {
+        /// The action.
+        act: crate::network::NetworkAction,
+    },
+    /// A form of a network service; its fields complete the action.
+    NetworkForm {
+        /// The service's id.
+        source: String,
+        /// Which form.
+        form: crate::network::action::NetworkForm,
+    },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
     /// one.
@@ -459,6 +472,11 @@ pub enum Target {
     TaskForm,
     /// The form that creates an enrolment token for a machine.
     EnrolmentForm,
+    /// One DNS filter in detail, with its lists and forms (ADR 28).
+    NetworkFilter {
+        /// The filter's service id.
+        source: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

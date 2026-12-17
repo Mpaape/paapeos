@@ -124,6 +124,76 @@ impl NetworkAction {
     }
 }
 
+/// A form of a network service, whose fields complete an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NetworkForm {
+    /// Fields `name` and `answer`: [`NetworkAction::AddRecord`].
+    AddRecord,
+    /// Fields `name` and `list`: [`NetworkAction::ListName`].
+    ListName,
+    /// A form this build does not know. Refused.
+    #[serde(other)]
+    Unknown,
+}
+
+impl NetworkForm {
+    /// The action the form's `fields` (by name) complete for `source`, or
+    /// the names of the fields that are missing.
+    ///
+    /// # Errors
+    ///
+    /// The fields that are missing or hold a value the form does not offer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::network::action::NetworkForm;
+    /// use std::collections::BTreeMap;
+    ///
+    /// let mut fields = BTreeMap::new();
+    /// fields.insert("name".to_string(), "nas.example.org".to_string());
+    /// assert_eq!(NetworkForm::AddRecord.action("dns", &fields).unwrap_err(), vec!["answer"]);
+    /// ```
+    pub fn action(
+        self,
+        source: &str,
+        fields: &std::collections::BTreeMap<String, String>,
+    ) -> Result<NetworkAction, Vec<&'static str>> {
+        let field = |name: &'static str| {
+            fields
+                .get(name)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or(name)
+        };
+        let source = source.to_string();
+        match self {
+            NetworkForm::AddRecord => match (field("name"), field("answer")) {
+                (Ok(name), Ok(answer)) => Ok(NetworkAction::AddRecord {
+                    source,
+                    name,
+                    answer,
+                }),
+                (name, answer) => Err([name.err(), answer.err()].into_iter().flatten().collect()),
+            },
+            NetworkForm::ListName => {
+                let list = match field("list").as_deref() {
+                    Ok("allow") => Ok(ListKind::Allow),
+                    Ok("block") => Ok(ListKind::Block),
+                    _ => Err("list"),
+                };
+                match (field("name"), list) {
+                    (Ok(name), Ok(list)) => Ok(NetworkAction::ListName { source, name, list }),
+                    (name, list) => Err([name.err(), list.err()].into_iter().flatten().collect()),
+                }
+            }
+            NetworkForm::Unknown => Err(Vec::new()),
+        }
+    }
+}
+
 /// `POST /api/v1/network/actions`: an action, and the caller's word that
 /// they mean it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

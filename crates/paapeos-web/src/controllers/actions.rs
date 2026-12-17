@@ -268,6 +268,25 @@ pub(crate) async fn run_command(
             };
         return Ran::Screen(status, notice(tx, Module::Infra, tone, key, detail));
     }
+    match command {
+        Command::Network { act } => return network(state, tx, principal, act).await,
+        Command::NetworkForm { source, form } => {
+            return match form.action(&source, &values) {
+                Ok(act) => network(state, tx, principal, act).await,
+                Err(missing) => Ran::Screen(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    notice(
+                        tx,
+                        Module::Network,
+                        Tone::Failed,
+                        "action.refused",
+                        Some(missing.join(", ")),
+                    ),
+                ),
+            };
+        }
+        _ => {}
+    }
     if matches!(command, Command::Unknown) {
         return Ran::Screen(
             StatusCode::BAD_REQUEST,
@@ -356,6 +375,55 @@ pub(crate) async fn run_command(
         _ => Ran::Screen(
             StatusCode::BAD_REQUEST,
             notice(tx, Module::Pool, Tone::Failed, "action.refused", None),
+        ),
+    }
+}
+
+/// Carries out a network action from a screen: the button's confirmation,
+/// or the form's sending, is the person's confirmation.
+async fn network(
+    state: &Shared,
+    tx: &Texts<'_>,
+    principal: &Principal,
+    act: paapeos_core::network::NetworkAction,
+) -> Ran {
+    use paapeos_core::network::{ActionRequest, NetworkAction};
+    let back = match &act {
+        NetworkAction::PauseFiltering { .. } | NetworkAction::ResumeFiltering { .. } => {
+            Target::Module {
+                module: Module::Network,
+            }
+        }
+        other => Target::NetworkFilter {
+            source: other.source().to_string(),
+        },
+    };
+    let request = ActionRequest {
+        action: act,
+        confirm: true,
+    };
+    match state.service.network_act(principal, request).await {
+        Ok(answer) if answer.event.outcome == AuditOutcome::Succeeded => Ran::Done(back),
+        Ok(answer) => {
+            let (tone, key, reason) = describe(&answer.event);
+            Ran::Screen(
+                status_of(&answer.event.outcome),
+                notice(tx, Module::Network, tone, key, reason.map(str::to_string)),
+            )
+        }
+        Err(ActionError::TooMany { .. }) => Ran::Screen(
+            StatusCode::TOO_MANY_REQUESTS,
+            notice(tx, Module::Network, Tone::Failed, "action.too_many", None),
+        ),
+        Err(problem) => Ran::Screen(
+            StatusCode::SERVICE_UNAVAILABLE,
+            notice(
+                tx,
+                Module::Network,
+                Tone::Failed,
+                "action.not_audited",
+                Some(problem.to_string()),
+            ),
         ),
     }
 }

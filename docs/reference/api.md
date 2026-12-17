@@ -52,6 +52,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |

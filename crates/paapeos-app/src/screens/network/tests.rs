@@ -1,0 +1,154 @@
+//! The network screen says the one main thing first, and offers buttons
+//! and forms only to a caller who may act.
+
+use super::*;
+use paapeos_core::network::{FilterStatus, LocalRecord, NameRule};
+use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::section::Failure;
+
+fn with<R>(lang: Lang, run: impl FnOnce(&Texts) -> R) -> R {
+    let i18n = I18n::load().unwrap();
+    run(&Texts {
+        i18n: &i18n,
+        lang,
+        site: "Home lab",
+        adapters: &[],
+        caller: None,
+    })
+}
+
+fn view(id: &str, protection: Protection) -> FilterView {
+    FilterView {
+        id: id.into(),
+        name: id.to_uppercase(),
+        status: Section::Ready(FilterStatus {
+            protection,
+            resumes_in_seconds: (protection == Protection::Paused).then_some(300),
+            queries: 100,
+            blocked: 25,
+        }),
+    }
+}
+
+fn headline_of(blocks: &[Block]) -> (String, Health) {
+    match blocks.first() {
+        Some(Block::Hero {
+            headline, health, ..
+        }) => (headline.clone(), *health),
+        other => panic!("the screen opens with a hero, not {other:?}"),
+    }
+}
+
+fn commands(blocks: &[Block]) -> Vec<Command> {
+    let mut found = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Table { rows, .. } => {
+                for cell in rows.iter().flatten() {
+                    if let Cell::Command { command, .. } = cell {
+                        found.push(command.clone());
+                    }
+                }
+            }
+            Block::Form { command, .. } => found.push(command.clone()),
+            _ => {}
+        }
+    }
+    found
+}
+
+#[test]
+fn one_main_thing_first_the_worst_one() {
+    with(Lang::En, |tx| {
+        let all = filters(
+            tx,
+            &[view("a", Protection::On), view("b", Protection::On)],
+            false,
+        );
+        assert_eq!(
+            headline_of(&all),
+            ("Everything is being filtered".to_string(), Health::Up)
+        );
+        let paused = filters(
+            tx,
+            &[view("a", Protection::On), view("b", Protection::Paused)],
+            false,
+        );
+        assert_eq!(
+            headline_of(&paused),
+            ("Filtering is paused on B".to_string(), Health::Degraded)
+        );
+        let broken = FilterView {
+            status: Section::Failed(Failure::from("pihole: HTTP 502".to_string())),
+            ..view("c", Protection::On)
+        };
+        assert_eq!(headline_of(&filters(tx, &[broken], false)).1, Health::Down);
+        assert!(
+            filters(tx, &[], true).is_empty(),
+            "nothing to say without a filter"
+        );
+    });
+    with(Lang::Pt, |tx| {
+        let all = filters(tx, &[view("a", Protection::On)], false);
+        assert_eq!(headline_of(&all).0, "Tudo está sendo filtrado");
+    });
+}
+
+#[test]
+fn buttons_only_for_a_caller_who_may_act() {
+    with(Lang::En, |tx| {
+        let rows = [view("a", Protection::On), view("b", Protection::Paused)];
+        assert!(commands(&filters(tx, &rows, false)).is_empty());
+        let acting = commands(&filters(tx, &rows, true));
+        assert_eq!(
+            acting,
+            vec![
+                Command::Network {
+                    act: NetworkAction::PauseFiltering {
+                        source: "a".into(),
+                        minutes: QUICK_PAUSE_MINUTES
+                    }
+                },
+                Command::Network {
+                    act: NetworkAction::ResumeFiltering { source: "b".into() }
+                },
+            ]
+        );
+    });
+}
+
+#[test]
+fn the_detail_lists_and_offers_forms_to_operators() {
+    let detail = FilterDetail {
+        id: "dns".into(),
+        name: "Home DNS".into(),
+        status: view("dns", Protection::On).status,
+        top_blocked: Section::Ready(Vec::new()),
+        records: Section::Ready(vec![LocalRecord {
+            name: "nas.example.org".into(),
+            answer: "192.0.2.10".into(),
+        }]),
+        rules: Section::Ready(vec![NameRule {
+            name: "ads.example.org".into(),
+            list: ListKind::Block,
+        }]),
+        leases: Section::NotConfigured,
+    };
+    with(Lang::En, |tx| {
+        let read = filter(tx, &detail, false);
+        assert_eq!(read.title, "Home DNS");
+        assert!(commands(&read.blocks).is_empty());
+        let json = serde_json::to_string(&read).unwrap();
+        assert!(json.contains("nas.example.org") && json.contains("always block"));
+        assert!(
+            !json.contains("DHCP leases"),
+            "a filter without DHCP says nothing of it"
+        );
+        let acting = commands(&filter(tx, &detail, true).blocks);
+        assert_eq!(acting.len(), 5, "pause, remove, take off, and two forms");
+        assert!(acting.contains(&Command::NetworkForm {
+            source: "dns".into(),
+            form: NetworkForm::ListName
+        }));
+    });
+}

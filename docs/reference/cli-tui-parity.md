@@ -34,6 +34,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/infra` | `paapeos infra` | TUI | module **infra** |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/network` | `paapeos dns` | TUI | module **network** |
+| `GET` | `/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter; details and actions with paapeos net, which asks first |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
 | `GET` | `/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |

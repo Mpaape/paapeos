@@ -1124,7 +1124,15 @@ impl Service {
                 screens::infra(tx, &self.infra().await, &restartable)
             }
             Module::Storage => screens::storage(tx, &self.storage().await),
-            Module::Network => screens::network(tx, &self.network().await),
+            Module::Network => {
+                let data = self.network().await;
+                let mut screen = screens::network(tx, &data);
+                let may_act = self.may_act_on_network(tx.caller);
+                let mut blocks = screens::network::filters(tx, &data.filters, may_act);
+                blocks.append(&mut screen.blocks);
+                screen.blocks = blocks;
+                screen
+            }
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),

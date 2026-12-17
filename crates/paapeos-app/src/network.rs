@@ -109,6 +109,21 @@ impl Service {
         })
     }
 
+    /// The place of one DNS filter, as a screen; `None` when no filter has
+    /// the id `id`. Buttons and forms only for a caller who may act.
+    pub async fn network_filter_screen(
+        &self,
+        id: &str,
+        tx: &crate::screens::Texts<'_>,
+    ) -> Option<paapeos_core::presentation::ui::Screen> {
+        let detail = self.network_filter(id).await?;
+        Some(crate::screens::network::filter(
+            tx,
+            &detail,
+            self.may_act_on_network(tx.caller),
+        ))
+    }
+
     /// Whether `caller` may act on the network services: an operator, with
     /// an audit log to record it.
     #[must_use]

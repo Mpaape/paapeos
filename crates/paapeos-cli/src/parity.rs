@@ -76,6 +76,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/network", "dns", Tui::Module("network")),
     entry(
         "GET",
+        "/network/filters/{id}",
+        "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
         "/monitoring",
         "monitoring",
         Tui::Module("monitoring"),

@@ -151,6 +151,13 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Task { task } => Some(format!("/pool/tasks/{task}")),
         Target::TaskForm => Some("/pool/tasks/new".to_string()),
         Target::EnrolmentForm => Some("/pool/enrol".to_string()),
+        // A service id is lowercase letters, digits and hyphens; anything
+        // else is no place of this server.
+        Target::NetworkFilter { source } => (!source.is_empty()
+            && source
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .then(|| format!("/network/filters/{source}")),
         _ => None,
     }
 }
@@ -224,6 +231,13 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Every name, as each DNS server resolves it",
             || get(pages::network),
+        ),
+        route(
+            "GET",
+            "/network/filters/{id}",
+            Page,
+            "One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators",
+            || get(pages::network_filter),
         ),
         route(
             "GET",

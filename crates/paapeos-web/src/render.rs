@@ -74,6 +74,36 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
                 danger: *drain,
             }
         }
+        Command::Network { act } => {
+            use paapeos_core::network::NetworkAction;
+            let question = match act {
+                NetworkAction::PauseFiltering { source, minutes } => cx
+                    .t("network.ask_pause")
+                    .replace("{source}", subject.unwrap_or(source))
+                    .replace("{minutes}", &minutes.to_string()),
+                NetworkAction::ResumeFiltering { source } => cx
+                    .t("network.ask_resume")
+                    .replace("{source}", subject.unwrap_or(source)),
+                NetworkAction::RemoveRecord { name, answer, .. } => cx
+                    .t("network.ask_remove_record")
+                    .replace("{name}", name)
+                    .replace("{answer}", answer),
+                NetworkAction::UnlistName { name, .. } => {
+                    cx.t("network.ask_unlist").replace("{name}", name)
+                }
+                other => cx
+                    .t("network.ask_other")
+                    .replace("{source}", other.source()),
+            };
+            let pause = matches!(act, NetworkAction::PauseFiltering { .. });
+            Confirm {
+                question,
+                hint: cx.t("network.confirm_hint"),
+                yes: cx.t("network.confirm_yes"),
+                icon: if pause { "pause" } else { "play" },
+                danger: !matches!(act, NetworkAction::ResumeFiltering { .. }),
+            }
+        }
         _ => return None,
     };
     Some(confirm)

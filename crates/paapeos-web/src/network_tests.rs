@@ -355,3 +355,67 @@ async fn an_agent_acts_through_mcp_only_with_confirm() {
         "network.name.list"
     );
 }
+
+#[tokio::test]
+async fn every_front_end_opens_a_filter_and_runs_its_commands() {
+    let lab = lab(false);
+    let (status, body) = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/network",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Everything is being filtered"), "{body}");
+    assert!(!body.contains("pause_filtering"), "no button for a viewer");
+    let (_, body) = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/network",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    assert!(body.contains("pause_filtering"), "a button for an operator");
+
+    let open = json!({ "kind": "network_filter", "source": "dns" });
+    let (status, body) = call(&lab, "POST", "/api/v1/ui/open", Some(VIEWER), &open).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Most blocked names"));
+    let missing = json!({ "kind": "network_filter", "source": "nope" });
+    let (status, _) = call(&lab, "POST", "/api/v1/ui/open", Some(VIEWER), &missing).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let pause = json!({ "command": { "action": "network",
+        "act": { "action": "pause_filtering", "source": "dns", "minutes": 15 } } });
+    let (status, body) = call(&lab, "POST", "/api/v1/commands", Some(VIEWER), &pause).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&lab, "POST", "/api/v1/commands", Some(OPERATOR), &pause).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["target"]["module"], "network");
+    let (_, body) = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/network",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert!(body.contains("Filtering is paused on Home DNS"), "{body}");
+
+    let form = json!({ "command": { "action": "network_form", "source": "dns", "form": "add_record" },
+        "fields": { "name": "nas.example.org" } });
+    let (status, _) = call(&lab, "POST", "/api/v1/commands", Some(OPERATOR), &form).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the address is missing"
+    );
+    let form = json!({ "command": { "action": "network_form", "source": "dns", "form": "add_record" },
+        "fields": { "name": "nas.example.org", "answer": "192.0.2.10" } });
+    let (status, body) = call(&lab, "POST", "/api/v1/commands", Some(OPERATOR), &form).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["target"]["kind"], "network_filter");
+}
