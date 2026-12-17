@@ -82,11 +82,14 @@ pub(crate) enum Table {
     CommsInFlight,
     CommsSent,
     CommsStats,
+    StudyDecks,
+    StudyCards,
+    StudyCardIndex,
 }
 
 impl Table {
     /// Every table, to create them when a file is opened.
-    pub(crate) const ALL: [Table; 30] = [
+    pub(crate) const ALL: [Table; 33] = [
         Table::Meta,
         Table::Machines,
         Table::Names,
@@ -117,6 +120,9 @@ impl Table {
         Table::CommsInFlight,
         Table::CommsSent,
         Table::CommsStats,
+        Table::StudyDecks,
+        Table::StudyCards,
+        Table::StudyCardIndex,
     ];
 
     /// Its name in the file.
@@ -152,6 +158,9 @@ impl Table {
             Table::CommsInFlight => "comms_in_flight",
             Table::CommsSent => "comms_sent",
             Table::CommsStats => "comms_stats",
+            Table::StudyDecks => "study_decks",
+            Table::StudyCards => "study_cards",
+            Table::StudyCardIndex => "study_card_index",
         }
     }
 }

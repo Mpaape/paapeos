@@ -496,6 +496,74 @@ impl TaskStore for MemoryStore {
 }
 
 #[async_trait]
+impl paapeos_core::study::StudyStore for MemoryStore {
+    async fn decks(&self, owner: &str) -> ProviderResult<Vec<paapeos_core::study::Deck>> {
+        self.pool(|tables| crate::study::decks(tables, owner))
+    }
+
+    async fn create_deck(
+        &self,
+        owner: &str,
+        name: &str,
+        now: u64,
+    ) -> ProviderResult<paapeos_core::study::Deck> {
+        self.pool_write(|tables| crate::study::create_deck(tables, owner, name, now))
+    }
+
+    async fn delete_deck(
+        &self,
+        owner: &str,
+        deck: paapeos_core::study::DeckId,
+    ) -> ProviderResult<bool> {
+        self.pool_write(|tables| crate::study::delete_deck(tables, owner, deck))
+    }
+
+    async fn cards(
+        &self,
+        owner: &str,
+        deck: paapeos_core::study::DeckId,
+    ) -> ProviderResult<Option<Vec<paapeos_core::study::Card>>> {
+        self.pool(|tables| crate::study::cards(tables, owner, deck))
+    }
+
+    async fn add_card(
+        &self,
+        owner: &str,
+        deck: paapeos_core::study::DeckId,
+        front: &str,
+        back: &str,
+        now: u64,
+    ) -> ProviderResult<Option<paapeos_core::study::Card>> {
+        self.pool_write(|tables| crate::study::add_card(tables, owner, deck, front, back, now))
+    }
+
+    async fn card(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+    ) -> ProviderResult<Option<paapeos_core::study::Card>> {
+        self.pool(|tables| crate::study::card(tables, owner, card))
+    }
+
+    async fn reschedule(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+        schedule: paapeos_core::study::Schedule,
+    ) -> ProviderResult<bool> {
+        self.pool_write(|tables| crate::study::reschedule(tables, owner, card, schedule))
+    }
+
+    async fn delete_card(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+    ) -> ProviderResult<bool> {
+        self.pool_write(|tables| crate::study::delete_card(tables, owner, card))
+    }
+}
+
+#[async_trait]
 impl OutboxStore for MemoryStore {
     async fn enqueue(&self, new: NewMessage) -> ProviderResult<Enqueued> {
         self.pool_write(move |tables| outbox::enqueue(tables, &new))
@@ -568,6 +636,11 @@ mod tests {
     async fn keeps_an_outbox() {
         let store = MemoryStore::default();
         crate::comms::contract::outbox(&store, &store).await;
+    }
+
+    #[tokio::test]
+    async fn keeps_each_persons_study_decks_apart() {
+        crate::study::contract::study(&MemoryStore::default()).await;
     }
 
     #[tokio::test]

@@ -18,6 +18,7 @@ pub mod sections;
 pub mod service;
 pub mod session;
 pub mod strict;
+pub mod study;
 
 pub use section::Section;
 

@@ -6,6 +6,7 @@ mod platform;
 mod pool;
 mod redb_store;
 mod settings;
+mod study;
 
 pub use memory::{MemoryStore, MEMORY_AUDIT_LIMIT};
 pub use redb_store::RedbStore;
@@ -42,6 +43,8 @@ pub struct Stores {
     /// The outbox of the communications layer (ADR 18). Its tables exist
     /// whether or not `[comms]` is enabled.
     pub outbox: Arc<dyn OutboxStore>,
+    /// Study decks and cards, per person (ADR 26).
+    pub study: Arc<dyn paapeos_core::study::StudyStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
@@ -57,6 +60,7 @@ impl Stores {
             + EventLog
             + NotificationStore
             + OutboxStore
+            + paapeos_core::study::StudyStore
             + 'static,
     >(
         store: T,
@@ -72,7 +76,8 @@ impl Stores {
             apps: store.clone(),
             events: store.clone(),
             notifications: store.clone(),
-            outbox: store,
+            outbox: store.clone(),
+            study: store,
             persistent,
         }
     }
