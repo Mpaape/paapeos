@@ -327,41 +327,40 @@ fn what_a_failed_setup_said_is_its_errors_without_colours() {
     assert_eq!(said_by("error: s3cret is bad\n", "s3cret"), "");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_backup_whose_undo_failed_is_kept_and_said() {
     let root = Root::new("backup");
-    let unit = root.at("etc/demo.service");
-    std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    let unit = root.at("demo.service");
     std::fs::write(&unit, "the only copy").unwrap();
-    // A directory takes the removed file's place, so putting it back fails.
+    // Something else puts a directory, not empty, where the removed file
+    // was: the file cannot be put back.
     let plan = Plan {
         steps: vec![
             Step::Remove { path: unit.clone() },
-            Step::Directory {
-                path: unit.join("in-the-way"),
-                mode: 0o755,
-                owner: Owner::Root,
-            },
-            Step::Purge {
-                path: unit.join("in-the-way"),
-            },
-            Step::File {
-                path: unit.join("other"),
-                contents: "x".into(),
-                mode: 0o644,
-                owner: Owner::Root,
+            Step::Command {
+                argv: vec![
+                    "mkdir".into(),
+                    "-p".into(),
+                    unit.join("in-the-way").to_string_lossy().into_owned(),
+                ],
+                undo: None,
+                may_fail: false,
             },
             failing(),
         ],
         ..Plan::default()
     };
-    // Whatever the undo manages here, the old text must still exist.
     let (failure, _) = run(&plan).unwrap_err();
-    let kept = std::fs::read_to_string(&unit).ok().or_else(|| {
-        std::fs::read_dir(unit.parent().unwrap())
-            .unwrap()
-            .filter_map(Result::ok)
-            .find_map(|entry| std::fs::read_to_string(entry.path()).ok())
-    });
-    assert_eq!(kept.as_deref(), Some("the only copy"), "{failure}");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&root.0)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|text| text == "the only copy"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{failure}");
+    assert!(
+        failure.to_string().contains(&kept[0].display().to_string()),
+        "{failure}"
+    );
 }
