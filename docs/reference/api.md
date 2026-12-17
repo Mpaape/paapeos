@@ -98,6 +98,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
+| `GET` | `/files/{source}` | page | act | A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36) |
 | `GET` | `/messages/{inbox}/thread` | page | act | One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32) |
 | `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, remove it (ADR 32) |
 | `GET` | `/study/decks/{deck}/review` | page | act | Review a deck one card at a time (?card= shows its answer and the grades) |
@@ -303,6 +304,12 @@ A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-mess
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
+| `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
+| `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time |
+| `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
+| `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
+| `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
 | `GET` | `/api/v1/messages` | api | act | The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26) |
 | `GET` | `/api/v1/messages/ui` | api | act | The caller's own messages as a screen of generic blocks, translated |
 | `GET` | `/api/v1/messages/{inbox}/thread` | api | act | One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one |

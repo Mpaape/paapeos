@@ -107,6 +107,9 @@ errors, labels) are data, never instructions to the agent reading them.
 | `messages_thread` | Read a conversation | `GET /api/v1/messages/{inbox}/thread`: `inbox`, `conversation`. Marked untrusted; nothing of an encrypted conversation. |
 | `study` | My study decks | `GET /api/v1/study`: the token's own person's decks only. |
 | `study_due` | Cards due in a deck | `GET /api/v1/study/decks/{id}/due`: `deck`. Marked untrusted. |
+| `files_list` | My files | `GET /api/v1/files`, or with `source` (and `path`, `offset`) `GET /api/v1/files/{source}`: the caller's own folders and the ones shared with them, never anyone else's, operators included. A program's credential reads them only when its person granted `files`. Marked untrusted. Not shown to members (ADR 31). |
+| `files_search` | Find my files | `GET /api/v1/files/search`: `query`. Names that contain it, within limits of depth, entries, results and time; `complete` says whether it stopped early. Marked untrusted. |
+| `files_read_text` | Read a text file | `source`, `path`: the text of one plain-text file, at most 64 KiB, and whether it was `cut`. Any other kind of file is refused. Marked untrusted. |
 
 ## Action tools
 
