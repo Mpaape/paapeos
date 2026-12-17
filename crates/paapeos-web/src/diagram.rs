@@ -162,14 +162,14 @@ fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
     }
 }
 
-fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> Markup {
+fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> (Markup, Markup) {
     let colours = ["#52d6c6", "#88b5ff", "#ffa980", "#c1a0ff", "#f6d365"];
     let colour = colours[index % colours.len()];
     let mut ports = [
         link.from_port.as_deref().unwrap_or(""),
         link.to_port.as_deref().unwrap_or(""),
     ];
-    if a.y > b.y {
+    if a.y > b.y || (a.y == b.y && a.x > b.x) {
         std::mem::swap(&mut a, &mut b);
         ports.reverse();
     }
@@ -194,21 +194,27 @@ fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> M
         )
     };
     let label = link.label.as_deref().unwrap_or("");
-    let detail = [ports[0], label, ports[1]]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let caption = format!("{:02}  {}", index + 1, short(&detail, 24));
-    let half = caption.chars().count() * 4 + 6;
-    html! {
+    let detail = if ports == ["", ""] {
+        label.to_owned()
+    } else {
+        let [left, right] = ports.map(|p| if p.is_empty() { "?" } else { p });
+        if label.is_empty() {
+            format!("{left} ↔ {right}")
+        } else {
+            format!("{left} · {label} · {right}")
+        }
+    };
+    let caption = format!("#{:02}  {}", index + 1, short(&detail, 23));
+    let half = (caption.chars().count() * 4 + 6).min(128);
+    let line = html! { path d=(path) stroke=(colour) stroke-width="2.5" fill="none" {} };
+    let badge = html! {
         g {
             title { (link.from) " " (link.from_port.as_deref().unwrap_or("")) " — " (label) " — " (link.to) " " (link.to_port.as_deref().unwrap_or("")) }
-            path d=(path) stroke=(colour) stroke-width="2.5" fill="none" {}
             rect x=(x-half) y=(y-11) width=(half*2) height="22" rx="8" fill="#0c1c2b" stroke=(colour) {}
             text x=(x) y=(y+4) font-family="monospace" font-size="12" fill=(colour) text-anchor="middle" { (caption.trim_end()) }
         }
-    }
+    };
+    (line, badge)
 }
 
 /// A standalone download contains no links back to the installation.
@@ -220,7 +226,30 @@ pub(crate) fn draw(cx: &Ctx, map: &Topology, focus: Option<&str>, standalone: bo
         divider,
         lateral,
     } = layout(map, focus);
+    // Draw every cable first so another cable can never obscure a label.
     let mut lanes = BTreeMap::<_, usize>::new();
+    let (lines, badges): (Vec<_>, Vec<_>) = map
+        .links
+        .iter()
+        .enumerate()
+        .map(|(i, link)| {
+            let a = points[link.from.as_str()];
+            let b = points[link.to.as_str()];
+            let key = if a.y == b.y {
+                (a.y, 0)
+            } else if a.y < b.y {
+                (b.y, b.x)
+            } else {
+                (a.y, a.x)
+            };
+            let lane = lanes
+                .entry(key)
+                .or_insert_with(|| if a.y == b.y { lateral[&a.y] } else { 0 });
+            let parts = wire(link, i, a, b, *lane);
+            *lane += 1;
+            parts
+        })
+        .unzip();
     html! {
         svg xmlns="http://www.w3.org/2000/svg" width=(width) height=(height)
             viewBox=(format!("0 0 {width} {height}")) font-family="system-ui, sans-serif" {
@@ -232,14 +261,7 @@ pub(crate) fn draw(cx: &Ctx, map: &Topology, focus: Option<&str>, standalone: bo
             }
             rect width="100%" height="100%" rx="16" fill="#0b1724" {}
             rect width="100%" height="100%" rx="16" fill="url(#dots)" {}
-            @for (i, link) in map.links.iter().enumerate() {
-                @let a = points[link.from.as_str()];
-                @let b = points[link.to.as_str()];
-                @let key = if a.y == b.y { (a.y, 0) } else if a.y < b.y { (b.y,b.x) } else { (a.y,a.x) };
-                @let lane = lanes.entry(key).or_insert_with(|| if a.y == b.y { lateral[&a.y] } else { 0 });
-                (wire(link, i, a, b, *lane))
-                @let _ = { *lane += 1; };
-            }
+            @for layer in lines.iter().chain(&badges) { (layer) }
             @if let Some(y) = divider {
                 text x=(PAD) y=(y+6) fill="#a4b9ce" font-size="13" { (cx.t("topology.isolated")) }
             }
