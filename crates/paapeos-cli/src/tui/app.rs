@@ -215,6 +215,8 @@ pub enum Effect {
     Restart(Dialog),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Keep the theme of this name.
+    SaveTheme(String),
 }
 
 /// Where things were drawn last, for the mouse.
@@ -257,6 +259,12 @@ pub struct App {
     pub help: bool,
     /// The restart waiting for a yes.
     pub dialog: Option<Dialog>,
+    /// Every theme, paapeOS's own look first.
+    pub themes: Vec<crate::themes::Entry>,
+    /// The theme drawn now, as an index of `themes`.
+    pub theme: usize,
+    /// The list of themes is open; holds the theme to go back to.
+    pub choosing_theme: Option<usize>,
     /// A message under the panel, and how it looks.
     pub status: Option<(String, Role)>,
     /// Who the server says we are.
@@ -287,6 +295,9 @@ impl App {
             editing_filter: false,
             help: false,
             dialog: None,
+            themes: Vec::new(),
+            theme: 0,
+            choosing_theme: None,
             status: None,
             who: None,
             loading: Vec::new(),
@@ -567,6 +578,27 @@ impl App {
                 Vec::new()
             };
         }
+        if let Some(before) = self.choosing_theme {
+            let last = self.themes.len().saturating_sub(1);
+            match key.code {
+                KeyCode::Up | KeyCode::Char('k') => self.theme = self.theme.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => self.theme = (self.theme + 1).min(last),
+                KeyCode::PageUp => self.theme = self.theme.saturating_sub(10),
+                KeyCode::PageDown => self.theme = (self.theme + 10).min(last),
+                KeyCode::Enter => {
+                    self.choosing_theme = None;
+                    if let Some(entry) = self.themes.get(self.theme) {
+                        return vec![Effect::SaveTheme(entry.name.clone())];
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q' | 't') => {
+                    self.choosing_theme = None;
+                    self.theme = before;
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
         if self.editing_filter {
             match key.code {
                 KeyCode::Esc => {
@@ -598,6 +630,9 @@ impl App {
             }
             KeyCode::Backspace if self.detail.is_some() => return self.close_detail(),
             KeyCode::Char('?') => self.help = true,
+            KeyCode::Char('t') if !self.themes.is_empty() => {
+                self.choosing_theme = Some(self.theme);
+            }
             KeyCode::Char('/') => {
                 self.editing_filter = true;
                 self.focus = Focus::Panel;

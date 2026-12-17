@@ -30,6 +30,7 @@ crate documentation.
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
+- [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
 - [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent
 - [Run with systemd](how-to/run-with-systemd.md)
@@ -47,6 +48,7 @@ crate documentation.
 - [Command line and terminal parity](reference/cli-tui-parity.md): which command reaches each route
 - [Machine pool API](reference/pool-api.md): the pool's routes, bodies, states and the agent's protocol, checked by a test
 - [The machine agent](reference/agent.md): `paapeos-agent`, its commands, files and runners
+- [Terminal themes](reference/terminal-theme.md): the file, the built-in ones, terminals with few colours
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
