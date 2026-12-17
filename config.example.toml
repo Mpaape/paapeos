@@ -409,3 +409,11 @@ machine_labels = { trust = "builds" }
 # icon = "games"
 # order = 17
 # names = { en = "Games", es = "Juegos", pt = "Jogos" }
+
+# Study (ADR 26): each person's decks and cards, kept in [state], reviewed
+# with SM-2. Nothing to configure but the section that shows them.
+# [[sections]]
+# id = "study"
+# icon = "study"
+# order = 18
+# names = { en = "Study", es = "Estudio", pt = "Estudo" }
