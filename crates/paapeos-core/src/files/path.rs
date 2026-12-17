@@ -51,7 +51,9 @@ const RESERVED: [&str; 30] = [
 /// Why a path or a name was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathError {
-    /// It starts with `/` or names a drive (`C:`).
+    /// It starts with `/`, or a component names a drive (`C:`, `c:x`):
+    /// refused anywhere, so that a name a listing yields is a name a path
+    /// may hold, and the other way round.
     Absolute,
     /// A component is `..`.
     Parent,
@@ -95,6 +97,10 @@ pub fn check_name(name: &str) -> Result<(), PathError> {
     }
     if name.len() > NAME_MAX {
         return Err(PathError::TooLong);
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return Err(PathError::Absolute);
     }
     if name
         .chars()
@@ -301,6 +307,28 @@ mod tests {
         let deep = vec!["a"; DEPTH_MAX + 1].join("/");
         assert_eq!(RelPath::parse(&deep), Err(PathError::TooLong));
         assert_eq!(RelPath::parse(&"a/".repeat(3000)), Err(PathError::TooLong));
+    }
+
+    #[test]
+    fn join_and_parse_follow_one_rule() {
+        // A name a listing yields at the root is refused by both, or by none.
+        let root = RelPath::root();
+        for name in ["C: backup.txt", "d:x", "Z:"] {
+            assert_eq!(root.join(name), Err(PathError::Absolute), "{name}");
+            assert_eq!(RelPath::parse(name), Err(PathError::Absolute), "{name}");
+            assert_eq!(
+                RelPath::parse(&format!("docs/{name}")),
+                Err(PathError::Absolute),
+                "{name}"
+            );
+        }
+        for name in ["notes.txt", "1:2.txt", "ab:c", ":x"] {
+            assert_eq!(
+                root.join(name).is_ok(),
+                RelPath::parse(name).is_ok(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
