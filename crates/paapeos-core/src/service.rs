@@ -45,6 +45,9 @@ pub enum Capability {
     Requests,
     /// The devices of a smart home, and the few actions on them (ADR 26).
     Home,
+    /// A person's own inbox (ADR 26): never shown to anyone else, and never
+    /// granted to an app.
+    Messages,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -53,7 +56,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 13] = [
+    pub const ALL: [Capability; 14] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -67,6 +70,7 @@ impl Capability {
         Capability::Wanted,
         Capability::Requests,
         Capability::Home,
+        Capability::Messages,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -86,6 +90,7 @@ impl Capability {
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
             Capability::Home => "home",
+            Capability::Messages => "messages",
             Capability::Unknown => "unknown",
         }
     }
@@ -114,8 +119,10 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
-            // A declared section shows it (ADR 26), not a module.
-            Capability::Home | Capability::Unknown => &[],
+            // A declared section shows it (ADR 26); its screen, as every
+            // declared section's, is under the apps.
+            Capability::Home | Capability::Messages => &[Module::Apps],
+            Capability::Unknown => &[],
         }
     }
 
@@ -133,6 +140,7 @@ impl Capability {
                 | Capability::Downloads
                 | Capability::Wanted
                 | Capability::Requests
+                | Capability::Messages
         )
     }
 }

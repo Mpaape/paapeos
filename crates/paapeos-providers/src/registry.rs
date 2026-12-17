@@ -13,6 +13,7 @@ use crate::gatus::Gatus;
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
+use crate::matrix::Matrix;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
@@ -74,6 +75,8 @@ pub struct Plug {
     pub requests: Option<Arc<dyn RequestProvider>>,
     /// A smart home (ADR 26).
     pub home: Option<Arc<dyn paapeos_core::home::HomeProvider>>,
+    /// A person's inbox (ADR 26).
+    pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
 }
 
 impl Plug {
@@ -93,6 +96,7 @@ impl Plug {
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
             (Capability::Home, self.home.is_some()),
+            (Capability::Messages, self.inbox.is_some()),
         ];
         present
             .into_iter()
@@ -256,6 +260,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: home_assistant,
+    },
+    Adapter {
+        name: "matrix",
+        summary: "One person's Matrix inbox (Client-Server API): conversations, unread, read and reply; only that person sees it",
+        capabilities: &[Capability::Messages],
+        needs_url: true,
+        options: &["person"],
+        token: TokenUse::Required,
+        build: matrix,
     },
     Adapter {
         name: "web",
@@ -512,6 +525,32 @@ fn home_assistant(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> 
     })
 }
 
+fn matrix(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let person = entry
+        .string("person")
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "options.person is required: the name of the person the inbox belongs to".to_string()
+        })?;
+    let valid = !person.trim().is_empty()
+        && person.chars().count() <= 128
+        && !person.chars().any(char::is_control);
+    if !valid {
+        return Err("options.person is not a person's name".to_string());
+    }
+    Ok(Plug {
+        inbox: Some(Arc::new(Matrix::new(
+            cx.client.clone(),
+            url(entry),
+            &entry.id,
+            entry.name.as_deref(),
+            &person,
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -675,6 +714,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.downloads.extend(plug.downloads);
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
+    providers.inboxes.extend(plug.inbox);
     Ok(())
 }
 

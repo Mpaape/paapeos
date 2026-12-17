@@ -12,6 +12,7 @@ pub mod http;
 pub mod kubernetes;
 pub mod kubernetes_jobs;
 pub mod legacy;
+pub mod matrix;
 pub mod models;
 pub mod oidc;
 pub mod plex;

@@ -7,6 +7,7 @@ pub mod config;
 pub mod events;
 pub mod home;
 pub mod identity;
+pub mod messages;
 pub mod model;
 pub mod pool;
 pub mod ports;

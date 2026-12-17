@@ -1387,6 +1387,9 @@ pub struct Providers {
     /// The smart home (ADR 26). A write port too: the use case acts only
     /// on what `[home]` allows, audited.
     pub home: Option<Arc<dyn crate::home::HomeProvider>>,
+    /// Every person's inbox, in configuration order (ADR 26). The use case
+    /// shows each only to its own person.
+    pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over
