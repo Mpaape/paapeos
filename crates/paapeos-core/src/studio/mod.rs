@@ -11,6 +11,7 @@
 //! data is reachable from the API, the command line, the terminal interface
 //! and MCP whether or not the section is declared.
 
+pub mod games;
 pub mod images;
 pub mod photos;
 pub mod videos;
@@ -30,6 +31,10 @@ pub struct StudioSettings {
     /// jobs.
     #[serde(default)]
     pub videos: videos::VideosSettings,
+    /// `[studio.games]`: the engines, the projects and the profile of
+    /// builds.
+    #[serde(default)]
+    pub games: games::GamesSettings,
 }
 
 impl StudioSettings {
@@ -40,7 +45,8 @@ impl StudioSettings {
     /// A sentence that names the key at fault.
     pub fn validate(&self) -> Result<(), String> {
         self.images.validate()?;
-        self.videos.validate()
+        self.videos.validate()?;
+        self.games.validate()
     }
 }
 
