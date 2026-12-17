@@ -24,6 +24,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – |
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) |
+| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -199,7 +200,16 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 | Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
 | Privacy | No error of the adapter quotes a message; nothing is cached, logged, published or audited with what a message says. |
 
-## web
+## romm
+
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games` and with `paapeos games`.
+
+| | |
+|---|---|
+| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games |
+| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest |
+| Writes | Nothing |
+
 
 Any service with an address. It is on the map and its address is checked; nothing is read from it. The check counts 2xx, 3xx, 401 and 403 as up (the service answers, maybe with a login page), 404, 410 and 421 as degraded (something answers, but not the service), and 5xx or no answer as down.
 

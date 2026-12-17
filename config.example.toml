@@ -397,3 +397,15 @@ machine_labels = { trust = "builds" }
 # icon = "chat"
 # order = 16
 # names = { en = "Messages", es = "Mensajes", pt = "Mensagens" }
+
+# Game libraries (ADR 26): a declared section whose id is games shows them.
+# [[services]]
+# id = "romm"
+# adapter = "romm"
+# url = "http://192.0.2.31:8080"
+# token_file = "/run/secrets/paapeos/romm"   # a client API token: platforms.read, roms.read
+# [[sections]]
+# id = "games"
+# icon = "games"
+# order = 17
+# names = { en = "Games", es = "Juegos", pt = "Jogos" }
