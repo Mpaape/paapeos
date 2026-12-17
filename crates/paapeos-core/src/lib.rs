@@ -26,6 +26,7 @@ pub mod shell;
 pub mod strict;
 pub mod studio;
 pub mod study;
+pub mod topology;
 pub mod workload;
 
 pub use section::Section;
