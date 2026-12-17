@@ -1,0 +1,132 @@
+# The visual shell
+
+The visual shell is paapeOS's desktop and phone: a home screen of groups, a
+dock, windows, a launcher, search, a Services explorer, a notification
+centre and Settings. It is the fifth step of the roadmap, decided in
+[ADR 27](../adr/0027-visual-shell.md), and it is off by default:
+
+```toml
+[server]
+shell = true
+```
+
+Then open `/shell`. The current pages stay where they are; the shell is a
+second front end over the same API, like the terminal interface.
+
+## It draws the API, and keeps only your preferences
+
+Everything the shell shows comes from the API: the groups are the sections
+the server announces, a window is a module's screen, a button is a screen's
+command. A section declared in the configuration, or an app installed into
+one, appears with no change to the shell. When a module is not configured
+the window says so, as every front end does; nothing is made up.
+
+The one thing the shell keeps is each person's preferences: their theme,
+their own themes and how they arranged their home screen. They are kept on
+the server, per person, so they follow you from one device to the next. In
+open mode (nobody signs in) the defaults are drawn and nothing is kept.
+
+## Themes
+
+A theme is a JSON document (see [the theme format](../reference/theme-format.md)),
+read strictly by the core: a wrong colour or number refuses the whole
+document and names the field. The core also measures, by the WCAG 2
+formula, whether the text of a theme can be read on everything it is drawn
+on, including the wallpaper, and offers to fix it with the least change.
+Cyberpunk and Tokyo Night share their colours with the terminal's themes of
+the same name.
+
+## The home screen
+
+Little information per screen, more one layer at a time:
+
+- **At rest** the screen shows the bar (the paapeOS mark for the system
+  menu, search, one health indicator, notifications, the clock) and the
+  dock. Nothing is written on the wallpaper.
+- **A group** is one icon, the symbol of its subject; it is never fanned
+  into its apps nor drawn over another. Clicking it opens a glass balloon
+  with its apps in a grid: at most eight, then "See all".
+- **Groups are the sections** the server announces. A section holds its own
+  screen (the module, or a declared section's apps), the services of the
+  registry that feed it, the web apps of that category and the apps
+  installed into it. The overview, the apps and the services sections are
+  parts of the shell instead: the health indicator, "All apps" and the
+  Services explorer.
+- **"All apps"** lists everything by function, or A to Z, with a field that
+  filters.
+- **Search** (the magnifier, Ctrl K or `/`) finds apps, groups and actions,
+  grouped by kind, at most eight rows, the best already chosen. Empty, it
+  shows what you opened last and a few suggestions.
+- **Health** is one indicator: a neutral ring with a check when all is well,
+  an amber `!` when something needs attention, a red `×` when something
+  stopped, an empty grey ring when nothing is known. A click shows at most
+  three sentences, each leading to where to look. When the server stops
+  answering, the shell says "No data since HH:MM" instead of showing old
+  data as current.
+- **Real apps keep their logos** (the dashboard-icons collection,
+  Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
+  An icon name the shell does not know is drawn as a neutral shape.
+
+## On a phone
+
+The same page, drawn for a narrow screen: the bar keeps the time, the health
+indicator and the bell; the groups sit on pages of at most six, with dots to
+turn them; the dock holds search, the apps you pinned and All apps. A swipe
+up opens the drawer of All apps, a pull of the bar shows notifications, a
+pull of the wallpaper opens search, and the phone's back gesture closes
+whatever is on top, one step at a time.
+
+## Windows and Services
+
+An app of paapeOS opens in a window drawn from the API: the module's screen
+as generic blocks (ADR 19), with its buttons and forms. A button asks first,
+with the consequence written, and runs through the same route as every
+other front end; the use case checks the role and audits. A window moves by
+its title bar (or with Alt and the arrows), comes forward when clicked,
+minimizes to the dock and goes back one view at a time. On a phone the same
+app opens full screen, and the back gesture goes up one view.
+
+An app with an interface of its own (a service of the registry with an
+address, a web app) opens that interface in a new tab.
+
+The Services explorer lists the services of the registry, by function (the
+sections their data shows in) or by the machine they run on, as icons or a
+list. The sheet of one service says only what the API knows: whether it
+answers, where it runs and where its data shows. What a service needs, and
+what uses it, are not known to the registry, so the shell does not say.
+
+## Settings and the theme editor
+
+Settings > Appearance chooses a theme (or Automatic, which follows the
+device's light or dark preference), an accent, a wallpaper and how
+transparent the glass is; each change applies at once and is kept on the
+server. When the theme in use is hard to read, Appearance says which text
+and offers to fix it, which keeps a corrected copy among your own themes.
+
+The theme editor starts from any theme (editing a built-in one makes a
+copy) or from a document you paste, shows a live preview with the contrast
+of each pair, fixes what cannot be read, exports the document and saves it.
+The browser computes nothing: the server reads every value through the core
+and sends back the variables to draw.
+
+## Arranging the home screen
+
+Nothing moves by itself: you arrange the home screen in edit mode, from the
+system menu, search, Settings or a long press on an icon. Drag a group to
+reorder it or to another page; drag an app into a group, into the dock or
+out of it. Every move can also be made from the icon's menu (Shift F10, or
+a right click), so the keyboard and a screen reader reach all of it. "New
+group" adds a group of your own, its name is edited in place, "−" hides an
+app from the home screen (it stays in All apps), and Done or Esc leaves.
+
+Each change is kept at once on the server, for you alone, and the server
+draws the home again; the core keeps the limits (six groups a page, four
+apps in the dock). Settings > Home screen and Dock puts it back as it came.
+
+## Who sees what
+
+The shell draws only what the person signed in may see (ADR 22): sections
+and installed apps outside their audience are not drawn, and the
+registry, the web apps, Services and the lab's health are for viewers and
+operators. A member of the household sees their sections, keeps their own
+arrangement and theme, and sees the health of their own apps.

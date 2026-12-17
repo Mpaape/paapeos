@@ -1,0 +1,644 @@
+//! The visual shell over HTTP: off by default, each person's preferences
+//! read strictly and kept apart, a browser session's writes guarded by its
+//! CSRF token, and the theme served as variables only.
+
+use super::*;
+use axum::body::Body;
+use axum::http::Request;
+use paapeos_app::shell::Shell;
+use paapeos_app::Providers;
+use paapeos_store::MemoryStore;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
+
+pub(crate) fn shell_lab(on: bool, open: bool) -> Router {
+    shell_lab_with(on, open, paapeos_core::sections::SectionCatalog::default())
+}
+
+pub(crate) fn shell_lab_with(
+    on: bool,
+    open: bool,
+    sections: paapeos_core::sections::SectionCatalog,
+) -> Router {
+    shell_lab_full(on, open, sections, Vec::new())
+}
+
+pub(crate) fn shell_lab_full(
+    on: bool,
+    open: bool,
+    sections: paapeos_core::sections::SectionCatalog,
+    services: Vec<paapeos_core::service::ServiceInfo>,
+) -> Router {
+    let raw = if open {
+        "mode = \"open\"\n".to_string()
+    } else {
+        format!(
+            "mode = \"token\"\n\
+             [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+             [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\
+             [[tokens]]\nname = \"kid\"\nrole = \"member\"\nsha256 = \"{}\"\n",
+            auth::hash_token(OPERATOR),
+            auth::hash_token(VIEWER),
+            auth::hash_token(MEMBER)
+        )
+    };
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_shell(Arc::new(Shell::new(store.clone())))
+        .with_services(services);
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings {
+            shell: on,
+            ..ServerSettings::default()
+        },
+        auth: Auth::from_settings(&auth_settings).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            false,
+        ),
+        i18n: I18n::load().unwrap(),
+        sections,
+        version: "test",
+    })
+}
+
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: String,
+}
+
+impl Answer {
+    pub(crate) fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+pub(crate) async fn call(
+    router: &Router,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&bytes).to_string(),
+    }
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+#[tokio::test]
+async fn the_shell_is_off_by_default() {
+    let lab = shell_lab(false, false);
+    let auth = bearer(OPERATOR);
+    for (method, path) in [
+        ("GET", "/api/v1/shell/prefs"),
+        ("GET", "/api/v1/shell/themes"),
+        ("GET", "/shell/theme.css"),
+        ("GET", "/shell/wallpapers/city-dark.svg"),
+    ] {
+        let answer = call(&lab, method, path, &[("authorization", &auth)], "").await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let answer = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &auth)],
+        "{}",
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn each_person_keeps_their_own_preferences() {
+    let lab = shell_lab(true, false);
+    let (operator, viewer) = (bearer(OPERATOR), bearer(VIEWER));
+    let mine = call(
+        &lab,
+        "GET",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(mine.status, StatusCode::OK);
+    assert_eq!(mine.json()["theme"], "auto");
+    let sent = json!({
+        "theme": "cyberpunk",
+        "unknown": "<script>",
+        "arrangement": { "dock": ["m:media"], "groups": [{ "id": "own:1", "name": " Mine " }] }
+    });
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        &sent.to_string(),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    assert!(kept.json().get("unknown").is_none());
+    assert_eq!(kept.json()["arrangement"]["groups"][0]["name"], "Mine");
+    let again = call(
+        &lab,
+        "GET",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(again.json()["theme"], "cyberpunk");
+    // Someone else has their own.
+    let theirs = call(
+        &lab,
+        "GET",
+        "/api/v1/shell/prefs",
+        &[("authorization", &viewer)],
+        "",
+    )
+    .await;
+    assert_eq!(theirs.json()["theme"], "auto");
+    // A viewer arranges their own screen too: it changes nothing of the lab.
+    let theirs = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &viewer)],
+        r#"{"theme":"dark"}"#,
+    )
+    .await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    // The theme is served as variables.
+    let css = call(
+        &lab,
+        "GET",
+        "/shell/theme.css",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(css.status, StatusCode::OK);
+    assert!(css.body.contains("--acc:#ff2f92;"), "{}", css.body);
+    assert!(css.body.contains("/shell/wallpapers/city-dark.svg"));
+    assert!(!css.body.contains('<'));
+}
+
+#[tokio::test]
+async fn wrong_preferences_are_refused_whole_and_nothing_changes() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    for (body, code) in [
+        (
+            r#"{"themes":[{"id":"t1","doc":{"format":"paapeos.theme","version":1,"name":"x","base":"dark","colors":{"text":"url(x)"}}}]}"#,
+            "colour",
+        ),
+        (
+            r#"{"arrangement":{"dock":["a:1","a:2","a:3","a:4","a:5"]}}"#,
+            "prefs",
+        ),
+        (r#"{"theme":"t7"}"#, "prefs"),
+        ("not json", "prefs"),
+    ] {
+        let answer = call(
+            &lab,
+            "PUT",
+            "/api/v1/shell/prefs",
+            &[("authorization", &auth)],
+            body,
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(answer.json()["code"], code, "{body}");
+    }
+    let answer = call(
+        &lab,
+        "GET",
+        "/api/v1/shell/prefs",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    assert_eq!(answer.json()["theme"], "auto");
+}
+
+fn csrf_in(page: &str) -> String {
+    let marker = "name=\"csrf\" value=\"";
+    let start = page.find(marker).expect("a form with a CSRF token") + marker.len();
+    page[start..start + 64].to_string()
+}
+
+#[tokio::test]
+async fn a_browser_session_must_send_its_csrf_token_to_keep_preferences() {
+    let lab = shell_lab(true, false);
+    let signed = call(
+        &lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &format!("token={OPERATOR}&next=%2F"),
+    )
+    .await;
+    assert_eq!(signed.status, StatusCode::SEE_OTHER);
+    let cookie = signed
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(auth::SESSION_COOKIE))
+        .and_then(|v| v.split(';').next())
+        .unwrap()
+        .to_string();
+    let page = call(&lab, "GET", "/sessions", &[("cookie", &cookie)], "").await;
+    let csrf = csrf_in(&page.body);
+    let body = r#"{"theme":"dark"}"#;
+    // Without the token, or with a wrong one: refused, nothing kept.
+    for headers in [
+        vec![("cookie", cookie.as_str())],
+        vec![
+            ("cookie", cookie.as_str()),
+            ("x-csrf-token", "0".repeat(64).leak()),
+        ],
+    ] {
+        let answer = call(&lab, "PUT", "/api/v1/shell/prefs", &headers, body).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    }
+    let kept = call(
+        &lab,
+        "GET",
+        "/api/v1/shell/prefs",
+        &[("cookie", &cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(kept.json()["theme"], "auto");
+    let answer = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("cookie", &cookie), ("x-csrf-token", &csrf)],
+        body,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+}
+
+#[tokio::test]
+async fn nobody_keeps_preferences_in_open_mode_but_sees_the_default_theme() {
+    let lab = shell_lab(true, true);
+    let answer = call(&lab, "GET", "/api/v1/shell/prefs", &[], "").await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    let answer = call(&lab, "PUT", "/api/v1/shell/prefs", &[], "{}").await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    let css = call(&lab, "GET", "/shell/theme.css", &[], "").await;
+    assert_eq!(css.status, StatusCode::OK);
+    assert!(css.body.contains("@media (prefers-color-scheme: dark)"));
+}
+
+#[tokio::test]
+async fn a_theme_is_checked_with_its_accent_and_fixed_on_request() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(VIEWER);
+    let mut doc = paapeos_core::shell::theme::builtin("light")
+        .unwrap()
+        .to_value();
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/shell/themes/check",
+        &[("authorization", &auth)],
+        &json!({ "theme": doc, "accent": "#6a4de0" }).to_string(),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    let body = answer.json();
+    assert_eq!(body["theme"]["colors"]["accent"], "#6a4de0");
+    assert_eq!(body["variables"]["--acc"], "#6a4de0");
+    assert_eq!(body["passes"], true);
+    doc["colors"]["text_secondary"] = json!("#eeeeee");
+    let unreadable = call(
+        &lab,
+        "POST",
+        "/api/v1/shell/themes/check",
+        &[("authorization", &auth)],
+        &json!({ "theme": doc }).to_string(),
+    )
+    .await;
+    assert_eq!(unreadable.json()["passes"], false);
+    let fixed = call(
+        &lab,
+        "POST",
+        "/api/v1/shell/themes/check",
+        &[("authorization", &auth)],
+        &json!({ "theme": doc, "fix": true }).to_string(),
+    )
+    .await;
+    assert_eq!(fixed.json()["passes"], true);
+    let wrong = call(
+        &lab,
+        "POST",
+        "/api/v1/shell/themes/check",
+        &[("authorization", &auth)],
+        &json!({ "theme": doc, "accent": "red" }).to_string(),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong.json()["field"], "accent");
+}
+
+#[tokio::test]
+async fn wallpapers_are_svg_and_only_the_known_ones() {
+    let lab = shell_lab(true, true);
+    let answer = call(&lab, "GET", "/shell/wallpapers/horizon-dark.svg", &[], "").await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.headers[header::CONTENT_TYPE], "image/svg+xml");
+    assert!(answer.body.starts_with("<svg"));
+    for wrong in ["horizon.svg", "x-dark.svg", "..%2Fcity-dark.svg"] {
+        let answer = call(&lab, "GET", &format!("/shell/wallpapers/{wrong}"), &[], "").await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{wrong}");
+    }
+}
+
+fn declared(raw: &str) -> paapeos_core::sections::SectionCatalog {
+    let sections: Vec<paapeos_core::sections::SectionDeclaration> = raw
+        .split("\n\n")
+        .map(|one| toml::from_str(one).unwrap())
+        .collect();
+    paapeos_core::sections::SectionCatalog::new(sections).unwrap()
+}
+
+#[tokio::test]
+async fn the_page_draws_every_section_with_no_code_change() {
+    let lab = shell_lab_with(
+        true,
+        false,
+        declared(
+            "id = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n\n\
+             id = \"study\"\nicon = \"school\"\norder = 95\nnames = { en = \"Study\", es = \"Estudio\", pt = \"Estudo\" }\n\n\
+             id = \"garden\"\nicon = \"plant\"\norder = 96\nnames = { en = \"Garden\", es = \"Jardín\", pt = \"Jardim\" }",
+        ),
+    );
+    let auth = bearer(OPERATOR);
+    let page = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &auth), ("accept-language", "pt")],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    let html = &page.body;
+    for section in paapeos_core::sections::builtin() {
+        let module = section.module.unwrap();
+        let own = matches!(module, Module::Overview | Module::Apps | Module::Services);
+        assert_eq!(
+            html.contains(&format!("data-group=\"{}\"", section.id.as_str())),
+            !own,
+            "{}",
+            section.id.as_str()
+        );
+    }
+    for id in ["finance", "study", "garden"] {
+        assert!(html.contains(&format!("data-group=\"{id}\"")), "{id}");
+    }
+    // Ready icons for the sections to come; an unknown icon is neutral.
+    assert!(html.contains("ic sys g-finance") && html.contains("ic sys g-study"));
+    assert!(html.contains("ic sys g-neutral"));
+    assert!(html.contains("Finanças"));
+    // Nothing of the prototype's example data.
+    for example in [
+        "Tocando agora",
+        "node-1",
+        "nas",
+        "Seerr",
+        "Kavita",
+        "Sonarr",
+        "Hermes",
+    ] {
+        assert!(!html.contains(&format!(">{example}<")), "{example}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_holds_no_inline_script_nor_style() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    let html = &page.body;
+    assert!(!html.contains(" style=") && !html.contains("<style"));
+    assert!(!html.contains(" onclick") && !html.contains("javascript:"));
+    // The only inline script is data, which is never run.
+    assert_eq!(html.matches("<script").count(), 2);
+    assert!(html.contains("<script src=\"/shell/assets/shell.js\" defer>"));
+    assert!(html.contains("<script type=\"application/json\" id=\"shell-data\">"));
+    assert!(page.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .contains("script-src 'self'"));
+    // The script and the logos are served by this server.
+    for path in [
+        "/shell/assets/shell.js",
+        "/shell/assets/shell.css",
+        "/shell/logos/plex.svg",
+    ] {
+        let answer = call(&lab, "GET", path, &[], "").await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}");
+    }
+    assert_eq!(
+        call(&lab, "GET", "/shell/logos/x.svg", &[], "")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&lab, "GET", "/shell/assets/x.js", &[], "")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn names_from_the_configuration_are_text_never_markup() {
+    let lab = shell_lab_with(
+        true,
+        false,
+        declared(
+            "id = \"evil\"\nicon = \"xx\"\norder = 35\nnames = { en = \"<img src=x>\", es = \"a\", pt = \"b\" }",
+        ),
+    );
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(!page.body.contains("<img src=x>"));
+    assert!(page.body.contains("&lt;img src=x&gt;"));
+}
+
+fn info(
+    id: &str,
+    adapter: &str,
+    module: Module,
+    runs_on: Option<&str>,
+) -> paapeos_core::service::ServiceInfo {
+    paapeos_core::service::ServiceInfo {
+        id: id.into(),
+        name: id.into(),
+        adapter: adapter.into(),
+        capabilities: Vec::new(),
+        modules: vec![module],
+        url: Some(format!("https://{id}.example.org")),
+        runs_on: runs_on.map(Into::into),
+        health_url: None,
+    }
+}
+
+#[tokio::test]
+async fn services_are_explored_by_function_and_machine_with_only_what_is_known() {
+    let lab = shell_lab_full(
+        true,
+        false,
+        paapeos_core::sections::SectionCatalog::default(),
+        vec![
+            info("plex", "plex", Module::Media, Some("node-a")),
+            info("prom", "prometheus", Module::Monitoring, None),
+        ],
+    );
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    let html = &page.body;
+    assert!(html.contains("<template id=\"services\">"));
+    assert!(
+        html.contains("data-filter=\"f:media\"") && html.contains("data-filter=\"f:monitoring\"")
+    );
+    assert!(html.contains("data-filter=\"m:node-a\""));
+    // One sheet per service: where it runs and where its data shows, when known.
+    let plex = &html[html.find("<template id=\"svc-plex\">").unwrap()..];
+    let plex = &plex[..plex.find("</template>").unwrap()];
+    assert!(plex.contains("node-a") && plex.contains("data-open=\"module:media\""));
+    assert!(plex.contains("href=\"https://plex.example.org\""));
+    let prom = &html[html.find("<template id=\"svc-prom\">").unwrap()..];
+    let prom = &prom[..prom.find("</template>").unwrap()];
+    assert!(!prom.contains("Runs on"));
+    // Nothing is said about what a service needs: the API does not know.
+    assert!(!html.contains("Needs") && !html.contains("Used by"));
+    // The real logo of a real app; the home's media group holds plex.
+    assert!(html.contains("/shell/logos/plex.svg"));
+}
+
+#[tokio::test]
+async fn the_check_without_a_theme_measures_the_callers_own_and_thumbnails_are_served() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &auth)],
+        r##"{"theme":"cyberpunk","accent":"#6a4de0","themes":[{"id":"t1","doc":{"format":"paapeos.theme","version":1,"name":"Mine","base":"light"}}]}"##,
+    )
+    .await;
+    let mine = call(
+        &lab,
+        "POST",
+        "/api/v1/shell/themes/check",
+        &[("authorization", &auth)],
+        "{}",
+    )
+    .await;
+    assert_eq!(mine.status, StatusCode::OK);
+    assert_eq!(mine.json()["theme"]["name"], "Cyberpunk");
+    assert_eq!(mine.json()["theme"]["colors"]["accent"], "#6a4de0");
+    let css = call(
+        &lab,
+        "GET",
+        "/shell/theme.css",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    for id in ["light", "cyberpunk", "tokyo-night", "t1"] {
+        assert!(css.body.contains(&format!(".th-{id}{{")), "{id}");
+    }
+    // Settings is drawn by the server, with every theme to choose from.
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(page.body.contains("<template id=\"settings\">"));
+    assert!(page.body.contains("data-theme=\"t1\"") && page.body.contains(">Mine<"));
+}
+
+#[tokio::test]
+async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
+    let lab = shell_lab_full(
+        true,
+        false,
+        declared(
+            "id = \"family\"\nicon = \"games\"\norder = 35\naudience = \"member\"\nnames = { en = \"Family\", es = \"Familia\", pt = \"Família\" }\n\n\
+             id = \"books\"\nicon = \"library\"\norder = 36\nnames = { en = \"Books\", es = \"Libros\", pt = \"Livros\" }",
+        ),
+        vec![info("plex", "plex", Module::Media, Some("node-a"))],
+    );
+    let member = bearer(MEMBER);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &member)], "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let html = &page.body;
+    assert!(html.contains("data-group=\"family\""));
+    for hidden in [
+        "data-group=\"books\"",
+        "data-group=\"media\"",
+        "data-group=\"infra\"",
+        "plex",
+        "node-a",
+        "sys:services",
+    ] {
+        assert!(!html.contains(hidden), "{hidden}");
+    }
+    // Their own arrangement is theirs to keep.
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &member)],
+        r#"{"theme":"dark"}"#,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    // A viewer sees the lab, and the member's section is theirs too.
+    let viewer = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &bearer(VIEWER))],
+        "",
+    )
+    .await;
+    assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
+}

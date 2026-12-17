@@ -298,6 +298,9 @@ async fn serve(
         .with_study(stores.study.clone())
         .with_audit(stores.audit.clone())
         .with_history(stores.history.clone(), state_settings.retention())
+        .with_shell(Arc::new(paapeos_app::shell::Shell::new(
+            stores.state.clone(),
+        )))
         .with_studio(studio);
     // The event bus and the notification centre are always there; nobody is
     // subscribed to anything until they choose to be, so a server from

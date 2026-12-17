@@ -23,7 +23,7 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 19] = [
+const FOR_MEMBERS: [(&str, &str); 25] = [
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
@@ -42,9 +42,17 @@ const FOR_MEMBERS: [(&str, &str); 19] = [
     ("GET", "/api/v1/sections/{id}/screen"),
     ("GET", "/api/v1/apps/installed/{id}/screens/{widget}"),
     ("GET", "/api/v1/apps/search"),
+    // The visual shell (ADR 27): a member arranges their own screen, and
+    // sees in it only what is in their audience.
+    ("GET", "/api/v1/shell/prefs"),
+    ("PUT", "/api/v1/shell/prefs"),
+    ("GET", "/api/v1/shell/themes"),
+    ("POST", "/api/v1/shell/themes/check"),
     ("POST", "/api/v1/ui/open"),
     ("POST", "/api/v1/commands"),
     ("POST", "/mcp"),
+    ("GET", "/shell"),
+    ("GET", "/shell/theme.css"),
 ];
 
 /// A lab in token mode with an operator, a viewer and a member, the app

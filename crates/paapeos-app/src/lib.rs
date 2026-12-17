@@ -39,6 +39,7 @@ pub mod personal;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
+pub mod shell;
 pub mod sso;
 pub mod studio;
 pub mod study;
@@ -346,6 +347,7 @@ pub struct Service {
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
+    shell: Option<Arc<shell::Shell>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
     /// The smart home: `[home]` and the last read (ADR 26).
@@ -473,6 +475,7 @@ impl Service {
             apps: None,
             notifier: None,
             events: None,
+            shell: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
             home: home::HomePart::default(),
             study: None,
@@ -492,6 +495,20 @@ impl Service {
     #[must_use]
     pub fn installed_apps(&self) -> Option<&Arc<apps::Apps>> {
         self.apps.as_ref()
+    }
+
+    /// What each person keeps of the visual shell (ADR 27). Without it,
+    /// the shell draws the defaults and keeps nothing.
+    #[must_use]
+    pub fn with_shell(mut self, shell: Arc<shell::Shell>) -> Service {
+        self.shell = Some(shell);
+        self
+    }
+
+    /// The visual shell's preferences, when built.
+    #[must_use]
+    pub fn shell(&self) -> Option<&Arc<shell::Shell>> {
+        self.shell.as_ref()
     }
 
     /// The notification centre and the bus it reads (ADR 15). Built-in
@@ -1455,6 +1472,12 @@ impl Service {
                 screens::services(tx, &services, &trends)
             }
         }
+    }
+
+    /// The registered services, as configured, without asking any of them.
+    #[must_use]
+    pub fn registry(&self) -> &[ServiceInfo] {
+        &self.services
     }
 
     /// The service map: every registered service and whether it answers.

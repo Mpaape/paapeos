@@ -1,0 +1,363 @@
+//! The icons of the shell: real logos for real apps (the dashboard-icons
+//! collection, Apache-2.0, see `assets/shell/logos/NOTICE.md`) and
+//! paapeOS's own glyphs for sections and native apps, drawn in two layers
+//! (a translucent back and a solid front) on a coloured tile.
+//!
+//! A section's icon is a name from this set ([`glyph`]); a name the shell
+//! does not know is drawn as a neutral shape, so an owner or an app can
+//! never put markup on a page.
+
+use maud::{html, Markup, PreEscaped};
+
+/// An app's icon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Icon {
+    /// A logo of the collection, by file stem.
+    Logo(&'static str),
+    /// A glyph of the shell, by name (unknown names are drawn neutral).
+    Glyph(String),
+}
+
+/// The logos: file stem, the names that find it, and its tile.
+const LOGOS: [(&str, &[&str], &str); 17] = [
+    ("alertmanager", &["alertmanager"], "dark"),
+    ("bazarr", &["bazarr"], "white"),
+    ("forgejo", &["forgejo", "gitea"], "white"),
+    ("gatus", &["gatus"], "white"),
+    ("grafana", &["grafana"], "dark"),
+    ("hermes", &["hermes"], "white"),
+    ("kavita", &["kavita"], "green"),
+    ("longhorn", &["longhorn"], "wine"),
+    ("plex", &["plex"], "dark"),
+    ("prometheus", &["prometheus"], "white"),
+    ("prowlarr", &["prowlarr"], "white"),
+    ("qbittorrent", &["qbittorrent"], "white"),
+    ("radarr", &["radarr"], "white"),
+    ("seerr", &["seerr", "overseerr", "jellyseerr"], "navy"),
+    ("sonarr", &["sonarr"], "white"),
+    ("traefik-proxy", &["traefik", "traefikproxy"], "white"),
+    ("vaultwarden", &["vaultwarden", "bitwarden"], "white"),
+];
+
+/// The SVG of a logo, by file stem.
+pub(crate) fn logo_file(stem: &str) -> Option<&'static str> {
+    Some(match stem {
+        "alertmanager" => include_str!("../../assets/shell/logos/alertmanager.svg"),
+        "bazarr" => include_str!("../../assets/shell/logos/bazarr.svg"),
+        "forgejo" => include_str!("../../assets/shell/logos/forgejo.svg"),
+        "gatus" => include_str!("../../assets/shell/logos/gatus.svg"),
+        "grafana" => include_str!("../../assets/shell/logos/grafana.svg"),
+        "hermes" => include_str!("../../assets/shell/logos/hermes.svg"),
+        "kavita" => include_str!("../../assets/shell/logos/kavita.svg"),
+        "longhorn" => include_str!("../../assets/shell/logos/longhorn.svg"),
+        "plex" => include_str!("../../assets/shell/logos/plex.svg"),
+        "prometheus" => include_str!("../../assets/shell/logos/prometheus.svg"),
+        "prowlarr" => include_str!("../../assets/shell/logos/prowlarr.svg"),
+        "qbittorrent" => include_str!("../../assets/shell/logos/qbittorrent.svg"),
+        "radarr" => include_str!("../../assets/shell/logos/radarr.svg"),
+        "seerr" => include_str!("../../assets/shell/logos/seerr.svg"),
+        "sonarr" => include_str!("../../assets/shell/logos/sonarr.svg"),
+        "traefik-proxy" => include_str!("../../assets/shell/logos/traefik-proxy.svg"),
+        "vaultwarden" => include_str!("../../assets/shell/logos/vaultwarden.svg"),
+        _ => return None,
+    })
+}
+
+fn normal(text: &str) -> String {
+    text.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn logo_for(names: &[&str]) -> Option<&'static str> {
+    names.iter().map(|n| normal(n)).find_map(|n| {
+        LOGOS
+            .iter()
+            .find(|(_, aliases, _)| aliases.contains(&n.as_str()))
+            .map(|(stem, _, _)| *stem)
+    })
+}
+
+/// A service's icon: the logo its id, name or adapter names, else the
+/// neutral app glyph.
+pub(crate) fn for_service(id: &str, name: &str, adapter: &str) -> Icon {
+    logo_for(&[id, name, adapter]).map_or_else(|| Icon::Glyph("app".into()), Icon::Logo)
+}
+
+/// A web app's icon: the logo its name names, else the neutral app glyph.
+pub(crate) fn for_name(name: &str) -> Icon {
+    logo_for(&[name]).map_or_else(|| Icon::Glyph("app".into()), Icon::Logo)
+}
+
+/// An installed app's icon: a logo its name names, else the glyph its
+/// manifest names.
+pub(crate) fn for_installed(icon: &str, name: &str) -> Icon {
+    logo_for(&[name]).map_or_else(|| Icon::Glyph(icon.to_string()), Icon::Logo)
+}
+
+/// The canonical glyph of an icon name, and its inside on a 24 × 24 grid.
+/// Classes: `a` translucent back, `b` solid front, `s` translucent line,
+/// `k` solid line, `g` the tile's darker colour.
+pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
+    let canonical = match name {
+        "wallet" | "money" | "finances" => "finance",
+        "heart" | "fitness" => "health",
+        "chat" | "message" | "mail" => "messages",
+        "home" | "house" | "smarthome" | "smart_home" => "smart-home",
+        "books" | "book" | "reading" => "library",
+        "newspaper" | "feed" | "rss" => "news",
+        "game" | "gamepad" | "gaming" => "games",
+        "school" | "education" | "learning" | "graduation" => "study",
+        "machines" | "server" => "infra",
+        "models" => "ml",
+        "apps" => "launcher",
+        "lock" | "passwords" => "vault",
+        other => other,
+    };
+    let inside = match canonical {
+        "media" => {
+            r#"<rect class="a" x="3" y="5" width="18" height="14" rx="3"/><path class="b" d="M10 8.6v6.8a.6.6 0 0 0 .92.5l5.3-3.4a.6.6 0 0 0 0-1l-5.3-3.4a.6.6 0 0 0-.92.5z"/>"#
+        }
+        "code" => {
+            r#"<rect class="a" x="2.8" y="4" width="18.4" height="16" rx="3"/><path class="k" d="m9 9-3 3 3 3M15 9l3 3-3 3"/>"#
+        }
+        "agents" => {
+            r#"<rect class="a" x="4" y="7.5" width="16" height="12.5" rx="3.5"/><circle class="b" cx="9.3" cy="13.6" r="1.7"/><circle class="b" cx="14.7" cy="13.6" r="1.7"/><path class="k" d="M12 7.5V5"/><circle class="b" cx="12" cy="3.8" r="1.6"/>"#
+        }
+        "infra" => {
+            r#"<rect class="a" x="3.4" y="3.8" width="17.2" height="7.4" rx="2.5"/><rect class="b" x="3.4" y="12.8" width="17.2" height="7.4" rx="2.5"/><circle class="g" cx="7.3" cy="16.5" r="1.25"/><circle class="g" cx="11" cy="16.5" r="1.25"/>"#
+        }
+        "pool" => {
+            r#"<rect class="a" x="3" y="3.4" width="7.6" height="6" rx="2"/><rect class="a" x="13.4" y="3.4" width="7.6" height="6" rx="2"/><rect class="b" x="8.2" y="14.6" width="7.6" height="6" rx="2"/><path class="s" d="M6.8 9.4v2.6h10.4V9.4M12 12v2.6"/>"#
+        }
+        "storage" => {
+            r#"<path class="a" d="M4.4 7v10c0 2 3.4 3.5 7.6 3.5s7.6-1.5 7.6-3.5V7z"/><ellipse class="b" cx="12" cy="7" rx="7.6" ry="3.5"/>"#
+        }
+        "network" => {
+            r#"<path class="s" d="M12 6.2 5.8 17.6h12.4z"/><circle class="b" cx="12" cy="6.2" r="3.1"/><circle class="b" cx="5.8" cy="17.6" r="3.1"/><circle class="b" cx="18.2" cy="17.6" r="3.1"/>"#
+        }
+        "monitoring" => r#"<path class="k" d="M3.4 12.6h3.8l2.4-6 4.6 11 2.4-5h4"/>"#,
+        "ml" => {
+            r#"<path class="s" d="M9.4 3.8h5.2M10.4 4v5.6l-5.2 8.3a1.7 1.7 0 0 0 1.4 2.5h10.8a1.7 1.7 0 0 0 1.4-2.5l-5.2-8.3V4"/><path class="b" d="M8.3 14.6h7.4l2 3.3a.7.7 0 0 1-.6 1.1H6.9a.7.7 0 0 1-.6-1.1z"/>"#
+        }
+        "vault" => {
+            r#"<rect class="b" x="4.4" y="10.4" width="15.2" height="10.2" rx="2.6"/><path class="s" d="M8 10.4V7.6a4 4 0 0 1 8 0v2.8"/><circle class="g" cx="12" cy="15.4" r="1.6"/>"#
+        }
+        "services" => {
+            r#"<rect class="b" x="3.4" y="3.4" width="7.6" height="7.6" rx="2.3"/><rect class="a" x="13" y="3.4" width="7.6" height="7.6" rx="2.3"/><rect class="a" x="3.4" y="13" width="7.6" height="7.6" rx="2.3"/><circle class="k" cx="16" cy="16" r="3.4"/><path class="k" d="m18.6 18.6 2.4 2.4"/>"#
+        }
+        "settings" => {
+            r#"<path class="s" d="M3.6 8.2h16.8M3.6 15.8h16.8"/><circle class="b" cx="15.2" cy="8.2" r="3.2"/><circle class="b" cx="8.8" cy="15.8" r="3.2"/>"#
+        }
+        "overview" => {
+            r#"<path class="a" d="M3.5 11 12 3.8l8.5 7.2V20a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/><path class="k" d="m8.4 14.3 2.5 2.5 4.7-5"/>"#
+        }
+        "group" => {
+            r#"<rect class="b" x="4" y="4" width="7" height="7" rx="2.2"/><rect class="a" x="13" y="4" width="7" height="7" rx="2.2"/><rect class="a" x="4" y="13" width="7" height="7" rx="2.2"/><rect class="b" x="13" y="13" width="7" height="7" rx="2.2"/>"#
+        }
+        "finance" => {
+            r#"<rect class="a" x="3" y="5.5" width="18" height="14" rx="3"/><path class="b" d="M14 10.5h7v5h-7a2.5 2.5 0 0 1 0-5z"/><path class="s" d="M5.5 5.5 15 3l1 2.5"/>"#
+        }
+        "health" => {
+            r#"<path class="a" d="M12 20.3S3.5 15.2 3.5 9.2A4.6 4.6 0 0 1 12 6.6a4.6 4.6 0 0 1 8.5 2.6c0 6-8.5 11.1-8.5 11.1z"/><path class="k" d="M6 12h3l1.5-3 3 6 1.5-3h3"/>"#
+        }
+        "messages" => {
+            r#"<path class="a" d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5v-3.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5z"/><path class="k" d="M7.5 10h9M7.5 13.5h5.5"/>"#
+        }
+        "smart-home" => {
+            r#"<path class="a" d="M3.5 11 12 3.8l8.5 7.2V20a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/><path class="b" d="M12 10.6a3.3 3.3 0 0 0-1.6 6.2V18h3.2v-1.2a3.3 3.3 0 0 0-1.6-6.2z"/>"#
+        }
+        "library" => {
+            r#"<path class="a" d="M3.5 5.5c2.8-.9 5.6-.6 8.5 1v13.4c-2.9-1.6-5.7-1.9-8.5-1z"/><path class="b" d="M20.5 5.5c-2.8-.9-5.6-.6-8.5 1v13.4c2.9-1.6 5.7-1.9 8.5-1z"/>"#
+        }
+        "news" => {
+            r#"<rect class="a" x="3" y="4" width="15" height="16" rx="2.5"/><path class="b" d="M18 8h2.2a.8.8 0 0 1 .8.8v9.2a2 2 0 0 1-4 0V8z"/><path class="k" d="M6.5 8.5h8M6.5 12h8M6.5 15.5h5"/>"#
+        }
+        "games" => {
+            r#"<path class="a" d="M7 7h10a5 5 0 0 1 4.9 6l-.8 3.9a2.4 2.4 0 0 1-4 1.2L14.6 16H9.4l-2.5 2.1a2.4 2.4 0 0 1-4-1.2L2.1 13A5 5 0 0 1 7 7z"/><path class="k" d="M7.5 10.3v3.4M5.8 12h3.4"/><circle class="b" cx="15.6" cy="10.8" r="1.2"/><circle class="b" cx="17.8" cy="13" r="1.2"/>"#
+        }
+        "study" => {
+            r#"<path class="b" d="M12 4 1.8 9 12 14l10.2-5z"/><path class="a" d="M6 11.2v4.6c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.6L12 14z"/><path class="s" d="M21 9.5v5.5"/>"#
+        }
+        "launcher" => {
+            r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
+        }
+        "search" => {
+            r##"<circle cx="10.6" cy="10.6" r="6.2" fill="#39b8b0" opacity=".3"/><circle cx="10.6" cy="10.6" r="6.2" fill="none" stroke="#22303a" stroke-width="2.5"/><path d="m15.3 15.3 4.7 4.7" stroke="#22303a" stroke-width="2.8" stroke-linecap="round"/>"##
+        }
+        "app" => {
+            r#"<rect class="a" x="4" y="4" width="16" height="16" rx="4"/><circle class="b" cx="12" cy="12" r="3.4"/>"#
+        }
+        _ => {
+            return (
+                "neutral",
+                r#"<circle class="a" cx="12" cy="12" r="8.5"/><circle class="b" cx="12" cy="12" r="3.2"/>"#,
+            )
+        }
+    };
+    let canonical: &'static str = match canonical {
+        "media" => "media",
+        "code" => "code",
+        "agents" => "agents",
+        "infra" => "infra",
+        "pool" => "pool",
+        "storage" => "storage",
+        "network" => "network",
+        "monitoring" => "monitoring",
+        "ml" => "ml",
+        "vault" => "vault",
+        "services" => "services",
+        "settings" => "settings",
+        "overview" => "overview",
+        "group" => "group",
+        "finance" => "finance",
+        "health" => "health",
+        "messages" => "messages",
+        "smart-home" => "smart-home",
+        "library" => "library",
+        "news" => "news",
+        "games" => "games",
+        "study" => "study",
+        "launcher" => "launcher",
+        "search" => "search",
+        _ => "app",
+    };
+    (canonical, inside)
+}
+
+/// An app's tile.
+pub(crate) fn tile(icon: &Icon) -> Markup {
+    match icon {
+        Icon::Logo(stem) => {
+            let tone = LOGOS
+                .iter()
+                .find(|(s, _, _)| s == stem)
+                .map_or("white", |(_, _, tone)| *tone);
+            html! {
+                span class={ "ic logo t-" (tone) } {
+                    img src={ "/shell/logos/" (stem) ".svg" } alt="" draggable="false";
+                }
+            }
+        }
+        Icon::Glyph(name) => {
+            let (canonical, inside) = glyph(name);
+            html! {
+                span class={ "ic sys g-" (canonical) } {
+                    svg viewBox="0 0 24 24" aria-hidden="true" { (PreEscaped(inside)) }
+                }
+            }
+        }
+    }
+}
+
+/// A line icon of the interface (bar, menus, windows), 24 × 24.
+pub(crate) fn line(name: &str) -> Markup {
+    let inside = match name {
+        "mark" => r#"<path d="M7 4.6v15"/><circle cx="13.3" cy="10.3" r="5.7"/>"#,
+        "search" => r#"<circle cx="10.5" cy="10.5" r="6.4"/><path d="m15.4 15.4 4.6 4.6"/>"#,
+        "bell" => {
+            r#"<path d="M6.2 16.6V11a5.8 5.8 0 0 1 11.6 0v5.6l1.6 2H4.6z"/><path d="M10 20.6a2.2 2.2 0 0 0 4 0"/>"#
+        }
+        "chev" => r#"<path d="m9 5 7 7-7 7"/>"#,
+        "back" => r#"<path d="m15 5-7 7 7 7"/>"#,
+        "x" => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
+        "minus" => r#"<path d="M5 12h14"/>"#,
+        "check" => r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#,
+        "moon" => r#"<path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/>"#,
+        "pen" => {
+            r#"<path d="M4.5 19.5l.9-4.2L16.2 4.5a2.1 2.1 0 0 1 3 3L8.4 18.3z"/><path d="m14.2 6.5 3 3"/>"#
+        }
+        "person" => r#"<circle cx="12" cy="8" r="3.8"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>"#,
+        "server" => {
+            r#"<rect x="4" y="4.5" width="16" height="6" rx="2"/><rect x="4" y="13.5" width="16" height="6" rx="2"/>"#
+        }
+        "grid" => {
+            r#"<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>"#
+        }
+        "list" => {
+            r#"<path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.6" cy="6.5" r=".9"/><circle cx="4.6" cy="12" r=".9"/><circle cx="4.6" cy="17.5" r=".9"/>"#
+        }
+        "out" => {
+            r#"<path d="M14 4.5h4.5a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H14M10 16.5 5.5 12 10 7.5M5.5 12h10"/>"#
+        }
+        "arrow" => {
+            r#"<path d="M14 5h5v5M19 5l-8 8M10 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14"/>"#
+        }
+        "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        _ => r#"<circle cx="12" cy="12" r="3"/>"#,
+    };
+    html! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" { (PreEscaped(inside)) }
+    }
+}
+
+/// The health indicator of the bar: a neutral ring with a check when all
+/// is well, an amber disc with `!` for attention, a red disc with `×` when
+/// something stopped, an empty grey ring when nothing is known. Shape and
+/// colour, never colour alone.
+pub(crate) fn health(state: &str) -> Markup {
+    let inside = match state {
+        "degraded" => {
+            r#"<circle class="hw" cx="12" cy="12" r="10"/><path class="hi" d="M12 6.6v6.4"/><circle class="hd" cx="12" cy="17" r="1.6"/>"#
+        }
+        "down" => {
+            r#"<circle class="hx" cx="12" cy="12" r="10"/><path class="hi" d="m8.6 8.6 6.8 6.8M15.4 8.6l-6.8 6.8"/>"#
+        }
+        "unknown" => r#"<circle class="hn" cx="12" cy="12" r="8.4"/>"#,
+        _ => {
+            r#"<circle class="ho" cx="12" cy="12" r="8.4"/><path class="ho" d="m8.4 12.3 2.5 2.5 4.7-5"/>"#
+        }
+    };
+    html! { svg class="hg" viewBox="0 0 24 24" aria-hidden="true" { (PreEscaped(inside)) } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_apps_get_their_logo_and_others_a_glyph() {
+        assert_eq!(for_service("media-1", "Films", "plex"), Icon::Logo("plex"));
+        assert_eq!(for_service("sonarr", "Sonarr", "arr"), Icon::Logo("sonarr"));
+        assert_eq!(for_name("Traefik"), Icon::Logo("traefik-proxy"));
+        assert_eq!(for_name("My wiki"), Icon::Glyph("app".into()));
+        assert_eq!(
+            for_installed("wallet", "Budget"),
+            Icon::Glyph("wallet".into())
+        );
+        for (stem, _, _) in LOGOS {
+            let svg = logo_file(stem).expect(stem);
+            assert!(svg.starts_with("<svg") && !svg.to_lowercase().contains("<script"));
+        }
+    }
+
+    #[test]
+    fn the_sections_to_come_have_their_glyphs() {
+        for name in [
+            "finance",
+            "wallet",
+            "health",
+            "messages",
+            "smart-home",
+            "home",
+            "library",
+            "news",
+            "games",
+            "study",
+        ] {
+            assert_ne!(glyph(name).0, "neutral", "{name}");
+        }
+        for module in paapeos_core::model::Module::ALL {
+            assert_ne!(glyph(module.slug()).0, "neutral", "{}", module.slug());
+        }
+        // A name the shell does not know is a neutral shape, never markup.
+        let (name, inside) = glyph("<script>alert(1)</script>");
+        assert_eq!(name, "neutral");
+        assert!(!inside.contains("script"));
+        assert!(!tile(&Icon::Glyph("\"><img src=x>".into()))
+            .into_string()
+            .contains("<img"));
+    }
+}

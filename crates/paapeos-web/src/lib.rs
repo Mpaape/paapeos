@@ -12,6 +12,7 @@ mod qr;
 mod render;
 pub mod routes;
 pub mod settings;
+mod shell;
 pub mod sso;
 mod views;
 
@@ -786,6 +787,12 @@ mod tests {
             let expected = match (route.access, route.kind) {
                 // Single sign-on is not configured here, and says so.
                 _ if route.path == "/login/sso/callback" => StatusCode::NOT_FOUND,
+                // The visual shell is off by default: all of it answers 404.
+                _ if route.path.starts_with("/shell")
+                    || route.path.starts_with("/api/v1/shell") =>
+                {
+                    StatusCode::NOT_FOUND
+                }
                 (Access::Act, Kind::Page) => StatusCode::SEE_OTHER,
                 (Access::Act, _) => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::OK,
@@ -1283,3 +1290,5 @@ mod tests {
         assert_eq!(accept_language("de,fr"), None);
     }
 }
+#[cfg(test)]
+mod shell_tests;

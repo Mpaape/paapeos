@@ -109,7 +109,7 @@ operating systems). Update `CHANGELOG.md` and the docs in the same change.
    work on a branch waiting for a release.
 7. A release is a tag `vX.Y.Z` on `main`; the release workflow does the rest.
 
-## Next (0.10), in this order
+## In place since 0.10, and what comes next
 
 1. Machine pool and enrolment, task scheduler and runner adapters: in
    place (the agent, the Kubernetes Job runner, the API, the CLI, the web
@@ -137,5 +137,11 @@ operating systems). Update `CHANGELOG.md` and the docs in the same change.
    [ADR 18](docs/adr/0018-communications.md); its crash-point tests are in
    `crates/paapeos-app/src/comms/tests.rs` and
    `crates/paaped/tests/comms_end_to_end.rs`.
-5. The visual shell (desktop and phone), drawn from the API.
-6. Modules as apps: library, news, finance, health, study, games.
+5. The visual shell (desktop and phone), drawn from the API: in place,
+   behind `[server] shell` (ADR 27). It holds no rule about the lab.
+6. Sections of people and the household: finance, health, reading, news
+   (ADR 25), the smart home, messages, games, study (ADR 26) and the Studio
+   (ADR 29): in place, each behind a neutral port. Who may read one is
+   decided in the use case, never in a front end.
+
+What comes next, in order, is in [docs/roadmap.md](docs/roadmap.md#next).

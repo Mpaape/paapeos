@@ -13,6 +13,55 @@
 
 use std::fmt;
 
+macro_rules! omarchy {
+    ($name:literal) => {
+        (
+            $name,
+            include_str!(concat!("../../themes/omarchy/", $name, ".toml")),
+        )
+    };
+}
+
+/// The built-in themes, as `(name, colors.toml)`: the terminal's themes and
+/// the source of the visual shell's own (see `themes/README.md` in this
+/// crate). One list, so the two interfaces cannot drift apart.
+pub const BUILT_IN: &[(&str, &str)] = &[
+    ("cyberpunk", include_str!("../../themes/cyberpunk.toml")),
+    omarchy!("anduril-bluechip"),
+    omarchy!("catppuccin"),
+    omarchy!("catppuccin-latte"),
+    omarchy!("ethereal"),
+    omarchy!("everforest"),
+    omarchy!("flexoki-light"),
+    omarchy!("gruvbox"),
+    omarchy!("hackerman"),
+    omarchy!("jade-horse"),
+    omarchy!("kanagawa"),
+    omarchy!("last-horizon"),
+    omarchy!("lumon"),
+    omarchy!("lupine"),
+    omarchy!("matte-black"),
+    omarchy!("miasma"),
+    omarchy!("nord"),
+    omarchy!("retro-82"),
+    omarchy!("ristretto"),
+    omarchy!("rose-pine"),
+    omarchy!("solitude"),
+    omarchy!("starship"),
+    omarchy!("tokyo-night"),
+    omarchy!("vantablack"),
+    omarchy!("white"),
+];
+
+/// The `colors.toml` of a built-in theme.
+#[must_use]
+pub fn built_in(name: &str) -> Option<&'static str> {
+    BUILT_IN
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, text)| *text)
+}
+
 /// The largest theme file read, in bytes.
 pub const MAX_THEME_BYTES: usize = 64 * 1024;
 

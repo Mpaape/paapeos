@@ -2,7 +2,7 @@
 //! `paapeos theme`.
 //!
 //! A theme is a `colors.toml` ([`Palette`]). Built-in ones are compiled in
-//! (see `themes/README.md`); a person's own are files under `themes/` beside
+//! (see `crates/paapeos-core/themes/README.md`); a person's own are files under `themes/` beside
 //! the configuration file, where `paapeos theme add` puts them. The theme in
 //! use is the `theme` key of that file.
 
@@ -18,43 +18,9 @@ use std::time::Duration;
 /// The name of paapeOS's own look, which is no file.
 pub const DEFAULT: &str = "paapeos";
 
-macro_rules! omarchy {
-    ($name:literal) => {
-        (
-            $name,
-            include_str!(concat!("../themes/omarchy/", $name, ".toml")),
-        )
-    };
-}
-
-/// The built-in themes.
-const BUILT_IN: &[(&str, &str)] = &[
-    ("cyberpunk", include_str!("../themes/cyberpunk.toml")),
-    omarchy!("anduril-bluechip"),
-    omarchy!("catppuccin"),
-    omarchy!("catppuccin-latte"),
-    omarchy!("ethereal"),
-    omarchy!("everforest"),
-    omarchy!("flexoki-light"),
-    omarchy!("gruvbox"),
-    omarchy!("hackerman"),
-    omarchy!("jade-horse"),
-    omarchy!("kanagawa"),
-    omarchy!("last-horizon"),
-    omarchy!("lumon"),
-    omarchy!("lupine"),
-    omarchy!("matte-black"),
-    omarchy!("miasma"),
-    omarchy!("nord"),
-    omarchy!("retro-82"),
-    omarchy!("ristretto"),
-    omarchy!("rose-pine"),
-    omarchy!("solitude"),
-    omarchy!("starship"),
-    omarchy!("tokyo-night"),
-    omarchy!("vantablack"),
-    omarchy!("white"),
-];
+/// The built-in themes: one source for the terminal and the visual shell
+/// (`paapeos_core::presentation::palette::BUILT_IN`).
+const BUILT_IN: &[(&str, &str)] = paapeos_core::presentation::palette::BUILT_IN;
 
 /// How many colours this terminal shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,1395 @@
+/* paapeOS visual shell (ADR 27). The page is drawn by the server; this script
+   only does what interaction needs: open and close things, move windows, run
+   search, and draw the blocks of a screen read from the API. It never writes
+   markup from data: every text goes in through text nodes. */
+'use strict';
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const os = $('#os');
+  if (!os) return;
+  const DATA = JSON.parse($('#shell-data').textContent);
+  const T = DATA.texts;
+  const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+  const mqPhone = matchMedia('(max-width: 720px)');
+  const mqDark = matchMedia('(prefers-color-scheme: dark)');
+  const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
+  const phone = () => os.classList.contains('mobile');
+
+  /* h('div', {class: 'x'}, 'text', child): an element with text nodes only */
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    return el;
+  }
+  const svgNS = 'http://www.w3.org/2000/svg';
+  /* a copy of a line icon already on the page (drawn by the server) */
+  const glyph = sel => { const g = $(sel); return g ? g.cloneNode(true) : document.createTextNode(''); };
+
+  function api(method, path, body) {
+    const headers = { accept: 'application/json' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (csrf) headers['x-csrf-token'] = csrf;
+    const lang = DATA.lang;
+    if (lang) headers['accept-language'] = lang;
+    return fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) })
+      .then(async r => ({ status: r.status, ok: r.ok, body: await r.json().catch(() => null) }));
+  }
+
+  /* ---------- form factor, clock, tooltips ---------- */
+  function fit() { os.classList.toggle('mobile', mqPhone.matches); os.classList.toggle('desktop', !mqPhone.matches); drawDots(); }
+  mqPhone.addEventListener('change', fit);
+  const clock = $('#clock');
+  const fmt = d => d.toLocaleTimeString(DATA.lang, { hour: '2-digit', minute: '2-digit' });
+  function tick() { const d = new Date(); clock.textContent = fmt(d); clock.dateTime = d.toISOString(); }
+  tick(); setInterval(tick, 15000);
+
+  let tipEl = null;
+  function tip(el) {
+    untip();
+    const t = el.querySelector('.tip');
+    if (!t || phone()) return;
+    tipEl = h('span', { class: 'tip', 'aria-hidden': 'true' }, t.textContent);
+    document.body.append(tipEl);
+    const r = el.getBoundingClientRect(), w = tipEl.offsetWidth;
+    tipEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+    tipEl.style.top = (r.top - tipEl.offsetHeight - 10) + 'px';
+  }
+  function untip() { if (tipEl) { tipEl.remove(); tipEl = null; } }
+  $('#dock').addEventListener('pointerover', e => { const d = e.target.closest('.di'); if (d) tip(d); });
+  $('#dock').addEventListener('pointerleave', untip);
+  $('#dock').addEventListener('focusin', e => { const d = e.target.closest('.di'); if (d && d.matches(':focus-visible')) tip(d); });
+  $('#dock').addEventListener('focusout', untip);
+
+  /* ---------- toast and spoken notes ---------- */
+  let toastT;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text; t.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 4200);
+  }
+  const say = text => { $('#say').textContent = text; };
+
+  /* ---------- layers: one at a time; Esc, a click outside or back close it, focus returns ---------- */
+  let LY = null;
+  function closeLayer(refocus = true, fromHistory = false) {
+    if (!LY) return;
+    const { el, opener, step } = LY;
+    LY = null;
+    if (step && !fromHistory && SHELL.dropStep) SHELL.dropStep();
+    el.remove();
+    $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+    if (refocus && opener && opener.isConnected) opener.focus({ preventScroll: true });
+  }
+  function layer(cls, content, opener, opts = {}) {
+    let reuse = false;
+    if (LY) { reuse = LY.step; LY.el.remove(); LY = null; $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+    const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') });
+    const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
+    box.append(content);
+    veil.append(box);
+    veil.addEventListener('pointerdown', e => { if (e.target === veil) { e.preventDefault(); closeLayer(); } });
+    $('#layers').append(veil);
+    LY = { el: veil, box, opener, step: reuse || !!SHELL.pushStep };
+    if (!reuse && SHELL.pushStep) SHELL.pushStep();
+    if (opener && opener.hasAttribute('aria-expanded')) opener.setAttribute('aria-expanded', 'true');
+    return box;
+  }
+  /* keep Tab inside the open layer */
+  function trap(e) {
+    if (!LY || e.key !== 'Tab') return;
+    const f = $$('a[href],button:not([disabled]),input,select,textarea,[tabindex="0"]', LY.box).filter(x => x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+
+  /* ---------- groups: one icon, a glass balloon with the apps in a grid ---------- */
+  function place(pop, from) {
+    const r = from.getBoundingClientRect(), o = os.getBoundingClientRect();
+    const w = pop.offsetWidth, hgt = pop.offsetHeight;
+    let left = r.left + r.width / 2 - w / 2 - o.left;
+    left = Math.max(10, Math.min(o.width - w - 10, left));
+    let top = from.closest('#dock') ? r.top - o.top - hgt - 14 : r.bottom - o.top + 10;
+    if (top + hgt > o.height - 10) top = Math.max(54, r.top - o.top - hgt - 10);
+    pop.style.left = left + 'px';
+    pop.style.top = Math.max(54, top) + 'px';
+  }
+  function openGroup(id, from) {
+    const tpl = document.getElementById('group-' + id);
+    if (!tpl) return;
+    const content = tpl.content.cloneNode(true);
+    const name = (content.querySelector('h2') || {}).textContent || '';
+    const pop = layer('pop glass', content, from, { label: name });
+    const all = pop.querySelector('.all');
+    if (all) all.addEventListener('click', () => { pop.classList.add('all'); place(pop, from); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
+    place(pop, from);
+    const first = pop.querySelector('.gi');
+    if (first) first.focus();
+  }
+
+  /* ---------- All apps: by function, or A to Z ---------- */
+  function openLauncher(from) {
+    const content = $('#launcher').content.cloneNode(true);
+    const box = layer('lp', content, from, { label: T.all_apps, modal: true });
+    box.parentElement.classList.add('lp');
+    box.className = 'lpw';
+    const q = box.querySelector('#lp-q');
+    const views = box.querySelectorAll('.fgs');
+    box.querySelectorAll('.lpm button').forEach(b => b.addEventListener('click', () => {
+      box.querySelectorAll('.lpm button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      views.forEach(v => { v.hidden = v.dataset.view !== b.dataset.view; });
+      filter();
+    }));
+    const filter = () => {
+      const words = norm(q.value).split(' ').filter(Boolean);
+      box.querySelectorAll('.gi').forEach(g => { g.hidden = !words.every(w => norm(g.dataset.name + ' ' + g.dataset.words).includes(w)); });
+      box.querySelectorAll('.fg').forEach(f => { f.hidden = !f.querySelector('.gi:not([hidden])'); });
+    };
+    q.addEventListener('input', filter);
+    box.querySelector('.grab')?.addEventListener('click', () => closeLayer());
+    if (!phone()) q.focus(); else box.querySelector('.lpm button').focus();
+  }
+
+  /* ---------- search: apps, groups and actions, grouped by kind, the best already chosen ---------- */
+  const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+  const RECENT = 'paapeos.shell.recent';
+  const recents = () => { try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch (e) { return []; } };
+  const remember = key => { try { localStorage.setItem(RECENT, JSON.stringify([key, ...recents().filter(k => k !== key)].slice(0, 3))); } catch (e) { } };
+  function index() {
+    const out = [], seen = new Set();
+    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi').forEach(a => {
+      if (seen.has(a.dataset.key)) return; seen.add(a.dataset.key);
+      out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a });
+    }));
+    $$('#pages [data-group]').forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
+    DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id }));
+    return out;
+  }
+  function score(entry, words) {
+    const name = norm(entry.name), all = name + ' ' + norm(entry.words);
+    if (!words.every(w => all.includes(w))) return 0;
+    return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), 0);
+  }
+  function openSearch(from) {
+    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: T.search, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
+    const q = h('label', { class: 'q' }, glyph('#b-search svg'), input);
+    const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
+    const box = layer('box glass', h('div', {}, q, res), from, { label: T.search, modal: true });
+    const entries = index();
+    let rows = [], sel = 0;
+    const select = i => {
+      if (!rows.length) return;
+      sel = (i + rows.length) % rows.length;
+      rows.forEach((r, k) => r.setAttribute('aria-selected', String(k === sel)));
+      input.setAttribute('aria-activedescendant', rows[sel].id);
+      rows[sel].scrollIntoView({ block: 'nearest' });
+    };
+    const row = (entry, n) => {
+      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, glyph('#b-brand svg'));
+      icon.classList && icon.classList.remove('rm');
+      const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon, h('span', {}, entry.name), h('span', { class: 'hint' }, entry.kind === 'action' ? '↵' : T.open));
+      r.addEventListener('click', () => run(entry));
+      return r;
+    };
+    function draw() {
+      const words = norm(input.value).split(' ').filter(Boolean);
+      res.replaceChildren(); rows = [];
+      let groups;
+      if (!words.length) {
+        const recent = recents().map(k => entries.find(e => e.key === k)).filter(Boolean).slice(0, 3);
+        const suggested = entries.filter(e => e.kind === 'action' && !recent.includes(e)).slice(0, 3);
+        groups = [[T.recent, recent], [T.suggested, suggested]];
+      } else {
+        const found = entries.map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+        groups = [[T.kind_app, 'app'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
+        let left = 8;
+        groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });
+      }
+      for (const [title, list] of groups) {
+        if (!list.length) continue;
+        res.append(h('h3', { 'aria-hidden': 'true' }, title));
+        list.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
+      }
+      if (!rows.length && words.length) {
+        const all = h('button', { class: 'lnk' }, T.all_apps);
+        all.addEventListener('click', () => openLauncher(from));
+        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim()), ' '), all);
+      }
+      sel = 0; select(0);
+    }
+    input.addEventListener('input', draw);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
+      else if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); rows[sel].click(); }
+    });
+    draw();
+    input.focus();
+    function run(entry) {
+      remember(entry.key);
+      closeLayer(false);
+      if (entry.kind === 'app') activate(entry.el, from);
+      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); const r = phone() ? b : $(`#dock [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), r || b || from); }
+      else action(entry.id, from);
+    }
+  }
+
+  /* ---------- actions the shell runs for the person (never on the lab) ---------- */
+  const SHELL = window.paapeosShell = window.paapeosShell || {};
+  function action(id, from) {
+    if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
+    if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
+    if (id === 'classic') { location.href = '/'; return; }
+    if (id === 'edit' && SHELL.edit) return SHELL.edit(from);
+    if (id === 'settings' && SHELL.open && SHELL.open('settings', null, from)) return;
+    if (id === 'services' && SHELL.open && SHELL.open('services', null, from)) return;
+    if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
+    if (id === 'settings') { location.href = '/shell#settings'; return; }
+    if (id === 'services') { location.href = '/services'; return; }
+    if (id.startsWith('place:')) { location.href = id === 'place:task_form' ? '/pool/tasks/new' : '/pool/enrol'; return; }
+  }
+
+  /* ---------- preferences: kept on the server, per person ---------- */
+  let PREFS = DATA.prefs;
+  async function savePrefs(change) {
+    if (!DATA.kept) { toast(T.not_kept); return false; }
+    const next = JSON.parse(JSON.stringify(PREFS));
+    change(next);
+    const r = await api('PUT', '/api/v1/shell/prefs', next).catch(() => null);
+    if (!r || !r.ok) { toast((r && r.body && r.body.error) || T.saved_failed); return false; }
+    PREFS = r.body;
+    return true;
+  }
+  SHELL.savePrefs = savePrefs;
+  SHELL.prefs = () => PREFS;
+  function reloadTheme() {
+    return new Promise(done => {
+      const old = $('#theme-css');
+      const link = h('link', { rel: 'stylesheet', href: '/shell/theme.css?v=' + Date.now() });
+      link.addEventListener('load', () => { old.remove(); link.id = 'theme-css'; syncMotion(); done(); });
+      link.addEventListener('error', done);
+      old.after(link);
+    });
+  }
+  SHELL.reloadTheme = reloadTheme;
+  function syncMotion() {
+    const m = getComputedStyle(document.documentElement).getPropertyValue('--motion').trim();
+    if (m) os.dataset.motion = mqStill.matches ? 'none' : m;
+  }
+  mqStill.addEventListener('change', syncMotion);
+  mqDark.addEventListener('change', syncMotion);
+  async function setTheme(base) {
+    if (await savePrefs(p => { p.theme = 'auto' === p.theme ? (p.auto ? p.auto[base] : base) : base; if (!['light', 'dark'].includes(p.theme)) p.theme = base; })) await reloadTheme();
+  }
+  SHELL.setTheme = setTheme;
+
+  /* ---------- opening an app ---------- */
+  function activate(el, from) {
+    if (!el) return;
+    remember(el.dataset.key);
+    const open = el.dataset.open || '';
+    if (open === 'url') { window.open(el.getAttribute('href'), '_blank', 'noopener,noreferrer'); return; }
+    if (SHELL.open && SHELL.open(open, el, from)) return;
+    location.href = el.getAttribute('href');
+  }
+
+  /* ---------- the health sentence ---------- */
+  function openHealth(from) {
+    const box = layer('hb glass', $('#health').content.cloneNode(true), from, { label: T.health });
+    const r = from.getBoundingClientRect(), o = os.getBoundingClientRect();
+    box.style.right = Math.max(10, o.right - r.right) + 'px';
+    const first = box.querySelector('a,button');
+    (first || box).focus();
+    if (!first) box.setAttribute('tabindex', '-1');
+  }
+
+  /* ---------- system menu ---------- */
+  function openMenu(from) {
+    const box = layer('menu glass', $('#menu').content.cloneNode(true), from, { role: 'presentation' });
+    const items = $$('[role="menuitem"]', box);
+    const dark = getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark';
+    const toggle = box.querySelector('[data-act="theme-toggle"] span');
+    if (toggle && dark) toggle.textContent = DATA.actions.find(a => a.id === 'theme-light').name;
+    box.addEventListener('keydown', e => {
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    });
+    box.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => { closeLayer(false); action(b.dataset.act, from); }));
+    items[0].focus();
+  }
+
+  /* ---------- notification centre ---------- */
+  let unread = 0;
+  function eventText(n) {
+    const e = n.event || {};
+    switch (e.kind) {
+      case 'health_changed': return `${e.subject}: ${T['health_' + e.to] || e.to}`;
+      case 'action_ran': return `${e.action} ${e.target} · ${e.actor}`;
+      case 'app_installed': return `${e.app} ${e.version} · ${e.actor}`;
+      case 'app_updated': return `${e.app} ${e.from} → ${e.to}`;
+      case 'app_removed': case 'app_state_changed': return `${e.app} · ${e.actor}`;
+      case 'task_finished': return `#${e.task} · ${e.state}`;
+      case 'app_event': return `${e.app}: ${e.text || e.event}`;
+      case 'message': return e.subject || e.text || '';
+      default: return e.kind || '';
+    }
+  }
+  const when = at => { const d = new Date(at); return isNaN(d) ? '' : (Date.now() - d < 864e5 ? fmt(d) : d.toLocaleDateString(DATA.lang, { day: 'numeric', month: 'short' })); };
+  async function openBell(from) {
+    const list = h('div', { class: 'nl' }, h('p', { class: 'none' }, T.loading));
+    const box = layer('panel glass', h('div', {}, h('h2', {}, $('#b-bell').getAttribute('aria-label')), list), from, { label: $('#b-bell').getAttribute('aria-label') });
+    box.setAttribute('tabindex', '-1'); box.focus();
+    let limit = 5;
+    async function load() {
+      const r = await api('GET', '/api/v1/notifications?limit=' + (limit + 1)).catch(() => null);
+      list.replaceChildren();
+      if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : T.failed)); return; }
+      const all = (r.body.notifications || []);
+      if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
+      all.slice(0, limit).forEach(n => {
+        const t = h('time', { datetime: n.event.at }, when(n.event.at));
+        list.append(h('div', { class: 'n' + (n.read ? '' : ' unread') }, h('span', { class: 'tx' }, eventText(n)), t));
+      });
+      if (all.length > limit) {
+        const more = h('button', { class: 'lnk' }, T.show_more);
+        more.addEventListener('click', () => { limit = 50; load(); });
+        list.append(more);
+      }
+    }
+    await load();
+    if (unread) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); }
+  }
+  function bellDot() { $('#b-bell .dot').hidden = !unread; }
+
+  /* ---------- staying current: health and notifications; "no data since HH:MM" when the server is silent ---------- */
+  let lastOk = Date.now(), quiet = false;
+  async function poll() {
+    const [n, o] = await Promise.all([
+      api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null),
+      api('GET', '/api/v1/overview').catch(() => null),
+    ]);
+    const alive = (n && n.status < 500) || (o && o.ok);
+    if (!alive) {
+      if (!quiet) { quiet = true; os.dataset.health = 'unknown'; }
+      const off = $('#offline');
+      off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
+      off.hidden = false;
+      healthIcon('unknown');
+      return;
+    }
+    lastOk = Date.now();
+    if (quiet) { quiet = false; $('#offline').hidden = true; }
+    if (n && n.ok && n.body) { unread = n.body.unread || 0; bellDot(); }
+    if (o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
+  }
+  function healthIcon(state) {
+    if (os.dataset.health === state && !quiet) return;
+    os.dataset.health = state;
+    const b = $('#b-health');
+    const svg = b.querySelector('svg');
+    const make = (tag, attrs) => { const el = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+    svg.replaceChildren(...({
+      degraded: [make('circle', { class: 'hw', cx: 12, cy: 12, r: 10 }), make('path', { class: 'hi', d: 'M12 6.6v6.4' }), make('circle', { class: 'hd', cx: 12, cy: 17, r: 1.6 })],
+      down: [make('circle', { class: 'hx', cx: 12, cy: 12, r: 10 }), make('path', { class: 'hi', d: 'm8.6 8.6 6.8 6.8M15.4 8.6l-6.8 6.8' })],
+      unknown: [make('circle', { class: 'hn', cx: 12, cy: 12, r: 8.4 })],
+    }[state] || [make('circle', { class: 'ho', cx: 12, cy: 12, r: 8.4 }), make('path', { class: 'ho', d: 'm8.4 12.3 2.5 2.5 4.7-5' })]));
+    b.setAttribute('aria-label', T.health + ': ' + (T['health_' + state] || state));
+  }
+  setInterval(poll, 30000);
+  setTimeout(poll, 800);
+  /* the event log: anything new refreshes the indicator and the bell at once */
+  let cursor = null;
+  async function events() {
+    const r = await api('GET', '/api/v1/events?limit=20' + (cursor == null ? '' : '&after=' + cursor)).catch(() => null);
+    if (r && r.ok && r.body) {
+      const fresh = cursor != null && (r.body.events || []).length > 0;
+      cursor = r.body.next;
+      if (fresh) poll();
+    }
+  }
+  setInterval(events, 10000);
+  events();
+
+  /* ---------- pages and dots (phone) ---------- */
+  const pages = $('#pages');
+  function drawDots() {
+    const dots = $('#dots'), n = $$('.pg', pages).length;
+    dots.replaceChildren();
+    if (n < 2) return;
+    for (let i = 0; i < n; i++) {
+      const b = h('button', { 'aria-label': T.page.replace('{n}', i + 1) }, h('i'));
+      b.addEventListener('click', () => pages.scrollTo({ left: i * pages.clientWidth }));
+      dots.append(b);
+    }
+    markDot();
+  }
+  function markDot() { const i = Math.round(pages.scrollLeft / (pages.clientWidth || 1)); $$('#dots button').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); }
+  pages.addEventListener('scroll', () => requestAnimationFrame(markDot), { passive: true });
+
+  /* ---------- the one hint of the first run ---------- */
+  const HINT = 'paapeos.shell.hint';
+  try { if (!localStorage.getItem(HINT)) { const hint = $('#hint'); if (mqPhone.matches) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
+  const dropHint = () => { if (!$('#hint').hidden) { $('#hint').hidden = true; try { localStorage.setItem(HINT, '1'); } catch (e) { } } };
+
+  /* ---------- events ---------- */
+  os.addEventListener('click', e => {
+    const t = e.target;
+    const group = t.closest('[data-group]');
+    const sys = t.closest('[data-sys]');
+    const app = t.closest('a[data-open]');
+    if (SHELL.editing && SHELL.editing() && SHELL.editClick && SHELL.editClick(e)) return;
+    if (group && !t.closest('.ly')) { e.preventDefault(); dropHint(); SHELL.openGroup(group.dataset.group, group); return; }
+    if (sys) { e.preventDefault(); dropHint(); if (sys.dataset.sys === 'launcher') openLauncher(sys); else openSearch(sys); return; }
+    if (app) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault(); dropHint();
+      const from = LY ? LY.opener : app;
+      if (app.dataset.open !== 'url' && LY) {
+        /* the app takes the layer's place in history: one back closes it */
+        SHELL.carry = LY.step && phone();
+        closeLayer(false, SHELL.carry);
+      }
+      activate(app, from || app);
+      if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
+      return;
+    }
+  });
+  $('#b-search').addEventListener('click', e => openSearch(e.currentTarget));
+  $('#b-brand').addEventListener('click', e => openMenu(e.currentTarget));
+  $('#b-health').addEventListener('click', e => openHealth(e.currentTarget));
+  $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
+  document.addEventListener('keydown', e => {
+    trap(e);
+    if (e.key === 'Escape') { if (LY) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
+    const typing = /^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '') || (document.activeElement || {}).isContentEditable;
+    if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch($('#b-search')); }
+    else if (e.key === '/' && !typing && !LY) { e.preventDefault(); openSearch($('#b-search')); }
+  });
+  /* ---------- phone gestures: swipe up for All apps, pull the bar down for notifications,
+     pull the wallpaper down for search; the system's back closes what is on top ---------- */
+  function swipe(el, handlers) {
+    let start = null;
+    el.addEventListener('touchstart', e => { const t = e.touches[0]; start = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
+    el.addEventListener('touchend', e => {
+      if (!start || !phone()) { start = null; return; }
+      const t = e.changedTouches[0], dx = t.clientX - start.x, dy = t.clientY - start.y;
+      start = null;
+      if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+      if (dy < 0 && handlers.up) handlers.up(); else if (dy > 0 && handlers.down) handlers.down();
+    }, { passive: true });
+  }
+  swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
+  swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
+  swipe($('#bar'), { down: () => openBell($('#b-bell')) });
+  /* a sheet goes away when pulled down by its grip */
+  $('#layers').addEventListener('touchstart', e => {
+    const grab = e.target.closest('.grab');
+    if (!grab) return;
+    const y0 = e.touches[0].clientY;
+    const end = ev => { grab.removeEventListener('touchend', end); if (ev.changedTouches[0].clientY - y0 > 60) closeLayer(); };
+    grab.addEventListener('touchend', end, { passive: true });
+  }, { passive: true });
+  /* back: each layer, window or sheet opened is one step of the browser's history */
+  let depth = 0, own = 0;
+  SHELL.pushStep = () => { depth++; history.pushState({ shell: depth }, ''); };
+  SHELL.dropStep = () => { if (depth > 0) { depth--; own++; history.back(); } };
+  addEventListener('popstate', () => {
+    if (own > 0) { own--; return; }
+    if (depth > 0) depth--;
+    if (LY) { closeLayer(true, true); return; }
+    if (SHELL.back) SHELL.back();
+  });
+
+  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, fmt });
+  fit();
+  syncMotion();
+})();
+
+/* ---------- windows (desktop) and full-screen apps (phone), drawn from the API ----------
+   A module's screen comes from /api/v1/ui/{module}, a place from /api/v1/ui/open,
+   a command runs through /api/v1/commands. Blocks are drawn with text nodes only. */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.h) return;
+  const { h, api, $, $$, T } = S;
+  const os = $('#os');
+  const W = new Map();
+  let Z = 20, cascade = 0;
+
+  const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
+  const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
+
+  /* ---------- blocks ---------- */
+  function heading(text, level = 'h4') { return text ? h(level, { class: 'bh' }, text) : null; }
+  function pill(health, label) { return h('span', { class: 'pill p-' + wordOf(health) }, h('i', { 'aria-hidden': 'true' }), label); }
+  function meter(percent, label) {
+    const bar = h('span', { class: 'bar', role: 'img', 'aria-label': label });
+    const fill = h('i');
+    if (typeof percent === 'number' && isFinite(percent)) fill.style.width = Math.max(0, Math.min(100, percent)) + '%';
+    bar.append(fill);
+    return bar;
+  }
+  function trend(points, label) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 24'); svg.setAttribute('class', 'trend'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', label);
+    const pts = (points || []).map((p, i, a) => p == null ? null : `${(i / Math.max(1, a.length - 1) * 100).toFixed(1)},${(22 - p * 20).toFixed(1)}`).filter(Boolean);
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('points', pts.join(' '));
+    svg.append(line);
+    return svg;
+  }
+  function cell(c, ctx, subject) {
+    switch (c && c.type) {
+      case 'text': return document.createTextNode(c.text);
+      case 'code': return h('code', {}, c.text);
+      case 'link': { const href = safeHref(c.url); return href ? h('a', { class: 'lnk', href, target: '_blank', rel: 'noopener noreferrer' }, c.text) : document.createTextNode(c.text); }
+      case 'status': return pill(c.health, c.label);
+      case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label), h('span', { class: 'vh' }, c.label));
+      case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
+      case 'warning': return h('span', { class: 'warnc' }, c.text);
+      case 'command': return command(c.command, c.label, ctx, subject);
+      case 'open': { const b = h('button', { class: 'lnk' }, c.text); b.addEventListener('click', () => openPlace(c.target, ctx)); return b; }
+      case 'trend': return trend(c.points, c.label);
+      default: return document.createTextNode('–');
+    }
+  }
+  const cellText = c => c && (c.text || c.label) || null;
+  function table(b, ctx) {
+    const t = h('table', {});
+    t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
+    const body = h('tbody');
+    for (const row of b.rows || []) {
+      const subject = cellText(row[0]);
+      body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
+    }
+    t.append(body);
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
+  }
+  function card(c, ctx) {
+    const kids = [
+      c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
+      h('strong', { class: 'ct' }, c.title),
+      c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
+      c.status ? pill(c.status.health, c.status.label) : null,
+      ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      c.footer ? h('span', { class: 'cf' }, c.footer) : null,
+    ];
+    let el;
+    if (c.target) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
+    else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
+    else el = h('div', { class: 'card' }, kids);
+    if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
+    return el;
+  }
+  function form(b, ctx) {
+    const f = h('form', { class: 'frm', novalidate: true });
+    if (b.error) f.append(h('p', { class: 'err', role: 'alert' }, b.error));
+    for (const field of b.fields || []) {
+      const k = field.kind || {};
+      if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
+      const id = 'f-' + Math.random().toString(36).slice(2);
+      let input;
+      if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
+      else if (k.type === 'choice') { input = h('select', { id, name: field.name }, (k.options || []).map(o => { const opt = h('option', { value: o.value }, o.label); if (o.value === field.value) opt.selected = true; return opt; })); }
+      else input = h('input', { id, name: field.name, type: k.type === 'number' ? 'number' : 'text', value: field.value, min: k.min, max: k.max, inputmode: k.type === 'number' ? 'numeric' : null });
+      if (field.required) input.required = true;
+      if (field.error) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id + '-e'); }
+      f.append(h('div', { class: 'fl' }, h('label', { for: id }, field.label), input,
+        field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
+    }
+    const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
+    f.append(h('div', { class: 'acts' }, submit));
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      const fields = {};
+      new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+      run(b.command, fields, ctx, submit);
+    });
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
+  }
+  function block(b, ctx) {
+    switch (b && b.type) {
+      case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
+        (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
+      case 'table': return table(b, ctx);
+      case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
+      case 'notice': {
+        const copy = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
+        if (copy) { copy.setAttribute('aria-label', 'Copy'); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast('✓'))); }
+        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copy) : null);
+      }
+      case 'form': return form(b, ctx);
+      case 'log': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
+        h('pre', { class: 'log', tabindex: '0' }, (b.lines || []).map(l => h('span', { class: 'ln s-' + (l.stream || 'output') }, l.text + '\n'))));
+      default: return null;
+    }
+  }
+  function screen(sc, ctx) {
+    const out = h('div', { class: 'scr' });
+    const first = (sc.blocks || [])[0];
+    if (!first || first.type !== 'hero') out.append(h('h2', { class: 'h1' }, sc.title));
+    for (const b of sc.blocks || []) { const el = block(b, ctx); if (el) out.append(el); }
+    return out;
+  }
+
+  /* ---------- commands: asked first, with the consequence written ---------- */
+  function ask(cmd, label, subject) {
+    const A = T.ask || {};
+    const pick = { restart_workload: 'restart_workload', cancel_task: 'cancel_task', retry_task: 'retry_task' }[cmd.action] || (cmd.action === 'drain_machine' ? (cmd.drain ? 'drain' : 'resume') : null);
+    const target = cmd.action === 'restart_workload' ? `${cmd.namespace}/${cmd.name}` : subject || (cmd.machine != null ? '#' + cmd.machine : '');
+    if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
+    return { q: label + (subject ? ' ' + subject : '') + '?', hint: '', yes: T.confirm, danger: false };
+  }
+  function command(cmd, label, ctx, subject) {
+    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
+    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+    b.addEventListener('click', () => {
+      const a = ask(cmd, label, subject);
+      const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
+      const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
+      const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
+      const host = b.closest('td,th,.blk') || b.parentElement;
+      host.append(box);
+      no.addEventListener('click', () => { box.remove(); b.focus(); });
+      yes.addEventListener('click', () => { box.remove(); run(cmd, {}, ctx, b); });
+      yes.focus();
+    });
+    return b;
+  }
+  async function run(cmd, fields, ctx, from) {
+    if (!S.csrf) { S.toast(T.no_session); return; }
+    const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
+    if (!r || !r.body) { S.toast(T.failed); return; }
+    if (r.body.outcome === 'done') { S.toast(T.done); openPlace(r.body.target, ctx, true); return; }
+    if (r.body.outcome === 'screen' && r.body.screen) { show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422); return; }
+    S.toast(r.body.error || T.failed);
+    if (from && from.focus) from.focus();
+  }
+  async function openPlace(target, ctx, replace) {
+    if (!target) return;
+    if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
+    loading(ctx);
+    const r = await api('POST', '/api/v1/ui/open', target).catch(() => null);
+    if (r && r.body && r.body.blocks) show(ctx, r.body.title, screen(r.body, ctx), replace);
+    else failed(ctx);
+  }
+
+  /* ---------- a window: a stack of views, back goes up one ---------- */
+  function views(win) { return win.views; }
+  function show(win, title, node, replace) {
+    if (!win) return;
+    if (replace && win.views.length) win.views.pop();
+    win.views.push({ title, node });
+    if (S.phone() && win.views.length > 1 && S.pushStep) S.pushStep();
+    paint(win);
+  }
+  function paint(win) {
+    const v = win.views[win.views.length - 1];
+    win.body.replaceChildren(v.node);
+    win.title.textContent = v.title || win.name;
+    win.back.hidden = win.views.length < 2;
+    win.el.setAttribute('aria-label', win.name);
+    if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
+    const head = win.body.querySelector('h1,h2,.lead');
+    if (head) { head.setAttribute('tabindex', '-1'); head.focus({ preventScroll: true }); }
+  }
+  function loading(win) { if (win && win.body) win.body.replaceChildren(h('p', { class: 'note', role: 'status' }, T.loading)); }
+  function failed(win, status) { if (win && win.body) win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, status === 404 ? T.failed : T.failed)); }
+  function backIn(win) {
+    if (!win || win.views.length < 2) return false;
+    win.views.pop(); paint(win); return true;
+  }
+
+  function dockMark() {
+    $$('#dock .di.tmp').forEach(d => d.remove());
+    $$('#dock .di[data-key]').forEach(d => d.classList.toggle('open', W.has(d.dataset.key)));
+    const sep = $('#dock .dsep');
+    for (const [key, win] of W) {
+      if ($(`#dock .di[data-key="${CSS.escape(key)}"]`)) continue;
+      const d = h('button', { class: 'di tmp open', 'data-key': key, 'aria-label': win.name }, win.tile.cloneNode(true), h('span', { class: 'tip', 'aria-hidden': 'true' }, win.name), h('i', { class: 'run' }));
+      d.addEventListener('click', () => restore(win));
+      if (sep) sep.before(d); else $('#dock').append(d);
+    }
+    $$('#dock .di[data-key]').forEach(d => { if (!d.querySelector('.run')) d.append(h('i', { class: 'run' })); });
+  }
+  function focusWin(win) {
+    for (const w of W.values()) w.el.classList.toggle('on', w === win);
+    win.el.style.zIndex = ++Z;
+    $('#appname').textContent = win.name;
+  }
+  function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); }
+  function closeWin(win) {
+    W.delete(win.key);
+    win.el.remove();
+    dockMark();
+    const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (top) focusWin(top); else $('#appname').textContent = '';
+    if (S.phone() && S.dropStep) S.dropStep();
+    if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
+  }
+  function minimize(win) {
+    win.el.hidden = true;
+    const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (top) focusWin(top); else $('#appname').textContent = '';
+    const d = $(`#dock .di[data-key="${CSS.escape(win.key)}"]`);
+    if (d) d.focus();
+  }
+  function tileOf(el, key) {
+    const own = el && el.querySelector && el.querySelector('.ic');
+    if (own) return own.cloneNode(true);
+    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic`)).find(Boolean);
+    return any ? any.cloneNode(true) : h('span', { class: 'ic sys g-app' });
+  }
+  function nameOf(el, key) {
+    if (el && el.dataset && el.dataset.name) return el.dataset.name;
+    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"]`)).find(Boolean);
+    return any ? any.dataset.name : key;
+  }
+  function makeWin(key, name, tile, from) {
+    const close = h('button', { class: 'wc', 'aria-label': T.close }, S.glyph('#b-done svg'));
+    close.replaceChildren(xIcon());
+    const min = h('button', { class: 'wc', 'aria-label': T.minimize }, minusIcon());
+    const back = h('button', { class: 'wc bk', 'aria-label': T.back, hidden: true }, backIcon());
+    const title = h('span', { class: 'tt' });
+    const tb = h('div', { class: 'tb' }, close, min, back, title);
+    const body = h('div', { class: 'wb' });
+    const el = h('section', { class: S.phone() ? 'mapp' : 'win glass', role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body);
+    const win = { key, name, el, body, title, back, tile, from, views: [] };
+    close.addEventListener('click', () => closeWin(win));
+    min.addEventListener('click', () => minimize(win));
+    back.addEventListener('click', () => backIn(win));
+    if (S.phone()) { min.hidden = true; close.hidden = true; back.hidden = false; back.addEventListener('click', () => { if (win.views.length < 2) closeWin(win); }, true); }
+    el.addEventListener('pointerdown', () => { if (!el.classList.contains('on')) focusWin(win); });
+    el.addEventListener('focusin', () => { if (!el.classList.contains('on')) focusWin(win); });
+    drag(win, tb);
+    $('#wins').append(el);
+    if (!S.phone()) {
+      const o = os.getBoundingClientRect();
+      const w = Math.min(820, o.width - 60);
+      el.style.width = w + 'px';
+      el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
+      const top = 70 + (cascade % 5) * 26;
+      el.style.top = top + 'px';
+      el.style.maxHeight = `calc(100% - ${top + 112}px)`;
+      cascade++;
+    } else if (S.carry) S.carry = false;
+    else if (S.pushStep) S.pushStep();
+    W.set(key, win);
+    focusWin(win);
+    dockMark();
+    el.focus({ preventScroll: true });
+    return win;
+  }
+  const ns = 'http://www.w3.org/2000/svg';
+  function lineSvg(d) { const s = document.createElementNS(ns, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '3'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.append(p); return s; }
+  const xIcon = () => lineSvg('M6 6l12 12M18 6 6 18');
+  const minusIcon = () => lineSvg('M5 12h14');
+  const backIcon = () => lineSvg('m15 5-7 7 7 7');
+  function drag(win, bar) {
+    let start = null;
+    bar.addEventListener('pointerdown', e => {
+      if (S.phone() || e.target.closest('button')) return;
+      start = { x: e.clientX, y: e.clientY, l: win.el.offsetLeft, t: win.el.offsetTop };
+      bar.setPointerCapture(e.pointerId); win.el.classList.add('drag');
+    });
+    bar.addEventListener('pointermove', e => {
+      if (!start) return;
+      const o = os.getBoundingClientRect();
+      win.el.style.left = Math.max(-win.el.offsetWidth + 120, Math.min(o.width - 120, start.l + e.clientX - start.x)) + 'px';
+      win.el.style.top = Math.max(44, Math.min(o.height - 80, start.t + e.clientY - start.y)) + 'px';
+    });
+    const end = () => { start = null; win.el.classList.remove('drag'); };
+    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+    win.el.addEventListener('keydown', e => {
+      if (!e.altKey || S.phone()) return;
+      const d = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      win.el.style.left = (win.el.offsetLeft + d[0]) + 'px';
+      win.el.style.top = Math.max(44, win.el.offsetTop + d[1]) + 'px';
+    });
+  }
+
+  async function loadScreen(win, path) {
+    loading(win);
+    const r = await api('GET', path).catch(() => null);
+    if (r && r.body && Array.isArray(r.body.blocks)) show(win, r.body.title, screen(r.body, win), true);
+    else { win.views = []; failed(win, r && r.status); }
+  }
+
+  /* ---------- Services: by function or by machine, then the sheet of one service ---------- */
+  function services(win, pick) {
+    const node = $('#services').content.cloneNode(true);
+    const root = node.querySelector('.svc');
+    const aside = root.querySelector('.sfi');
+    const grid = root.querySelector('.svg');
+    const title = root.querySelector('.svh .h1');
+    root.querySelectorAll('.sb').forEach(b => b.addEventListener('click', () => {
+      root.querySelectorAll('.sb').forEach(x => x.setAttribute('aria-current', String(x === b)));
+      const f = b.dataset.filter;
+      title.textContent = b.querySelector('span:last-child').textContent;
+      grid.querySelectorAll('.sv').forEach(s => {
+        s.hidden = !(f === 'all' || (f.startsWith('f:') && s.dataset.f.split(' ').includes(f.slice(2))) || (f.startsWith('m:') && s.dataset.m === f.slice(2)));
+      });
+    }));
+    root.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => {
+      root.querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      grid.classList.toggle('as-list', b.dataset.look === 'list');
+    }));
+    const sheet = id => {
+      const tpl = document.getElementById('svc-' + id);
+      if (!tpl) return;
+      grid.querySelectorAll('.sv').forEach(s => s.setAttribute('aria-pressed', String(s.dataset.svc === id)));
+      const content = tpl.content.cloneNode(true);
+      content.querySelectorAll('a[data-open]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); S.activate(a, a); }));
+      if (S.phone()) { const n = h('div', { class: 'sheet' }, content); show(win, nameOf(null, 'svc:' + id) || '', n); return; }
+      aside.replaceChildren(content); aside.hidden = false;
+      const head = aside.querySelector('.h1'); if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+    };
+    grid.querySelectorAll('.sv').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
+    show(win, T.services, root, true);
+    if (pick) sheet(pick);
+  }
+
+  /* ---------- what an app opens ---------- */
+  S.open = (open, el, from) => {
+    if (!open || open === 'url') return false;
+    if (open === 'settings' && !S.settings) return false;
+    const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:');
+    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
+    let win = W.get(key);
+    if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
+    win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
+    if (open.startsWith('module:')) loadScreen(win, '/api/v1/ui/' + encodeURIComponent(open.slice(7)));
+    else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
+    else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
+    else if (open === 'settings') S.settings(win);
+    else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
+    return true;
+  };
+  S.services = from => S.open('services', null, from);
+  const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
+  setTimeout(fromHash, 0);
+  addEventListener('hashchange', fromHash);
+  S.window = { show, screen, paint, closeWin, W, focusWin, makeWin };
+  S.dockMark = dockMark;
+  /* the dock: an open app's icon brings its window back */
+  $('#dock').addEventListener('click', e => {
+    const d = e.target.closest('.di[data-key]');
+    if (!d || d.classList.contains('tmp')) return;
+    const win = W.get(d.dataset.key);
+    if (win && !(S.editing && S.editing())) { e.preventDefault(); e.stopPropagation(); if (win.el.hidden || !win.el.classList.contains('on')) restore(win); else minimize(win); }
+  }, true);
+  S.back = () => {
+    const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (!win) return;
+    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
+  };
+  S.escape = () => {
+    const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
+    if (!win) return;
+    if (document.activeElement && win.el.contains(document.activeElement) && !backIn(win)) closeWin(win);
+  };
+})();
+
+/* ---------- Settings: Appearance and the theme editor ----------
+   Every choice goes to the server, which reads it with the core's strict
+   reader; colours, contrast and fixes are computed there, never here. */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.window) return;
+  const { h, api, $, T } = S;
+  let BUILT = null;
+  const builtIns = async () => {
+    if (!BUILT) { const r = await api('GET', '/api/v1/shell/themes').catch(() => null); BUILT = r && r.ok ? r.body : { built_in: [] }; }
+    return BUILT;
+  };
+  const night = () => matchMedia('(prefers-color-scheme: dark)').matches;
+  const base = () => getComputedStyle(document.documentElement).getPropertyValue('--base').trim() || 'light';
+  const check = body => api('POST', '/api/v1/shell/themes/check', body).catch(() => null);
+  const nextId = p => { for (let n = 1; n < 1000; n++) if (!(p.themes || []).some(t => t.id === 't' + n)) return 't' + n; return null; };
+
+  async function save(change) {
+    const ok = await S.savePrefs(change);
+    if (ok) await S.reloadTheme();
+    return ok;
+  }
+
+  function sync(root) {
+    const p = S.prefs();
+    root.querySelectorAll('[data-pane="appearance"] .tm').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === p.theme)));
+    root.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String((p.accent || '') === b.dataset.accent)));
+    root.querySelectorAll('[data-wall]').forEach(b => b.setAttribute('aria-pressed', String(p.wallpaper === b.dataset.wall)));
+    const tr = p.transparency;
+    root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(tr != null && +b.dataset.tr === tr)));
+    const fine = root.querySelector('#tr-fine');
+    const shown = getComputedStyle(document.documentElement).getPropertyValue('--ga');
+    if (fine) fine.value = tr != null ? tr : Math.round((1 - parseFloat(shown || '0.81')) / 0.38 * 100);
+    root.querySelectorAll('img[data-wp]').forEach(img => { const want = `/shell/wallpapers/${img.dataset.wp}-${base()}.svg`; if (img.getAttribute('src') !== want) img.src = want; });
+    warn(root);
+  }
+  async function warn(root) {
+    const box = root.querySelector('.ctw');
+    const r = await check({ night: night() });
+    if (!box || !r || !r.ok) return;
+    box.hidden = r.body.passes;
+    if (!r.body.passes) {
+      const bad = r.body.contrast.filter(c => !c.passes).map(c => (T.pairs || {})[c.pair] || c.pair).join(', ');
+      box.querySelector('span').textContent = `${T.unreadable} (${bad})`;
+    }
+  }
+
+  S.settings = win => {
+    const node = $('#settings').content.cloneNode(true);
+    const root = node.querySelector('.cfg');
+    const panes = [...root.querySelectorAll('[data-pane]')];
+    const showPane = name => {
+      panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
+      root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b.dataset.cat === name || (name === 'themes' && b.dataset.cat === 'appearance'))));
+      const head = root.querySelector(`[data-pane="${name}"] .h1`);
+      if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+    };
+    root.querySelectorAll('.sb').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
+    const app = root.querySelector('[data-pane="appearance"]');
+    app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
+    app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.accent = p.accent === b.dataset.accent ? null : b.dataset.accent; })) sync(root); }));
+    const pick = app.querySelector('[data-accent-pick]');
+    pick.addEventListener('change', async () => { if (await save(p => { p.accent = pick.value; })) sync(root); });
+    app.querySelectorAll('[data-wall]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.wallpaper = b.dataset.wall; })) sync(root); }));
+    app.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.transparency = +b.dataset.tr; })) sync(root); }));
+    const fine = app.querySelector('#tr-fine');
+    fine.addEventListener('change', async () => { if (await save(p => { p.transparency = +fine.value; })) sync(root); });
+    app.querySelector('[data-act="themes"]').addEventListener('click', () => showPane('themes'));
+    app.querySelector('[data-act="fix"]').addEventListener('click', async () => {
+      const r = await check({ night: night(), fix: true });
+      if (!r || !r.ok) return;
+      const doc = r.body.theme;
+      if (await save(p => { const id = nextId(p); p.themes = [...(p.themes || []), { id, doc }]; p.theme = id; p.accent = null; p.wallpaper = null; p.transparency = null; })) location.reload();
+    });
+    root.querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
+    root.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+      if (await S.savePrefs(p => { p.arrangement = {}; })) { S.toast(T.restored); setTimeout(() => location.reload(), 600); }
+    });
+    editor(root);
+    S.window.show(win, T.settings, root, true);
+    sync(root);
+  };
+
+  /* ---------- the theme editor ---------- */
+  function editor(root) {
+    const pane = root.querySelector('[data-pane="themes"]');
+    const form = pane.querySelector('.ted');
+    const pv = form.querySelector('.pv');
+    const ctl = form.querySelector('.ctl');
+    const err = form.querySelector('.err');
+    let editing = null, doc = null, timer = null;
+    const field = name => form.elements[name];
+    function fill(d) {
+      doc = d;
+      field('name').value = d.name;
+      field('base').value = d.base;
+      for (const [k, v] of Object.entries(d.colors)) if (field('c.' + k)) field('c.' + k).value = v;
+      form.querySelector('#ed-transparency').value = d.transparency;
+      form.querySelector('#ed-corners').value = d.corners;
+      form.querySelector('#ed-glow').value = d.glow.strength;
+      field('glow.color').value = d.glow.color; field('glow.color2').value = d.glow.color2;
+      field('motion').value = d.motion;
+      const w = d.wallpaper;
+      field('wallpaper').value = w.kind === 'gradient' ? 'gradient' : w.name;
+      form.querySelector('.grad').hidden = w.kind !== 'gradient';
+      if (w.kind === 'gradient') (w.colors || []).forEach((c, i) => { if (field('g.' + i)) field('g.' + i).value = c; });
+      form.querySelector('#ed-veil').value = w.veil;
+    }
+    function read() {
+      const colors = {};
+      for (const el of form.querySelectorAll('input[name^="c."]')) colors[el.name.slice(2)] = el.value;
+      const kind = field('wallpaper').value;
+      const wallpaper = kind === 'gradient'
+        ? { kind: 'gradient', colors: [field('g.0').value, field('g.1').value, field('g.2').value], angle: (doc && doc.wallpaper.angle) || 180, veil: +form.querySelector('#ed-veil').value }
+        : { kind: 'built_in', name: kind, veil: +form.querySelector('#ed-veil').value };
+      return {
+        format: 'paapeos.theme', version: 1, name: field('name').value, base: field('base').value, colors,
+        transparency: +form.querySelector('#ed-transparency').value, corners: +form.querySelector('#ed-corners').value,
+        glow: { strength: +form.querySelector('#ed-glow').value, color: field('glow.color').value, color2: field('glow.color2').value },
+        motion: field('motion').value, wallpaper,
+      };
+    }
+    function show(body) {
+      for (const [k, v] of Object.entries(body.variables)) pv.style.setProperty(k, v);
+      ctl.replaceChildren(...body.contrast.map(c => h('span', { class: 'cr ' + (c.passes ? 'ok' : 'no') }, `${(T.pairs || {})[c.pair] || c.pair}: ${c.ratio.toFixed(1)}:1 ${c.passes ? '✓' : '✗'}`)));
+    }
+    async function refresh(extra = {}, refill = false) {
+      const r = await check(Object.assign({ theme: read() }, extra));
+      if (!r) return;
+      if (!r.ok) { err.hidden = false; err.textContent = (r.body && r.body.error) || T.failed; return; }
+      err.hidden = true;
+      if (refill) fill(r.body.theme); else doc = r.body.theme;
+      show(r.body);
+    }
+    async function open(id) {
+      const p = S.prefs();
+      const own = (p.themes || []).find(t => t.id === id);
+      const built = (await builtIns()).built_in.find(t => t.id === id);
+      editing = own ? id : null;
+      form.querySelector('.ro').hidden = !!own;
+      form.querySelector('[data-act="delete"]').hidden = !own;
+      form.hidden = false;
+      fill(JSON.parse(JSON.stringify((own || built).doc)));
+      await refresh();
+      field('name').focus();
+    }
+    pane.querySelectorAll('.tm').forEach(b => b.addEventListener('click', () => open(b.dataset.theme)));
+    pane.querySelector('[data-act="new"]').addEventListener('click', async () => {
+      const r = await check({ night: night() });
+      if (!r || !r.ok) return;
+      editing = null; form.hidden = false; form.querySelector('.ro').hidden = true; form.querySelector('[data-act="delete"]').hidden = true;
+      fill(r.body.theme); show(r.body); field('name').focus();
+    });
+    const imp = pane.querySelector('.imp');
+    pane.querySelector('[data-act="import"]').addEventListener('click', () => { imp.hidden = !imp.hidden; if (!imp.hidden) imp.querySelector('textarea').focus(); });
+    imp.querySelector('[data-act="import-go"]').addEventListener('click', async () => {
+      let parsed;
+      try { parsed = JSON.parse(imp.querySelector('textarea').value); } catch (e) { S.toast(T.failed); return; }
+      const r = await check({ theme: parsed });
+      if (!r || !r.ok) { S.toast((r && r.body && r.body.error) || T.failed); return; }
+      editing = null; imp.hidden = true; form.hidden = false; form.querySelector('.ro').hidden = true;
+      fill(r.body.theme); show(r.body); field('name').focus();
+    });
+    form.addEventListener('input', e => {
+      if (e.target.name === 'wallpaper') form.querySelector('.grad').hidden = e.target.value !== 'gradient';
+      if (e.target.name === 'base') return;
+      clearTimeout(timer); timer = setTimeout(() => refresh(), 160);
+    });
+    field('base').addEventListener('change', () => { const b = field('base').value; field('base').value = doc.base; refresh({ base: b }, true); });
+    form.querySelector('[data-act="fixit"]').addEventListener('click', () => refresh({ fix: true }, true));
+    form.querySelector('[data-act="export"]').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(doc || read(), null, 2) + '\n'], { type: 'application/json' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: (field('name').value || 'theme').replace(/[^\w-]+/g, '-') + '.json' });
+      document.body.append(a); a.click(); a.remove();
+    });
+    form.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+      if (!editing) return;
+      const id = editing;
+      if (await save(p => { p.themes = p.themes.filter(t => t.id !== id); if (p.theme === id) p.theme = 'auto'; if (p.auto.light === id) p.auto.light = 'light'; if (p.auto.dark === id) p.auto.dark = 'dark'; })) location.reload();
+    });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const r = await check({ theme: read() });
+      if (!r || !r.ok) { err.hidden = false; err.textContent = (r && r.body && r.body.error) || T.failed; return; }
+      const d = r.body.theme;
+      let id = editing;
+      const ok = await save(p => {
+        p.themes = p.themes || [];
+        if (id) p.themes = p.themes.map(t => t.id === id ? { id, doc: d } : t);
+        else { id = nextId(p); p.themes.push({ id, doc: d }); }
+        p.theme = id;
+      });
+      if (ok) location.reload();
+    });
+  }
+})();
+
+/* ---------- edit mode: the person arranges the home screen ----------
+   Nothing moves by itself. Every change is sent at once to the server, which
+   checks it and keeps it; the home is then drawn again by the server. Every
+   drag has an alternative in the icon's menu, for the keyboard and screen readers. */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.h) return;
+  const { h, $, $$, T } = S;
+  const os = $('#os');
+  let ED = false;
+  S.editing = () => ED;
+
+  /* the arrangement as it is drawn now: what the person sees is what is kept */
+  function current() {
+    const a = JSON.parse(JSON.stringify(S.prefs().arrangement || {}));
+    a.pages = $$('#pages .pg').map(pg => $$('[data-group]', pg).map(g => g.dataset.group));
+    a.dock = $$('#dock > .di.mv[data-key]').map(d => d.dataset.key);
+    for (const k of ['groups', 'hidden']) a[k] = a[k] || [];
+    for (const k of ['names', 'places', 'order']) a[k] = a[k] || {};
+    return a;
+  }
+  const groupItems = id => { const t = document.getElementById('group-' + id); return t ? [...t.content.querySelectorAll('[data-key]')].map(x => x.dataset.key) : []; };
+  async function change(fn) {
+    const a = current();
+    if (fn(a) === false) return;
+    if (await S.savePrefs(p => { p.arrangement = a; })) await redraw();
+  }
+  S.change = change;
+
+  /* the server draws the home again; the shell swaps it in */
+  async function redraw() {
+    const r = await fetch('/shell', { credentials: 'same-origin', headers: { accept: 'text/html' } }).catch(() => null);
+    if (!r || !r.ok) return;
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    for (const sel of ['#pages', '#dock']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
+    $$('template[id^="group-"], template#launcher').forEach(t => t.remove());
+    const anchor = $('#launcher-anchor') || $('#layers');
+    doc.querySelectorAll('template[id^="group-"], template#launcher').forEach(t => $('#os').append(document.adoptNode(t)));
+    if (S.dockMark) S.dockMark();
+    if (S.drawDots) S.drawDots();
+    mark();
+    void anchor;
+  }
+  function mark() {
+    $$('#dock .mv, #pages .mv, #layers .pop .mv').forEach((el, i) => {
+      el.classList.toggle('wobble', ED);
+      if (ED) el.setAttribute('aria-describedby', 'ed-help'); else el.removeAttribute('aria-describedby');
+      const rm = el.querySelector('.rm');
+      if (rm) rm.hidden = !ED || (el.dataset.group && !el.dataset.group.startsWith('own:'));
+      el.dataset.i = i % 7;
+    });
+  }
+
+  function enter() {
+    if (!S.DATA.kept) { S.toast(T.not_kept); return; }
+    ED = true;
+    os.classList.add('edit');
+    $('#b-done').hidden = false; $('#b-new').hidden = false;
+    if (S.closeLayer) S.closeLayer(false);
+    S.say(T.editing);
+    mark();
+    $('#b-done').focus();
+  }
+  function exit() {
+    ED = false;
+    os.classList.remove('edit');
+    $('#b-done').hidden = true; $('#b-new').hidden = true;
+    mark();
+  }
+  S.edit = enter;
+  $('#b-done').addEventListener('click', exit);
+  $('#b-new').addEventListener('click', () => change(a => {
+    let n = 1; while (a.groups.some(g => g.id === 'own:' + n)) n++;
+    a.groups.push({ id: 'own:' + n, name: T.new_group });
+    const last = a.pages[a.pages.length - 1];
+    if (!last || last.length >= 6) a.pages.push(['own:' + n]); else last.push('own:' + n);
+  }));
+  const prevEscape = S.escape;
+  S.escape = e => { if (ED) { exit(); return; } if (prevEscape) prevEscape(e); };
+
+  /* ---------- what an icon can do, also without dragging ---------- */
+  function groupsList() { return $$('#pages [data-group]').map(g => ({ id: g.dataset.group, name: g.querySelector('.nm').textContent })); }
+  function menuFor(el) {
+    const key = el.dataset.key, gid = el.dataset.group;
+    const items = [];
+    const add = (label, fn) => items.push([label, fn]);
+    if (key) {
+      if (!ED) add(T.open, () => S.activate(el, el));
+      const a = S.prefs().arrangement || {};
+      const docked = $$('#dock > .di.mv[data-key]').some(d => d.dataset.key === key);
+      if (docked) add(T.unpin, () => change(x => { x.dock = x.dock.filter(k => k !== key); }));
+      else add(T.pin, () => change(x => { if (x.dock.length >= 4) { S.toast(T.dock_full); return false; } x.dock.push(key); }));
+      const hidden = (a.hidden || []).includes(key);
+      add(hidden ? T.show : T.hide, () => change(x => { x.hidden = hidden ? x.hidden.filter(k => k !== key) : [...x.hidden, key]; }));
+      for (const g of groupsList()) add(`${T.move_to} ${g.name}`, () => change(x => { x.places[key] = g.id; x.hidden = x.hidden.filter(k => k !== key); }));
+    }
+    if (gid) {
+      add(T.move_left, () => change(x => shift(x, gid, -1)));
+      add(T.move_right, () => change(x => shift(x, gid, 1)));
+      add(T.rename, () => rename(gid));
+      if (gid.startsWith('own:')) add(T.delete_group, () => change(x => dropGroup(x, gid)));
+    }
+    if (!ED) add(T.edit_home, enter);
+    return items;
+  }
+  function shift(a, gid, by) {
+    const flat = a.pages.flat(), i = flat.indexOf(gid), j = i + by;
+    if (i < 0 || j < 0 || j >= flat.length) return false;
+    const sizes = a.pages.map(p => p.length);
+    [flat[i], flat[j]] = [flat[j], flat[i]];
+    let k = 0; a.pages = sizes.map(n => flat.slice(k, k += n));
+  }
+  function dropGroup(a, gid) {
+    a.groups = a.groups.filter(g => g.id !== gid);
+    a.pages = a.pages.map(p => p.filter(x => x !== gid)).filter(p => p.length);
+    for (const [k, v] of Object.entries(a.places)) if (v === gid) delete a.places[k];
+    delete a.names[gid]; delete a.order[gid];
+  }
+  function rename(gid) {
+    const b = $(`#pages [data-group="${CSS.escape(gid)}"]`);
+    const name = b ? b.querySelector('.nm').textContent : '';
+    const input = h('input', { class: 'stn', value: name, maxlength: 24, 'aria-label': T.rename });
+    const box = S.layer('menu glass ren', h('div', {}, input), b || $('#b-done'), { label: T.rename });
+    const r = (b || $('#b-done')).getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left - 60)) + 'px'; box.style.top = Math.max(50, r.top - 70) + 'px';
+    input.focus(); input.select();
+    input.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const v = input.value.trim();
+      S.closeLayer();
+      if (v) change(x => { if (x.groups.some(g => g.id === gid)) x.groups = x.groups.map(g => g.id === gid ? { id: gid, name: v } : g); else x.names[gid] = v; });
+    });
+  }
+  function openMenu(el) {
+    const items = menuFor(el);
+    const box = S.layer('menu glass cm', h('div', { role: 'menu' }, items.map(([label, fn]) => {
+      const b = h('button', { role: 'menuitem' }, label);
+      b.addEventListener('click', () => { S.closeLayer(false); fn(); });
+      return b;
+    })), el, { role: 'presentation' });
+    const r = el.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left)) + 'px';
+    box.style.top = Math.max(50, Math.min(innerHeight - box.offsetHeight - 10, r.bottom + 6)) + 'px';
+    const list = $$('[role="menuitem"]', box);
+    box.addEventListener('keydown', e => { const i = list.indexOf(document.activeElement); if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); } });
+    list[0].focus();
+  }
+  os.addEventListener('contextmenu', e => {
+    const el = e.target.closest('[data-key].gi, [data-key].di, [data-group].hi, [data-group].rail');
+    if (!el) return;
+    e.preventDefault();
+    openMenu(el);
+  });
+  /* in edit mode a tap on "−" hides or unpins; a tap on an icon opens its menu */
+  S.editClick = e => {
+    const rm = e.target.closest('.rm');
+    const el = e.target.closest('.mv');
+    if (!el || e.target.closest('.ly .menu')) return false;
+    if (Date.now() - dropped < 300) { e.preventDefault(); return true; }
+    if (rm && el.dataset.key) {
+      e.preventDefault();
+      const key = el.dataset.key, inDock = !!el.closest('#dock');
+      change(x => { if (inDock) x.dock = x.dock.filter(k => k !== key); else x.hidden = [...x.hidden, key]; });
+      return true;
+    }
+    if (rm && el.dataset.group && el.dataset.group.startsWith('own:')) { e.preventDefault(); change(x => dropGroup(x, el.dataset.group)); return true; }
+    if (el.dataset.key) { e.preventDefault(); openMenu(el); return true; }
+    return false;
+  };
+
+  /* ---------- dragging: mouse and pen by pointer, touch by a long press ---------- */
+  let DR = null, dropped = 0;
+  function begin(el, x, y) {
+    const ic = el.querySelector('.ic, .pile');
+    if (!ic) return;
+    const ghost = h('div', { class: 'ghost', 'aria-hidden': 'true' }, ic.cloneNode(true));
+    document.body.append(ghost);
+    DR = { el, ghost, key: el.dataset.key, group: el.dataset.group, from: el.closest('#dock') ? 'dock' : el.closest('.pop') ? 'pop' : el.closest('.lp') ? 'launcher' : 'home', popGroup: S.openGroupId };
+    el.classList.add('held');
+    os.classList.add('dragging');
+    /* from a group or All apps the destination is the home: get the layer out of the way */
+    /* (kept in the page, so a touch that began in it keeps arriving) */
+    if (DR.from === 'pop' || DR.from === 'launcher') $$('#layers .ly').forEach(l => l.classList.add('away'));
+    move(x, y);
+  }
+  function move(x, y) {
+    if (!DR) return;
+    DR.ghost.style.transform = `translate(${x - 30}px,${y - 30}px)`;
+    const t = target(x, y);
+    $$('.into').forEach(n => n.classList.remove('into'));
+    if (t && t.el) t.el.classList.add('into');
+  }
+  function target(x, y) {
+    DR.ghost.hidden = true;
+    const under = document.elementFromPoint(x, y);
+    DR.ghost.hidden = false;
+    if (!under) return null;
+    const group = under.closest('#pages [data-group], #dock [data-group]');
+    if (group) return { kind: 'group', el: group, id: group.dataset.group };
+    const docked = under.closest('#dock > .di.mv[data-key]');
+    if (docked) return { kind: 'dock', el: docked, before: docked.dataset.key };
+    if (under.closest('#dock')) return { kind: 'dock', el: null, before: null };
+    const page = under.closest('#pages .pg');
+    if (page) return { kind: 'page', el: null, page: $$('#pages .pg').indexOf(page) };
+    return { kind: 'wall', el: null };
+  }
+  function finish(x, y) {
+    if (!DR) return;
+    const t = target(x, y);
+    const d = DR; DR = null;
+    d.ghost.remove(); d.el.classList.remove('held'); os.classList.remove('dragging');
+    if (d.from === 'pop' || d.from === 'launcher') S.closeLayer(false);
+    $$('.into').forEach(n => n.classList.remove('into'));
+    dropped = Date.now();
+    if (!t) return;
+    if (d.key) {
+      if (t.kind === 'group') return change(a => { a.places[d.key] = t.id; a.hidden = a.hidden.filter(k => k !== d.key); if (d.from === 'dock') a.dock = a.dock.filter(k => k !== d.key); });
+      if (t.kind === 'dock') return change(a => {
+        const rest = a.dock.filter(k => k !== d.key);
+        if (rest.length >= 4) { S.toast(T.dock_full); return false; }
+        const i = t.before ? rest.indexOf(t.before) : -1;
+        rest.splice(i < 0 ? rest.length : i, 0, d.key); a.dock = rest;
+      });
+      if (d.from === 'dock') return change(a => { a.dock = a.dock.filter(k => k !== d.key); });
+      return;
+    }
+    if (d.group) {
+      if (t.kind === 'group' && t.id !== d.group) return change(a => {
+        a.pages = a.pages.map(p => p.filter(g => g !== d.group));
+        const pi = a.pages.findIndex(p => p.includes(t.id));
+        const page = a.pages[pi];
+        page.splice(page.indexOf(t.id), 0, d.group);
+        if (page.length > 6) { const extra = page.pop(); (a.pages[pi + 1] = a.pages[pi + 1] || []).unshift(extra); }
+        a.pages = a.pages.filter(p => p.length);
+      });
+      if (t.kind === 'page') return change(a => {
+        const to = Math.min(t.page, a.pages.length - 1);
+        a.pages = a.pages.map(p => p.filter(g => g !== d.group));
+        if ((a.pages[to] || []).length >= 6) { S.toast(T.page_full); return false; }
+        (a.pages[to] = a.pages[to] || []).push(d.group);
+        a.pages = a.pages.filter(p => p.length);
+      });
+    }
+  }
+  const draggable = el => ED && el && (el.dataset.key || el.dataset.group) && el.matches('.mv, .lp .gi');
+  /* mouse and pen */
+  os.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    const el = e.target.closest('.mv, .lp .gi');
+    if (!draggable(el) || e.target.closest('.rm')) return;
+    e.preventDefault(); /* no native link drag: the shell moves it */
+    const x0 = e.clientX, y0 = e.clientY;
+    const mv = ev => { if (!DR && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) begin(el, ev.clientX, ev.clientY); else move(ev.clientX, ev.clientY); };
+    const up = ev => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (DR) finish(ev.clientX, ev.clientY); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+  /* touch: hold still for a moment, then drag; scrolling before that stays a scroll,
+     so an app found below the fold of All apps is dragged out after scrolling */
+  let hold = null;
+  os.addEventListener('touchstart', e => {
+    const el = e.target.closest('.mv, .lp .gi');
+    if (!el || (!ED && !el.matches('.mv')) || e.target.closest('.rm')) return;
+    const t = e.touches[0], x0 = t.clientX, y0 = t.clientY;
+    clearTimeout(hold && hold.timer);
+    hold = { el, x0, y0, timer: setTimeout(() => { if (!ED) enter(); if (ED) begin(el, hold.x0, hold.y0); }, 420) };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (DR) { e.preventDefault(); move(t.clientX, t.clientY); return; }
+    if (hold && Math.hypot(t.clientX - hold.x0, t.clientY - hold.y0) > 8) { clearTimeout(hold.timer); hold = null; }
+  }, { passive: false });
+  document.addEventListener('touchend', e => {
+    if (hold) { clearTimeout(hold.timer); hold = null; }
+    if (DR) { const t = e.changedTouches[0]; finish(t.clientX, t.clientY); }
+  });
+  /* renaming in place: the title of an open group is a field in edit mode */
+  const prevOpen = S.openGroup;
+  S.openGroup = (id, from) => {
+    S.openGroupId = id;
+    prevOpen(id, from);
+    if (!ED) return;
+    mark();
+    const title = $('#layers .pop h2');
+    if (!title) return;
+    const input = h('input', { class: 'stn', value: title.textContent, maxlength: 24, 'aria-label': T.rename });
+    title.replaceWith(input);
+    input.addEventListener('change', () => { const v = input.value.trim(); if (v) change(x => { if (x.groups.some(g => g.id === id)) x.groups = x.groups.map(g => g.id === id ? { id, name: v } : g); else x.names[id] = v; }); });
+  };
+  /* keep the description the screen reader hears in edit mode */
+  if (!$('#ed-help')) $('#os').append(h('span', { id: 'ed-help', class: 'vh' }, T.editing));
+})();
