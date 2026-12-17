@@ -416,6 +416,14 @@ fn a_macos_upgrade_boots_the_old_daemon_out_first() {
     let system = system(Os::MacOs, Some(Manager::Launchd));
     let plan = plan_for(&description, &system, &installed(Os::MacOs), None).unwrap();
     assert_eq!(commands(&plan)[0], "launchctl bootout system/demo-agent");
+    let bootout = position(
+        &plan,
+        |s| matches!(s, Step::Command { argv, .. } if argv[1] == "bootout"),
+    );
+    assert!(matches!(
+        &plan.steps[bootout + 1],
+        Step::WaitUntilFails { argv, .. } if argv.join(" ") == "launchctl print system/demo-agent"
+    ));
     assert!(!commands(&plan).iter().any(|c| c.contains("-create")));
 }
 

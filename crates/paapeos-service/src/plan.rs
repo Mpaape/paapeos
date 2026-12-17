@@ -105,6 +105,14 @@ pub enum Step {
         /// It exists already: updated, not created, and not deleted on undo.
         exists: bool,
     },
+    /// Runs a probe until it fails, at most for `timeout` (an old job that
+    /// is still stopping).
+    WaitUntilFails {
+        /// The probe.
+        argv: Vec<String>,
+        /// How long to wait at most.
+        timeout: Duration,
+    },
     /// Starts a Windows service.
     StartWindowsService {
         /// Its name.
@@ -333,6 +341,11 @@ pub fn install(
                     argv: argv(&["launchctl", "bootout", &target]),
                     undo: None,
                     may_fail: true,
+                });
+                // launchd refuses to load a label whose old job still exits.
+                plan.steps.push(Step::WaitUntilFails {
+                    argv: argv(&["launchctl", "print", &target]),
+                    timeout: description.stop_timeout,
                 });
             }
             push_unit(&mut plan, layout, unit(description.launchd_plist), 0o644);
@@ -857,6 +870,12 @@ impl fmt::Display for Step {
                     line(&command)
                 )
             }
+            Step::WaitUntilFails { argv, timeout } => write!(
+                f,
+                "wait until `{}` finds nothing (at most {}s)",
+                line(argv),
+                timeout.as_secs()
+            ),
             Step::StartWindowsService { name } => write!(f, "start the service {name}"),
             Step::StopWindowsService { name, timeout } => {
                 write!(f, "stop the service {name} (it has {}s)", timeout.as_secs())

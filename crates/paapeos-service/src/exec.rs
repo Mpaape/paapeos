@@ -248,6 +248,16 @@ fn run(
                 Undo::DeleteService(name.clone())
             })
         }
+        Step::WaitUntilFails { argv, timeout } => {
+            let started = std::time::Instant::now();
+            while run_command(argv).is_ok() {
+                if started.elapsed() > *timeout {
+                    return Err(format!("`{}` still finds it", argv.join(" ")));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Ok(Undo::None)
+        }
         Step::StartWindowsService { name } => {
             windows::start(name)?;
             Ok(Undo::StopService(name.clone()))
