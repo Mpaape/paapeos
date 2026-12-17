@@ -306,7 +306,8 @@ category = "media"
 # runs = ["file shares", "backups"]
 # notes = "The disks are a mirror."
 
-# Infrastructure > Lab topology. Uncomment storage-1 above and this block,
+# Infrastructure > Lab topology reads configured providers automatically.
+# For optional manual links, uncomment storage-1 above and this block,
 # or see examples/topology.toml for a complete local example.
 # [[inventory]]
 # name = "switch"

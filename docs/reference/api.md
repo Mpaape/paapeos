@@ -139,7 +139,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
-| `GET` | `/api/v1/infra/topology` | api | read | Devices, observed health and declared connections |
+| `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |
 | `GET` | `/api/v1/ui/infra/topology` | api | read | Topology as translated tables |
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
 | `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
@@ -353,11 +353,21 @@ module's slug: `overview`, `apps`, `media`, `code`, `agents`, `infra`,
 
 ## Infrastructure topology
 
-`GET /api/v1/infra/topology` returns `devices` (name, address, role, runs,
-health), `links` (from, from_port, to, to_port, label) and `sources` (machine
-and node outcomes). See [inventory wiring](configuration.md#topologylinks).
+`GET /api/v1/infra/topology` returns a snapshot of the
+[configured sources and manual connections](configuration.md#topologylinks).
+
+- `devices` includes the opaque key `name`, display text `caption`,
+  `kind`, `address`, `role`, `runs`, `health`, `layers` and `sources`.
+- `links` includes `from` and `to` device keys, `from_port`, `to_port`,
+  `label`, `layer` and the reporting `source` when present.
+  Explicit manual connections omit `source`.
+- `sources` includes provider outcomes and errors from collection.
+  A failed provider can leave the graph incomplete.
+
 `GET /api/v1/ui/infra/topology` returns the corresponding translated screen.
-Both follow the same access rules as Infra.
+Both endpoints and the page accept `?view=physical`, `logical`, `compute`,
+`applications` or `storage`. Omit the parameter for all layers.
+They follow the same access rules as Infra.
 
 The page `/infra/topology` accepts `?node=<encoded name>` to focus on a
 device and its neighbours. An unknown name returns 404. Set `svg=true`

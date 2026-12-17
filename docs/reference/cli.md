@@ -130,8 +130,10 @@ The service map: every registered service, its adapter, what it feeds and whethe
 
 ### `paapeos topology`
 
-Shows the connection table with both ports and the device table with role,
-address, services and health. `--json` prints `/api/v1/infra/topology`.
+Shows resources, health, connections, ports, layers and sources.
+Use `paapeos topology --view compute` to select a layer. Other choices
+are `physical`, `logical`, `applications` and `storage`. Add `--json`
+for the filtered `/api/v1/infra/topology` response.
 The interactive diagram and SVG download are on `/infra/topology`.
 
 ### `paapeos inventory`

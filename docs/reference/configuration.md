@@ -522,7 +522,42 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 
 ## `[[topology.links]]`
 
-Open **Infrastructure → Lab topology**. The server draws the graph in Rust.
+Open **Infrastructure → Lab topology**. The server builds the graph on
+request from configured sources. Inventory and links are optional.
+The five views show physical connections, logical networks, compute,
+applications and storage. Select a device to see its immediate neighbours.
+Each numbered connection has a row with its source and any reported ports.
+
+| Source | What it contributes |
+|---|---|
+| Pool agent | OS, architecture, CPU count, RAM, reported GPUs, connectivity and the latest interface addresses and prefixes. Update the agent to include [interfaces](pool-api.md#post-apiv1poolheartbeat). |
+| Machine and storage providers | Machine state, disks, pools, filesystems, persistent volumes and claims. |
+| Docker | Engine host, containers, network membership, named volume mounts and Compose services and dependencies when labelled. Requires read access to `/info` and `/containers/json`. |
+| Kubernetes | Nodes, workloads, pod placement, volume claims and ingress backends. Allow listing pods, services, ingresses and ReplicaSets. Without ReplicaSet permission the immediate controller is shown. Service selectors match labels in the same namespace. |
+| Network providers | Unexpired DHCP leases, local DNS address records and results of the configured DNS comparison. The map does not read DNS query history. |
+| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs. |
+| Prometheus | Interfaces, LLDP neighbours, port VLANs, active system services, virtual machines, containers and datastores when exported. See below. |
+
+The Prometheus adapter reads `node_uname_info`, `node_network_up` and
+active `node_systemd_unit_state` services. For SNMP and LLDP it reads
+`ifOperStatus`, `dot1qPvid`, `lldpRemSysName` and `lldpRemPortId`.
+For Proxmox it reads `pve_guest_info`, `pve_up` and `pve_storage_info`.
+For libvirt it reads `libvirt_domain_info_state`. These metrics require
+compatible exporters and labels. The map never opens SNMP or hypervisor
+sessions or scans address ranges. Normal configured provider reads,
+DNS checks and app health checks still run.
+
+Use unique machine names across the installation. Exact machine names,
+normalized DNS names, IP addresses and subnet prefixes are shared across
+sources. Overlapping address spaces can therefore share a vertex.
+Other resources have source and scope in their identifiers. A failed
+source leaves other observations visible. Health stays unknown without
+a measurement. If observations disagree the worst known state wins.
+Topology readers can see internal names, addresses and relationships.
+Restrict access to Infra and treat exported diagrams as internal data.
+
+### Adding manual connections
+
 To try the [example](../../examples/topology.toml), run
 `paaped -c examples/topology.toml` and visit
 `http://127.0.0.1:18739/infra/topology`. For your installation, add links
@@ -550,19 +585,11 @@ label = "10 GbE · VLAN 20"
 Only `from` and `to` are required. Both are exact, case-sensitive inventory
 names. When links are present, names must be unique and non-empty. The
 server rejects unknown endpoints, self-links and repeated links (including
-the reverse). Separate ports or labels distinguish parallel connections.
-The first `from` in each connected group starts its layout. Links are
-undirected. They can represent physical cables or logical connections.
-The map makes no network probes of its own.
-
-Devices include inventory entries, observed machines and cluster nodes.
-The map joins exact names and lists registered services whose `runs_on`
-matches one. A failed scrape or unready node takes precedence over a healthy
-observation of the same name. With no observation, health is unknown.
-A provider error appears separately. Without links, the map still lists the
-devices. Select any card to see the device and its immediate neighbours.
-The numbered labels match the connection table. The full text of a shortened
-label is available on hover and in the tables.
+the reverse). Separate ports, labels or layers distinguish parallel connections.
+The optional `layer` defaults to `physical`. Other values are `logical`,
+`compute`, `applications` and `storage`. The server reserves `source` for
+observations. The first declared `from` in each connected group starts its
+layout. A manual link and a matching observation can coexist.
 
 The diagram and its download follow Infra read access. Anyone who can
 reach an open server can see them. Review addresses and service names
