@@ -74,6 +74,16 @@ pub enum LineAction {
     Task(TaskId),
     /// Show a machine of the pool.
     Machine(MachineId),
+    /// Run a call of the action catalog a screen carries (ADR 32): at once,
+    /// or after a yes when it asks a question.
+    Call {
+        /// What the button says.
+        label: String,
+        /// The command, as the screen gave it, in JSON.
+        command: serde_json::Value,
+        /// The question to ask first, when it asks one.
+        confirm: Option<String>,
+    },
 }
 
 /// The lines of one table block, with `actions[i]` on the line of row `i`.
@@ -221,11 +231,23 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = command
-                .restart_target()
-                .map(|(kind, workload)| LineAction::Restart { kind, workload });
+            let action = match command {
+                paapeos_core::presentation::ui::Command::Call { confirm, .. } => {
+                    serde_json::to_value(command)
+                        .ok()
+                        .map(|json| LineAction::Call {
+                            label: clean(label),
+                            command: json,
+                            confirm: confirm.as_deref().map(clean),
+                        })
+                }
+                _ => command
+                    .restart_target()
+                    .map(|(kind, workload)| LineAction::Restart { kind, workload }),
+            };
+            let mark = if action.is_some() { "▶" } else { "↻" };
             (
-                vec![Span::new(format!("↻ {}", clean(label)), Role::Accent)],
+                vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
                 action,
             )
         }

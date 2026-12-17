@@ -949,6 +949,7 @@
 "cli.tasks.none_active" = "Nenhuma tarefa rodando ou esperando."
 "tui.pool" = "Pool"
 "tui.key.back" = "voltar"
+"tui.call.done" = "Feito"
 
 # The machine pool: its page, its task pages and its forms.
 "nav.pool" = "Pool de máquinas"

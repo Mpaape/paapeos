@@ -260,6 +260,18 @@ impl Dialog {
     }
 }
 
+/// A call of the action catalog from a screen, waiting for a yes or on
+/// its way (ADR 32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    /// What the button says.
+    pub label: String,
+    /// The command, in JSON, as the screen gave it.
+    pub command: serde_json::Value,
+    /// The question to ask first, when it asks one.
+    pub confirm: Option<String>,
+}
+
 /// Something that happened.
 #[derive(Debug)]
 pub enum Msg {
@@ -292,6 +304,8 @@ pub enum Msg {
     Sections(Result<Vec<(String, String)>, String>),
     /// A section's screen arrived, or failed.
     SectionScreen(u8, Result<Screen, String>),
+    /// A call ended: done, or the sentence the server answered with.
+    Called(Call, Result<Option<String>, String>),
 }
 
 /// Something for the runner to do.
@@ -307,6 +321,9 @@ pub enum Effect {
     Sections,
     /// Restart a workload; the person already said yes.
     Restart(Dialog),
+    /// Run a call of the catalog; the person pressed it, and said yes when
+    /// it asked.
+    Call(Call),
     /// Put this text on the clipboard.
     Copy(String),
     /// Keep the theme of this name.
@@ -353,6 +370,8 @@ pub struct App {
     pub help: bool,
     /// The restart waiting for a yes.
     pub dialog: Option<Dialog>,
+    /// A call that asks a question, waiting for a yes.
+    pub asking: Option<Call>,
     /// Every theme, paapeOS's own look first.
     pub themes: Vec<crate::themes::Entry>,
     /// The theme drawn now, as an index of `themes`.
@@ -392,6 +411,7 @@ impl App {
             editing_filter: false,
             help: false,
             dialog: None,
+            asking: None,
             themes: Vec::new(),
             theme: 0,
             choosing_theme: None,
@@ -486,6 +506,14 @@ impl App {
             Some(LineAction::Open(module)) => View::Module(module).command(),
             Some(LineAction::Task(id)) => View::Task(id).command(),
             Some(LineAction::Machine(id)) => View::Machine(id).command(),
+            Some(LineAction::Call { command, .. }) => {
+                let id = command["id"].as_str().unwrap_or_default();
+                let arguments = command
+                    .get("arguments")
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "{}".into());
+                format!("paapeos actions run {id} --arguments '{arguments}'")
+            }
             None => match self.section_id(self.view()) {
                 Some(id) => format!("paapeos sections {id}"),
                 None => self.view().command(),
@@ -678,6 +706,17 @@ impl App {
                 });
                 Vec::new()
             }
+            Msg::Called(call, result) => {
+                self.status = Some(match result {
+                    Ok(None) => (
+                        format!("● {}: {}", self.texts.t("tui.call.done"), call.label),
+                        Role::Good,
+                    ),
+                    Ok(Some(said)) => (format!("● {}: {}", call.label, clean(&said)), Role::Muted),
+                    Err(error) => (format!("✖ {}: {}", call.label, clean(&error)), Role::Bad),
+                });
+                self.load(self.view())
+            }
             Msg::Restarted(dialog, result) => {
                 self.status = Some(match result {
                     Ok(outcome) => {
@@ -706,6 +745,21 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c' | 'C')) {
             return vec![Effect::Quit];
+        }
+        if let Some(call) = self.asking.clone() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
+                    self.asking = None;
+                    self.status = Some((format!("{}…", call.label), Role::Muted));
+                    return vec![Effect::Call(call)];
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
+                    self.asking = None;
+                    self.status = Some((self.texts.t("cli.cancelled"), Role::Muted));
+                }
+                _ => {}
+            }
+            return Vec::new();
         }
         if let Some(dialog) = self.dialog.clone() {
             match key.code {
@@ -851,6 +905,24 @@ impl App {
             }
             Some(LineAction::Task(id)) => self.open_detail(View::Task(id)),
             Some(LineAction::Machine(id)) => self.open_detail(View::Machine(id)),
+            Some(LineAction::Call {
+                label,
+                command,
+                confirm,
+            }) => {
+                let call = Call {
+                    label,
+                    command,
+                    confirm,
+                };
+                if call.confirm.is_some() {
+                    self.asking = Some(call);
+                    Vec::new()
+                } else {
+                    self.status = Some((format!("{}…", call.label), Role::Muted));
+                    vec![Effect::Call(call)]
+                }
+            }
             None => Vec::new(),
         }
     }

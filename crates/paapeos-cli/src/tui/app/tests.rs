@@ -361,3 +361,64 @@ fn declared_sections_become_tabs_that_load_their_screen() {
     old.update(Msg::Sections(Err("not found".into())));
     assert_eq!(old.tabs.len(), modules);
 }
+
+#[test]
+fn a_call_runs_at_once_or_after_a_yes_when_it_asks() {
+    let mut app = app();
+    let calls = Screen {
+        module: Module::Infra,
+        title: "Home".into(),
+        blocks: vec![Block::Table {
+            title: "Devices".into(),
+            note: None,
+            columns: vec![Column::text("Name"), Column::text("")],
+            rows: vec![
+                vec![
+                    Cell::text("Hall light"),
+                    Cell::Command {
+                        label: "Turn off".into(),
+                        command: Command::call(
+                            "home_act",
+                            serde_json::json!({"device": "light.hall", "action": "off"}),
+                        ),
+                    },
+                ],
+                vec![
+                    Cell::text("Front door"),
+                    Cell::Command {
+                        label: "Unlock".into(),
+                        command: Command::call(
+                            "home_act",
+                            serde_json::json!({"device": "lock.front", "action": "off", "confirm": true}),
+                        )
+                        .confirmed("Unlock: Front door?"),
+                    },
+                ],
+            ],
+        }],
+    };
+    app.update(Msg::Screen(Module::Infra, Ok(calls)));
+    app.focus = Focus::Panel;
+    highlight(&mut app, "Turn off");
+    assert!(app
+        .equivalent_command()
+        .starts_with("paapeos actions run home_act"));
+    let effects = app.update(key(KeyCode::Enter));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Turn off"),
+        "{effects:?}"
+    );
+    assert!(app.asking.is_none());
+    highlight(&mut app, "Unlock");
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    assert_eq!(
+        app.asking.as_ref().and_then(|call| call.confirm.as_deref()),
+        Some("Unlock: Front door?")
+    );
+    // No cancels; yes sends it.
+    assert!(app.update(key(KeyCode::Char('n'))).is_empty());
+    assert!(app.asking.is_none());
+    app.update(key(KeyCode::Enter));
+    let effects = app.update(key(KeyCode::Char('y')));
+    assert!(matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Unlock"));
+}

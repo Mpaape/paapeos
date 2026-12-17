@@ -239,6 +239,23 @@ async fn event_loop(
                         let _ = sender.send(Msg::Who(result));
                     });
                 }
+                Effect::Call(call) => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    tokio::spawn(async move {
+                        let result = match serde_json::from_value::<
+                            paapeos_core::presentation::ui::Command,
+                        >(call.command.clone())
+                        {
+                            Err(error) => Err(error.to_string()),
+                            Ok(command) => client
+                                .run_command(&command, &std::collections::BTreeMap::new())
+                                .await
+                                .map_err(|e| e.to_string())
+                                .and_then(|ran| said(&ran)),
+                        };
+                        let _ = sender.send(Msg::Called(call, result));
+                    });
+                }
                 Effect::Restart(dialog) => {
                     let (client, sender) = (client.clone(), sender.clone());
                     tokio::spawn(async move {
@@ -299,4 +316,29 @@ async fn event_loop(
     };
     stop.store(true, Ordering::Relaxed);
     outcome
+}
+
+/// What a call's answer says: nothing when it was done, the sentence of
+/// the screen the server answered with otherwise, an error when it was
+/// refused.
+fn said(ran: &paapeos_client::Ran) -> Result<Option<String>, String> {
+    use paapeos_core::api::commands::CommandAnswer;
+    use paapeos_core::presentation::ui::Block;
+    let sentence = |screen: &paapeos_core::presentation::ui::Screen| {
+        screen.blocks.iter().find_map(|block| match block {
+            Block::Notice { text, detail, .. } => Some(match detail {
+                Some(detail) => format!("{text} · {detail}"),
+                None => text.clone(),
+            }),
+            _ => None,
+        })
+    };
+    match &ran.answer {
+        CommandAnswer::Done { .. } => Ok(None),
+        CommandAnswer::Screen { screen } if ran.status < 300 => Ok(sentence(screen)),
+        CommandAnswer::Screen { screen } => {
+            Err(sentence(screen).unwrap_or_else(|| screen.title.clone()))
+        }
+        _ => Ok(None),
+    }
 }

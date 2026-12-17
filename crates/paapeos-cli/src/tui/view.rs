@@ -107,7 +107,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     if app.choosing_theme.is_some() {
         draw_themes(frame, app, theme, area);
     }
-    if app.dialog.is_some() {
+    if app.dialog.is_some() || app.asking.is_some() {
         draw_dialog(frame, app, theme, area);
     }
 }
@@ -144,7 +144,7 @@ fn module_name(app: &App, index: usize) -> String {
 }
 
 fn draw_sidebar(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
-    let focused = app.focus == Focus::Sidebar && app.dialog.is_none();
+    let focused = app.focus == Focus::Sidebar && app.dialog.is_none() && app.asking.is_none();
     let block = Block::bordered()
         .title(Span::styled(
             format!(" {} ", app.texts.t("nav.label")),
@@ -200,7 +200,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
 }
 
 fn draw_panel(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
-    let focused = app.focus == Focus::Panel && app.dialog.is_none();
+    let focused = app.focus == Focus::Panel && app.dialog.is_none() && app.asking.is_none();
     let title = app
         .page()
         .map(|page| page.title.clone())
@@ -370,8 +370,12 @@ fn draw_themes(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
 }
 
 fn draw_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
-    let Some(dialog) = &app.dialog else {
-        return;
+    let question = match (&app.dialog, &app.asking) {
+        (Some(dialog), _) => app
+            .texts
+            .fill("tui.confirm.question", &[("target", &dialog.target())]),
+        (None, Some(call)) => call.confirm.clone().unwrap_or_else(|| call.label.clone()),
+        (None, None) => return,
     };
     let rect = centered(area, 56, 7);
     frame.render_widget(Clear, rect);
@@ -382,9 +386,6 @@ fn draw_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
             theme.role(Role::Warn),
         ))
         .border_style(theme.role(Role::Warn));
-    let question = app
-        .texts
-        .fill("tui.confirm.question", &[("target", &dialog.target())]);
     let text = vec![
         Line::styled(question, theme.role(Role::Strong)),
         Line::default(),
