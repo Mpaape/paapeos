@@ -129,6 +129,10 @@ pub struct Network {
     pub load_balancers: Section<Vec<LoadBalancer>>,
     /// HTTP routes into the cluster.
     pub ingresses: Section<Vec<IngressRoute>>,
+    /// Every DNS filter (ad blocking) and whether it blocks; empty when none
+    /// is configured. Details on demand: `GET /api/v1/network/filters/{id}`.
+    #[serde(default)]
+    pub filters: Vec<crate::network::FilterView>,
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.

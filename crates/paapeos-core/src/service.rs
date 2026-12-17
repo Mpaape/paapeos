@@ -43,6 +43,8 @@ pub enum Capability {
     Wanted,
     /// Requests for films and series waiting for approval.
     Requests,
+    /// A DNS filter (ad blocking): its state, local records and lists.
+    DnsFilter,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -51,7 +53,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 12] = [
+    pub const ALL: [Capability; 13] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -64,6 +66,7 @@ impl Capability {
         Capability::Downloads,
         Capability::Wanted,
         Capability::Requests,
+        Capability::DnsFilter,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -82,6 +85,7 @@ impl Capability {
             Capability::Downloads => "downloads",
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
+            Capability::DnsFilter => "dns_filter",
             Capability::Unknown => "unknown",
         }
     }
@@ -110,6 +114,7 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
+            Capability::DnsFilter => &[Module::Network],
             Capability::Unknown => &[],
         }
     }
@@ -128,6 +133,7 @@ impl Capability {
                 | Capability::Downloads
                 | Capability::Wanted
                 | Capability::Requests
+                | Capability::DnsFilter
         )
     }
 }
