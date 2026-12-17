@@ -292,6 +292,8 @@ test per edge case of the review.
   are in ADR 10, and the pool stays off until an operator turns it on.
 - Some work is left for later: preemption, quotas per person, artifacts
   beyond logs, and a shared compile cache (a how-to guide, not a feature).
+  Artifacts came with [ADR 29](0029-studio.md): files a task leaves in a
+  directory it names, sent by the agent and fenced like its output.
 
 ## Alternatives
 

@@ -35,13 +35,17 @@ where a person *creates*. Four parts, each bound by earlier decisions:
    Studio is reachable whether or not the section is declared:
    `GET /api/v1/studio/ui`, `paapeos studio`, the **studio** tab of the
    terminal interface and MCP tools named `studio_*`.
-2. **Calm screens.** The Studio's screen leads with one hero (what it holds,
-   in a few numbers); each part follows with its own main thing first
-   (how many photos, what is generating, what is converting, the last
-   build) and details after it; each part also has a screen of its own
-   (`/api/v1/studio/<part>/ui`). Only the existing blocks are used. A task
-   of the pool (a video job, a build) opens the pool's own task page, with
-   its attempts, its log and its artifacts.
+2. **Calm screens.** The Studio's first screen is one hero (photos, jobs
+   on their way) and one card per part with its main line; a card leads to
+   a new place, `Target::Studio { part }`, which every front end opens
+   (`/studio/{part}` on the web, `POST /api/v1/ui/open` for any client).
+   Each part's own screen (`/api/v1/studio/<part>/ui`) leads with its main
+   thing (how many photos, what is generating, what is converting, how the
+   last builds went) and gives the details after it. Only the existing
+   blocks are used. A task of the pool (a video job, a build) opens the
+   pool's own task page, with its attempts and its log; its result is
+   listed on the part's screen. The terminal's tab shows every part one
+   after the other, since a terminal scrolls where a page links.
 3. Every part says plainly when it is not configured, and what to add.
 
 ### Photos: private to their person
@@ -77,8 +81,11 @@ where a person *creates*. Four parts, each bound by earlier decisions:
 
 9. A neutral port (`ImageGenerator`): the models it has, submit a job,
    one job's progress and result, the history, and one result image. The
-   first adapter is ComfyUI (server 0.49.2), which has no authentication of
-   its own: the operator keeps it on a network only paapeOS reaches.
+   first adapter is ComfyUI (server routes of release 0.49.2), which has no
+   authentication of its own: the operator keeps it on a network only
+   paapeOS reaches. Progress is the job's place in the queue and its
+   state: ComfyUI gives step-by-step progress only over a websocket, which
+   paapeOS does not open.
 10. **Workflows are data.** The operator exports a workflow in the
     generator's own format and declares it in `[[studio.images.workflows]]`
     with the places (JSON pointers) where the typed parameters go: the
@@ -120,9 +127,12 @@ where a person *creates*. Four parts, each bound by earlier decisions:
 16. **Artifacts of the pool.** A task may name a directory of its scratch
     space (`artifacts`); after a successful run the agent uploads each
     regular file in it (no links, at most 64 files, bounded in size per
-    task by `[pool] artifact_bytes`), in numbered pieces, to
+    task by `[pool] artifact_bytes`), in pieces of at most 1 MiB, to
     `PUT /api/v1/pool/attempts/artifacts`, with the attempt's fencing token
-    like logs and reports: only the current attempt is heard. The server
+    like logs and reports: only the current attempt is heard; an older
+    start, another machine or an ended attempt is refused and recorded. The
+    agent creates the directory before the task runs, since FFmpeg and
+    Godot do not create the directory of their output. The server
     checks each file's SHA-256 and keeps it beside its state file, per
     attempt. Viewers list and download them
     (`GET /api/v1/tasks/{id}/artifacts`, `.../{generation}/{name}`).
@@ -145,6 +155,12 @@ where a person *creates*. Four parts, each bound by earlier decisions:
   server yet.
 - ComfyUI has no authentication; paapeOS cannot add one. The docs say to
   keep it on a network only paapeOS reaches.
+- The jobs of the pool are proven end to end without FFmpeg, Godot or a
+  container runtime: a test-only engine (`crates/paaped/examples/
+  fake_container_engine.rs`, never shipped) answers the agent as Docker
+  does and writes what the images would. What the real images do with the
+  arguments is checked against their documentation (FFmpeg 9.1, Godot 4.8),
+  not run in CI.
 
 ## Alternatives
 

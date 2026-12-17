@@ -544,13 +544,15 @@ never writes a route.
 | `task` | `task: TaskId` | One task of the pool: its attempts and its output. | `/pool/tasks/{task}` |
 | `task_form` | none | The form that submits a task. | `/pool/tasks/new` |
 | `enrolment_form` | none | The form that creates an enrolment token. | `/pool/enrol` |
+| `studio` | `part`: `photos`, `images`, `videos` or `games` | One part of the Studio, with its details ([ADR 29](../adr/0029-studio.md)). | `/studio/{part}` |
 
 ```json
 [
   { "kind": "module", "module": "pool" },
   { "kind": "task", "task": 7 },
   { "kind": "task_form" },
-  { "kind": "enrolment_form" }
+  { "kind": "enrolment_form" },
+  { "kind": "studio", "part": "videos" }
 ]
 ```
 
