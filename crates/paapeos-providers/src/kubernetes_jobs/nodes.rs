@@ -464,6 +464,7 @@ fn describe_node(
         } else {
             0
         },
+        interfaces: Vec::new(),
         usage: mine
             .iter()
             .map(|(attempt, used)| Usage {

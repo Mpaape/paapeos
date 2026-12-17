@@ -226,6 +226,7 @@ impl Agent {
             memory_free_bytes: 8 << 30,
             disk_free_bytes: 100 << 30,
             usage: Vec::new(),
+            interfaces: Vec::new(),
         }
     }
 

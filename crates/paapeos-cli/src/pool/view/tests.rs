@@ -77,6 +77,7 @@ pub(crate) fn machine_view() -> MachineView {
                 memory_free_bytes: 6 << 30,
                 disk_free_bytes: 80 << 30,
                 usage: Vec::new(),
+                interfaces: Vec::new(),
             },
             1_000_096,
         )

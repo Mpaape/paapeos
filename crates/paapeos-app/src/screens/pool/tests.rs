@@ -115,6 +115,7 @@ async fn join(pool: &Pool, name: &str) -> (MachineId, u64) {
                 memory_free_bytes: 6 << 30,
                 disk_free_bytes: 100 << 30,
                 usage: Vec::new(),
+                interfaces: Vec::new(),
             },
             held: Vec::new(),
         },

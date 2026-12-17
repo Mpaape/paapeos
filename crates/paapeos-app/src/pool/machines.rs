@@ -737,6 +737,15 @@ impl Pool {
         request: HeartbeatRequest,
     ) -> Result<HeartbeatResponse, PoolError> {
         let most = limits::TASKS_PER_MACHINE_MAX as usize;
+        let interfaces = &request.sample.interfaces;
+        if interfaces.len() > paapeos_core::pool::InterfaceAddress::LIMIT
+            || interfaces.iter().any(|i| !i.valid())
+        {
+            return Err(refused(
+                PoolRefusalKind::Invalid,
+                "invalid interface addresses".to_string(),
+            ));
+        }
         if request.held.len() > most || request.sample.usage.len() > most {
             return Err(refused(
                 PoolRefusalKind::Invalid,
