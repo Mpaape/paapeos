@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         url = "http://prometheus.homelab.example:9090"
     "#)?;
     let (providers, services) = registry::build(&config.services, &HttpSettings::default())?;
-    assert!(providers.machines.is_some());
+    assert_eq!(providers.machines.len(), 1);
     assert_eq!(services[0].adapter, "prometheus");
     Ok(())
 }

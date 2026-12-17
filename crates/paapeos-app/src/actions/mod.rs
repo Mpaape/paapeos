@@ -230,6 +230,28 @@ fn read<T: serde::de::DeserializeOwned>(arguments: &Map<String, Value>) -> Resul
     })
 }
 
+/// The arguments of a restart as a client before ADR 24 sends them
+/// (`namespace`, `Deployment`), in neutral words; any other action's as
+/// they are.
+fn older_restart(id: &str, mut arguments: Map<String, Value>) -> Map<String, Value> {
+    if id != RESTART {
+        return arguments;
+    }
+    if !arguments.contains_key("scope") {
+        if let Some(namespace) = arguments.remove("namespace") {
+            arguments.insert("scope".to_string(), namespace);
+        }
+    }
+    let neutral = arguments
+        .get("kind")
+        .and_then(Value::as_str)
+        .and_then(|kind| kind.parse::<WorkloadKind>().ok());
+    if let Some(kind) = neutral {
+        arguments.insert("kind".to_string(), Value::from(kind.as_str()));
+    }
+    arguments
+}
+
 /// Checks `arguments` against the parameters of `spec`: no unknown name,
 /// every required one, each of its type and within its limits. `null` is
 /// taken as absent, and dropped.
@@ -315,7 +337,12 @@ fn kept(result: &Value) -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RestartArguments {
-    namespace: String,
+    /// The `[[services]]` id; may be left out when one service restarts.
+    #[serde(default)]
+    source: String,
+    /// The scope; `namespace` from a client before ADR 24.
+    #[serde(alias = "namespace")]
+    scope: String,
     kind: String,
     name: String,
 }
@@ -326,13 +353,7 @@ impl RestartArguments {
             .kind
             .parse::<WorkloadKind>()
             .map_err(|error| ErrorBody::new(ErrorKind::Invalid, error.to_string()).needs("kind"))?;
-        Ok((
-            kind,
-            WorkloadRef {
-                namespace: self.namespace,
-                name: self.name,
-            },
-        ))
+        Ok((kind, WorkloadRef::new(self.source, self.scope, self.name)))
     }
 }
 
@@ -532,7 +553,7 @@ impl Service {
         // refusal; a native one is checked here, before anything is
         // written, as its own route always did.
         let arguments = match spec.source {
-            ActionSource::Native => check(&spec, request.arguments)?,
+            ActionSource::Native => check(&spec, older_restart(&spec.id, request.arguments))?,
             _ => request.arguments,
         };
         if request.dry_run {
@@ -844,6 +865,7 @@ impl Service {
     ) -> Result<Ran, Refused> {
         let restart: RestartArguments = read(&arguments)?;
         let (kind, workload) = restart.parts()?;
+        let workload = self.with_source(workload);
         // Why it would be refused, decided before the use case decides the
         // same and audits it: only to name the kind of the refusal.
         let refusal = self.restart_refusal(actor, kind, &workload);
@@ -1071,6 +1093,7 @@ impl Service {
             RESTART => {
                 let restart: RestartArguments = read(&arguments)?;
                 let (kind, workload) = restart.parts()?;
+                let workload = self.with_source(workload);
                 if let Some(refusal) = self.restart_refusal(actor, kind, &workload) {
                     return Err(refusal);
                 }
@@ -1116,7 +1139,11 @@ impl Service {
 
     /// The ready and desired replicas of a workload, as the cluster says.
     async fn replicas(&self, kind: WorkloadKind, workload: &WorkloadRef) -> Option<(u64, u64)> {
-        let cluster = self.providers.cluster.as_ref()?;
+        let cluster = self
+            .providers
+            .cluster
+            .iter()
+            .find(|cluster| cluster.source == workload.source)?;
         let list = tokio::time::timeout(self.limit, cluster.workloads())
             .await
             .ok()?
@@ -1137,13 +1164,19 @@ impl Service {
         let Some((kind, workload)) = parse_target(&event.target) else {
             return;
         };
+        let cluster = self
+            .providers
+            .cluster
+            .iter()
+            .find(|cluster| cluster.source == workload.source)
+            .map(|cluster| cluster.provider.clone());
         let follower = Follower {
             operation: operation.id.clone(),
             actor: operation.actor.clone(),
             target: event.target,
             kind,
             workload,
-            cluster: self.providers.cluster.clone(),
+            cluster,
             operations: self.operations.clone(),
             audit: self.audit_log.clone(),
             follow: self.follow,
@@ -1168,22 +1201,15 @@ fn find<'a>(
     kind: WorkloadKind,
     workload: &WorkloadRef,
 ) -> Option<&'a paapeos_core::model::Workload> {
-    let kind = kind.to_string();
+    // An adapter leaves the source empty; the cluster asked is the source's.
     list.iter()
-        .find(|w| w.namespace == workload.namespace && w.name == workload.name && w.kind == kind)
+        .find(|w| w.scope == workload.scope && w.name == workload.name && w.kind == kind)
 }
 
-/// `Deployment ai/assistant` back into its parts.
+/// `service cluster/ai/assistant` back into its parts.
 fn parse_target(target: &str) -> Option<(WorkloadKind, WorkloadRef)> {
     let (kind, rest) = target.split_once(' ')?;
-    let (namespace, name) = rest.split_once('/')?;
-    Some((
-        kind.parse().ok()?,
-        WorkloadRef {
-            namespace: namespace.to_string(),
-            name: name.to_string(),
-        },
-    ))
+    Some((kind.parse().ok()?, rest.parse().ok()?))
 }
 
 /// What follows one restart.
@@ -1217,7 +1243,9 @@ impl Follower {
             if let Ok(Ok(list)) = tokio::time::timeout(self.limit, cluster.workloads()).await {
                 if let Some(workload) = find(&list, self.kind, &self.workload) {
                     seen = Some((workload.ready, workload.desired));
-                    if workload.ready == workload.desired {
+                    // Ready, and when the source says, updated and seen:
+                    // old replicas still ready are not the end (ADR 24).
+                    if workload.rolled_out() {
                         let detail = format!(
                             "every replica is ready again ({} of {})",
                             workload.ready, workload.desired

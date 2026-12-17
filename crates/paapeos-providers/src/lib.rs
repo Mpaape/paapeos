@@ -6,6 +6,7 @@ pub mod arr;
 pub mod comfyui;
 pub mod comms;
 pub mod dns;
+pub mod docker;
 pub mod firefly;
 pub mod forgejo;
 pub mod gatus;

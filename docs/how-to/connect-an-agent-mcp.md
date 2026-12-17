@@ -12,8 +12,8 @@ action.
    paaped token new --name coding-agent --role viewer     # reads only
    ```
 
-   Use `--role operator` only if the agent may restart workloads, and only
-   for the namespaces in `[actions] restart_namespaces`. See
+   Use `--role operator` only if the agent may restart workloads (in the
+   scopes of `[actions.allowed_scopes]`) or read their logs. See
    [token sign-in](enable-token-login.md).
 
 2. **Give the client the endpoint.** paapeOS speaks MCP over plain HTTP at

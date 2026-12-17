@@ -997,7 +997,7 @@
       "description": "An action a [`Cell::Command`] asks for. Each front end knows how to send\nit (the web pages post a form, a native client calls the JSON API).",
       "oneOf": [
         {
-          "description": "Restart a cluster workload, one replica at a time.",
+          "description": "Restart a workload, one instance at a time.",
           "properties": {
             "action": {
               "const": "restart_workload",
@@ -1012,7 +1012,17 @@
               "type": "string"
             },
             "namespace": {
-              "description": "Its namespace.",
+              "description": "The same as `scope`, still written for clients of 0.9: read\n`scope` when it is not empty.",
+              "type": "string"
+            },
+            "scope": {
+              "default": "",
+              "description": "Its scope in that source; empty from an older server, which\nsent `namespace` only.",
+              "type": "string"
+            },
+            "source": {
+              "default": "",
+              "description": "The service that reports it; empty from an older server, which\nhad one source.",
               "type": "string"
             }
           },
@@ -2644,7 +2654,7 @@
       "type": "string"
     },
     "WorkloadKind": {
-      "description": "A kind of cluster workload that can be restarted.\n\nSerialized with the cluster's own spelling (`Deployment`); parsed from it\nin any case.\n\n# Examples\n\n```\nuse paapeos_core::model::WorkloadKind;\n\nassert_eq!(\"statefulset\".parse::<WorkloadKind>(), Ok(WorkloadKind::StatefulSet));\nassert_eq!(WorkloadKind::DaemonSet.as_str(), \"DaemonSet\");\nassert!(\"Pod\".parse::<WorkloadKind>().is_err());\n```",
+      "description": "What kind of thing a workload is, in neutral categories (ADR 24). Written as `service`, `replicated`, `per_machine`, `unit` or `virtual_machine`; the older `Deployment`, `StatefulSet` and `DaemonSet` are still read, and a word this build does not know is `Unknown`.",
       "oneOf": [
         {
           "const": "Deployment",
@@ -2663,7 +2673,32 @@
         },
         {
           "const": "Unknown",
-          "description": "A kind this build does not know, sent by a newer server. It is never\nparsed from text, is not in [`WorkloadKind::ALL`], and the restart use\ncase refuses it.",
+          "description": "A kind this build does not know, sent by a newer server.",
+          "type": "string"
+        },
+        {
+          "const": "service",
+          "description": "Interchangeable replicas behind one name.",
+          "type": "string"
+        },
+        {
+          "const": "replicated",
+          "description": "Replicas that each keep an identity and storage of their own.",
+          "type": "string"
+        },
+        {
+          "const": "per_machine",
+          "description": "One copy on each machine it is placed on.",
+          "type": "string"
+        },
+        {
+          "const": "unit",
+          "description": "One process or container on one machine.",
+          "type": "string"
+        },
+        {
+          "const": "virtual_machine",
+          "description": "A virtual machine.",
           "type": "string"
         }
       ]

@@ -122,12 +122,12 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> M
         return html! { "–" };
     };
     match command {
-        Command::RestartWorkload {
-            kind,
-            namespace,
-            name,
-        } => {
-            let target = format!("{namespace}/{name}");
+        Command::RestartWorkload { kind, .. } => {
+            let Some((_, workload)) = command.restart_target() else {
+                return html! { "–" };
+            };
+            let (source, scope, name) = (&workload.source, &workload.scope, &workload.name);
+            let target = format!("{scope}/{name}");
             let question = cx.t("action.confirm").replace("{target}", &target);
             html! {
                 details class="confirm" {
@@ -140,7 +140,8 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> M
                         form method="post" action="/actions/restart" {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="kind" value=(kind.as_str());
-                            input type="hidden" name="namespace" value=(namespace);
+                            input type="hidden" name="source" value=(source);
+                            input type="hidden" name="scope" value=(scope);
                             input type="hidden" name="name" value=(name);
                             button type="submit" class="button danger" { (cx.t("action.confirm_yes")) }
                         }
@@ -760,16 +761,17 @@ mod tests {
     fn a_restart_asks_for_confirmation_and_needs_a_session() {
         let command = Cell::Command {
             label: "Restart".to_string(),
-            command: Command::RestartWorkload {
-                kind: paapeos_core::model::WorkloadKind::Deployment,
-                namespace: "web".to_string(),
-                name: "blog".to_string(),
-            },
+            command: Command::restart(
+                paapeos_core::model::WorkloadKind::Service,
+                &paapeos_core::model::WorkloadRef::new("cluster", "web", "blog"),
+            ),
         };
         let html = with_cx(Some("token"), |cx| cell(cx, &command, None)).into_string();
         assert!(html.contains("<details class=\"confirm\">"));
         assert!(html.contains("Restart web/blog?"));
         assert!(html.contains("name=\"csrf\" value=\"token\""));
+        assert!(html.contains("name=\"source\" value=\"cluster\""));
+        assert!(html.contains("name=\"kind\" value=\"service\""));
         let html = with_cx(None, |cx| cell(cx, &command, None)).into_string();
         assert!(!html.contains("<form"));
     }

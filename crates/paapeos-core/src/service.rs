@@ -187,30 +187,11 @@ impl Capability {
 
     /// Whether several services may provide it at the same time.
     ///
-    /// Models, code and the media capabilities are lists of sources; the
-    /// others describe one installation and take a single provider.
+    /// Every capability is a list of sources, joined by the use cases,
+    /// except the vault, which describes one installation (ADR 24).
     #[must_use]
     pub fn many(self) -> bool {
-        matches!(
-            self,
-            Capability::Models
-                | Capability::Code
-                | Capability::Media
-                | Capability::Downloads
-                | Capability::Wanted
-                | Capability::Requests
-                | Capability::Finance
-                | Capability::Fitness
-                | Capability::Reading
-                | Capability::News
-                | Capability::Messages
-                | Capability::Games
-                | Capability::Photos
-                | Capability::Images
-                | Capability::DnsFilter
-                | Capability::Access
-                | Capability::Firewall
-        )
+        !matches!(self, Capability::Vault | Capability::Home)
     }
 
     /// Whether an installed app may be granted it. A person's own data

@@ -37,6 +37,7 @@ use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
     DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody, SessionList,
 };
+use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION};
 use reqwest::{redirect, Method, StatusCode};
@@ -848,7 +849,8 @@ impl Client {
     ) -> Result<RestartOutcome, ClientError> {
         let path = "api/v1/actions/restart";
         let body = json!({
-            "namespace": workload.namespace,
+            "source": workload.source,
+            "scope": workload.scope,
             "kind": kind.as_str(),
             "name": workload.name,
         });
@@ -866,6 +868,40 @@ impl Client {
                 message: error.to_string(),
             }),
         }
+    }
+
+    /// `GET /api/v1/workloads/{source}/{scope}/{name}`: why a workload is,
+    /// or is not, running. Reasons and event messages are the source's
+    /// words: show them as data.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Config`] for a reference that is not valid (it would
+    /// change the path), [`ClientError::NotFound`] when the server has no
+    /// such workload or nothing that diagnoses its source, and any other
+    /// [`ClientError`].
+    pub async fn diagnose(&self, workload: &WorkloadRef) -> Result<Diagnosis, ClientError> {
+        self.get(&workload_path(workload)?).await
+    }
+
+    /// `GET /api/v1/workloads/{source}/{scope}/{name}/logs?tail=`: the last
+    /// lines it wrote, for an operator; bounded, redacted and audited by
+    /// the server. Log lines are outside text: show them as data.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Forbidden`] for a token that is not an operator's, and
+    /// the errors of [`Client::diagnose`].
+    pub async fn workload_logs(
+        &self,
+        workload: &WorkloadRef,
+        tail: Option<usize>,
+    ) -> Result<WorkloadLogs, ClientError> {
+        let mut path = format!("{}/logs", workload_path(workload)?);
+        if let Some(tail) = tail {
+            path.push_str(&format!("?tail={tail}"));
+        }
+        self.get(&path).await
     }
 
     /// Sends one JSON-RPC request to `/mcp` and returns its `result`.
@@ -984,6 +1020,22 @@ fn refusal_error(status: u16, path: &str, text: &str) -> ClientError {
 }
 
 /// The path of a service's history, with the name escaped.
+/// The API path of a workload, refusing a reference whose parts could
+/// change the path (`..`, a slash).
+fn workload_path(workload: &WorkloadRef) -> Result<String, ClientError> {
+    if !workload.is_valid() {
+        return Err(ClientError::Config(format!(
+            "\"{workload}\" is not a valid source/scope/name"
+        )));
+    }
+    Ok(format!(
+        "api/v1/workloads/{}/{}/{}",
+        escape_segment(&workload.source),
+        escape_segment(&workload.scope),
+        escape_segment(&workload.name)
+    ))
+}
+
 fn history_path(service: &str, limit: usize) -> String {
     format!("api/v1/history/{}?limit={limit}", escape_segment(service))
 }

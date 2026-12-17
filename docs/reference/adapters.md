@@ -101,7 +101,32 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 
 Every one needs `get` and `list` (`deploy/kubernetes/paapeos.yaml` grants exactly these). A resource the role does not allow shows as failed (HTTP 403) on its own block; the rest keeps working. A scheduled job is failing when its latest failed run is newer than its last success; a failed run that a later success of the same scheduled job made up for is not listed.
 
-Restarting (the only write) patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation, like `kubectl rollout restart`. It needs `patch` on deployments, statefulsets and daemonsets in each namespace listed in `[actions] restart_namespaces`; see [allow the restart action](../how-to/allow-restart.md).
+In neutral words ([ADR 24](../adr/0024-neutral-workloads.md)) a namespace is a workload's scope, a deployment a `service`, a stateful set `replicated`, a daemon set `per_machine`, a pod an instance. Every workload declares the verbs `restart`, `diagnose` and `logs`.
+
+Diagnosing a workload reads it (`get` on deployments, stateful sets or daemon sets), its pods by its `matchLabels` selector (`list` pods, at most 50), the events of the workload and of up to ten pods (`list` events with a field selector) and, for an operator, the logs of each container (`get` on `pods/log`, with `tailLines`, `limitBytes` and `sinceSeconds`). The shipped role grants these reads. Container states map to reasons: `CrashLoopBackOff` is a crash loop, `OOMKilled` out of memory, `ImagePullBackOff`, `ErrImagePull` and `InvalidImageName` the image, an unbound claim or a `FailedMount` or `FailedAttachVolume` event the volume.
+
+Restarting (the only write) patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation, like `kubectl rollout restart`. It needs `patch` on deployments, statefulsets and daemonsets in each namespace allowed for this service in `[actions.allowed_scopes]`; see [allow the restart action](../how-to/allow-restart.md).
+
+## docker
+
+| | |
+|---|---|
+| Reads | The Docker Engine API over HTTP: `GET /info`, `/containers/json?all=1`, `/containers/{name}/json`, `/events` (the last hour, bounded) and, for an operator, `/containers/{name}/logs` |
+| Provides | `cluster` (the engine as one node, its containers as workloads) and their diagnosis; never a restart |
+| Needs | `url` |
+| Token | Optional: sent as a bearer token, for a proxy that asks for one |
+| Options | none |
+
+Read-only: it never starts, stops or changes a container, so its workloads declare only `diagnose` and `logs`. A container is a `unit`; its scope is its Compose project (`com.docker.compose.project`), or `_` outside any project. A container that exited with code 0 is wanted by no one (`desired` 0); one whose health check fails is not ready. An OOM kill is out of memory, a container that keeps restarting a crash loop, an engine error about a mount or an image the volume or the image.
+
+The Engine API listens on a Unix socket; expose it read-only over HTTP with a socket proxy that allows only `GET` on `info`, `containers` and `events`, and point `url` at it:
+
+```toml
+[[services]]
+id = "nas"
+adapter = "docker"
+url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
+```
 
 ## vaultwarden
 

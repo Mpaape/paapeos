@@ -177,20 +177,30 @@ pub fn native() -> Vec<ActionSpec> {
     let id = || text("id", 32, "The app's id");
     vec![
         Native {
-            confirm: Some("Restart {kind} {namespace}/{name}? Every replica is replaced, one at a time."),
+            confirm: Some("Restart {kind} {source}/{scope}/{name}? Every instance is replaced, one at a time."),
             destructive: true,
             dry_run: true,
             follows: true,
             params: vec![
                 // The use case checks the names and audits a bad one: no limit here.
-                ActionParam::new("namespace", ParamKind::String, "The workload's namespace"),
-                choice("kind", &["Deployment", "StatefulSet", "DaemonSet"], "The workload's kind"),
+                ActionParam::new(
+                    "source",
+                    ParamKind::String,
+                    "The [[services]] id that reports it, as in infra's workloads; may be left out when one service can restart",
+                )
+                .optional(),
+                ActionParam::new("scope", ParamKind::String, "Its scope in that source, such as a namespace (namespace is still read)"),
+                choice(
+                    "kind",
+                    &["service", "replicated", "per_machine", "unit", "virtual_machine"],
+                    "The workload's kind (Deployment, StatefulSet and DaemonSet are still read)",
+                ),
                 ActionParam::new("name", ParamKind::String, "The workload's name"),
             ],
             ..Native::operator(
                 RESTART,
                 "Restart a workload",
-                "Rolling restart of a cluster workload: every replica is replaced, one at a time. Only namespaces the owner allowed; audited. The operation succeeds once every replica is ready again.",
+                "Rolling restart of a workload: every instance is replaced, one at a time. Only the scopes the owner allowed for that source; audited. The operation succeeds once every instance is ready again.",
             )
         }
         .spec(),

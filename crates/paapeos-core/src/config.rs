@@ -30,6 +30,7 @@ use crate::model::WorkloadRef;
 use crate::pool::PoolSettings;
 use crate::sections::{SectionCatalog, SectionDeclaration};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
@@ -174,32 +175,78 @@ fn default_retention() -> u64 {
 
 /// `[actions]`: what an operator may do. Everything is off by default.
 ///
+/// Restarting is allowed per source: `[actions.allowed_scopes]` maps the id
+/// of a `[[services]]` entry to the scopes (namespaces, projects…) whose
+/// workloads an operator may restart. The older `restart_namespaces` is
+/// still read, for every source, and `paaped --check` warns about it.
+///
 /// # Examples
 ///
 /// ```
 /// use paapeos_core::config::Config;
 ///
-/// let config = Config::from_toml("[actions]\nrestart_namespaces = [\"apps\"]\n").unwrap();
-/// assert!(config.actions.may_restart_in("apps"));
-/// assert!(!config.actions.may_restart_in("kube-system"));
-/// assert!(!Config::default().actions.may_restart_in("apps"));
+/// let config = Config::from_toml("[actions.allowed_scopes]\ncluster = [\"apps\"]\n").unwrap();
+/// assert!(config.actions.may_restart_in("cluster", "apps"));
+/// assert!(!config.actions.may_restart_in("cluster", "kube-system"));
+/// assert!(!config.actions.may_restart_in("other", "apps"));
+/// assert!(!Config::default().actions.may_restart_in("cluster", "apps"));
+///
+/// let older = Config::from_toml("[actions]\nrestart_namespaces = [\"apps\"]\n").unwrap();
+/// assert!(older.actions.may_restart_in("cluster", "apps"));
+/// assert_eq!(older.actions.deprecations().len(), 1);
 /// ```
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Actions {
-    /// The namespaces whose workloads an operator may restart. Empty (the
-    /// default) switches restarting off.
+    /// Deprecated: the namespaces whose workloads an operator may restart,
+    /// in every source. Use `allowed_scopes`.
     #[serde(default)]
     pub restart_namespaces: Vec<String>,
+    /// Per source (a `[[services]]` id): the scopes whose workloads an
+    /// operator may restart. Empty (the default) switches restarting off.
+    #[serde(default)]
+    pub allowed_scopes: BTreeMap<String, Vec<String>>,
 }
 
 impl Actions {
-    /// Whether workloads of `namespace` may be restarted.
+    /// Whether workloads of `scope` in `source` may be restarted.
     #[must_use]
-    pub fn may_restart_in(&self, namespace: &str) -> bool {
-        self.restart_namespaces
+    pub fn may_restart_in(&self, source: &str, scope: &str) -> bool {
+        self.allowed_scopes
+            .get(source)
+            .is_some_and(|scopes| scopes.iter().any(|allowed| allowed == scope))
+            || self
+                .restart_namespaces
+                .iter()
+                .any(|allowed| allowed == scope)
+    }
+
+    /// Whether any restart is allowed at all.
+    #[must_use]
+    pub fn restarts_on(&self) -> bool {
+        !self.restart_namespaces.is_empty()
+            || self
+                .allowed_scopes
+                .values()
+                .any(|scopes| !scopes.is_empty())
+    }
+
+    /// Sentences about keys that still work but should be rewritten, for
+    /// `paaped --check` and the log at start.
+    #[must_use]
+    pub fn deprecations(&self) -> Vec<String> {
+        if self.restart_namespaces.is_empty() {
+            return Vec::new();
+        }
+        let list = self
+            .restart_namespaces
             .iter()
-            .any(|allowed| allowed == namespace)
+            .map(|scope| format!("\"{scope}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        vec![format!(
+            "[actions] restart_namespaces is deprecated and applies to every source; write [actions.allowed_scopes] <service id> = [{list}] instead"
+        )]
     }
 }
 
@@ -394,8 +441,36 @@ pub struct AgentEntry {
     pub role: String,
     /// Where it answers, when it has an address.
     pub url: Option<String>,
-    /// `namespace/name` of the cluster workload that runs the agent.
+    /// The workload that runs the agent: `scope/name` in any source, or
+    /// `source/scope/name`.
     pub workload: Option<String>,
+}
+
+/// An agent's `workload`, read as (source, scope, name); the source is
+/// `None` when it is `scope/name`, which matches that workload in any
+/// source. `None` when it is neither form.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::config::agent_workload;
+///
+/// assert_eq!(agent_workload("ai/assistant"), Some((None, "ai", "assistant")));
+/// assert_eq!(agent_workload("lab/ai/assistant"), Some((Some("lab"), "ai", "assistant")));
+/// assert_eq!(agent_workload("assistant"), None);
+/// ```
+#[must_use]
+pub fn agent_workload(text: &str) -> Option<(Option<&str>, &str, &str)> {
+    let parts: Vec<&str> = text.split('/').collect();
+    let (source, scope, name) = match parts.as_slice() {
+        [scope, name] => (None, *scope, *name),
+        [source, scope, name] => (Some(*source), *scope, *name),
+        _ => return None,
+    };
+    let valid = source.is_none_or(WorkloadRef::is_part)
+        && WorkloadRef::is_part(scope)
+        && WorkloadRef::is_part(name);
+    valid.then_some((source, scope, name))
 }
 
 /// One machine or device. Only the name is required; everything else is what
@@ -529,7 +604,8 @@ impl Config {
 
     /// Checks the rules the schema cannot say: URLs start with `http://` or
     /// `https://`; service ids are unique, lowercase slugs; a `health_path`
-    /// starts with `/`; agent workloads are `namespace/name`; resolvers are
+    /// starts with `/`; agent workloads are `scope/name` or
+    /// `source/scope/name`; resolvers are
     /// IP addresses.
     ///
     /// The composition root calls it again after adding services, so ids stay
@@ -618,11 +694,23 @@ impl Config {
                 )));
             }
         }
+        for (source, scopes) in &self.actions.allowed_scopes {
+            if !WorkloadRef::is_part(source) {
+                return Err(ConfigError::Invalid(format!(
+                    "actions.allowed_scopes: \"{source}\" is not a service id"
+                )));
+            }
+            if let Some(scope) = scopes.iter().find(|scope| !WorkloadRef::is_part(scope)) {
+                return Err(ConfigError::Invalid(format!(
+                    "actions.allowed_scopes.{source}: \"{scope}\" is not a scope name"
+                )));
+            }
+        }
         for agent in &self.agents {
             if let Some(workload) = &agent.workload {
-                if workload.parse::<WorkloadRef>().is_err() {
+                if agent_workload(workload).is_none() {
                     return Err(ConfigError::Invalid(format!(
-                        "agents.workload \"{workload}\" must be namespace/name"
+                        "agents.workload \"{workload}\" must be scope/name or source/scope/name"
                     )));
                 }
             }

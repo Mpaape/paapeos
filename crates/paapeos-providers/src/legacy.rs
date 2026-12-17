@@ -317,7 +317,7 @@ mod tests {
         let legacy = parse("[gatus]\nurl = \"http://g\"\n[huggingface]\nuser = \"someone\"\n");
         let (providers, services) =
             registry::build(&legacy.services(), &HttpSettings::default()).expect("builds");
-        assert!(providers.checks.is_some());
+        assert_eq!(providers.checks.len(), 1);
         assert_eq!(providers.models.len(), 1);
         assert_eq!(services[1].adapter, "hf-hub");
     }

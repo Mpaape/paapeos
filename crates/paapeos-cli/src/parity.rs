@@ -62,6 +62,8 @@ const APP_SECRET: &str = "called by an installed app, with its own secret";
 
 /// Why the action catalog is a command only.
 const ACTIONS: &str = "the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run";
+/// Why one workload's diagnosis is a command only.
+const WORKLOAD: &str = "no screen of its own yet; paapeos workload, with --logs for an operator";
 
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
@@ -94,6 +96,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/code", "code", Tui::Module("code")),
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
+    entry(
+        "GET",
+        "/workloads/{source}/{scope}/{name}",
+        "workload",
+        Tui::Gap(WORKLOAD),
+    ),
     entry("GET", "/storage", "storage", Tui::Module("storage")),
     entry("GET", "/network", "dns", Tui::Module("network")),
     entry(
@@ -348,6 +356,18 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/operations/{id}",
         "actions operation",
         Tui::Gap(ACTIONS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/workloads/{source}/{scope}/{name}",
+        "workload",
+        Tui::Gap(WORKLOAD),
+    ),
+    entry(
+        "GET",
+        "/api/v1/workloads/{source}/{scope}/{name}/logs",
+        "workload",
+        Tui::Gap(WORKLOAD),
     ),
     entry("GET", "/api/v1/overview", "status", Tui::Module("overview")),
     entry("GET", "/api/v1/apps", "apps", Tui::Module("apps")),

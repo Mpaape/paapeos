@@ -253,17 +253,22 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
             ));
             for w in unready {
                 out.line(format!(
-                    "- {}/{} ({}): {}/{} ready",
-                    w.namespace, w.name, w.kind, w.ready, w.desired
+                    "- {} ({}): {}/{} ready",
+                    w.reference(),
+                    w.kind,
+                    w.ready,
+                    w.desired
                 ));
             }
-            let mut namespaces: Vec<&str> =
-                workloads.iter().map(|w| w.namespace.as_str()).collect();
-            namespaces.sort_unstable();
-            namespaces.dedup();
+            let mut scopes: Vec<String> = workloads
+                .iter()
+                .map(|w| format!("{}/{}", w.source, w.scope))
+                .collect();
+            scopes.sort_unstable();
+            scopes.dedup();
             out.line(format!(
-                "Namespaces with workloads: {}",
-                namespaces.join(", ")
+                "Scopes with workloads (source/scope): {}",
+                scopes.join(", ")
             ));
         },
     );

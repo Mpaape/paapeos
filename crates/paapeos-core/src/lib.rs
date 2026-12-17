@@ -24,6 +24,7 @@ pub mod session;
 pub mod strict;
 pub mod studio;
 pub mod study;
+pub mod workload;
 
 pub use section::Section;
 

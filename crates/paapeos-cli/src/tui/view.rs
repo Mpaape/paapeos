@@ -516,15 +516,12 @@ mod tests {
     fn the_restart_dialog_and_the_help_draw_over_the_panel() {
         let mut app = app();
         app.dialog = Some(Dialog {
-            kind: WorkloadKind::Deployment,
-            workload: WorkloadRef {
-                namespace: "web".into(),
-                name: "site".into(),
-            },
+            kind: WorkloadKind::Service,
+            workload: WorkloadRef::new("cluster", "web", "site"),
         });
         let screen = render(&mut app, 100, 24);
         assert!(screen.contains("Restart workload"), "{screen}");
-        assert!(screen.contains("Deployment web/site"), "{screen}");
+        assert!(screen.contains("service cluster/web/site"), "{screen}");
         app.dialog = None;
         app.help = true;
         let screen = render(&mut app, 100, 24);

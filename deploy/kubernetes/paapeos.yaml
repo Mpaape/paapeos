@@ -32,6 +32,14 @@ rules:
   - apiGroups: [""]
     resources: [nodes, persistentvolumeclaims, services]
     verbs: [get, list]
+  # Diagnosing a workload (ADR 24): its pods, their events, and the logs an
+  # operator asks for. Remove pods/log to keep logs out of paapeOS.
+  - apiGroups: [""]
+    resources: [pods, events]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
   - apiGroups: [apps]
     resources: [deployments, statefulsets, daemonsets]
     verbs: [get, list]
@@ -46,8 +54,8 @@ rules:
     verbs: [get, list]
 # Restarting workloads (the only write) is NOT granted here. It needs
 # `patch` on deployments, statefulsets and daemonsets, granted per namespace
-# with a Role and a RoleBinding for each namespace listed in
-# `[actions] restart_namespaces`; see docs/how-to/allow-restart.md:
+# with a Role and a RoleBinding for each namespace allowed for this cluster
+# in `[actions.allowed_scopes]`; see docs/how-to/allow-restart.md:
 #
 #   kind: Role
 #   metadata: {name: paapeos-restart, namespace: <allowed namespace>}

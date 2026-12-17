@@ -50,7 +50,7 @@ every read tool, and another checks that this table lists each of them.
 | `overview` | Overview | Overall health and the list of what needs attention right now. |
 | `apps` | Apps | Every web app with its URL and whether it answers. |
 | `agents` | Agents | The AI agents running in the lab, each with its workload and health. |
-| `infra` | Infrastructure | Machines with CPU, memory and disk; cluster nodes; workloads with ready and desired replicas. |
+| `infra` | Infrastructure | Machines with CPU, memory and disk; cluster nodes; workloads of every source (`source`, `scope`, `name`, a neutral `kind`, ready and desired instances, the `verbs` its adapter declares), and how each source answered (`sources`). |
 | `storage` | Storage | Filesystems with free space and replicated volumes with their health. |
 | `network` | Network | Each DNS server and how it resolves every name that matters. |
 | `monitoring` | Monitoring | Alerts firing now and every health check. |
@@ -75,6 +75,13 @@ every read tool, and another checks that this table lists each of them.
 | `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the house unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
 How the pool decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
+
+Two more read tools take the workload they read ([ADR 24](../adr/0024-neutral-workloads.md)):
+
+| Tool | Title | Returns |
+|---|---|---|
+| `workload_diagnose` | Diagnose a workload | `GET /api/v1/workloads/{source}/{scope}/{name}`: `source`, `scope` and `name`, all required, as `infra` lists them. Its instances with phase, reason (`crash_loop`, `out_of_memory`, `image`, `volume`, `other`), restarts and last end, its recent events and its verbs, marked `untrusted`: reasons and messages are written by the workload's source. |
+| `workload_logs` | Read a workload's logs | `GET /api/v1/workloads/{source}/{scope}/{name}/logs`: the same, and `tail` (1 to 1000, 200 by default). Bounded in lines, bytes (256 KiB) and time (the last day), with what looks like a secret redacted, marked `untrusted`. An operator's bearer token; every read is audited. Not an action: it changes nothing. |
 
 Every read tool whose answer carries words from outside paapeOS (all but
 `inventory`, `adapters`, `routes` and `sections`), `notifications` the `studio_*`, `messages*` and `study*` reads, puts

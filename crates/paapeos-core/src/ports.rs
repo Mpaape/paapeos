@@ -526,6 +526,64 @@ pub trait WorkloadControl: Send + Sync {
     async fn restart(&self, kind: WorkloadKind, workload: &WorkloadRef) -> ProviderResult<()>;
 }
 
+/// Says why a workload is, or is not, running: a **read** port, whose
+/// answers are outside text (ADR 24).
+///
+/// Reasons, event messages and log lines come from the workload and its
+/// source, not from paapeOS: the use cases clean them, bound them and
+/// redact what looks like a secret before they leave the server, and every
+/// front end shows them as data, never as instructions. An adapter refuses
+/// a reference that is not valid for it before building any request from
+/// it.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::async_trait;
+/// use paapeos_core::model::WorkloadRef;
+/// use paapeos_core::ports::{ProviderError, ProviderResult, WorkloadDiagnostics};
+/// use paapeos_core::workload::{Diagnosis, InstanceLogs, LogLimits};
+///
+/// /// Knows nothing: what a source without diagnosis would plug in.
+/// struct Silent;
+///
+/// #[async_trait]
+/// impl WorkloadDiagnostics for Silent {
+///     async fn diagnose(&self, workload: &WorkloadRef) -> ProviderResult<Diagnosis> {
+///         Err(ProviderError::NotFound(format!("{workload}: no such workload")))
+///     }
+///     async fn logs(&self, workload: &WorkloadRef, _: LogLimits) -> ProviderResult<Vec<InstanceLogs>> {
+///         Err(ProviderError::Unsupported(format!("{workload}: no logs")))
+///     }
+/// }
+/// ```
+#[async_trait]
+pub trait WorkloadDiagnostics: Send + Sync {
+    /// The workload's instances, why each is not running well, and its
+    /// recent events.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when there is no such workload,
+    /// [`ProviderError::Invalid`] for a reference the source cannot name,
+    /// and the other variants when the source cannot be asked.
+    async fn diagnose(&self, workload: &WorkloadRef) -> ProviderResult<crate::workload::Diagnosis>;
+
+    /// The last lines each instance wrote, within `limits` (which the
+    /// adapter passes on to its source, so less is read, not only less
+    /// shown). Lines are as the source gives them; the use case cleans and
+    /// redacts them.
+    ///
+    /// # Errors
+    ///
+    /// As [`WorkloadDiagnostics::diagnose`].
+    async fn logs(
+        &self,
+        workload: &WorkloadRef,
+        limits: crate::workload::LogLimits,
+    ) -> ProviderResult<Vec<crate::workload::InstanceLogs>>;
+}
+
 /// Small pieces of state paapeOS keeps between runs. A **write** port.
 ///
 /// Keys are short slash-separated paths, such as `prefs/lang` or
@@ -1397,11 +1455,66 @@ pub trait AppClient: Send + Sync {
     async fn is_up(&self, address: &str, check: &crate::apps::HealthCheck) -> ProviderResult<bool>;
 }
 
-/// The providers that are plugged in. `None` or empty means "not configured".
+/// A provider and the `[[services]]` id of the service it belongs to, so
+/// the use cases can join what several services provide and say which one
+/// failed.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::ports::{CheckProvider, Sourced};
+/// # use paapeos_core::{async_trait, model::Check, ports::ProviderResult};
+/// # struct None_;
+/// # #[async_trait] impl CheckProvider for None_ {
+/// #     async fn checks(&self) -> ProviderResult<Vec<Check>> { Ok(vec![]) }
+/// # }
+/// use std::sync::Arc;
+///
+/// let checks: Sourced<dyn CheckProvider> = Sourced::new("uptime", Arc::new(None_));
+/// assert_eq!(checks.source, "uptime");
+/// ```
+pub struct Sourced<T: ?Sized> {
+    /// The id of the service.
+    pub source: String,
+    /// What it provides.
+    pub provider: Arc<T>,
+}
+
+impl<T: ?Sized> Sourced<T> {
+    /// `provider`, from the service `source`.
+    pub fn new(source: impl Into<String>, provider: Arc<T>) -> Sourced<T> {
+        Sourced {
+            source: source.into(),
+            provider,
+        }
+    }
+}
+
+impl<T: ?Sized> Clone for Sourced<T> {
+    fn clone(&self) -> Sourced<T> {
+        Sourced {
+            source: self.source.clone(),
+            provider: self.provider.clone(),
+        }
+    }
+}
+
+impl<T: ?Sized> std::ops::Deref for Sourced<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.provider
+    }
+}
+
+/// The providers that are plugged in. Empty or `None` means "not
+/// configured".
 ///
 /// The composition root fills it from the service registry and hands it to
-/// the use cases. Capabilities that [`many`](crate::service::Capability::many)
-/// services may provide are lists; the others take one provider.
+/// the use cases. Most capabilities are lists, in configuration order, and
+/// the infrastructure ones carry the id of the service each came from
+/// ([`Sourced`]): the use cases join them and keep each source's own
+/// outcome (ADR 24). The vault takes one provider.
 ///
 /// # Examples
 ///
@@ -1409,23 +1522,25 @@ pub trait AppClient: Send + Sync {
 /// use paapeos_core::ports::Providers;
 ///
 /// let nothing = Providers::default();
-/// assert!(nothing.machines.is_none() && nothing.models.is_empty());
+/// assert!(nothing.machines.is_empty() && nothing.models.is_empty());
 /// ```
 #[derive(Clone, Default)]
 pub struct Providers {
-    /// Machines and filesystems.
-    pub machines: Option<Arc<dyn MachineProvider>>,
-    /// Firing alerts.
-    pub alerts: Option<Arc<dyn AlertProvider>>,
-    /// Health checks.
-    pub checks: Option<Arc<dyn CheckProvider>>,
-    /// The container cluster.
-    pub cluster: Option<Arc<dyn ClusterProvider>>,
-    /// What restarts the cluster's workloads. A write port: the use cases
-    /// only call it for an operator, in an allowed namespace, and audit it.
-    pub control: Option<Arc<dyn WorkloadControl>>,
-    /// Replicated volumes.
-    pub volumes: Option<Arc<dyn VolumeProvider>>,
+    /// Machines and filesystems, from every metrics service.
+    pub machines: Vec<Sourced<dyn MachineProvider>>,
+    /// Firing alerts, from every alert manager.
+    pub alerts: Vec<Sourced<dyn AlertProvider>>,
+    /// Health checks, from every health-check tool.
+    pub checks: Vec<Sourced<dyn CheckProvider>>,
+    /// Every cluster, engine or hypervisor that runs workloads.
+    pub cluster: Vec<Sourced<dyn ClusterProvider>>,
+    /// What restarts workloads, per source. A write port: the use cases
+    /// only call it for an operator, in an allowed scope, and audit it.
+    pub control: Vec<Sourced<dyn WorkloadControl>>,
+    /// What says why a workload is not running, per source.
+    pub diagnostics: Vec<Sourced<dyn WorkloadDiagnostics>>,
+    /// Replicated volumes, from every storage system.
+    pub volumes: Vec<Sourced<dyn VolumeProvider>>,
     /// Every model source, in configuration order.
     pub models: Vec<Arc<dyn ModelProvider>>,
     /// The password vault.

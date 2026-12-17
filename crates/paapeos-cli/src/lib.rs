@@ -20,6 +20,7 @@ pub mod study;
 pub mod text;
 pub mod themes;
 pub mod tui;
+pub mod workload;
 
 use paapeos_client::ClientError;
 use paapeos_core::presentation::i18n::{I18n, Lang};

@@ -62,10 +62,13 @@ remember_max_days = 90
 # reauthenticate_after_hours = 168                    # a sign-in with the provider, and what it approved, lasts a week at most
 
 # ---- Actions ----------------------------------------------------------------
-# Namespaces whose workloads an operator may restart (rolling restart, like
-# `kubectl rollout restart`). Empty, the default, switches restarting off.
-[actions]
-restart_namespaces = []    # e.g. ["apps", "media"]
+# Per source (the id of a [[services]] entry that runs workloads), the scopes
+# (Kubernetes namespaces, Compose projects) whose workloads an operator may
+# restart, one instance at a time. Empty, the default, switches restarting
+# off. The older `restart_namespaces = [...]` is still read for every source;
+# `paaped --check` warns about it.
+[actions.allowed_scopes]
+# cluster = ["apps", "media"]
 
 # ---- State --------------------------------------------------------------------
 # paapeOS's own database: the audit log, the health history, the browser

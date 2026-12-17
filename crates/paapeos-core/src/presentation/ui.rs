@@ -292,11 +292,20 @@ pub enum Cell {
 #[serde(tag = "action", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Command {
-    /// Restart a cluster workload, one replica at a time.
+    /// Restart a workload, one instance at a time.
     RestartWorkload {
         /// Its kind.
         kind: WorkloadKind,
-        /// Its namespace.
+        /// The service that reports it; empty from an older server, which
+        /// had one source.
+        #[serde(default)]
+        source: String,
+        /// Its scope in that source; empty from an older server, which
+        /// sent `namespace` only.
+        #[serde(default)]
+        scope: String,
+        /// The same as `scope`, still written for clients of 0.9: read
+        /// `scope` when it is not empty.
         namespace: String,
         /// Its name.
         name: String,
@@ -358,6 +367,41 @@ pub enum Command {
 }
 
 impl Command {
+    /// A restart of the workload `workload` of `kind`, with `namespace`
+    /// written as its scope for clients of 0.9.
+    #[must_use]
+    pub fn restart(kind: WorkloadKind, workload: &crate::model::WorkloadRef) -> Command {
+        Command::RestartWorkload {
+            kind,
+            source: workload.source.clone(),
+            scope: workload.scope.clone(),
+            namespace: workload.scope.clone(),
+            name: workload.name.clone(),
+        }
+    }
+
+    /// What a restart command restarts: its kind and its workload, the
+    /// scope read from `namespace` when an older server sent no `scope`.
+    #[must_use]
+    pub fn restart_target(&self) -> Option<(WorkloadKind, crate::model::WorkloadRef)> {
+        match self {
+            Command::RestartWorkload {
+                kind,
+                source,
+                scope,
+                namespace,
+                name,
+            } => {
+                let scope = if scope.is_empty() { namespace } else { scope };
+                Some((
+                    *kind,
+                    crate::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone()),
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// The id of the action of the catalog this command runs (ADR 23):
     /// every command is one, so a test checks that each has a spec.
     /// `None` for one this build does not know.
@@ -784,7 +828,9 @@ mod tests {
                         Cell::Command {
                             label: "Restart".to_string(),
                             command: Command::RestartWorkload {
-                                kind: WorkloadKind::Deployment,
+                                kind: WorkloadKind::Service,
+                                source: "cluster".to_string(),
+                                scope: "web".to_string(),
                                 namespace: "web".to_string(),
                                 name: "site".to_string(),
                             },
@@ -1036,7 +1082,21 @@ mod tests {
         let command = &json["blocks"][1]["rows"][0][7];
         assert_eq!(command["type"], "command");
         assert_eq!(command["command"]["action"], "restart_workload");
-        assert_eq!(command["command"]["kind"], "Deployment");
+        assert_eq!(command["command"]["kind"], "service");
+        assert_eq!(command["command"]["source"], "cluster");
+        assert_eq!(command["command"]["scope"], "web");
+        assert_eq!(
+            command["command"]["namespace"], "web",
+            "still written for 0.9"
+        );
+        // A command from an older server, with its namespace, still reads.
+        let older: Command = serde_json::from_value(serde_json::json!({
+            "action": "restart_workload", "kind": "Deployment", "namespace": "web", "name": "site"
+        }))
+        .unwrap();
+        let (kind, workload) = older.restart_target().unwrap();
+        assert_eq!(kind, WorkloadKind::Service);
+        assert_eq!(workload.scope, "web");
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");

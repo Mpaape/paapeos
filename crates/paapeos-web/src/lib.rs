@@ -706,6 +706,8 @@ mod network_tests;
 mod personal_tests;
 #[cfg(test)]
 mod studio_tests;
+#[cfg(test)]
+mod workloads_tests;
 
 #[cfg(test)]
 mod tests {
@@ -834,6 +836,7 @@ mod tests {
             tools.len(),
             mcp::TOOLS.len()
                 + mcp::PERSON_READS.len()
+                + mcp::WORKLOAD_TOOLS.len()
                 + mcp_studio::STUDIO_READS.len()
                 + mcp_personal::PERSONAL_READS.len()
                 + mcp::CREDENTIAL_TOOLS.len()
@@ -1246,7 +1249,7 @@ mod tests {
     #[tokio::test]
     async fn a_slow_page_says_it_is_loading_and_asks_again() {
         let providers = Providers {
-            machines: Some(Arc::new(Slow)),
+            machines: vec![paapeos_core::ports::Sourced::new("metrics", Arc::new(Slow))],
             ..Providers::default()
         };
         let app = router(AppState {

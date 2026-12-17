@@ -243,21 +243,20 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// `Deployment web/site`.
+    /// `service cluster/web/site`.
     #[must_use]
     pub fn target(&self) -> String {
         format!("{} {}", self.kind, self.workload)
     }
 
-    /// `web/deployment/site`, as `paapeos restart` takes it.
+    /// `cluster/web/service/site`, as `paapeos restart` takes it.
     #[must_use]
     pub fn cli_target(&self) -> String {
-        format!(
-            "{}/{}/{}",
-            self.workload.namespace,
-            self.kind.as_str().to_ascii_lowercase(),
-            self.workload.name
-        )
+        crate::args::Target {
+            kind: self.kind,
+            workload: self.workload.clone(),
+        }
+        .to_string()
     }
 }
 

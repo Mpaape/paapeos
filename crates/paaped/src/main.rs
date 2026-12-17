@@ -228,10 +228,17 @@ async fn serve(
     } else {
         None
     };
+    let warnings = config_warnings(&config, &services);
+    for warning in &warnings {
+        tracing::warn!("{}: {warning}", cli.config.display());
+    }
     // The Studio's workflow files are read and checked now, so a typo in a
     // pointer stops `--check` and the start, not someone's first job.
     let studio = studio_settings(&config, &services).map_err(anyhow::Error::msg)?;
     if cli.check {
+        for warning in &warnings {
+            eprintln!("warning: {}: {warning}", cli.config.display());
+        }
         println!("{}: configuration is valid", cli.config.display());
         return Ok(());
     }
@@ -272,8 +279,12 @@ async fn serve(
         AuthMode::Token => tracing::info!(tokens = auth.token_count(), "[auth] mode is token"),
         AuthMode::Oidc => tracing::info!(tokens = auth.token_count(), "[auth] mode is oidc"),
     }
-    if !config.actions.restart_namespaces.is_empty() {
-        tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");
+    if config.actions.restarts_on() {
+        tracing::info!(
+            scopes = ?config.actions.allowed_scopes,
+            namespaces = ?config.actions.restart_namespaces,
+            "operators may restart workloads"
+        );
     }
     // The events the pool, the apps and the communications layer write
     // while an action of the catalog runs carry its operation's id (ADR 23).
@@ -620,6 +631,30 @@ async fn shutdown() {
     }
 }
 
+/// What still works in the configuration but should be rewritten, or
+/// names something that is not there: `--check` prints these, the server
+/// logs them at start. Never a reason to refuse to start.
+fn config_warnings(
+    config: &paapeos_core::config::Config,
+    services: &[paapeos_core::service::ServiceInfo],
+) -> Vec<String> {
+    let mut warnings = config.actions.deprecations();
+    for source in config.actions.allowed_scopes.keys() {
+        let runs_workloads = services.iter().any(|service| {
+            &service.id == source
+                && service
+                    .capabilities
+                    .contains(&paapeos_core::service::Capability::Cluster)
+        });
+        if !runs_workloads {
+            warnings.push(format!(
+                "[actions.allowed_scopes] names \"{source}\", which is not a service that runs workloads"
+            ));
+        }
+    }
+    warnings
+}
+
 /// The Studio's configuration (ADR 29), with every workflow file read and
 /// checked, and every workflow's generator a configured service.
 fn studio_settings(
@@ -683,6 +718,34 @@ fn studio_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_warns_about_the_older_key_and_a_source_that_runs_nothing() {
+        let raw = "[[services]]\nid = \"cluster\"\nadapter = \"kubernetes\"\nurl = \"https://192.0.2.10:6443\"\n\
+                   [[services]]\nid = \"alerts\"\nadapter = \"alertmanager\"\nurl = \"http://192.0.2.11:9093\"\n\
+                   [actions]\nrestart_namespaces = [\"web\"]\n\
+                   [actions.allowed_scopes]\ncluster = [\"web\"]\nalerts = [\"x\"]\n";
+        let config = Config::from_toml(raw).unwrap();
+        let (_, services) = registry::build(
+            &config.services,
+            &paapeos_providers::http::HttpSettings::default(),
+        )
+        .unwrap();
+        let warnings = config_warnings(&config, &services);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("restart_namespaces is deprecated"));
+        assert!(warnings[1].contains("\"alerts\""));
+        let clean = Config::from_toml(
+            "[[services]]\nid = \"cluster\"\nadapter = \"kubernetes\"\nurl = \"https://192.0.2.10:6443\"\n[actions.allowed_scopes]\ncluster = [\"web\"]\n",
+        )
+        .unwrap();
+        let (_, services) = registry::build(
+            &clean.services,
+            &paapeos_providers::http::HttpSettings::default(),
+        )
+        .unwrap();
+        assert!(config_warnings(&clean, &services).is_empty());
+    }
 
     #[test]
     fn health_is_sampled_only_for_the_history_or_the_apps() {
