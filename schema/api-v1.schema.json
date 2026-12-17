@@ -1172,9 +1172,27 @@
               "description": "Arguments fixed by the screen; a form's fields are added.",
               "type": "object"
             },
+            "confirm": {
+              "description": "The question a front end asks before sending it, already\ntranslated; without one, pressing the button sends it at once\n(ADR 32). An action that opens the house always has one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "The action's id; `id` in JSON, since `action` names the command.",
               "type": "string"
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Target"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where to go once it succeeded, such as the next card to review;\na front end otherwise says that it was done."
             }
           },
           "required": [
@@ -2595,6 +2613,98 @@
           "required": [
             "kind",
             "source"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One conversation of one of the reader's own inboxes (ADR 26, 31):\nits newest messages, marking it read and replying.",
+          "properties": {
+            "conversation": {
+              "description": "The conversation's id in it.",
+              "type": "string"
+            },
+            "inbox": {
+              "description": "The inbox's service id.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "conversation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "inbox",
+            "conversation"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of the reader's own study decks: what is due, adding a card,\nremoving the deck (ADR 26, 31).",
+          "properties": {
+            "deck": {
+              "description": "The deck.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "study_deck",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "deck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reviewing a deck one card at a time: the first due card's front,\nor, with `card`, that card's answer and the grades.",
+          "properties": {
+            "card": {
+              "description": "The card whose answer is shown; none for the next card's front.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "deck": {
+              "description": "The deck.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "study_review",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "deck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The outbox of communications (ADR 18, 32): every delivery, by state.",
+          "properties": {
+            "kind": {
+              "const": "outbox",
+              "type": "string"
+            },
+            "state": {
+              "description": "Only deliveries in this state (`pending`, `dead`...); every one\nwhen absent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },

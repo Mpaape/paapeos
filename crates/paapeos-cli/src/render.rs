@@ -245,7 +245,11 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
                     .restart_target()
                     .map(|(kind, workload)| LineAction::Restart { kind, workload }),
             };
-            let mark = if action.is_some() { "▶" } else { "↻" };
+            let mark = if matches!(action, Some(LineAction::Call { .. })) {
+                "▶"
+            } else {
+                "↻"
+            };
             (
                 vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
                 action,
