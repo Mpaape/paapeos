@@ -24,6 +24,7 @@ crate documentation.
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
+- [Give a program its own credential](how-to/give-a-program-its-own-credential.md): a name in the audit log, revoked at once
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
