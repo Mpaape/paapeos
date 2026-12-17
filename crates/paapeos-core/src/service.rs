@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// and resolving names ([`AppProber`](crate::ports::AppProber),
 /// [`DnsClient`](crate::ports::DnsClient)) are built in and are not
 /// capabilities of a service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Capability {

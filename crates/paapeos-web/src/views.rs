@@ -59,17 +59,6 @@ impl Ctx<'_> {
         self.caller.csrf.as_deref()
     }
 
-    /// The sections of the navigation this reader may see: a private one
-    /// (ADR 25) is not listed to whom it does not admit.
-    fn visible_sections(&self) -> impl Iterator<Item = &SectionDeclaration> {
-        self.sections.all().iter().filter(|section| {
-            section.admits(
-                self.caller.principal.as_ref(),
-                paapeos_core::personal::audience::Reader::Person,
-            )
-        })
-    }
-
     /// Seconds between refreshes for this reader; 0 for none.
     fn refresh(&self) -> u64 {
         self.prefs.refresh_seconds(self.refresh_seconds)
@@ -245,7 +234,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
             nav class="rail" aria-label=(cx.t("nav.label")) {
                 (brand(cx))
                 ul class="nav-list" {
-                    @for section in cx.visible_sections() { li { (section_link(cx, section)) } }
+                    @for section in &cx.sections.shown_to(cx.caller.principal.as_ref()) { li { (section_link(cx, section)) } }
                 }
                 div class="rail-foot" {
                     (preferences(cx, true))
@@ -289,7 +278,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
                         }
                         div class="sheet" {
                             ul class="sheet-grid" aria-label=(cx.t("nav.label")) {
-                                @for section in cx.visible_sections() {
+                                @for section in &cx.sections.shown_to(cx.caller.principal.as_ref()) {
                                     @if !section.module.is_some_and(|module| PRIMARY.contains(&module)) {
                                         li { (section_link(cx, section)) }
                                     }
@@ -591,6 +580,110 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Markup {
     layout_with(cx, title, 0, body)
 }
 
+/// The Programs page: the credentials of programs, a form to issue one,
+/// and the token of the one just issued, shown this once (ADR 22).
+pub(crate) fn credentials(
+    cx: &Ctx,
+    list: &Result<
+        Vec<paapeos_core::credentials::CredentialRecord>,
+        paapeos_app::credentials::CredentialError,
+    >,
+    outcome: &crate::controllers::credentials::Outcome<'_>,
+) -> Markup {
+    use crate::controllers::credentials::Outcome;
+    use paapeos_core::credentials::ActorKind;
+    let title = cx.t("credentials.title");
+    let body = html! {
+        (page_head(title, None))
+        p class="lead" { (cx.t("credentials.lead")) }
+        @match outcome {
+            Outcome::Issued(issued) => {
+                section class="shelf" {
+                    h2 { (cx.t("credentials.issued").replace("{name}", &issued.credential.name)) }
+                    p class="note" { (cx.t("credentials.once")) }
+                    pre class="secret" { code { (issued.token) } }
+                }
+            },
+            Outcome::Problem(problem) => {
+                (state_note("state failed", "alert", cx.t("credentials.failed"), Some(problem)))
+            },
+            Outcome::None => {},
+        }
+        @match list {
+            Err(error) => {
+                (state_note("state failed", "alert", cx.t("credentials.unavailable"), Some(&error.to_string())))
+            },
+            Ok(all) => {
+                @if let Some(csrf) = cx.csrf() {
+                    section class="shelf" {
+                        h2 { (cx.t("credentials.new")) }
+                        form method="post" action="/credentials" class="stack" {
+                            input type="hidden" name="csrf" value=(csrf);
+                            label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off"; }
+                            label { (cx.t("credentials.kind"))
+                                select name="kind" {
+                                    @for kind in ActorKind::PROGRAMS {
+                                        option value=(kind.slug()) { (cx.t(&format!("kind.{}", kind.slug()))) }
+                                    }
+                                }
+                            }
+                            label { (cx.t("credentials.role"))
+                                select name="role" {
+                                    @for role in [Role::Member, Role::Viewer, Role::Operator] {
+                                        option value=(role.slug()) selected[role == Role::Viewer] { (cx.t(&format!("role.{}", role.slug()))) }
+                                    }
+                                }
+                            }
+                            label { (cx.t("credentials.days")) input type="number" name="expires_in_days" min="1" max="3650"; }
+                            button type="submit" class="button" { (icon("plus")) span { (cx.t("credentials.issue")) } }
+                        }
+                    }
+                }
+                @if all.is_empty() {
+                    (state_note("state empty", "inbox", cx.t("credentials.none"), None))
+                } @else {
+                    section class="shelf" {
+                        div class="table-wrap" {
+                            table class="stack" {
+                                thead { tr {
+                                    th scope="col" { (cx.t("credentials.name")) }
+                                    th scope="col" { (cx.t("credentials.kind")) }
+                                    th scope="col" { (cx.t("credentials.owner")) }
+                                    th scope="col" { (cx.t("sessions.expires")) }
+                                    th scope="col" { span class="sr-only" { (cx.t("sessions.actions")) } }
+                                } }
+                                tbody {
+                                    @for record in all {
+                                        @let info = record.info();
+                                        tr {
+                                            th scope="row" { (info.name) " · " (cx.t(&format!("role.{}", info.role.slug()))) span class="sub" { (info.id.get(..8).unwrap_or_default()) } }
+                                            td data-label=(cx.t("credentials.kind")) { (cx.t(&format!("kind.{}", info.kind.slug()))) }
+                                            td data-label=(cx.t("credentials.owner")) { (info.owner) }
+                                            td data-label=(cx.t("sessions.expires")) {
+                                                @match &info.expires_at { Some(end) => (format::timestamp(end)), None => (cx.t("credentials.never")) }
+                                            }
+                                            td class="act" {
+                                                @if let Some(csrf) = cx.csrf() {
+                                                    form method="post" action="/credentials/revoke" class="inline" {
+                                                        input type="hidden" name="csrf" value=(csrf);
+                                                        input type="hidden" name="id" value=(info.id);
+                                                        button type="submit" class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    };
+    layout_with(cx, title, 0, body)
+}
+
 /// The Devices page when a revocation could not be carried out.
 pub(crate) fn sessions_problem(cx: &Ctx, problem: &str) -> Markup {
     let title = cx.t("sessions.title");
@@ -726,7 +819,7 @@ pub(crate) enum ApproveView<'a> {
 
 /// The roles `approver` may grant, the lowest first.
 fn grantable(approver: &Principal) -> Vec<Role> {
-    [Role::Viewer, Role::Operator]
+    [Role::Member, Role::Viewer, Role::Operator]
         .into_iter()
         .filter(|role| *role <= approver.role)
         .collect()
@@ -801,6 +894,11 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                                 }
                             }
                             p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
+                            @if waiting.kind == SessionKind::Device {
+                                label for="program" { (cx.t("device.program_name")) }
+                                input id="program" name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" aria-describedby="program-hint";
+                                p id="program-hint" class="hint" { (cx.t("device.program_name_hint").replace("{approver}", &approver.name)) }
+                            }
                             @if approver.role.may_act() {
                                 @match provider {
                                     Some((name, session)) if session.fresh => {

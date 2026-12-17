@@ -11,7 +11,7 @@ use crate::screens::{self, Texts};
 use crate::{section, Service};
 use futures::future::join_all;
 use paapeos_core::model::{Module, Principal};
-use paapeos_core::personal::audience::Reader;
+use paapeos_core::personal::readers::Reader;
 use paapeos_core::personal::{SectionData, Source};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::sections::SectionDeclaration;
@@ -196,7 +196,7 @@ mod tests {
             );
         }
         assert_eq!(counted.0.load(Ordering::SeqCst), 0);
-        let named = section("[audience]\npeople = [\"alice\"]\n");
+        let named = section("[readers]\npeople = [\"alice\"]\n");
         assert!(matches!(
             service
                 .section_data(&named, Some(&alice), Reader::Person)

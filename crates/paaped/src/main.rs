@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod service;
 mod settings;
 
 use anyhow::Context;
@@ -57,6 +58,34 @@ enum Command {
         #[command(subcommand)]
         action: TokenAction,
     },
+    /// Install paapeOS as a service of this system (systemd or `OpenRC` on
+    /// Linux, launchd on macOS, a Windows service) and start it. A new
+    /// configuration listens only on this machine; an existing one is
+    /// kept. Running it again upgrades it. As root or administrator.
+    Install {
+        /// Where the service reads its configuration [default: the
+        /// system's, such as /etc/paapeos/config.toml].
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Print the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove the service and its binary; the configuration, the state and
+    /// the account stay unless `--purge` is given. As root or
+    /// administrator.
+    Uninstall {
+        /// Also delete the configuration, the state (the audit log, the
+        /// history) and the account.
+        #[arg(long)]
+        purge: bool,
+        /// Print the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Run as a Windows service (the service control manager starts this).
+    #[command(hide = true)]
+    Service,
     /// Write the manual pages, one per command, into a directory.
     Man {
         /// The directory; made when it does not exist.
@@ -72,7 +101,8 @@ enum TokenAction {
         /// Who will hold it; the audit log records this name.
         #[arg(long)]
         name: String,
-        /// viewer (reads) or operator (reads and acts).
+        /// member (sees what is shown to members), viewer (reads) or
+        /// operator (reads and acts).
         #[arg(long, value_parser = parse_role, default_value = "viewer")]
         role: Role,
     },
@@ -82,9 +112,10 @@ enum TokenAction {
 
 fn parse_role(text: &str) -> Result<Role, String> {
     match text {
+        "member" => Ok(Role::Member),
         "viewer" => Ok(Role::Viewer),
         "operator" => Ok(Role::Operator),
-        _ => Err("expected viewer or operator".to_string()),
+        _ => Err("expected member, viewer or operator".to_string()),
     }
 }
 
@@ -119,17 +150,34 @@ fn token_command(action: TokenAction) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    match cli.command {
+        Some(Command::Install { config, dry_run }) => {
+            std::process::exit(service::install(config.as_deref(), dry_run))
+        }
+        Some(Command::Uninstall { purge, dry_run }) => {
+            std::process::exit(service::uninstall(purge, dry_run))
+        }
+        Some(Command::Service) => std::process::exit(service::run(cli)),
+        _ => {}
+    }
+    tracing_subscriber::fmt::init();
+    tokio::runtime::Runtime::new()?.block_on(serve(cli, shutdown()))
+}
+
+/// Serves until `stop` completes (or runs a command that needs no server).
+async fn serve(
+    cli: Cli,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     match cli.command {
         Some(Command::Token { action }) => return token_command(action),
         Some(Command::Man { dir }) => {
             std::fs::create_dir_all(&dir)?;
             return Ok(clap_mangen::generate_to(Cli::command(), &dir)?);
         }
-        None => {}
+        _ => {}
     }
     if cli.adapters {
         for adapter in registry::adapters() {
@@ -187,18 +235,23 @@ async fn main() -> anyhow::Result<()> {
 
     let listen = server.listen.clone();
     let limit = Duration::from_secs(http.timeout_seconds.max(1) + 1);
-    let stores = paapeos_store::open(&state_settings)
+    let mut stores = paapeos_store::open(&state_settings)
         .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
+    // Every event says which front end it came through, and the caller's
+    // reason (ADR 22).
+    stores.audit = paapeos_app::audit::stamped(stores.audit);
     if !stores.persistent {
         tracing::warn!(
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    let mut auth = auth.with_sessions(
-        stores.sessions.clone(),
-        stores.audit.clone(),
-        stores.persistent,
-    );
+    let mut auth = auth
+        .with_sessions(
+            stores.sessions.clone(),
+            stores.audit.clone(),
+            stores.persistent,
+        )
+        .with_credentials(stores.state.clone(), stores.audit.clone());
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
         auth = auth.with_sso(Sso::new(
@@ -219,6 +272,9 @@ async fn main() -> anyhow::Result<()> {
     if !config.actions.restart_namespaces.is_empty() {
         tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");
     }
+    // The events the pool, the apps and the communications layer write
+    // while an action of the catalog runs carry its operation's id (ADR 23).
+    let tagged_audit = paapeos_app::actions::tagged(stores.audit.clone());
     let mut service = Service::new(providers, declared_apps(&config), limit)
         .with_agents(config.agents.clone())
         .with_network(config.network.clone())
@@ -253,7 +309,7 @@ async fn main() -> anyhow::Result<()> {
     let apps = Arc::new(
         Apps::new(
             stores.apps.clone(),
-            stores.audit.clone(),
+            tagged_audit.clone(),
             Arc::new(SystemClock),
             AppsSettings {
                 platform: config.app_platform.clone(),
@@ -301,7 +357,7 @@ async fn main() -> anyhow::Result<()> {
         let comms = Arc::new(
             Comms::new(
                 stores.outbox.clone(),
-                stores.audit.clone(),
+                tagged_audit.clone(),
                 Arc::new(SystemClock),
                 config.comms.clone(),
                 channels,
@@ -340,7 +396,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         let (pool_store, pool_audit) =
-            publishing_pool(stores.pool.clone(), stores.audit.clone(), bus.clone());
+            publishing_pool(stores.pool.clone(), tagged_audit.clone(), bus.clone());
         let mut pool = Pool::new(
             pool_store,
             pool_audit,
@@ -407,7 +463,7 @@ async fn main() -> anyhow::Result<()> {
     let app =
         paapeos_web::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
+        .with_graceful_shutdown(stop)
         .await?;
     Ok(())
 }

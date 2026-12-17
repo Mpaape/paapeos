@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "user_id": 1,
+    "title": "Example blog",
+    "site_url": "https://blog.example.com",
+    "feed_url": "https://blog.example.com/feed.xml",
+    "category": { "id": 1, "title": "All", "user_id": 1 }
+  },
+  {
+    "id": 2,
+    "user_id": 1,
+    "title": "Release notes",
+    "site_url": "https://releases.example.com",
+    "feed_url": "https://releases.example.com/atom.xml",
+    "category": { "id": 2, "title": "Software", "user_id": 1 }
+  },
+  {
+    "id": 3,
+    "user_id": 1,
+    "title": "Quiet feed",
+    "site_url": "",
+    "feed_url": "https://quiet.example.com/rss",
+    "category": { "id": 1, "title": "All", "user_id": 1 }
+  }
+]

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::personal::PersonalRefusal;
 use paapeos_core::model::Module;
-use paapeos_core::personal::audience::Reader;
+use paapeos_core::personal::readers::Reader;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{Block, Screen, Tone};
 use serde_json::json;
@@ -28,13 +28,19 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 /// `GET /api/v1/sections/{id}/data`: what a personal section shows, as
-/// typed JSON, for a reader its audience admits.
+/// typed JSON, for a reader its audience and its readers admit; `404` for
+/// anyone else, as for a section that does not exist.
 pub(crate) async fn data(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(section) = state.sections.get(&id) else {
+    // A section the caller does not see is no section to them (ADR 22).
+    let Some(section) = state
+        .sections
+        .get(&id)
+        .filter(|section| section.shown_to(caller.principal.as_ref()))
+    else {
         return error(StatusCode::NOT_FOUND, "no such section");
     };
     match state
@@ -49,14 +55,18 @@ pub(crate) async fn data(
 
 /// The screen of section `id` for `caller`: what it shows first, when it
 /// shows a personal capability, then the apps placed in it. `None` for a
-/// section that does not exist.
+/// section that does not exist or that the caller does not see (ADR 22,
+/// ADR 25).
 pub(crate) async fn section_screen(
     state: &Shared,
     caller: &Caller,
     lang: Lang,
     id: &str,
 ) -> Option<(StatusCode, Screen)> {
-    let section = state.sections.get(id)?;
+    let section = state
+        .sections
+        .get(id)
+        .filter(|section| section.shown_to(caller.principal.as_ref()))?;
     let texts = state.texts(lang, caller.principal.as_ref());
     let module = section.module.unwrap_or(Module::Apps);
     let title = section.names.get(lang.code()).to_string();
@@ -72,6 +82,11 @@ pub(crate) async fn section_screen(
         let (status, screen) = match state.service.installed_apps() {
             Some(apps) => match apps.section_screen(id, &texts).await {
                 Ok(screen) => (StatusCode::OK, screen),
+                Err(paapeos_app::apps::AppError::Refused(refusal))
+                    if refusal.kind == paapeos_core::api::apps::AppRefusalKind::NotFound =>
+                {
+                    return None;
+                }
                 Err(paapeos_app::apps::AppError::Unavailable(error)) => (
                     StatusCode::SERVICE_UNAVAILABLE,
                     Screen {
@@ -114,8 +129,8 @@ pub(crate) async fn section_screen(
 }
 
 /// `GET /api/v1/sections/{id}/screen`: a section's screen as blocks,
-/// translated (`Accept-Language`); `403` with the screen that says it is
-/// private for a reader its audience does not admit.
+/// translated (`Accept-Language`); `404` for a section the caller does not
+/// see.
 pub(crate) async fn screen(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,

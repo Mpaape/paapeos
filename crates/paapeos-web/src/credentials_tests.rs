@@ -1,0 +1,371 @@
+//! Credentials of programs (ADR 22), end to end through the router: issued,
+//! used, filtered in the audit log and revoked, without a restart. A child
+//! of `session_tests`, whose helpers it uses.
+
+use super::*;
+use paapeos_core::ports::StateStore;
+
+const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
+
+/// The server, with sessions, credentials and the audit log in `store`,
+/// the audit log stamped as the composition root stamps it.
+fn with_credentials<S>(store: &Arc<S>, raw: &str) -> Router
+where
+    S: SessionStore + AuditLog + StateStore + 'static,
+{
+    let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
+    let audit = paapeos_app::audit::stamped(store.clone());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(audit.clone());
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(store.clone(), audit.clone(), true)
+            .with_credentials(store.clone(), audit),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    })
+}
+
+fn three_tokens() -> String {
+    auth_toml(&[
+        ("phone", "operator", OPERATOR),
+        ("tv", "viewer", VIEWER),
+        ("kid", "member", MEMBER),
+    ])
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+async fn issue(server: &Router, by: &str, body: &str) -> Answer {
+    call(
+        server,
+        "POST",
+        "/api/v1/credentials",
+        &[
+            ("authorization", by),
+            ("content-type", "application/json"),
+            ("x-paapeos-reason", "for the\tnightly backup"),
+        ],
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_credential_is_issued_used_and_revoked_without_a_restart() {
+    let store = Arc::new(MemoryStore::default());
+    let server = with_credentials(&store, &three_tokens());
+    let operator = bearer(OPERATOR);
+
+    let issued = issue(
+        &server,
+        &operator,
+        r#"{"name":"hermes","kind":"agent","role":"viewer","expires_in_days":30}"#,
+    )
+    .await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    let token = issued.json()["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("paapeos_cred_"));
+    let id = issued.json()["credential"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(issued.json()["credential"]["owner"], "phone");
+
+    // whoami gives its name and kind.
+    let me = whoami(&server, ("authorization", &bearer(&token))).await;
+    assert_eq!(me.status, StatusCode::OK, "{}", me.body);
+    assert_eq!(me.json()["name"], "hermes");
+    assert_eq!(me.json()["kind"], "agent");
+    assert_eq!(me.json()["role"], "viewer");
+    let read = call(
+        &server,
+        "GET",
+        "/api/v1/audit",
+        &[("authorization", &bearer(&token))],
+        "",
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "a viewer reads");
+
+    // The list never shows a token nor a digest.
+    let list = call(
+        &server,
+        "GET",
+        "/api/v1/credentials",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert_eq!(list.json()["credentials"][0]["name"], "hermes");
+    assert!(!list.body.contains(&token[token.len() - 64..]));
+    assert!(!list.body.contains("secret"), "{}", list.body);
+
+    // Revoked: the very next request is refused, nothing restarted.
+    let revoked = call(
+        &server,
+        "DELETE",
+        &format!("/api/v1/credentials/{id}"),
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::OK, "{}", revoked.body);
+    let after = whoami(&server, ("authorization", &bearer(&token))).await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED, "{}", after.body);
+    let again = call(
+        &server,
+        "DELETE",
+        &format!("/api/v1/credentials/{id}"),
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+
+    // The log says who, through which front end, and the reason given,
+    // cleaned of control characters.
+    let log = AuditLog::recent(store.as_ref(), 10).await.unwrap();
+    let created = log
+        .iter()
+        .find(|event| {
+            event.action == "credential.create"
+                && event.outcome == paapeos_core::model::AuditOutcome::Succeeded
+        })
+        .expect("recorded");
+    assert_eq!(created.actor, "phone");
+    assert_eq!(created.via, Some(paapeos_core::model::AuditVia::Api));
+    assert_eq!(created.reason.as_deref(), Some("for the nightly backup"));
+    assert!(!created.id.is_empty());
+    assert!(log.iter().any(|event| event.action == "credential.revoke"));
+}
+
+#[tokio::test]
+async fn two_programs_approved_by_one_person_are_two_actors_and_the_log_filters_by_actor() {
+    let store = Arc::new(MemoryStore::default());
+    let server = with_credentials(&store, &three_tokens());
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, false).await;
+    let confirm = format!("&token={OPERATOR}");
+    let hermes = approve_a_program(
+        &server,
+        &phone,
+        "operator",
+        &format!("{confirm}&name=hermes"),
+    )
+    .await;
+    let other = approve_a_program(&server, &phone, "operator", &confirm).await;
+
+    let first = whoami(&server, ("authorization", &hermes)).await;
+    let second = whoami(&server, ("authorization", &other)).await;
+    assert_eq!(first.json()["name"], "phone/hermes");
+    assert_eq!(first.json()["kind"], "client");
+    let second_name = second.json()["name"].as_str().unwrap().to_string();
+    assert!(second_name.starts_with("phone/program-"), "{second_name}");
+    assert_ne!(first.json()["name"], second.json()["name"]);
+
+    // Each does something audited: each is its own actor.
+    for (who, name) in [(&hermes, "a"), (&other, "b")] {
+        let issued = issue(
+            &server,
+            who,
+            &format!(r#"{{"name":"{name}","kind":"agent"}}"#),
+        )
+        .await;
+        assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    }
+    let operator = bearer(OPERATOR);
+    let filtered = call(
+        &server,
+        "GET",
+        "/api/v1/audit?actor=phone%2Fhermes",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(filtered.status, StatusCode::OK, "{}", filtered.body);
+    let events = filtered.json()["data"].as_array().cloned().unwrap();
+    assert!(!events.is_empty(), "{}", filtered.body);
+    assert!(events.iter().all(|event| event["actor"] == "phone/hermes"));
+    let narrower = call(
+        &server,
+        "GET",
+        "/api/v1/audit?actor=phone%2Fhermes&action=credential.create&outcome=succeeded&target=agent&since=2000-01-01T00:00:00Z&limit=1",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    let events = narrower.json()["data"].as_array().cloned().unwrap();
+    assert_eq!(events.len(), 1, "{}", narrower.body);
+    assert_eq!(events[0]["outcome"]["result"], "succeeded");
+    let future = call(
+        &server,
+        "GET",
+        "/api/v1/audit?since=2999-01-01T00:00:00Z",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    assert_eq!(future.json()["data"].as_array().map(Vec::len), Some(0));
+}
+
+#[tokio::test]
+async fn a_role_is_never_raised_by_issuing_a_credential() {
+    let store = Arc::new(MemoryStore::default());
+    let server = with_credentials(&store, &three_tokens());
+    let operator = bearer(OPERATOR);
+    let refused = |answer: &Answer, status: StatusCode| {
+        assert_eq!(answer.status, status, "{}", answer.body);
+    };
+
+    // A viewer and a member issue nothing, not even below their role.
+    for (who, role) in [(VIEWER, "viewer"), (VIEWER, "member"), (MEMBER, "member")] {
+        let body = format!(r#"{{"name":"x","kind":"agent","role":"{role}"}}"#);
+        refused(
+            &issue(&server, &bearer(who), &body).await,
+            StatusCode::FORBIDDEN,
+        );
+    }
+    // No role a person may not hold, and none this build does not know.
+    for role in ["machine", "admin", "root"] {
+        let body = format!(r#"{{"name":"x","kind":"agent","role":"{role}"}}"#);
+        refused(
+            &issue(&server, &operator, &body).await,
+            StatusCode::FORBIDDEN,
+        );
+    }
+    refused(
+        &issue(&server, &operator, r#"{"name":"x","kind":"person"}"#).await,
+        StatusCode::BAD_REQUEST,
+    );
+    refused(
+        &issue(&server, &operator, r#"{"name":"tv","kind":"agent"}"#).await,
+        StatusCode::CONFLICT,
+    );
+
+    // A credential issues nothing above its own role: a viewer one
+    // nothing at all, an operator one up to operator.
+    let viewer = issue(&server, &operator, r#"{"name":"low","kind":"agent"}"#).await;
+    let low = bearer(viewer.json()["token"].as_str().unwrap());
+    refused(
+        &issue(
+            &server,
+            &low,
+            r#"{"name":"up","kind":"agent","role":"operator"}"#,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    // A program approved as a viewer by an operator is a viewer.
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, false).await;
+    let program = approve_a_program(&server, &phone, "viewer", "&name=tvapp").await;
+    refused(
+        &issue(
+            &server,
+            &program,
+            r#"{"name":"up2","kind":"agent","role":"operator"}"#,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    let high = issue(
+        &server,
+        &operator,
+        r#"{"name":"high","kind":"agent","role":"operator"}"#,
+    )
+    .await;
+    let high = bearer(high.json()["token"].as_str().unwrap());
+    let child = issue(
+        &server,
+        &high,
+        r#"{"name":"child","kind":"client","role":"member"}"#,
+    )
+    .await;
+    assert_eq!(child.status, StatusCode::CREATED, "{}", child.body);
+    let me = whoami(
+        &server,
+        (
+            "authorization",
+            &bearer(child.json()["token"].as_str().unwrap()),
+        ),
+    )
+    .await;
+    assert_eq!(me.json()["role"], "member");
+    // Nothing was issued by a refused request.
+    let list = call(
+        &server,
+        "GET",
+        "/api/v1/credentials",
+        &[("authorization", &operator)],
+        "",
+    )
+    .await;
+    let listed = list.json();
+    let names: Vec<&str> = listed["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .map(|name| match name {
+            "low" | "high" | "child" => name,
+            _ => "other",
+        })
+        .collect();
+    assert!(!names.contains(&"other"), "{}", list.body);
+    assert_eq!(names.len(), 3);
+}
+
+#[tokio::test]
+async fn the_programs_page_issues_a_token_once_and_revokes_it() {
+    let store = Arc::new(MemoryStore::default());
+    let server = with_credentials(&store, &three_tokens());
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, false).await;
+    let page = call(&server, "GET", "/credentials", &[("cookie", &phone)], "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let csrf = csrf_in(&page.body);
+    let issued = call(
+        &server,
+        "POST",
+        "/credentials",
+        &[("cookie", &phone), FORM],
+        &format!("name=backup&kind=machine&role=viewer&expires_in_days=&csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    let start = issued.body.find("paapeos_cred_").expect("the token, once");
+    let token = issued.body[start..start + "paapeos_cred_".len() + 32 + 1 + 64].to_string();
+    let me = whoami(&server, ("authorization", &bearer(&token))).await;
+    assert_eq!(me.json()["kind"], "machine");
+    let again = call(&server, "GET", "/credentials", &[("cookie", &phone)], "").await;
+    assert!(!again.body.contains(&token), "shown once only");
+    let id = &token["paapeos_cred_".len()..][..32];
+    let revoked = call(
+        &server,
+        "POST",
+        "/credentials/revoke",
+        &[("cookie", &phone), FORM],
+        &format!("id={id}&csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::SEE_OTHER, "{}", revoked.body);
+    let after = whoami(&server, ("authorization", &bearer(&token))).await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    // A form without its CSRF token is refused.
+    let forged = call(
+        &server,
+        "POST",
+        "/credentials",
+        &[("cookie", &phone), FORM],
+        "name=evil&kind=agent&role=operator&csrf=x",
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+}

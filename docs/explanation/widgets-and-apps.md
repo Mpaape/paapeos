@@ -129,7 +129,7 @@ release. Installed apps remove that cost for what lives outside the binary.
 A module about someone's own life (money, health, reading, news) is neither
 a new built-in module nor an installed app: it is a **personal capability**
 with a native adapter, shown by a section the owner declares with
-`shows = "finance"`, to the audience that section names. Sensitive ones are
+`shows = "finance"`, to the readers that section names within its audience. Sensitive ones are
 private by default and never reach the context for agents
 ([ADR 25](../adr/0025-personal-modules.md),
 [how-to](../how-to/set-up-personal-sections.md)).
@@ -146,5 +146,6 @@ The screen contract does not change: a screen an app returns is the same
 | Know every block and cell | [Blocks reference](../reference/blocks.md) |
 | Install an app | [Install your first app](../tutorials/install-an-app.md) |
 | Build an app served over HTTP | [Build an app served over HTTP](../how-to/build-an-http-app.md) |
+| Write an app in Rust from zero, on the SDK | [Write an app from zero](../how-to/write-an-app-from-zero.md) |
 | Know the manifest and protocol | [App manifest and app protocol](../reference/app-manifest.md) |
 | Understand capabilities and the registry | [Services and adapters](services-and-adapters.md) |

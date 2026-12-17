@@ -9,10 +9,13 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::actions::catalog::RESTART;
+use paapeos_app::actions::{CallError, Called};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
 use paapeos_app::screens::Texts;
 use paapeos_app::ActionError;
+use paapeos_core::api::actions::ErrorKind;
 use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
 use paapeos_core::api::pool::DrainRequest;
 use paapeos_core::model::{
@@ -70,6 +73,64 @@ pub(crate) fn status_of(outcome: &AuditOutcome) -> StatusCode {
     }
 }
 
+/// How a restart sent through the catalog ended, for the routes that
+/// answer with its audit event as they always have.
+pub(crate) enum Restarted {
+    /// The use case's last event: requested from the cluster, refused or
+    /// failed.
+    Event(AuditEvent),
+    /// Over the caller's limit.
+    TooMany(std::time::Duration),
+    /// Not carried out, or not recorded.
+    NotDone(String),
+}
+
+/// Restarts a workload through the action catalog: the same path as
+/// `POST /api/v1/actions/restart_workload` and MCP, which audits each
+/// event with the operation's id and follows the restart.
+pub(crate) async fn restart_through_catalog(
+    state: &Shared,
+    principal: &Principal,
+    kind: WorkloadKind,
+    workload: WorkloadRef,
+) -> Restarted {
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("namespace".into(), json!(workload.namespace));
+    arguments.insert("kind".into(), json!(kind.to_string()));
+    arguments.insert("name".into(), json!(workload.name));
+    let request = paapeos_core::api::actions::CallRequest {
+        arguments,
+        dry_run: false,
+    };
+    let event_of = |operation: Option<&paapeos_core::api::actions::Operation>| {
+        operation
+            .and_then(|operation| operation.result.clone())
+            .and_then(|result| serde_json::from_value::<AuditEvent>(result).ok())
+    };
+    match state
+        .service
+        .call(principal, RESTART, request, None, "en")
+        .await
+    {
+        Ok(Called::Ran(answer)) => match event_of(Some(&answer.operation)) {
+            Some(event) => Restarted::Event(event),
+            None => Restarted::NotDone("the restart answered no event".into()),
+        },
+        Ok(Called::DryRun(_)) => Restarted::NotDone("a dry run".into()),
+        Err(CallError { body, operation }) => {
+            if body.kind == ErrorKind::TooMany {
+                return Restarted::TooMany(std::time::Duration::from_secs(
+                    body.retry_after.unwrap_or(60),
+                ));
+            }
+            match event_of(operation.as_ref()) {
+                Some(event) => Restarted::Event(event),
+                None => Restarted::NotDone(body.message),
+            }
+        }
+    }
+}
+
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
@@ -110,9 +171,9 @@ pub(crate) async fn api_restart(
         Ok(parts) => parts,
         Err(problem) => return error(StatusCode::BAD_REQUEST, &problem),
     };
-    match state.service.restart(&principal, kind, workload).await {
-        Ok(event) => (status_of(&event.outcome), Json(event)).into_response(),
-        Err(ActionError::TooMany { retry_after }) => {
+    match restart_through_catalog(&state, &principal, kind, workload).await {
+        Restarted::Event(event) => (status_of(&event.outcome), Json(event)).into_response(),
+        Restarted::TooMany(retry_after) => {
             let mut response = error(
                 StatusCode::TOO_MANY_REQUESTS,
                 &ActionError::TooMany { retry_after }.to_string(),
@@ -123,7 +184,7 @@ pub(crate) async fn api_restart(
             );
             response
         }
-        Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.to_string()),
+        Restarted::NotDone(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem),
     }
 }
 
@@ -192,26 +253,37 @@ async fn restart(
         let screen = notice(tx, Module::Infra, tone, key, detail);
         (status, page(render::still_screen(cx, &screen))).into_response()
     };
-    match state.service.restart(principal, kind, workload).await {
-        Ok(event) => {
+    let (status, tone, key, detail) = restart_notice(state, principal, kind, workload).await;
+    answer(status, tone, key, detail)
+}
+
+/// How a restart through the catalog ended, as a notice.
+async fn restart_notice(
+    state: &Shared,
+    principal: &Principal,
+    kind: WorkloadKind,
+    workload: WorkloadRef,
+) -> (StatusCode, Tone, &'static str, Option<String>) {
+    match restart_through_catalog(state, principal, kind, workload).await {
+        Restarted::Event(event) => {
             let (tone, key, reason) = describe(&event);
             let detail = match reason {
                 Some(reason) => format!("{} · {reason}", event.target),
                 None => event.target.clone(),
             };
-            answer(status_of(&event.outcome), tone, key, Some(detail))
+            (status_of(&event.outcome), tone, key, Some(detail))
         }
-        Err(ActionError::TooMany { .. }) => answer(
+        Restarted::TooMany(_) => (
             StatusCode::TOO_MANY_REQUESTS,
             Tone::Failed,
             "action.too_many",
             None,
         ),
-        Err(problem) => answer(
+        Restarted::NotDone(problem) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Tone::Failed,
             "action.not_audited",
-            Some(problem.to_string()),
+            Some(problem),
         ),
     }
 }
@@ -243,30 +315,11 @@ pub(crate) async fn run_command(
     } = command
     {
         let workload = WorkloadRef { namespace, name };
-        let (status, tone, key, detail) =
-            match state.service.restart(principal, kind, workload).await {
-                Ok(event) => {
-                    let (tone, key, reason) = describe(&event);
-                    let detail = match reason {
-                        Some(reason) => format!("{} · {reason}", event.target),
-                        None => event.target.clone(),
-                    };
-                    (status_of(&event.outcome), tone, key, Some(detail))
-                }
-                Err(ActionError::TooMany { .. }) => (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Tone::Failed,
-                    "action.too_many",
-                    None,
-                ),
-                Err(problem) => (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Tone::Failed,
-                    "action.not_audited",
-                    Some(problem.to_string()),
-                ),
-            };
+        let (status, tone, key, detail) = restart_notice(state, principal, kind, workload).await;
         return Ran::Screen(status, notice(tx, Module::Infra, tone, key, detail));
+    }
+    if let Command::Call { action, arguments } = command {
+        return call_from_screen(state, tx, principal, &action, arguments, values).await;
     }
     if matches!(command, Command::Unknown) {
         return Ran::Screen(
@@ -357,6 +410,86 @@ pub(crate) async fn run_command(
             StatusCode::BAD_REQUEST,
             notice(tx, Module::Pool, Tone::Failed, "action.refused", None),
         ),
+    }
+}
+
+/// Runs [`Command::Call`]: the screen's fixed arguments, with a form's
+/// fields read by the type the catalog gives each parameter, through the
+/// one execution path of the catalog.
+async fn call_from_screen(
+    state: &Shared,
+    tx: &Texts<'_>,
+    principal: &Principal,
+    action: &str,
+    arguments: serde_json::Map<String, serde_json::Value>,
+    values: Values,
+) -> Ran {
+    use paapeos_core::api::actions::{CallRequest, OperationState};
+    use paapeos_core::apps::ParamKind;
+    let spec = state.service.action(action).await;
+    let mut arguments = arguments;
+    for (name, text) in values {
+        if arguments.contains_key(&name) {
+            continue;
+        }
+        let kind = spec
+            .as_ref()
+            .and_then(|spec| spec.params.iter().find(|p| p.name == name))
+            .map(|param| param.kind);
+        let value = match kind {
+            _ if text.is_empty() => continue,
+            Some(ParamKind::Integer) => text
+                .trim()
+                .parse::<i64>()
+                .map_or(json!(text), |number| json!(number)),
+            Some(ParamKind::Boolean) => json!(matches!(text.as_str(), "true" | "on" | "1")),
+            Some(ParamKind::Object) => serde_json::from_str(&text).unwrap_or(json!(text)),
+            _ => json!(text),
+        };
+        arguments.insert(name, value);
+    }
+    let request = CallRequest {
+        arguments,
+        dry_run: false,
+    };
+    let module = Module::Overview;
+    match state
+        .service
+        .call(principal, action, request, None, tx.lang.code())
+        .await
+    {
+        Ok(Called::Ran(answer)) => {
+            let operation = answer.operation;
+            let (status, tone, key) = match operation.state {
+                OperationState::Succeeded => (StatusCode::OK, Tone::Good, "action.call_succeeded"),
+                OperationState::Requested | OperationState::Running => {
+                    (StatusCode::ACCEPTED, Tone::Good, "action.call_running")
+                }
+                _ => (StatusCode::BAD_GATEWAY, Tone::Failed, "action.call_failed"),
+            };
+            let detail = match &operation.detail {
+                Some(detail) => format!("{} · {detail}", operation.id),
+                None => operation.id.to_string(),
+            };
+            Ran::Screen(status, notice(tx, module, tone, key, Some(detail)))
+        }
+        Ok(Called::DryRun(_)) => Ran::Screen(
+            StatusCode::BAD_REQUEST,
+            notice(tx, module, Tone::Failed, "action.call_refused", None),
+        ),
+        Err(CallError { body, .. }) => {
+            let status = StatusCode::from_u16(body.kind.status())
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let key = if body.kind == ErrorKind::TooMany {
+                "action.too_many"
+            } else {
+                "action.call_refused"
+            };
+            Ran::Screen(
+                status,
+                notice(tx, module, Tone::Failed, key, Some(body.message)),
+            )
+        }
     }
 }
 

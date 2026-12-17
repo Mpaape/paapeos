@@ -5,15 +5,15 @@
 //! modules stays closed (ADR 3). It is a [`Capability`]
 //! that feeds no built-in module, read through its port by an adapter, and
 //! shown by a declared section whose `shows` names it. Who may see such a
-//! section is decided per section ([`audience`]); the sensitive ones
+//! section is decided per section, by its audience and its [`readers`]; the sensitive ones
 //! ([`Capability::sensitive`](crate::service::Capability::sensitive)) admit
 //! nobody until the owner names someone.
 
-pub mod audience;
 pub mod finance;
 pub mod fitness;
 pub mod money;
 pub mod news;
+pub mod readers;
 pub mod reading;
 
 use crate::service::Capability;

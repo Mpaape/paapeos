@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod actions;
 mod apps;
 mod commands;
 mod comms;
@@ -8,6 +9,7 @@ mod personal;
 mod pool;
 mod types;
 
+pub use actions::Called;
 pub use commands::{Opened, Ran};
 pub use error::ClientError;
 pub use pool::TaskQuery;
@@ -47,7 +49,13 @@ pub struct ClientConfig {
     extra_ca_pem: Vec<Vec<u8>>,
     lang: Option<Lang>,
     system_proxy: bool,
+    name: Option<&'static str>,
 }
+
+/// The header a client names itself with in the server's audit log.
+pub const CLIENT_HEADER: &str = "x-paapeos-client";
+/// The header that carries a caller's reason to the audit log.
+pub const REASON_HEADER: &str = "x-paapeos-reason";
 
 impl std::fmt::Debug for ClientConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -58,6 +66,7 @@ impl std::fmt::Debug for ClientConfig {
             .field("extra_ca_pem", &self.extra_ca_pem.len())
             .field("lang", &self.lang)
             .field("system_proxy", &self.system_proxy)
+            .field("name", &self.name)
             .finish()
     }
 }
@@ -95,7 +104,17 @@ impl ClientConfig {
             extra_ca_pem: Vec::new(),
             lang: None,
             system_proxy: true,
+            name: None,
         })
+    }
+
+    /// Names this client in the server's audit log (`X-Paapeos-Client`);
+    /// the server reads only `cli`, and reports anything else as the API.
+    /// A label, never a permission.
+    #[must_use]
+    pub fn named(mut self, name: &'static str) -> ClientConfig {
+        self.name = Some(name);
+        self
     }
 
     /// Sends this API token as `Authorization: Bearer`.
@@ -154,6 +173,7 @@ pub struct Client {
     http: reqwest::Client,
     base: Url,
     next_id: std::sync::Arc<AtomicU64>,
+    reason: Option<HeaderValue>,
 }
 
 impl Client {
@@ -175,6 +195,9 @@ impl Client {
         }
         if let Some(lang) = config.lang {
             headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static(lang.code()));
+        }
+        if let Some(name) = config.name {
+            headers.insert(CLIENT_HEADER, HeaderValue::from_static(name));
         }
         let mut builder = reqwest::Client::builder()
             .timeout(config.timeout)
@@ -204,7 +227,25 @@ impl Client {
             http,
             base: config.base,
             next_id: std::sync::Arc::new(AtomicU64::new(1)),
+            reason: None,
         })
+    }
+
+    /// This client, sending `reason` with every request
+    /// (`X-Paapeos-Reason`): the server writes it in the audit log of what
+    /// the request changes, as untrusted text. Control characters become
+    /// spaces; an empty reason sends none.
+    #[must_use]
+    pub fn with_reason(mut self, reason: &str) -> Client {
+        let cleaned: String = reason
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let cleaned = cleaned.trim();
+        self.reason = (!cleaned.is_empty())
+            .then(|| HeaderValue::from_bytes(cleaned.as_bytes()).ok())
+            .flatten();
+        self
     }
 
     /// The server's base address.
@@ -239,6 +280,9 @@ impl Client {
         timeout: Option<Duration>,
     ) -> Result<(StatusCode, String), ClientError> {
         let mut request = self.http.request(method, self.url(path)?);
+        if let Some(reason) = &self.reason {
+            request = request.header(REASON_HEADER, reason.clone());
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -347,6 +391,69 @@ impl Client {
     /// Any [`ClientError`].
     pub async fn version(&self) -> Result<Version, ClientError> {
         self.get("api/v1/version").await
+    }
+
+    /// `GET /api/v1/version`, checked against this client: the server must
+    /// speak the same major version of the contract, and serve a client of
+    /// this version in full (ADR 21). An older server that announces
+    /// neither is taken as compatible.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Incompatible`] when it does not; any other
+    /// [`ClientError`] from asking.
+    pub async fn compatibility(&self) -> Result<Version, ClientError> {
+        let server = self.version().await?;
+        check_compatible(&server, env!("CARGO_PKG_VERSION"))?;
+        Ok(server)
+    }
+
+    /// [`Client::compatibility`], and the server announces `feature` (one
+    /// of [`paapeos_core::contract::feature`]). Clients decide by feature,
+    /// not by version number.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Incompatible`] when the server is not compatible or
+    /// lacks the feature; any other [`ClientError`] from asking.
+    pub async fn require(&self, feature: &str) -> Result<Version, ClientError> {
+        let server = self.compatibility().await?;
+        if server.has(feature) {
+            Ok(server)
+        } else {
+            Err(ClientError::Incompatible {
+                reason: format!(
+                    "the server (paapeos {}) does not offer `{feature}`; upgrade the server",
+                    server.version
+                ),
+                server: server.version,
+            })
+        }
+    }
+
+    /// `GET /api/v1/schema`: the JSON Schema of the public types, after
+    /// checking the server offers it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Incompatible`] for a server without the schema; any
+    /// other [`ClientError`].
+    pub async fn schema(&self) -> Result<Value, ClientError> {
+        self.require(paapeos_core::contract::feature::SCHEMA)
+            .await?;
+        self.get_json("api/v1/schema").await
+    }
+
+    /// `GET /api/v1/docs/{slug}`: one reference page of the server, as
+    /// Markdown.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] for a page it does not have; any other
+    /// [`ClientError`].
+    pub async fn doc(&self, slug: &str) -> Result<String, ClientError> {
+        let path = format!("api/v1/docs/{}", apps::encode(slug));
+        self.text(Method::GET, &path, None).await
     }
 
     /// `GET /api/v1/whoami`.
@@ -501,6 +608,82 @@ impl Client {
     /// Any [`ClientError`].
     pub async fn audit(&self, limit: usize) -> Result<Section<Vec<AuditEvent>>, ClientError> {
         self.get(&format!("api/v1/audit?limit={limit}")).await
+    }
+
+    /// `GET /api/v1/audit?limit=&actor=&action=&target=&since=&outcome=`:
+    /// the events `filter` lets through, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn audit_filtered(
+        &self,
+        limit: usize,
+        filter: &paapeos_core::model::AuditFilter,
+    ) -> Result<Section<Vec<AuditEvent>>, ClientError> {
+        let mut path = format!("api/v1/audit?limit={limit}");
+        let fields = [
+            ("actor", &filter.actor),
+            ("action", &filter.action),
+            ("target", &filter.target),
+            ("since", &filter.since),
+            ("outcome", &filter.outcome),
+        ];
+        for (name, value) in fields {
+            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
+                path.push_str(&format!("&{name}={}", escape_segment(value)));
+            }
+        }
+        self.get(&path).await
+    }
+
+    /// `GET /api/v1/credentials`: the credentials of programs, newest
+    /// first; never a token. Operators only.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Status`] 403 for anyone but an
+    /// operator.
+    pub async fn credentials(
+        &self,
+    ) -> Result<Vec<paapeos_core::credentials::CredentialInfo>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct List {
+            credentials: Vec<paapeos_core::credentials::CredentialInfo>,
+        }
+        let list: List = self.get("api/v1/credentials").await?;
+        Ok(list.credentials)
+    }
+
+    /// `POST /api/v1/credentials`: issues a credential for a program. The
+    /// answer holds its token, this once.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Status`] with the server's
+    /// sentence when it refuses (400, 403, 409).
+    pub async fn issue_credential(
+        &self,
+        request: &paapeos_core::credentials::NewCredential,
+    ) -> Result<paapeos_core::credentials::IssuedCredential, ClientError> {
+        let path = "api/v1/credentials";
+        let body = serde_json::to_value(request)
+            .map_err(|error| ClientError::Config(error.to_string()))?;
+        let text = self.text(Method::POST, path, Some(&body)).await?;
+        decode(path, &text)
+    }
+
+    /// `DELETE /api/v1/credentials/{id}`: revokes a credential; its next
+    /// request is refused. Returns the audit event.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] for no such credential, and any other
+    /// [`ClientError`].
+    pub async fn revoke_credential(&self, id: &str) -> Result<AuditEvent, ClientError> {
+        let path = format!("api/v1/credentials/{}", escape_segment(id));
+        let text = self.text(Method::DELETE, &path, None).await?;
+        decode(&path, &text)
     }
 
     /// `GET /api/v1/sessions`: the browsers signed in that this token may
@@ -828,6 +1011,44 @@ fn describe(error: &reqwest::Error, path: &str) -> ClientError {
     } else {
         ClientError::Unreachable(format!("{path}: request failed"))
     }
+}
+
+/// Whether a client at `client_version` can work with `server`: the same
+/// major version of the contract, and not older than the server's
+/// `min_client`.
+///
+/// # Errors
+///
+/// [`ClientError::Incompatible`], with the reason, when it cannot.
+pub fn check_compatible(server: &Version, client_version: &str) -> Result<(), ClientError> {
+    use paapeos_core::apps::Version as Semver;
+    let incompatible = |reason: String| ClientError::Incompatible {
+        server: server.version.clone(),
+        reason,
+    };
+    if server.api != paapeos_core::contract::API {
+        return Err(incompatible(format!(
+            "the server speaks API v{} and this client v{}; use a client of the same major version",
+            server.api,
+            paapeos_core::contract::API
+        )));
+    }
+    if let Some(min_client) = &server.min_client {
+        let (Ok(needed), Ok(own)) = (
+            min_client.parse::<Semver>(),
+            client_version.parse::<Semver>(),
+        ) else {
+            return Err(incompatible(format!(
+                "the server asks for clients from {min_client}, which this client cannot compare with {client_version}"
+            )));
+        };
+        if own < needed {
+            return Err(incompatible(format!(
+                "the server serves clients from {min_client} and this one is {client_version}; upgrade the client"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

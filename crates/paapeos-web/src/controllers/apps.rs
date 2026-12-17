@@ -16,14 +16,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::apps::{AppError, Apps};
 use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
-use paapeos_app::personal::PersonalRefusal;
 use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
     NotificationList, Sections, Subscriptions, UpdateRequest,
 };
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Principal;
-use paapeos_core::personal::audience::Reader;
 use paapeos_core::service::Capability;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -109,29 +107,15 @@ fn ok<T: serde::Serialize>(value: T) -> Response {
 
 // ---------------------------------------------------------------- sections
 
-/// `GET /api/v1/sections`: the sections the caller may see; a private
-/// one (ADR 25) is left out for a reader its audience does not admit.
+/// `GET /api/v1/sections`: the sections the caller sees (ADR 22); a
+/// personal one (ADR 25) only for the readers it admits.
 pub(crate) async fn sections(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Json<Sections> {
     Json(Sections {
-        sections: visible_sections(&state, &caller),
+        sections: state.sections.shown_to(caller.principal.as_ref()),
     })
-}
-
-/// The sections `caller` may see, in order.
-pub(crate) fn visible_sections(
-    state: &crate::AppState,
-    caller: &Caller,
-) -> Vec<paapeos_core::sections::SectionDeclaration> {
-    state
-        .sections
-        .all()
-        .iter()
-        .filter(|section| section.admits(caller.principal.as_ref(), Reader::Person))
-        .cloned()
-        .collect()
 }
 
 /// `GET /api/v1/sections/{id}/apps`: the apps of a section, as blocks.
@@ -141,11 +125,13 @@ pub(crate) async fn section_apps(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Answer {
+    // A personal section's readers (ADR 25) narrow who sees its apps too:
+    // to anyone else it is no section (ADR 22).
     if let Some(section) = state.sections.get(&id) {
-        if !section.admits(caller.principal.as_ref(), Reader::Person) {
+        if !section.shown_to(caller.principal.as_ref()) {
             return Err(refusal(AppRefusal::new(
-                AppRefusalKind::Forbidden,
-                PersonalRefusal::Private.to_string(),
+                AppRefusalKind::NotFound,
+                "no such section",
             )));
         }
     }
@@ -167,8 +153,15 @@ pub(crate) async fn section_page(
     uri: Uri,
     Path(id): Path<String>,
 ) -> Response {
-    let module = state.sections.get(&id).and_then(|section| section.module);
+    // A section the caller is not in the audience of is no section to them
+    // (ADR 22).
+    let shown = state
+        .sections
+        .get(&id)
+        .filter(|section| section.shown_to(caller.principal.as_ref()));
+    let module = shown.and_then(|section| section.module);
     let cx = state.ctx(&headers, &caller, module);
+    // A section the caller does not see is `None` here too.
     let Some((status, screen)) =
         crate::controllers::personal::section_screen(&state, &caller, cx.lang, &id).await
     else {

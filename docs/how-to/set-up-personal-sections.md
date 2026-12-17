@@ -86,14 +86,14 @@ order = 35
 names = { en = "Money", es = "Dinero", pt = "Dinheiro" }
 shows = "finance"
 
-[sections.audience]
+[sections.readers]
 people = ["alice"]
 ```
 
 | Key | What it does |
 |---|---|
-| `people` | The people who may see it, by the name they sign in with. |
-| `roles` | `["viewer"]` lets every signed-in reader see it; `["operator"]` only operators. |
+| `people` | The people who may read it, by the name they sign in with. |
+| `roles` | `["member"]` lets everyone signed in read it, the household too; `["viewer"]` viewers and operators; `["operator"]` only operators. |
 | `agents` | `true` lets an agent read it over MCP, with the token of someone the section admits. `false` by default. |
 
 For health, the same with `id = "health"`, `icon = "heart"` and
@@ -104,11 +104,15 @@ A library section (`shows = "reading"`) shows the title you read last
 first, then what is in progress and the libraries; a news section
 (`shows = "news"`) shows how many entries are unread first, then the
 newest of them and the feeds. Neither is sensitive:
-without `[sections.audience]` every reader sees it, as the built-in modules,
-and agents may read it over MCP; write the table to narrow it.
+without `[sections.readers]` everyone the section's `audience` lets in reads
+it, as the built-in modules, and agents may read it over MCP; write the
+table to narrow it.
 
-Without `[sections.audience]`, a finance or health section admits nobody. When the
-table is there, it is the whole rule: what it leaves out is not granted.
+Without `[sections.readers]`, a finance or health section admits nobody.
+When the table is there, it is the whole rule: what it leaves out is not
+granted. The section's `audience` (`"viewer"` when absent) still applies
+first: for someone of the household with the `member` role, write
+`audience = "member"` on the section and name them in `readers.people`.
 
 Check the file and restart:
 
@@ -126,8 +130,8 @@ paaped --config /etc/paapeos/config.toml --check
 | API | `GET /api/v1/sections/money/screen` (blocks) and `/data` (JSON, amounts as text such as `"1234.56"`). |
 | Agents | The MCP tool `section_data` with `{"section": "money"}`, only with `agents = true`. Never in `/context.md`. |
 
-Someone the section does not admit does not see it in the navigation; if
-they open its address, they read only that it is private (`403`).
+Someone the section does not admit does not see it in the navigation, and
+its address answers `404`, as for a section that does not exist.
 
 ## What paapeOS never does with it
 

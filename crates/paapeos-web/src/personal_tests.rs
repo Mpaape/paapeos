@@ -1,6 +1,6 @@
 //! Personal sections over HTTP (ADR 25), end to end: the real Firefly III
 //! adapter asks a fake server, and the routes, the page, the MCP tool and
-//! the context for agents answer as the section's audience says.
+//! the context for agents answer as the section's audience and readers say.
 
 use super::*;
 use axum::body::Body;
@@ -15,6 +15,7 @@ use tower::ServiceExt;
 
 const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
 /// An amount and a name only the finance manager knows: neither may reach
 /// a page, a log or the context of someone the section does not admit.
 const AMOUNT: &str = "98765.43";
@@ -50,9 +51,11 @@ async fn lab(mode: &str, audience: &str) -> Router {
     let raw = format!(
         "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
-         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"partner\"\nrole = \"member\"\nsha256 = \"{}\"\n",
         auth::hash_token(OPERATOR),
-        auth::hash_token(VIEWER)
+        auth::hash_token(VIEWER),
+        auth::hash_token(MEMBER)
     );
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
     let money: paapeos_core::sections::SectionDeclaration = toml::from_str(&format!(
@@ -172,11 +175,10 @@ async fn by_default_a_sensitive_section_admits_nobody() {
     let router = lab("token", "").await;
     for token in [OPERATOR, VIEWER] {
         let (status, body) = get_text(&router, "/api/v1/sections/money/data", Some(token)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-        assert!(body.contains("private"), "{body}");
-        let (status, page) = get_text(&router, "/sections/money", Some(token)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(page.contains("private"), "{page}");
+        // No section to them (ADR 22): not even that it exists.
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        let (status, _) = get_text(&router, "/sections/money", Some(token)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
         // Nor is it in anyone's navigation or list of sections.
         let (_, list) = get_text(&router, "/api/v1/sections", Some(token)).await;
         assert!(!list.contains("\"money\""), "{list}");
@@ -188,7 +190,7 @@ async fn by_default_a_sensitive_section_admits_nobody() {
 
 #[tokio::test]
 async fn the_people_it_names_see_it_and_nobody_else() {
-    let router = lab("token", "[audience]\npeople = [\"tv\"]\n").await;
+    let router = lab("token", "[readers]\npeople = [\"tv\"]\n").await;
     let (status, body) = get_text(&router, "/api/v1/sections/money/data", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let data: Value = serde_json::from_str(&body).unwrap();
@@ -207,7 +209,7 @@ async fn the_people_it_names_see_it_and_nobody_else() {
     assert!(page.contains("98,765.43 EUR") && page.contains(ACCOUNT));
     let (_, list) = get_text(&router, "/api/v1/sections", Some(VIEWER)).await;
     assert!(
-        list.contains("\"money\"") && !list.contains("audience"),
+        list.contains("\"money\"") && !list.contains("readers"),
         "{list}"
     );
     // An agent acting for them is not, until the owner says so.
@@ -231,7 +233,7 @@ async fn the_people_it_names_see_it_and_nobody_else() {
 
 #[tokio::test]
 async fn agents_read_it_only_when_the_owner_said_so_and_for_someone_admitted() {
-    let router = lab("token", "[audience]\npeople = [\"tv\"]\nagents = true\n").await;
+    let router = lab("token", "[readers]\npeople = [\"tv\"]\nagents = true\n").await;
     let answer = mcp_tool(
         &router,
         Some(VIEWER),
@@ -255,11 +257,11 @@ async fn agents_read_it_only_when_the_owner_said_so_and_for_someone_admitted() {
 
 #[tokio::test]
 async fn an_open_server_never_shows_a_sensitive_section() {
-    let router = lab("open", "[audience]\nroles = [\"viewer\"]\nagents = true\n").await;
+    let router = lab("open", "[readers]\nroles = [\"viewer\"]\nagents = true\n").await;
     let (status, body) = get_text(&router, "/api/v1/sections/money/data", None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    let (_, page) = get_text(&router, "/sections/money", None).await;
-    assert!(page.contains("Sign in"), "{page}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = get_text(&router, "/sections/money", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     nothing_leaks(&router, None).await;
 }
 
@@ -348,7 +350,7 @@ async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_w
     let closed = health_lab("").await;
     for token in [OPERATOR, VIEWER] {
         let (status, _) = get_text(&closed, "/api/v1/sections/body/data", Some(token)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::NOT_FOUND);
         for path in [
             "/sections/body",
             "/api/v1/sections/body/screen",
@@ -358,7 +360,7 @@ async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_w
             assert!(!text.contains("77"), "{path}: {text}");
         }
     }
-    let open = health_lab("[audience]\npeople = [\"tv\"]\n").await;
+    let open = health_lab("[readers]\npeople = [\"tv\"]\n").await;
     let (status, body) = get_text(&open, "/api/v1/sections/body/data", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let data: Value = serde_json::from_str(&body).unwrap();
@@ -370,7 +372,7 @@ async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_w
     let (_, page) = get_text(&open, "/sections/body", Some(VIEWER)).await;
     assert!(page.contains("77.7 kg"), "{page}");
     let (status, _) = get_text(&open, "/api/v1/sections/body/data", Some(OPERATOR)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, context) = get_text(&open, "/context.md?detail=full", Some(VIEWER)).await;
     assert!(!context.contains("77"));
 }
@@ -466,9 +468,9 @@ async fn a_reading_section_is_seen_as_every_module_unless_its_owner_narrows_it()
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("\"reading\""));
     // The owner may still narrow it.
-    let narrowed = reading_lab("token", "[audience]\npeople = [\"tv\"]\n").await;
+    let narrowed = reading_lab("token", "[readers]\npeople = [\"tv\"]\n").await;
     let (status, _) = get_text(&narrowed, "/api/v1/sections/books/data", Some(OPERATOR)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = get_text(&narrowed, "/api/v1/sections/books/data", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::OK);
     let answer = mcp_tool(
@@ -582,4 +584,30 @@ async fn a_news_section_shows_unread_entries_and_never_the_feeds_credentials() {
         );
     }
     assert!(!answer.to_string().contains("Fetch-Password-Marker"));
+}
+
+#[tokio::test]
+async fn a_member_reads_a_household_section_only_when_both_its_audience_and_readers_say_so() {
+    // The audience lets members in, but the readers name nobody: closed.
+    let closed = lab("token", "audience = \"member\"\n").await;
+    let (status, _) = get_text(&closed, "/api/v1/sections/money/data", Some(MEMBER)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    nothing_leaks(&closed, Some(MEMBER)).await;
+    // The readers name the member, but the audience is for viewers: closed.
+    let viewers = lab("token", "[readers]\npeople = [\"partner\"]\n").await;
+    let (status, _) = get_text(&viewers, "/api/v1/sections/money/data", Some(MEMBER)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Both: the member reads it, and the viewer it does not name does not.
+    let both = lab(
+        "token",
+        "audience = \"member\"\n[readers]\npeople = [\"partner\"]\n",
+    )
+    .await;
+    let (status, body) = get_text(&both, "/api/v1/sections/money/data", Some(MEMBER)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(AMOUNT));
+    let (status, page) = get_text(&both, "/sections/money", Some(MEMBER)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("98,765.43 EUR"));
+    nothing_leaks(&both, Some(VIEWER)).await;
 }

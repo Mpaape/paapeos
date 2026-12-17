@@ -24,6 +24,7 @@ crate documentation.
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
+- [Give a program its own credential](how-to/give-a-program-its-own-credential.md): a name in the audit log, revoked at once
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
@@ -32,6 +33,7 @@ crate documentation.
 - [Use Kubernetes nodes as machines of the pool](how-to/use-kubernetes-nodes-as-machines.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
+- [Write an app from zero](how-to/write-an-app-from-zero.md): in Rust, on the app SDK, outside this repository
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
@@ -41,7 +43,7 @@ crate documentation.
 - [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
 - [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent
-- [Run with systemd](how-to/run-with-systemd.md)
+- [Run as a service](how-to/run-with-systemd.md): systemd, OpenRC, launchd or a Windows service, with `paaped install`
 - [Install without a registry](how-to/install-offline.md)
 - [Update paapeOS](how-to/update.md)
 - [Verify a release](how-to/verify-a-release.md): checksums, signatures, SBOM and provenance
@@ -61,6 +63,7 @@ crate documentation.
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
+- [Compatibility](reference/compatibility.md): the public contract, what a release may change, versions and features, the schema
 
 ## Explanation: understand
 

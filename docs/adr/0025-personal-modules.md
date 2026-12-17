@@ -45,7 +45,7 @@ not end up in a log line or in the audit log. Money must be exact.
    names = { en = "Money", es = "Dinero", pt = "Dinheiro" }
    shows = "finance"
 
-   [sections.audience]
+   [sections.readers]
    people = ["alice"]
    ```
 
@@ -61,31 +61,39 @@ not end up in a log line or in the audit log. Money must be exact.
    interface. A module is therefore delivered without a release of any front
    end, and without a `Module` variant; it does need a release of paapeOS
    for its type, port and adapter, as every native adapter does.
-3. **Who may see it is decided per section.** `[sections.audience]` names
-   `people` (an API token's name, or the name a person signs in with),
-   `roles` (`viewer` for every signed-in reader, `operator`) and whether
-   `agents` may read it. When the table is there it replaces the default
-   whole. The use case checks it (`Service::section_data`) before any
-   service is asked; the routes, the page, MCP and the command line only pass
-   on who is asking and whether it is an agent.
+3. **Who may see it is decided per section, in two steps.** The section's
+   `audience` ([ADR 22](0022-credentials-and-audience.md)) is the lowest
+   role that sees it at all, as for every section. `[sections.readers]`
+   then narrows who among them reads what it shows: `people` (an API
+   token's or a credential's name, or the name a person signs in with),
+   `roles` (`member`, `viewer`, `operator`, each with the roles above it)
+   and whether `agents` may read it. When the table is there it replaces
+   the default whole. Both are checked in the use case
+   (`SectionDeclaration::admits`, called by `Service::section_data`) before
+   any service is asked; the routes, the page, MCP and the command line
+   only pass on who is asking and whether it is an agent.
 4. **Sensitive capabilities are private by default.** `Capability::sensitive`
    is true for `finance` and `fitness` (a health section). A section that
    shows one:
    - admits **nobody** until the owner names someone: the narrowest choice;
    - is **never** seen by a reader who did not sign in, even on a server in
-     open mode and even if its audience says `viewer`;
+     open mode and even if its readers say `viewer`;
    - is read by an agent only when `agents = true` **and** through a token
      of someone it admits; the context for agents (`/api/v1/context`,
      `/context.md`, `lab_context`) never carries any personal section;
-   - is left out of the navigation and of `GET /api/v1/sections` for whom
-     it does not admit; a reader who opens it anyway sees only that it is
-     private (`403`), never what it holds;
+   - is no section to whom it does not admit, as ADR 22 says of an
+     audience: left out of the navigation and of `GET /api/v1/sections`,
+     and `404` at its address, its data and its apps, so not even its
+     existence is confirmed;
    - never reaches a log line or the audit's text: reading is not audited
      (no read is), adapters log nothing, and an adapter's error names the
      product and what was wrong, never a value, a name or an answer's body;
    - is never read by an installed app, whatever it was granted.
-   The other personal capabilities (reading, feeds) default to what every
-   built-in module is: every signed-in reader, people and agents.
+   The other personal capabilities (reading, news) default to every reader
+   the section's audience admits, people and agents. A member reaches the
+   routes of a section (they are open to members, ADR 22) and reads it only
+   when both its audience and its readers admit them; the MCP tool
+   `section_data` is not shown to members.
 5. **Money is exact.** `paapeos_core::personal::money::Decimal` is an
    integer of units and a scale, read from and written as text
    (`"1234.56"`), never a floating-point number; a JSON number is refused.
@@ -99,9 +107,9 @@ not end up in a log line or in the audit log. Money must be exact.
 
 - A new personal module is a capability, a type, a port, an adapter, its
   blocks and its translations; no front end, route or `Module` changes.
-- A section's audience is configuration: the owner reads in one place who
-  sees their money. The names in it are never served (`/api/v1/sections`
-  says only what a section `shows`).
+- A section's audience and readers are configuration: the owner reads in
+  one place who sees their money. The names in its readers are never served
+  (`/api/v1/sections` says only what a section `shows`).
 - A personal section is not on the overview and raises no attention item:
   the overview is the homelab's state, seen by every viewer.
 - `Capability::ALL` keeps listing the capabilities that feed a module;
@@ -122,11 +130,14 @@ not end up in a log line or in the audit log. Money must be exact.
   would be untrusted data, and the privacy rule would depend on each app
   behaving.
 - **Native apps in the manifest (ADR 13, entry `native`).** Version 1 only
-  places an adapter as a tile; giving it screens and an audience would add
+  places an adapter as a tile; giving it screens and readers would add
   keys to the manifest contract that an owner's own `[[sections]]` already
   expresses. A native app can still place a tile in a personal section.
 - **Audience on the service instead of the section.** Rejected: the owner
   decides where things show and who sees that place; a service may later
   feed more than one capability.
-- **Default audience: every operator.** Rejected: an operator runs the
+- **Only the audience of ADR 22.** A role floor cannot say "alice and no
+  one else", and a sensitive section must default to nobody, which no role
+  expresses. The readers narrow the audience; they never widen it.
+- **Default readers: every operator.** Rejected: an operator runs the
   homelab, which is not a reason to see someone's bank balance.
