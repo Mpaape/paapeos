@@ -37,11 +37,14 @@ struct Pages {
     forbids: bool,
     /// How long each probe takes.
     slow: Option<Duration>,
+    /// How many times a page was asked.
+    asked: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
 impl PageProber for Pages {
     async fn probe(&self, url: &str) -> PageProbe {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         if let Some(slow) = self.slow {
             tokio::time::sleep(slow).await;
         }
@@ -584,4 +587,12 @@ async fn declarations_made_at_the_same_time_are_all_kept() {
         run.await.unwrap();
     }
     assert_eq!(lab.service.declarations().await.unwrap().len(), 8);
+}
+
+#[tokio::test]
+async fn the_public_trust_routes_ask_no_service() {
+    let pages = Arc::new(Pages::default());
+    let lab = lab(false, route(Some(true), None), pages.clone(), false);
+    assert!(lab.service.house_authority().await.is_none());
+    assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
 }

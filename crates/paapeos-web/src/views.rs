@@ -303,7 +303,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
 
 /// A page with no navigation: a single card in the middle, for signing in
 /// and for the offline page.
-fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+pub(crate) fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
     bare_with(cx, heading, 0, body)
 }
 

@@ -118,5 +118,5 @@ pub(crate) async fn trust_page(
             },
         );
     }
-    page(render::screen(&cx, &screen))
+    page(render::bare_screen(&cx, &screen))
 }

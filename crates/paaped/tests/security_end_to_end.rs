@@ -373,7 +373,10 @@ async fn the_house_is_compared_its_authority_served_and_a_reach_applied() {
         .await
         .unwrap();
     assert_eq!(page.status(), 200);
-    assert!(page.text().await.unwrap().contains(&authority.fingerprint));
+    let page = page.text().await.unwrap();
+    assert!(page.contains(&authority.fingerprint));
+    // A visitor who is not signed in sees one card, not the lab's sections.
+    assert!(!page.contains("Infrastructure"), "the navigation is drawn");
 
     // A viewer declares nothing.
     let refused = call(
