@@ -17,23 +17,24 @@ use serde::Deserialize;
 use serde_json::json;
 
 /// The cookie that ties the provider's answer to the browser that started
-/// the sign-in: it holds the `state`.
-pub(crate) const SSO_COOKIE: &str = "paapeos_sso";
-/// The path the state cookie is sent to: the start and the callback.
-const SSO_PATH: &str = "/login/sso";
+/// the sign-in: it holds the `state`. The `__Host-` prefix makes browsers
+/// refuse it unless this host set it (`Secure`, `Path=/`, no `Domain`), so
+/// a sibling host under the same domain cannot plant its own state in the
+/// victim's browser and pass the login CSRF check.
+pub(crate) const SSO_COOKIE: &str = "__Host-paapeos_sso";
 
 /// The `Set-Cookie` value of the state cookie. `SameSite=Lax`, because the
 /// provider's answer is a navigation from another site, which a `Strict`
 /// cookie would not reach.
 fn state_cookie(state: &str) -> String {
     format!(
-        "{SSO_COOKIE}={state}; Path={SSO_PATH}; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
+        "{SSO_COOKIE}={state}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
         paapeos_app::sso::PENDING_FOR
     )
 }
 
 fn clear_state_cookie() -> String {
-    format!("{SSO_COOKIE}=; Path={SSO_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
+    format!("{SSO_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
 }
 
 /// A page that moves on by itself to `url`: a `Refresh` header, and a

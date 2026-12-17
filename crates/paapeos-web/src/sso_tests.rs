@@ -311,7 +311,10 @@ async fn start(server: &Router, next: &str) -> (String, String) {
     assert!(
         cookie.contains("SameSite=Lax") && cookie.contains("HttpOnly") && cookie.contains("Secure")
     );
-    assert!(cookie.contains("Path=/login/sso"));
+    // `__Host-`: only this host can set it, so a sibling host under the
+    // same domain cannot plant a state of its own.
+    assert!(cookie.starts_with("__Host-paapeos_sso="), "{cookie}");
+    assert!(cookie.contains("; Path=/;") && !cookie.contains("Domain"));
     (url, pair(&cookie))
 }
 
@@ -489,10 +492,20 @@ async fn an_answer_without_its_browser_replayed_or_from_another_issuer_opens_not
     // which has no state cookie (or another one).
     let (url, _state) = start(&server, "/").await;
     let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "mallory");
-    let back = come_back(&server, &fake, &url, "paapeos_sso=another", token).await;
+    let back = come_back(&server, &fake, &url, "__Host-paapeos_sso=another", token).await;
     assert_eq!(back.status, StatusCode::BAD_REQUEST, "{}", back.body);
     assert!(back.set_cookie(auth::SESSION_COOKIE).is_none());
     assert!(back.body.contains("started in another browser"));
+
+    // A sibling host can set a cookie for the whole domain, but not one
+    // whose name starts with `__Host-`: a state planted under the plain
+    // name is not the browser's.
+    let (url, state) = start(&server, "/").await;
+    let planted = state.replace("__Host-paapeos_sso=", "paapeos_sso=");
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "mallory");
+    let back = come_back(&server, &fake, &url, &planted, token).await;
+    assert_eq!(back.status, StatusCode::BAD_REQUEST, "{}", back.body);
+    assert!(back.set_cookie(auth::SESSION_COOKIE).is_none());
 
     // A good answer, then the same again.
     let (url, state) = start(&server, "/").await;
@@ -542,7 +555,7 @@ async fn an_answer_without_its_browser_replayed_or_from_another_issuer_opens_not
         .collect();
     // The replay found no sign-in to belong to: nothing to record it
     // against, so it is only refused.
-    assert_eq!(audited.len(), 3, "{audited:?}");
+    assert_eq!(audited.len(), 4, "{audited:?}");
 }
 
 #[tokio::test]
