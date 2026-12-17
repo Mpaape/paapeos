@@ -56,11 +56,19 @@ pub enum Place {
     Games,
     /// The reader's own study decks.
     Study,
+    /// The reader's own folders and the shared ones (ADR 36).
+    Files,
 }
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 4] = [Place::Home, Place::Messages, Place::Games, Place::Study];
+    pub const ALL: [Place; 5] = [
+        Place::Home,
+        Place::Messages,
+        Place::Games,
+        Place::Study,
+        Place::Files,
+    ];
 
     /// Its slug, as `paapeos tui` takes it, and its command.
     #[must_use]
@@ -70,6 +78,7 @@ impl Place {
             Place::Messages => "messages",
             Place::Games => "games",
             Place::Study => "study",
+            Place::Files => "files",
         }
     }
 
@@ -81,6 +90,7 @@ impl Place {
             Place::Messages => "messages.title",
             Place::Games => "games.title",
             Place::Study => "study.title",
+            Place::Files => "files.title",
         }
     }
 
@@ -92,6 +102,7 @@ impl Place {
             Place::Messages => "api/v1/messages/ui",
             Place::Games => "api/v1/games/ui",
             Place::Study => "api/v1/study/ui",
+            Place::Files => "api/v1/files/ui",
         }
     }
 }

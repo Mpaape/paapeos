@@ -58,6 +58,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
 | `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/study/decks/{deck}` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/study/decks/{deck}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
@@ -168,6 +169,12 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | TUI | tab **home**: one button per device, Enter presses it, and what opens the house asks first |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
+| `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
+| `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}/item` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}/content` | `paapeos files get` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
 | `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
 | `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |

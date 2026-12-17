@@ -1909,6 +1909,7 @@ dependencies = [
  "paapeos-client",
  "paapeos-core",
  "paapeos-docs",
+ "paapeos-providers",
  "paapeos-store",
  "paapeos-web",
  "ratatui",

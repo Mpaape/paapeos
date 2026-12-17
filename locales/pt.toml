@@ -1422,6 +1422,10 @@
 "cli.messages.read" = "Marcada como lida"
 "cli.messages.sent" = "Enviada"
 "cli.messages.no_text" = "Diga o que enviar com --text ou --text-file."
+"cli.files.which_file" = "Diga qual arquivo: fonte:caminho/do/arquivo"
+"cli.files.hidden_name" = "Um nome que começa com ponto não é gravado aqui, a menos que você diga onde com --output."
+"cli.files.cannot_write" = "Não foi possível gravar {file}: {why} (use --force para sobrescrever)"
+"cli.files.saved" = "{bytes} bytes gravados em {file}"
 "cli.confirm.reply" = "Enviar esta resposta para {conversation}, como você? [y/N] "
 
 # Games (ADR 26)

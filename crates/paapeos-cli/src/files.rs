@@ -1,0 +1,152 @@
+//! `paapeos files`: your folders and the ones shared with you, read only
+//! (ADR 36): list, find by name, download. The server shows each person
+//! only theirs and those shared with them.
+
+use crate::args::FilesCommand as Cli;
+use crate::commands::Ctx;
+use crate::render::{self, Line, Role};
+use crate::text::clean;
+use crate::CliError;
+use paapeos_client::Client;
+use paapeos_core::files::RelPath;
+use std::io::Write;
+
+/// `source` or `source:path` split in two; the path is checked as the
+/// server will.
+fn place(text: &str) -> Result<(String, String), CliError> {
+    let (source, path) = text.split_once(':').unwrap_or((text, ""));
+    if source.is_empty() {
+        return Err(CliError::Usage(
+            "say which source, as paapeos files lists them: source:path".into(),
+        ));
+    }
+    let path = path.trim_matches('/');
+    RelPath::parse(path).map_err(|why| CliError::Usage(format!("{path:?}: {why}")))?;
+    Ok((source.to_string(), path.to_string()))
+}
+
+/// Runs `paapeos files ...`.
+pub(crate) async fn run(
+    client: &Client,
+    command: Option<&Cli>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    match command {
+        None | Some(Cli::Ls { place: None, .. }) => {
+            if ctx.json {
+                let view = client.files().await?;
+                return ctx.json_value(&serde_json::to_value(view).unwrap_or_default());
+            }
+            let screen = client.files_screen().await?;
+            ctx.lines(&render::screen(&screen))
+        }
+        Some(Cli::Ls {
+            place: Some(text),
+            offset,
+        }) => {
+            let (source, path) = place(text)?;
+            if ctx.json {
+                let folder = client.files_folder(&source, &path, *offset).await?;
+                return ctx.json_value(&serde_json::to_value(folder).unwrap_or_default());
+            }
+            let screen = client.files_folder_screen(&source, &path, *offset).await?;
+            ctx.lines(&render::screen(&screen))
+        }
+        Some(Cli::Find { query }) => {
+            if ctx.json {
+                let found = client.files_search(query).await?;
+                return ctx.json_value(&serde_json::to_value(found).unwrap_or_default());
+            }
+            let screen = client.files_search_screen(query).await?;
+            ctx.lines(&render::screen(&screen))
+        }
+        Some(Cli::Get {
+            place: text,
+            output,
+            force,
+        }) => {
+            let (source, path) = place(text)?;
+            let Some(name) = RelPath::parse(&path)
+                .ok()
+                .and_then(|path| path.name().map(str::to_string))
+            else {
+                return Err(CliError::Usage(ctx.t("cli.files.which_file")));
+            };
+            if output.as_deref() == Some(std::path::Path::new("-")) {
+                let mut buffered = std::io::BufWriter::new(std::io::stdout());
+                client.files_download(&source, &path, &mut buffered).await?;
+                return buffered
+                    .flush()
+                    .map_err(|error| CliError::Usage(error.to_string()));
+            }
+            let target = output.clone().unwrap_or_else(|| name.clone().into());
+            // A name from a server never chooses where it is written: only
+            // a plain name of this folder, unless the person said where.
+            if output.is_none() && name.starts_with('.') {
+                return Err(CliError::Usage(ctx.t("cli.files.hidden_name")));
+            }
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true);
+            if *force {
+                options.create(true).truncate(true);
+            } else {
+                options.create_new(true);
+            }
+            let file = options.open(&target).map_err(|error| {
+                CliError::Usage(ctx.texts.fill(
+                    "cli.files.cannot_write",
+                    &[
+                        ("file", &target.display().to_string()),
+                        ("why", &error.to_string()),
+                    ],
+                ))
+            })?;
+            let mut writer = std::io::BufWriter::new(file);
+            let written = match client.files_download(&source, &path, &mut writer).await {
+                Ok(written) => written,
+                Err(error) => {
+                    // A cut download never stays behind as if it were whole.
+                    drop(writer);
+                    let _ = std::fs::remove_file(&target);
+                    return Err(error.into());
+                }
+            };
+            writer
+                .flush()
+                .map_err(|error| CliError::Usage(error.to_string()))?;
+            if ctx.json {
+                return ctx.json_value(&serde_json::json!({
+                    "file": target.display().to_string(),
+                    "bytes": written,
+                }));
+            }
+            ctx.lines(&[Line::of(
+                ctx.texts.fill(
+                    "cli.files.saved",
+                    &[
+                        ("bytes", &written.to_string()),
+                        ("file", &clean(&target.display().to_string())),
+                    ],
+                ),
+                Role::Good,
+            )])
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place;
+
+    #[test]
+    fn places_are_a_source_and_a_checked_path() {
+        assert_eq!(place("ana").unwrap(), ("ana".into(), String::new()));
+        assert_eq!(
+            place("ana:/docs/a b.txt").unwrap(),
+            ("ana".into(), "docs/a b.txt".into())
+        );
+        assert!(place(":docs").is_err());
+        assert!(place("ana:../x").is_err());
+        assert!(place("ana:docs\\x").is_err());
+    }
+}

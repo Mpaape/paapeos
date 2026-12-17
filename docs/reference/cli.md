@@ -427,6 +427,15 @@ Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.
 - `paapeos messages read <inbox> <conversation> [--message ID]`: marks it read, up to that message or its newest.
 - `paapeos messages reply <inbox> <conversation> (--text TEXT | --text-file FILE) [--yes]`: sends as you; asks first. Refused in an encrypted conversation.
 
+### `paapeos files [ls|find|get]`
+
+Your folders and the ones shared with you, read only ([ADR 36](../adr/0036-files.md)): the sources whose `options.person` is your name or whose `options.readers` names you. Nobody else's are ever shown, operators included, and someone else's answers exactly as one that does not exist. Needs your own token or `paapeos login`. The terminal interface shows your roots as the **files** tab. `--json` prints the data as the server sent it.
+
+- `paapeos files` or `paapeos files ls`: your roots, yours first, then the shared ones; a source that did not answer says so.
+- `paapeos files ls <source>[:<path>] [--offset N]`: one page of a folder (100 entries), folders first: a name, an icon and when it changed. Names with a line break or other control characters are shown escaped.
+- `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
+- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole.
+
 ### `paapeos comms [channels|outbox|send|test|retry]`
 
 The communications layer ([ADR 18](../adr/0018-communications.md)). Reading needs a viewer's token (or none in open mode); sending needs an operator's, and every send is audited.

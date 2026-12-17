@@ -1422,6 +1422,10 @@
 "cli.messages.read" = "Marked read"
 "cli.messages.sent" = "Sent"
 "cli.messages.no_text" = "Say what to send with --text or --text-file."
+"cli.files.which_file" = "Say which file: source:path/to/file"
+"cli.files.hidden_name" = "A name that starts with a dot is not written here unless you say where with --output."
+"cli.files.cannot_write" = "Cannot write {file}: {why} (use --force to overwrite)"
+"cli.files.saved" = "{bytes} bytes written to {file}"
 "cli.confirm.reply" = "Send this reply to {conversation}, as you? [y/N] "
 
 # Games (ADR 26)
