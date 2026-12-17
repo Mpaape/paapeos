@@ -59,6 +59,9 @@ Not promises; the order the work makes sense in. What has shipped is in
   ([ADR 31](adr/0031-household-people.md)). **Buttons** on the home,
   messages and study screens, and **the outbox screen** with a retention
   setting ([ADR 32](adr/0032-outbox-and-section-buttons.md)).
+- **Updates**: what is installed, newer and vulnerable, fixed at night or
+  once a month by policy, checked after and put back when worse
+  ([ADR 34](adr/0034-updates.md)), off by default (unreleased).
 
 ## Next
 
@@ -84,5 +87,11 @@ Not promises; the order the work makes sense in. What has shipped is in
    opening a conversation and a deck.
 7. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
-8. **Update notice.** An opt-in check for a newer release. Off by default:
-   paapeOS makes no outbound call you did not configure.
+8. **Updates, further.** Applying a machine's security packages through
+   its agent (one machine at a time, never two control planes together,
+   draining first), a snapshot adapter (CSI volume snapshots) so stateful
+   items can be updated alone, the agent reporting its packages
+   periodically and not only when it starts, SBOM attestations and
+   language packages inside images, release notes from the images'
+   source, and more updaters (Docker Compose). paapeOS's own new
+   releases are already seen through `[updates] self_image`.

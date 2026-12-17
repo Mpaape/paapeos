@@ -403,4 +403,33 @@ mod tests {
         assert!(settings.config.comms.enabled);
         assert!(!settings.config.comms.routes.is_empty());
     }
+
+    #[test]
+    fn updates_are_off_unless_asked_for_and_the_commented_example_is_valid() {
+        let defaults = Settings::from_toml("").unwrap();
+        assert!(!defaults.config.updates.enabled && !defaults.config.updates.apply);
+        assert!(Settings::from_toml(
+            "[updates]
+apply = true
+"
+        )
+        .is_err());
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [updates]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| {
+                let line = line.trim_start_matches('#').trim_start();
+                // A comment after a value is TOML too.
+                format!("{line}\n")
+            })
+            .collect();
+        assert!(block.starts_with("[updates]"), "{block}");
+        let settings = Settings::from_toml(&block)
+            .expect("the commented [updates] of config.example.toml must stay valid");
+        assert!(settings.config.updates.enabled);
+        assert!(settings.config.updates.sources.osv);
+        assert_eq!(settings.config.updates.clusters.len(), 1);
+    }
 }

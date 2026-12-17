@@ -380,6 +380,87 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
+## `[updates]`
+
+Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Look at what is installed, newer and vulnerable. |
+| `apply` | boolean | `false` | Change items. Needs `enabled`. |
+| `scan_hours` | integer | `6` | Hours between two scans, 1 to 168. |
+| `health_minutes` | integer | `10` | Minutes a changed item has to be healthy again, 1 to 120. |
+| `settle_seconds` | integer | `120` | Seconds it must then stay healthy, with no container of the new version restarting, 0 to 3600. |
+| `notify` | list of strings | `[]` | Users of `[comms]` who get the monthly summary and the alerts. |
+| `self_image` | string | none | The image paapeOS is published as, to tell a newer server version. |
+
+### `[updates.sources]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `registries` | boolean | `false` | Ask images' registries for tags and digests (anonymous pull tokens). |
+| `image_contents` | boolean | `false` | Download images' layers to read their package databases. |
+| `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
+| `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
+| `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |
+| `osv_url`, `kev_url`, `epss_url` | string | the public services | Another address (a mirror). |
+
+### `[updates.window]` and `[updates.nights]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `window.week` | integer | `1` | Which one in the month, 1 to 4, or 5 for the last. |
+| `window.weekday` | string | `"sun"` | `mon` to `sun`. |
+| `window.start` | string | `"03:00"` | `HH:MM`. |
+| `window.hours` | integer | `3` | 1 to 24. |
+| `nights.start`, `nights.end` | string | `"02:00"`, `"05:00"` | The quiet nights, for urgent fixes; may cross midnight. |
+
+An operator may choose both on the updates screen; that choice is kept in the state store and wins.
+
+### `[[updates.rules]]`
+
+The first rule whose `pattern` (an item reference, `*` for any run of characters) matches an item applies; a person's choice on the screen wins over it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pattern` | string | required | Such as `image:cluster/db/*`. |
+| `track` | string | `"patch"` | `digest`, `patch`, `minor`, `major` or `none`. |
+| `auto` | boolean | as the policy decides | `false`: only a person updates it. `true`: also majors and databases. |
+| `without_snapshot` | boolean | `false` | A stateful item may be updated with no snapshot. |
+| `database` | boolean | as the adapter says | Treat it as a database (never automatic). |
+
+### `[[updates.clusters]]`
+
+A cluster whose workloads may be changed. Needs the opt-in manifest `deploy/kubernetes/updates.yaml`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `service` | string | required | A `[[services]]` id of adapter `kubernetes`. |
+| `namespaces` | list of strings | required | The only namespaces changed. |
+| `token_file` | path | the service's | The updater's own token. |
+
+### `[[updates.managed]]`
+
+Items declared in a git repository: a change is proposed there as a branch and a pull request, never made in the cluster.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pattern` | string | required | Which items. |
+| `forge` | string | required | A `[[services]]` id of adapter `forgejo` (its `token_file` writes). |
+| `repository` | string | required | `owner/name`. |
+| `path` | string | required | The file that holds the image reference. |
+| `branch` | string | `"main"` | The branch proposed to. |
+
+### `[[updates.registries]]` and `[updates.limits]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `registries.host` | string | required | A registry, as image references name it (`registry.example.org:5000`). |
+| `registries.token_file` | path | none | `user:password` (basic) or a token (bearer). |
+| `registries.allow_http` | boolean | `false` | Plain HTTP, for a registry on the lab's own network. |
+| `limits.layer_mib` | integer | `512` | The largest layer read. |
+| `limits.image_mib` | integer | `2048` | The largest image read. |
+
 ## `[studio]`
 
 The Studio ([ADR 29](../adr/0029-studio.md)): what it offers beyond the services it reads. Empty by default; each part then says it is not configured. A declared section whose id is `studio` shows it.

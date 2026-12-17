@@ -4,7 +4,7 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
-    network, pages, personal, pool, security, session, settings_pages, sso, study, system,
+    network, pages, personal, pool, security, session, settings_pages, sso, study, system, updates,
     workloads,
 };
 use crate::shell;
@@ -252,6 +252,10 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::NetworkFirewall { source } => {
             service_id(source).then(|| format!("/network/firewalls/{source}"))
         }
+        Target::UpdatesItem { item } => item
+            .parse::<paapeos_core::updates::ItemRef>()
+            .ok()
+            .map(|item| format!("/updates/items/{item}")),
         Target::SecurityService { service } => {
             service_id(service).then(|| format!("/security/services/{service}"))
         }
@@ -556,6 +560,20 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One way into the lab from outside: whether it can work, its devices, and letting one in (operators)",
             || get(pages::network_access),
+        ),
+        route(
+            "GET",
+            "/updates",
+            Page,
+            "Updates: one sentence, what is available, everything installed and whether it was checked",
+            || get(pages::updates),
+        ),
+        route(
+            "GET",
+            "/updates/items/{*item}",
+            Page,
+            "One item of updates: what changes, the vulnerabilities it fixes, its history and the actions",
+            || get(pages::updates_item),
         ),
         route(
             "GET",
@@ -1561,6 +1579,27 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act)
         .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates",
+            Api,
+            "Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision",
+            || get(updates::overview),
+        ),
+        route(
+            "GET",
+            "/api/v1/updates/ui",
+            Api,
+            "Updates as a screen of generic blocks, translated",
+            || get(updates::ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/updates/runs",
+            Api,
+            "The runs of updates, newest first ({item, limit} in the query)",
+            || get(updates::runs),
+        ),
         route(
             "GET",
             "/api/v1/study",

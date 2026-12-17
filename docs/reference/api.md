@@ -84,6 +84,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
+| `GET` | `/updates/items/{*item}` | page | read | One item of updates: what changes, the vulnerabilities it fixes, its history and the actions |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
@@ -316,6 +318,9 @@ A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-h
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/updates` | api | read | Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision |
+| `GET` | `/api/v1/updates/ui` | api | read | Updates as a screen of generic blocks, translated |
+| `GET` | `/api/v1/updates/runs` | api | read | The runs of updates, newest first ({item, limit} in the query) |
 | `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, the next review (ADR 26) |
 | `GET` | `/api/v1/study/ui` | api | act | The caller's study decks as a screen of generic blocks, translated |
 | `POST` | `/api/v1/study/decks` | api | act | Make a study deck ({name}) for the caller |
@@ -581,7 +586,8 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `home_act`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build` and `notifications_read`, each listed while its module is on.
+`studio_build`, `notifications_read` and the nine `updates_*` actions
+(ADR 34), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
 ### `POST /api/v1/actions/{id}`

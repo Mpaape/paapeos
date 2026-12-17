@@ -1514,7 +1514,8 @@ pub mod time {
 
     /// Days from 1970-01-01 to a proleptic Gregorian date from 1970 on
     /// (Howard Hinnant's `days_from_civil`).
-    fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    #[must_use]
+    pub fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
         let year = if month <= 2 {
             year.saturating_sub(1)
         } else {
@@ -1559,8 +1560,10 @@ pub mod time {
     }
 
     /// The proleptic Gregorian date `days` after 1970-01-01 (Howard
-    /// Hinnant's `civil_from_days`, for non-negative days).
-    fn civil_from_days(days: u64) -> (u64, u64, u64) {
+    /// Hinnant's `civil_from_days`, for non-negative days): year, month
+    /// (1 to 12) and day (1 to 31).
+    #[must_use]
+    pub fn civil_from_days(days: u64) -> (u64, u64, u64) {
         let z = days + 719_468;
         let era = z / 146_097;
         let day_of_era = z - era * 146_097;

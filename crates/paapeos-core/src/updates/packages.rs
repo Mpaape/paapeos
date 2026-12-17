@@ -1,0 +1,193 @@
+//! The package databases a system or an image keeps, read without running
+//! anything: `etc/os-release`, the Debian-style `var/lib/dpkg/status` and
+//! the Alpine-style `lib/apk/db/installed`. These are file formats, read
+//! the same way by the machine agent and by the reader of image layers.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The most packages one report keeps.
+pub const MAX_PACKAGES: usize = 20_000;
+/// The longest name or version kept, in characters.
+pub const FIELD_MAX: usize = 200;
+
+/// What `os-release` says.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+pub struct OsRelease {
+    /// `ID`, such as `debian`.
+    pub id: String,
+    /// `VERSION_ID`, such as `12`.
+    #[serde(default)]
+    pub version_id: String,
+    /// `PRETTY_NAME`.
+    #[serde(default)]
+    pub pretty: String,
+}
+
+/// One installed package.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct Package {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// The source package it was built from, when it differs (what
+    /// distribution advisories name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// An update the system's package manager would install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PendingPackage {
+    /// The package.
+    pub name: String,
+    /// The version installed.
+    pub installed: String,
+    /// The version it would install.
+    pub candidate: String,
+    /// Whether it comes from the distribution's security updates.
+    #[serde(default)]
+    pub security: bool,
+}
+
+/// The packages of a system or an image.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PackageReport {
+    /// The system.
+    pub os: OsRelease,
+    /// Which database was read: `dpkg` or `apk`.
+    #[serde(default)]
+    pub format: String,
+    /// What is installed.
+    #[serde(default)]
+    pub packages: Vec<Package>,
+    /// Updates waiting, when the reporter could ask the package manager.
+    #[serde(default)]
+    pub pending: Vec<PendingPackage>,
+    /// Whether the system waits for a restart to finish an update.
+    #[serde(default)]
+    pub reboot_required: bool,
+    /// When it was read.
+    #[serde(default)]
+    pub at: u64,
+}
+
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(FIELD_MAX)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Reads `os-release`.
+///
+/// ```
+/// use paapeos_core::updates::packages::parse_os_release;
+///
+/// let os = parse_os_release("ID=debian\nVERSION_ID=\"12\"\nPRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\n");
+/// assert_eq!((os.id.as_str(), os.version_id.as_str()), ("debian", "12"));
+/// ```
+#[must_use]
+pub fn parse_os_release(text: &str) -> OsRelease {
+    let mut os = OsRelease::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = clean(value.trim().trim_matches(['"', '\'']));
+        match key.trim() {
+            "ID" => os.id = value.to_ascii_lowercase(),
+            "VERSION_ID" => os.version_id = value,
+            "PRETTY_NAME" => os.pretty = value,
+            _ => {}
+        }
+    }
+    os
+}
+
+/// Reads a dpkg `status` file (or one file of `status.d/`): the packages
+/// whose status ends in `installed`.
+///
+/// ```
+/// use paapeos_core::updates::packages::parse_dpkg_status;
+///
+/// let text = "Package: libssl3\nStatus: install ok installed\nSource: openssl\nVersion: 3.0.11-1~deb12u2\n\n\
+///             Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n";
+/// let packages = parse_dpkg_status(text);
+/// assert_eq!(packages.len(), 1);
+/// assert_eq!(packages[0].source.as_deref(), Some("openssl"));
+/// ```
+#[must_use]
+pub fn parse_dpkg_status(text: &str) -> Vec<Package> {
+    let mut packages = Vec::new();
+    for stanza in text.split("\n\n") {
+        let (mut name, mut version, mut source, mut status) = (None, None, None, None);
+        for line in stanza.lines() {
+            if let Some((key, value)) = line.split_once(':') {
+                match key {
+                    "Package" => name = Some(clean(value)),
+                    "Version" => version = Some(clean(value)),
+                    // "openssl (3.0.11-1)" names the source and its version.
+                    "Source" => source = value.split_whitespace().next().map(clean),
+                    "Status" => status = Some(value.trim().to_string()),
+                    _ => {}
+                }
+            }
+        }
+        let installed = status.as_deref().is_none_or(|s| s.ends_with(" installed"));
+        if let (Some(name), Some(version), true) = (name, version, installed) {
+            if !name.is_empty() && !version.is_empty() && packages.len() < MAX_PACKAGES {
+                packages.push(Package {
+                    source: source.filter(|s| *s != name),
+                    name,
+                    version,
+                });
+            }
+        }
+    }
+    packages.sort();
+    packages
+}
+
+/// Reads an apk `installed` database.
+///
+/// ```
+/// use paapeos_core::updates::packages::parse_apk_installed;
+///
+/// let text = "P:musl\nV:1.2.4-r2\no:musl\n\nP:libcrypto3\nV:3.1.4-r1\no:openssl\n";
+/// let packages = parse_apk_installed(text);
+/// assert_eq!(packages.len(), 2);
+/// assert_eq!(packages[0].name, "libcrypto3");
+/// assert_eq!(packages[0].source.as_deref(), Some("openssl"));
+/// ```
+#[must_use]
+pub fn parse_apk_installed(text: &str) -> Vec<Package> {
+    let mut packages = Vec::new();
+    for stanza in text.split("\n\n") {
+        let (mut name, mut version, mut origin) = (None, None, None);
+        for line in stanza.lines() {
+            match line.split_at_checked(2) {
+                Some(("P:", value)) => name = Some(clean(value)),
+                Some(("V:", value)) => version = Some(clean(value)),
+                Some(("o:", value)) => origin = Some(clean(value)),
+                _ => {}
+            }
+        }
+        if let (Some(name), Some(version)) = (name, version) {
+            if !name.is_empty() && !version.is_empty() && packages.len() < MAX_PACKAGES {
+                packages.push(Package {
+                    source: origin.filter(|o| *o != name),
+                    name,
+                    version,
+                });
+            }
+        }
+    }
+    packages.sort();
+    packages
+}

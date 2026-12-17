@@ -23,6 +23,7 @@ sha2.workspace = true
 # The settings overlay is merged over the file's TOML (ADR 30).
 toml.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 # OpenID Connect: ID token signatures, all RustCrypto (pure Rust).
 base64 = "0.23"
 ed25519-dalek = { version = "3", default-features = false }

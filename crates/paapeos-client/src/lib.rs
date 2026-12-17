@@ -15,6 +15,7 @@ mod security;
 mod studio;
 mod study;
 mod types;
+mod updates;
 
 pub use actions::Called;
 pub use commands::{Opened, Ran};

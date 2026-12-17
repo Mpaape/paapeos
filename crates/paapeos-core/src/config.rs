@@ -104,6 +104,10 @@ pub struct Config {
     /// (ADR 29). Empty by default.
     #[serde(default)]
     pub studio: crate::studio::StudioSettings,
+    /// `[updates]`: what is installed, newer and vulnerable, and fixing it
+    /// (ADR 34). Off by default; read-only until `apply` is on.
+    #[serde(default)]
+    pub updates: crate::updates::UpdatesSettings,
     /// `[interface]`: the default theme and the sections' order and
     /// visibility (ADR 30).
     #[serde(default)]
@@ -632,6 +636,7 @@ impl Config {
         SectionCatalog::new(self.sections.clone())
             .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         self.comms.validate().map_err(ConfigError::Invalid)?;
+        self.updates.validate().map_err(ConfigError::Invalid)?;
         self.home.validate().map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
         self.interface

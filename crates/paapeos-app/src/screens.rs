@@ -35,6 +35,7 @@ pub mod security;
 pub mod settings;
 pub mod studio;
 pub mod study;
+pub mod updates;
 pub mod workload;
 
 /// Who a screen is written for: the language, and what this installation is.

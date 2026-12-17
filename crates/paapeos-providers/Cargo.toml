@@ -26,6 +26,9 @@ webpki-roots = "1"
 # presents (ADR 33). Without its `verify` feature: rustls checks.
 x509-parser = { version = "0.18", default-features = false }
 async-trait.workspace = true
+# Reading image layers for their package databases (updates, ADR 34).
+flate2.workspace = true
+tar.workspace = true
 futures.workspace = true
 paapeos-core.workspace = true
 reqwest.workspace = true

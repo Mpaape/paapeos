@@ -645,6 +645,12 @@ pub enum Target {
         /// The service id.
         source: String,
     },
+    /// One item of updates in detail: what changes, which advisories it
+    /// fixes, its history and what can be done (ADR 34).
+    UpdatesItem {
+        /// The item, `kind:source/scope/name[/part]`.
+        item: String,
+    },
     /// One conversation of one of the reader's own inboxes (ADR 26, 31):
     /// its newest messages, marking it read and replying.
     Conversation {

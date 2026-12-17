@@ -32,6 +32,7 @@ mod settings_calls;
 mod tagging;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 pub use operations::{Begun, Operations};
 pub use tagging::{tagged, within};
@@ -496,6 +497,8 @@ impl Service {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
             self.study.is_some()
+        } else if id.starts_with("updates_") {
+            self.updates().is_some()
         } else if id == STUDIO_IMAGE {
             !self.studio.workflows.is_empty()
         } else if id == STUDIO_VIDEO {
@@ -719,6 +722,7 @@ impl Service {
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
+            id if id.starts_with("updates_") => self.run_updates(actor, id, arguments).await,
             STUDIO_IMAGE => {
                 let request = read(&arguments)?;
                 let generated = self.generate_image(actor, &request).await;
