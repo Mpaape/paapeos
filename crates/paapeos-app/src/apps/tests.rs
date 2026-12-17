@@ -1178,3 +1178,139 @@ async fn a_change_whose_outcome_cannot_be_recorded_is_undone() {
         "the removal was undone"
     );
 }
+
+fn member() -> Principal {
+    Principal {
+        name: "kid".into(),
+        role: Role::Member,
+    }
+}
+
+/// A world whose `finance` section is shown to members (ADR 22).
+async fn household() -> World {
+    let mut w = world().await;
+    let finance: SectionDeclaration = toml::from_str(
+        "id = \"finance\"\nicon = \"wallet\"\norder = 35\naudience = \"member\"\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n",
+    )
+    .unwrap();
+    w.apps.settings.sections = SectionCatalog::new(vec![finance]).unwrap();
+    w
+}
+
+fn cards_of(screen: &Screen) -> Vec<String> {
+    screen
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Cards { cards, .. } => Some(cards.iter().map(|card| card.title.clone())),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[tokio::test]
+async fn an_app_for_operators_vanishes_from_sections_search_and_screens_for_a_member() {
+    let w = household().await;
+    // An http app for operators, with a search and a screen...
+    w.app.manifest(&HTTP.replace(
+        "section = \"finance\"",
+        "section = \"finance\"\naudience = \"operator\"",
+    ));
+    w.apps
+        .install(
+            &operator(),
+            InstallRequest {
+                endpoint: Some(format!("{ENDPOINT}/")),
+                ..InstallRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    // ...and a link for the household, in the same section.
+    let household = LINK
+        .replace(
+            "section = \"apps\"",
+            "section = \"finance\"\naudience = \"member\"",
+        )
+        .replace("id = \"wiki\"", "id = \"chores\"")
+        .replace("name = \"Wiki\"", "name = \"Chores\"");
+    w.apps
+        .install(
+            &operator(),
+            InstallRequest {
+                manifest: Some(household),
+                ..InstallRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    w.app.json(
+        "/paapeos/v1/search",
+        json!({"results": [{"kind": "bill", "title": "Power", "url": "https://finance.example.com/p"}]}),
+    );
+    let (kid, guest, owner) = (member(), viewer(), operator());
+    let as_ = |who| Texts {
+        caller: Some(who),
+        ..w.tx()
+    };
+
+    // The member sees the section and the household's app, nothing else.
+    let screen = w.apps.section_screen("finance", &as_(&kid)).await.unwrap();
+    assert_eq!(cards_of(&screen), vec!["Chores".to_string()]);
+    let searches = w.app.seen("/paapeos/v1/search").len();
+    let found = w.apps.search("power", &as_(&kid)).await.unwrap();
+    assert!(found.hits.is_empty() && found.failed.is_empty());
+    assert_eq!(
+        w.app.seen("/paapeos/v1/search").len(),
+        searches,
+        "an app a member may not see is not even asked"
+    );
+    let hidden = refusal(
+        w.apps
+            .screen("personal-finance", "budget", &as_(&kid))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(hidden.kind, AppRefusalKind::NotFound);
+    // A built-in module's section is for viewers.
+    let media = refusal(
+        w.apps
+            .section_screen("media", &as_(&kid))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(media.kind, AppRefusalKind::NotFound);
+
+    // A viewer is not an operator either.
+    let screen = w
+        .apps
+        .section_screen("finance", &as_(&guest))
+        .await
+        .unwrap();
+    assert_eq!(cards_of(&screen), vec!["Chores".to_string()]);
+    assert!(w
+        .apps
+        .search("power", &as_(&guest))
+        .await
+        .unwrap()
+        .hits
+        .is_empty());
+
+    // The operator sees both, and the search answers.
+    let screen = w
+        .apps
+        .section_screen("finance", &as_(&owner))
+        .await
+        .unwrap();
+    assert_eq!(cards_of(&screen).len(), 2);
+    assert_eq!(
+        w.apps
+            .search("power", &as_(&owner))
+            .await
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+}
