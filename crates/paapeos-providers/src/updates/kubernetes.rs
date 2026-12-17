@@ -340,7 +340,8 @@ const NOT_DATA: [&str; 5] = [
 ];
 
 /// Whether `workload` keeps data: a claim template, or any volume but the
-/// kinds of [`NOT_DATA`] (a claim, a host path, NFS, iSCSI, CSI...).
+/// kinds `configMap`, `secret`, `projected`, `downwardAPI` and `emptyDir`
+/// (a claim, a host path, NFS, iSCSI, CSI...).
 #[must_use]
 pub fn keeps_data(workload: &Value) -> bool {
     workload
