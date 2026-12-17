@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- What to look at in the security screen names what an internal authority permits beyond the house, instead of the placeholder `{beyond}`.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added
