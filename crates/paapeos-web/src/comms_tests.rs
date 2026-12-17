@@ -461,3 +461,26 @@ async fn the_mcp_outbox_marks_what_apps_and_far_ends_wrote_as_untrusted() {
         "{answer}"
     );
 }
+
+#[tokio::test]
+async fn a_recipient_cannot_forge_a_line_of_the_audit_log() {
+    let lab = lab(true);
+    let mut forged = message();
+    forged["recipient"] = json!({ "address": "ops@example.com\r\nforged line" });
+    for token in [VIEWER, OPERATOR] {
+        let (status, _) = call(&lab, "POST", "/api/v1/comms/send", Some(token), &forged).await;
+        assert_ne!(status, StatusCode::OK);
+        let test = json!({ "channel": "inbox", "recipient": { "user": "ana\nforged" } });
+        let (status, _) = call(&lab, "POST", "/api/v1/comms/test", Some(token), &test).await;
+        assert_ne!(status, StatusCode::OK);
+    }
+    let events = lab.store.recent(50).await.unwrap();
+    assert!(events.len() >= 4, "{events:?}");
+    for event in events {
+        assert!(
+            !event.target.chars().any(char::is_control),
+            "{:?}",
+            event.target
+        );
+    }
+}

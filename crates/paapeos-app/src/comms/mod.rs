@@ -321,7 +321,20 @@ impl Comms {
                 at: time::rfc3339(self.clock.now_unix()),
                 actor: actor.to_string(),
                 action: action.to_string(),
-                target: target.chars().take(300).collect(),
+                // A recipient is written here before it is checked: a control
+                // character in it is escaped, so it cannot forge a line.
+                target: target
+                    .chars()
+                    .flat_map(|c| {
+                        let escaped: Vec<char> = if c.is_control() {
+                            c.escape_default().collect()
+                        } else {
+                            vec![c]
+                        };
+                        escaped
+                    })
+                    .take(300)
+                    .collect(),
                 outcome,
             })
             .await
