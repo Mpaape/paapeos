@@ -86,7 +86,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/context` | api | read | Markdown for agents: the owner's notes, then the live state of every module |
 | `GET` | `/context.md` | api | read | Same document as /api/v1/context |
 | `GET` | `/api/v1/routes` | api | read | This catalog |
-| `GET` | `/api/v1/version` | api | public | Server name and version |
+| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`) and the `features` ([compatibility](compatibility.md)) |
+| `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
+| `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
+| `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the token's name and role |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |

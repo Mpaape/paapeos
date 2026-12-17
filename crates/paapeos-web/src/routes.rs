@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, contract, device, mcp, pages, pool, session, sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -80,12 +80,79 @@ pub struct Route {
     pub access: Access,
     /// One line on what it answers.
     pub summary: &'static str,
+    /// When the route is on its way out of the contract (ADR 21).
+    pub deprecated: Option<Deprecation>,
     pub(crate) handler: fn() -> MethodRouter<Shared>,
 }
 
 impl Route {
     const fn with(self, access: Access) -> Route {
         Route { access, ..self }
+    }
+
+    /// Marks the route deprecated since `since`, to be removed in
+    /// `removed_in`, at least two minor versions later.
+    #[allow(dead_code)] // Nothing of the contract is deprecated yet.
+    const fn deprecated(self, since: &'static str, removed_in: &'static str) -> Route {
+        Route {
+            deprecated: Some(Deprecation { since, removed_in }),
+            ..self
+        }
+    }
+}
+
+/// A part of the contract that will be removed: since which version it is
+/// deprecated, and the first version without it (ADR 21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Deprecation {
+    /// The version that deprecated it, such as `0.11.0`.
+    pub since: &'static str,
+    /// The first version without it, such as `0.13.0`.
+    pub removed_in: &'static str,
+}
+
+impl Deprecation {
+    /// Whether removal comes at least two minor versions after the
+    /// deprecation (or in a later major version), as the contract asks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_web::routes::Deprecation;
+    ///
+    /// assert!(Deprecation { since: "0.11.0", removed_in: "0.13.0" }.is_long_enough());
+    /// assert!(!Deprecation { since: "0.11.0", removed_in: "0.12.0" }.is_long_enough());
+    /// assert!(Deprecation { since: "1.9.0", removed_in: "2.0.0" }.is_long_enough());
+    /// ```
+    #[must_use]
+    pub fn is_long_enough(&self) -> bool {
+        use paapeos_core::apps::Version;
+        match (
+            self.since.parse::<Version>(),
+            self.removed_in.parse::<Version>(),
+        ) {
+            (Ok(since), Ok(removed)) => {
+                removed.major > since.major
+                    || (removed.major == since.major && removed.minor >= since.minor + 2)
+            }
+            _ => false,
+        }
+    }
+
+    /// The headers a deprecated route answers with: `Deprecation`,
+    /// `Paapeos-Deprecated-Since`, `Paapeos-Removed-In` and a `Link` to the
+    /// compatibility reference.
+    #[must_use]
+    pub fn headers(&self) -> [(&'static str, String); 4] {
+        [
+            ("deprecation", "true".to_string()),
+            ("paapeos-deprecated-since", self.since.to_string()),
+            ("paapeos-removed-in", self.removed_in.to_string()),
+            (
+                "link",
+                "</api/v1/docs/compatibility>; rel=\"deprecation\"".to_string(),
+            ),
+        ]
     }
 }
 
@@ -107,6 +174,7 @@ const fn route(
         kind,
         access,
         summary,
+        deprecated: None,
         handler,
     }
 }
@@ -441,8 +509,32 @@ pub fn catalog() -> Vec<Route> {
             "GET",
             "/api/v1/version",
             Api,
-            "Server name and version",
-            || get(api::api_version),
+            "Server name and version, the contract's major version (api), the oldest client served in full (min_client) and the features",
+            || get(contract::version),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/api/v1/schema",
+            Api,
+            "JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope",
+            || get(contract::schema),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/api/v1/docs",
+            Api,
+            "Every reference page compiled into this server: slug and title",
+            || get(contract::docs),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/api/v1/docs/{slug}",
+            Api,
+            "One reference page, as Markdown",
+            || get(contract::doc),
         )
         .with(Access::Public),
         route(
@@ -997,18 +1089,26 @@ pub fn catalog() -> Vec<Route> {
 }
 
 /// The catalog as `/api/v1/routes` serves it: a list of objects with
-/// `method`, `path`, `kind`, `access` and `summary`.
+/// `method`, `path`, `kind`, `access` and `summary`, and `deprecated`
+/// (`since`, `removed_in`) for a route on its way out.
 pub fn as_json() -> Value {
     catalog()
         .iter()
         .map(|route| {
-            json!({
+            let mut entry = json!({
                 "method": route.method,
                 "path": route.path,
                 "kind": route.kind.slug(),
                 "access": route.access.slug(),
                 "summary": route.summary,
-            })
+            });
+            if let Some(deprecation) = route.deprecated {
+                entry["deprecated"] = json!({
+                    "since": deprecation.since,
+                    "removed_in": deprecation.removed_in,
+                });
+            }
+            entry
         })
         .collect()
 }
@@ -1031,5 +1131,35 @@ mod tests {
         paths.sort_unstable();
         paths.dedup();
         assert_eq!(paths.len(), Module::ALL.len());
+    }
+
+    #[test]
+    fn every_deprecation_gives_two_minor_versions() {
+        for route in catalog() {
+            if let Some(deprecation) = route.deprecated {
+                assert!(
+                    deprecation.is_long_enough(),
+                    "{} {} is removed too soon",
+                    route.method,
+                    route.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_deprecated_route_says_so_in_the_catalog() {
+        let route = route("GET", "/api/v1/old", Kind::Api, "Old", || {
+            get(system::healthz)
+        })
+        .deprecated("0.11.0", "0.13.0");
+        assert_eq!(
+            route.deprecated,
+            Some(Deprecation {
+                since: "0.11.0",
+                removed_in: "0.13.0"
+            })
+        );
+        assert_eq!(route.deprecated.unwrap().headers()[2].1, "0.13.0");
     }
 }

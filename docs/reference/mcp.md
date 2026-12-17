@@ -14,8 +14,9 @@ operator's token, carry out the one action. How to connect a client is in
 - Protocol revisions `2025-06-18`, `2025-03-26` and `2024-11-05`. `initialize`
   answers with the revision the client asked for when it is one of these,
   else the newest.
-- Methods: `initialize`, `ping`, `tools/list` and `tools/call`. Any other
-  method is error `-32601`.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`,
+  `resources/list` and `resources/read`. Any other method is error
+  `-32601`.
 - Access follows the route's rule (`read`): open to anyone in open mode, a
   token or a session in token mode. A request that carries an `Origin` header
   from another site is refused, so a web page cannot drive the endpoint
@@ -121,12 +122,24 @@ in another program, so it stays with an operator on the API or the
   operator, a namespace not in `[actions] restart_namespaces`, nothing that
   can restart) are audited like every attempt.
 
+## Resources
+
+The pages of the reference (`docs/reference/`), compiled into the server,
+are resources: the same pages as `GET /api/v1/docs` and `paapeos docs`, so
+an agent reads the reference of the very server it talks to.
+
+| Method | Answers |
+|---|---|
+| `resources/list` | every page: `uri` (`paapeos://docs/{slug}`), `name` (the slug), `title`, `mimeType` `text/markdown` |
+| `resources/read` | `{"contents": [{"uri", "mimeType", "text"}]}` for one `uri`; `-32002` for a page it does not have, `-32602` without `uri` |
+
 ## Errors
 
 | Code | When |
 |---|---|
 | `-32600` | the message has no `method` |
-| `-32601` | the method is not one of the four above |
+| `-32601` | the method is not one of the six above |
+| `-32002` | `resources/read` of a page the server does not have |
 | `-32602` | a tool call without a name, an unknown tool, or wrong arguments to `restart_workload` |
 | `-32603` | the answer could not be encoded |
 

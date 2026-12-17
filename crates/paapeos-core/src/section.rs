@@ -103,7 +103,9 @@ impl From<&crate::ports::ProviderError> for Failure {
 /// The kind of a [`Failure`]: the variants of
 /// [`ProviderError`](crate::ports::ProviderError), in the same `snake_case`
 /// words as [`ProviderError::kind`](crate::ports::ProviderError::kind).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FailureKind {

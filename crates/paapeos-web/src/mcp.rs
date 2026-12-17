@@ -382,6 +382,8 @@ pub async fn handle(state: &AppState, caller: &Caller, message: &Value) -> Optio
         "ping" => Ok(json!({})),
         "tools/list" => Ok(list_tools()),
         "tools/call" => call_tool(state, caller, params).await,
+        "resources/list" => Ok(list_resources()),
+        "resources/read" => read_resource(params),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
     Some(match outcome {
@@ -401,7 +403,10 @@ fn initialize(state: &AppState, params: Option<&Value>) -> Value {
         .unwrap_or(PROTOCOL_VERSIONS[0]);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "resources": { "listChanged": false, "subscribe": false },
+        },
         "serverInfo": {
             "name": "paapeos",
             "title": state.server.title,
@@ -814,11 +819,68 @@ async fn restart(
     }
 }
 
+/// The scheme and prefix of a reference page as an MCP resource.
+const DOCS_URI: &str = "paapeos://docs/";
+
+/// `resources/list`: every reference page compiled into this server, the
+/// same pages as `GET /api/v1/docs` (ADR 21).
+fn list_resources() -> Value {
+    json!({
+        "resources": paapeos_docs::PAGES
+            .iter()
+            .map(|page| json!({
+                "uri": format!("{DOCS_URI}{}", page.slug),
+                "name": page.slug,
+                "title": page.title,
+                "mimeType": "text/markdown",
+            }))
+            .collect::<Vec<_>>()
+    })
+}
+
+/// `resources/read`: one reference page, by its URI.
+fn read_resource(params: Option<&Value>) -> Result<Value, (i64, String)> {
+    let uri = params
+        .and_then(|params| params.get("uri"))
+        .and_then(Value::as_str)
+        .ok_or((-32602, "Invalid params: uri is required".to_string()))?;
+    let page = uri
+        .strip_prefix(DOCS_URI)
+        .and_then(paapeos_docs::page)
+        .ok_or((-32002, format!("Resource not found: {uri}")))?;
+    Ok(json!({
+        "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": page.text }]
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const REFERENCE: &str = include_str!("../../../docs/reference/mcp.md");
+
+    #[test]
+    fn every_reference_page_is_a_resource_that_reads_back() {
+        let listed = list_resources();
+        let resources = listed["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), paapeos_docs::PAGES.len());
+        let uri = format!("{DOCS_URI}compatibility");
+        assert!(resources.iter().any(|resource| resource["uri"] == uri));
+        let read = read_resource(Some(&json!({ "uri": uri }))).unwrap();
+        assert_eq!(
+            read["contents"][0]["text"],
+            paapeos_docs::page("compatibility").unwrap().text
+        );
+    }
+
+    #[test]
+    fn an_unknown_or_missing_resource_is_an_error() {
+        let missing = read_resource(Some(&json!({ "uri": "paapeos://docs/../../etc/passwd" })));
+        assert_eq!(missing.unwrap_err().0, -32002);
+        assert_eq!(read_resource(None).unwrap_err().0, -32602);
+        let other = read_resource(Some(&json!({ "uri": "file:///etc/passwd" })));
+        assert_eq!(other.unwrap_err().0, -32002);
+    }
 
     #[test]
     fn the_mcp_reference_lists_every_tool() {

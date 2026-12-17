@@ -274,6 +274,13 @@ async fn module_commands_draw_screens_and_json_is_the_api_answer() {
         .unwrap();
     assert!(infra.contains("web"), "{infra}");
 
+    // The schema is the server's, checked by feature first (ADR 21).
+    let schema = run(&[&base[..], &["schema"]].concat(), &config)
+        .await
+        .unwrap();
+    let schema: Value = serde_json::from_str(&schema).unwrap();
+    assert!(schema["$defs"]["Block"].is_object(), "{schema}");
+
     let json = run(&[&base[..], &["infra", "--json"]].concat(), &config)
         .await
         .unwrap();
@@ -730,4 +737,27 @@ async fn a_place_opens_as_any_front_end_opens_it() {
     assert!(matches!(task, Err(CliError::NotDone(_))), "{task:?}");
     let typo = run(&[&base[..], &["open", "{}"]].concat(), &config).await;
     assert!(matches!(typo, Err(CliError::Usage(_))), "{typo:?}");
+}
+
+#[tokio::test]
+async fn docs_reads_the_reference_compiled_in_without_a_server() {
+    let run_docs = |args: &[&str]| {
+        let cli = Cli::try_parse_from(std::iter::once("paapeos").chain(args.iter().copied()))
+            .expect("arguments parse");
+        async move {
+            let mut out = Vec::new();
+            paapeos_cli::commands::run(&cli, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        }
+    };
+    let list = run_docs(&["docs"]).await.unwrap();
+    assert!(
+        list.lines().any(|line| line.starts_with("compatibility ")),
+        "{list}"
+    );
+    let page = run_docs(&["docs", "compatibility"]).await.unwrap();
+    assert_eq!(page, paapeos_docs::page("compatibility").unwrap().text);
+    let missing = run_docs(&["docs", "nothing-here"]).await.unwrap_err();
+    assert_eq!(missing.exit_code(), 2);
 }

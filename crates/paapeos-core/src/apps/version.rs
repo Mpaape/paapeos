@@ -194,6 +194,20 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
+/// Written as a string, as `Serialize` writes it.
+impl schemars::JsonSchema for Version {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Version".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "A semantic version, such as `1.4.0` or `2.0.0-rc.1`."
+        })
+    }
+}
+
 /// How a comparator compares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
