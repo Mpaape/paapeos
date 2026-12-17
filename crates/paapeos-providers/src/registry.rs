@@ -20,11 +20,13 @@ use crate::prometheus::Prometheus;
 use crate::qbittorrent::{Login, QBittorrent};
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
+use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    DownloadProvider, FinanceProvider, MachineProvider, MediaProvider, ModelProvider, Providers,
-    RequestProvider, VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
+    DownloadProvider, FinanceProvider, FitnessProvider, MachineProvider, MediaProvider,
+    ModelProvider, Providers, RequestProvider, VaultProvider, VolumeProvider, WantedProvider,
+    WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -74,6 +76,8 @@ pub struct Plug {
     pub requests: Option<Arc<dyn RequestProvider>>,
     /// Accounts and balances of a personal finance manager.
     pub finance: Option<Arc<dyn FinanceProvider>>,
+    /// Body weight and workouts of a training log.
+    pub fitness: Option<Arc<dyn FitnessProvider>>,
 }
 
 impl Plug {
@@ -93,6 +97,7 @@ impl Plug {
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
             (Capability::Finance, self.finance.is_some()),
+            (Capability::Fitness, self.fitness.is_some()),
         ];
         present
             .into_iter()
@@ -256,6 +261,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: firefly,
+    },
+    Adapter {
+        name: "wger",
+        summary: "Body weight and workouts of a wger Workout Manager (sensitive)",
+        capabilities: &[Capability::Fitness],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: wger,
     },
     Adapter {
         name: "web",
@@ -512,6 +526,18 @@ fn firefly(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn wger(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        fitness: Some(Arc::new(Wger::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -675,6 +701,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
     providers.finance.extend(plug.finance);
+    providers.fitness.extend(plug.fitness);
     Ok(())
 }
 
@@ -813,5 +840,14 @@ mod tests {
         let no_token =
             "[[services]]\nid = \"money\"\nadapter = \"firefly-iii\"\nurl = \"http://m\"\n";
         assert!(built(no_token).err().unwrap().contains("token_file"));
+    }
+
+    #[test]
+    fn a_training_log_feeds_no_module() {
+        let raw = "[[services]]\nid = \"health\"\nadapter = \"wger\"\nurl = \"http://192.0.2.41:8000\"\ntoken_file = \"/run/secrets/wger\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.fitness.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Fitness]);
+        assert!(services[0].modules.is_empty());
     }
 }
