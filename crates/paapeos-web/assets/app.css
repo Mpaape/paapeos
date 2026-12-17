@@ -415,6 +415,8 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
 .map-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-4) 0; }
 .map-tabs .chip[aria-current] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .topology .map-bar { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; color: var(--soft); overflow-wrap: anywhere; }
+.topology .map-lookup { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-block: var(--sp-3); }
+.topology .map-lookup select { max-width: min(100%, 36rem); }
 .topology .map-bar strong { color: var(--ink); }
 .topology .map-bar .button { margin-inline-start: auto; }
 .topology label { padding: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }

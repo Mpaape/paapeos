@@ -68,7 +68,7 @@ pub(crate) async fn show(
         )
             .into_response();
     }
-    let screen = topology::screen(&tx, &map);
+    let screen = topology::screen(&tx, &map, view.is_some());
     let download = format!(
         "?svg=true{}{}",
         view.map(|v| format!("&view={}", v.slug()))
@@ -100,7 +100,20 @@ pub(crate) async fn show(
                     a class="button" href=(download) download="topology.svg" { "↓ " (cx.t("topology.download")) }
                 }
                 p class="note" { (cx.t("topology.hint")) }
-                input id="map-fit" type="checkbox";
+                @if focus.is_none() && map.devices.len() > 1 {
+                    form class="map-lookup" method="get" action="/infra/topology" {
+                        @if let Some(layer) = view {
+                            input type="hidden" name="view" value=(layer.slug());
+                        }
+                        select name="node" aria-label=(cx.t("topology.devices")) {
+                            @for d in &map.devices {
+                                option value=(d.name) { (d.caption) @if d.name != d.caption { " · " (d.name) } }
+                            }
+                        }
+                        button type="submit" { (cx.t("topology.focus")) }
+                    }
+                }
+                input id="map-fit" type="checkbox" checked[map.devices.len()>10];
                 label for="map-fit" { (cx.t("topology.fit")) }
                 div class="map-viewport" role="region" tabindex="0" aria-label=(screen.title) {
                     (diagram::draw(&cx, &map, focus, view, false))

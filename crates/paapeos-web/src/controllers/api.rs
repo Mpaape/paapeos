@@ -71,7 +71,7 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
-    async fn load(self, state: &Shared) -> paapeos_core::topology::Topology {
+    async fn load(&self, state: &Shared) -> paapeos_core::topology::Topology {
         let mut map = state.service.topology(&state.config).await;
         if let Some(layer) = self.view {
             map.select(layer);
@@ -97,7 +97,11 @@ pub(crate) async fn topology_screen(
     let lang = lang_from(&headers, state.server.default_lang);
     let tx = state.texts(lang, caller.principal.as_ref());
     let map = filter.load(&state).await;
-    Json(paapeos_app::screens::topology::screen(&tx, &map))
+    Json(paapeos_app::screens::topology::screen(
+        &tx,
+        &map,
+        filter.view.is_some(),
+    ))
 }
 
 /// The machines and devices of the installation, as the owner declared them.

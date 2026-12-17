@@ -1150,6 +1150,10 @@ mod tests {
         assert!(page.contains("node=A%26B"));
         assert!(page.contains("isolated"));
         assert!(page.contains("?view=physical"));
+        assert!(page.contains("value=\"A&amp;B\""));
+        let (_, _, empty) = get_full(app.clone(), "/infra/topology?view=logical", pt).await;
+        assert!(empty.contains("Nenhuma fonte informou"));
+        assert!(!empty.contains("[[inventory]]"));
         let (_, _, logical) =
             get_full(app.clone(), "/api/v1/infra/topology?view=logical", pt).await;
         let projected: paapeos_core::topology::Topology = serde_json::from_str(&logical).unwrap();

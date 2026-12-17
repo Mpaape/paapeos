@@ -241,7 +241,12 @@
 "topology.download" = "Descargar SVG"
 "topology.fit" = "Ajustar a la pantalla"
 "topology.missing" = "Dispositivo no encontrado"
-"topology.isolated" = "Sin conexiones declaradas"
+"topology.isolated" = "Sin conexiones"
+"topology.empty_layer" = "Ninguna fuente informó recursos para esta capa."
+"topology.focus" = "Ver vecinos"
+"topology.kind.datastore" = "Almacén de datos"
+"topology.kind.pool" = "Grupo de almacenamiento"
+"topology.edge.pool" = "Grupo de almacenamiento"
 
 "infra.machines" = "Máquinas"
 "infra.cpu" = "CPU"

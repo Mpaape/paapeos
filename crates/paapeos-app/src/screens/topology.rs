@@ -3,7 +3,7 @@ use super::{Block, Cell, Column, Module, Screen, Texts, Tone};
 use paapeos_core::topology::Topology;
 
 /// Full names and ports are kept here even when space on a diagram is short.
-pub fn screen(tx: &Texts, map: &Topology) -> Screen {
+pub fn screen(tx: &Texts, map: &Topology, filtered: bool) -> Screen {
     let mut blocks = Vec::new();
     for source in &map.sources {
         if let Some(error) = source.section.failure() {
@@ -24,8 +24,16 @@ pub fn screen(tx: &Texts, map: &Topology) -> Screen {
     if map.devices.is_empty() {
         blocks.push(tx.note(
             tx.t("topology.devices"),
-            Tone::NotConfigured,
-            "topology.empty",
+            if filtered {
+                Tone::Empty
+            } else {
+                Tone::NotConfigured
+            },
+            if filtered {
+                "topology.empty_layer"
+            } else {
+                "topology.empty"
+            },
         ));
     } else {
         if map.links.is_empty() {
@@ -101,7 +109,17 @@ pub fn screen(tx: &Texts, map: &Topology) -> Screen {
                         },
                         tx.status_cell(d.health),
                         Cell::Tags {
-                            tags: d.sources.iter().cloned().collect(),
+                            tags: d
+                                .sources
+                                .iter()
+                                .map(|s| {
+                                    if s == "inventory" {
+                                        tx.t("topology.declared")
+                                    } else {
+                                        s.clone()
+                                    }
+                                })
+                                .collect(),
                         },
                     ]
                 })

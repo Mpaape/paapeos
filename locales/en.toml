@@ -241,7 +241,12 @@
 "topology.download" = "Download SVG"
 "topology.fit" = "Fit to screen"
 "topology.missing" = "Device not found"
-"topology.isolated" = "No declared connections"
+"topology.isolated" = "No connections"
+"topology.empty_layer" = "No source reported resources for this layer."
+"topology.focus" = "Show neighbours"
+"topology.kind.datastore" = "Datastore"
+"topology.kind.pool" = "Storage pool"
+"topology.edge.pool" = "Storage pool"
 
 "infra.machines" = "Machines"
 "infra.cpu" = "CPU"

@@ -145,7 +145,17 @@ fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
         .unwrap_or_else(|| cx.i18n.known(cx.lang, "topology.kind", &d.kind));
     let addr = d.address.as_deref().unwrap_or_default();
     let runs = if d.runs.is_empty() {
-        d.sources.iter().cloned().collect::<Vec<_>>().join(" · ")
+        d.sources
+            .iter()
+            .map(|s| {
+                if s == "inventory" {
+                    cx.t("topology.declared")
+                } else {
+                    s.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
     } else {
         d.runs.join(" · ")
     };
@@ -156,9 +166,29 @@ fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
             rect class="housing" width="238" height=(HEIGHT) rx="14" fill="#162839"
                 stroke=(if selected { "#5de4d2" } else { "#375067" }) stroke-width=(if selected { 3 } else { 1 }) {}
             g transform="translate(15 14)" stroke="#76d9d0" fill="none" stroke-width="1.6" {
-                rect width="19" height="7" rx="2" {}
-                rect y="11" width="19" height="7" rx="2" {}
-                path d="M4 3.5h3 M4 14.5h3" {}
+                @match d.kind.as_str() {
+                    "address" | "dns" | "network" | "subnet" | "lease" | "interface" | "vlan" => {
+                        circle cx="9.5" cy="9" r="8.5" {}
+                        ellipse cx="9.5" cy="9" rx="3.4" ry="8.5" {}
+                        path d="M1 9h17" {}
+                    }
+                    "disk" | "volume" | "claim" | "filesystem" | "pool" | "datastore" => {
+                        ellipse cx="9.5" cy="3.5" rx="8" ry="3" {}
+                        path d="M1.5 3.5v11a8 3 0 0 0 16 0v-11 M1.5 9a8 3 0 0 0 16 0" {}
+                    }
+                    "application" | "registered" | "backend" | "daemon" | "ingress" | "service" => {
+                        rect width="19" height="17" rx="3" {}
+                        path d="M0 5h19 M4 11h4 M11 11h4" {}
+                    }
+                    "unit" | "instance" | "virtual_machine" | "container" | "replicated" | "replica_set" => {
+                        path d="M9.5 0 18 4.5v9L9.5 18 1 13.5v-9Z M1 4.5 9.5 9 18 4.5 M9.5 9v9" {}
+                    }
+                    _ => {
+                        rect width="19" height="7" rx="2" {}
+                        rect y="11" width="19" height="7" rx="2" {}
+                        path d="M4 3.5h3 M4 14.5h3" {}
+                    }
+                }
             }
             text x="44" y="28" font-size="16" font-weight="700" fill="#f5faff" { (short(&d.caption, 19)) }
             text x="15" y="52" font-size="13" fill="#d1e1ef" { (short(&[role,addr].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "), 29)) }
