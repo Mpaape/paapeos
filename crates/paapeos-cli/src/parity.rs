@@ -60,6 +60,8 @@ const APP_SECRET: &str = "called by an installed app, with its own secret";
 /// Why the visual shell's routes have no command (ADR 27).
 const SHELL: &str =
     "the visual shell's own: its files, and the preferences of the person signed in to it";
+/// Why the action catalog is a command only.
+const ACTIONS: &str = "the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run";
 
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
@@ -136,6 +138,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a list to act on once; paapeos sessions"),
     ),
     entry(
+        "GET",
+        "/credentials",
+        "agents list",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/credentials",
+        "agents new",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/credentials/revoke",
+        "agents revoke",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
         "POST",
         "/login/sso",
         "login",
@@ -203,6 +223,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state"),
     ),
     entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry(
+        "GET",
+        "/api/v1/schema",
+        "schema",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs/{slug}",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",
@@ -236,6 +274,24 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/api/v1/credentials",
+        "agents list",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/credentials",
+        "agents new",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/credentials/{id}",
+        "agents revoke",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "GET",
         "/api/v1/history/{service}",
         "history",
         Tui::Gap("no screen yet; paapeos history"),
@@ -245,6 +301,14 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/actions/restart",
         "restart",
         Tui::RestartDialog,
+    ),
+    entry("GET", "/api/v1/actions", "actions list", Tui::Gap(ACTIONS)),
+    entry("POST", "/api/v1/actions/{id}", "actions run", Tui::Gap(ACTIONS)),
+    entry(
+        "GET",
+        "/api/v1/operations/{id}",
+        "actions operation",
+        Tui::Gap(ACTIONS),
     ),
     entry("GET", "/api/v1/overview", "status", Tui::Module("overview")),
     entry("GET", "/api/v1/apps", "apps", Tui::Module("apps")),

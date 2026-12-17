@@ -1,0 +1,191 @@
+# How to write an app from zero
+
+This guide writes an app for paapeOS outside this repository, in Rust, on
+the app SDK (`paapeos-app-sdk`), runs it, checks it and installs it. An app
+is a program of its own that speaks the app protocol over HTTP: nothing is
+loaded into paapeOS, which asks the app and reads every answer as untrusted
+data ([ADR 14](../adr/0014-app-protocol.md),
+[ADR 21](../adr/0021-public-contract-and-extension.md)). An app written in
+another language speaks the same protocol: see
+[build an app served over HTTP](build-an-http-app.md).
+
+The complete example of this guide is
+[`examples/apps/bookmarks`](../../examples/apps/bookmarks): a Cargo
+workspace of its own that depends on the SDK alone. The test
+`crates/paaped/tests/app_sdk_end_to_end.rs` builds it, checks it, installs
+it into a real server and uses it, so this guide cannot fall behind the
+code.
+
+## Before you start
+
+- Rust (the version in `rust-toolchain.toml` or newer) and `paapeos`, the
+  command line.
+- For the last step, a paapeOS server where you are an operator, with
+  `[app_platform] enabled = true`.
+
+## 1. Start the app
+
+```sh
+paapeos app new bookmarks
+cd bookmarks
+```
+
+This writes four files, and checks the manifest before it writes:
+
+| File | What |
+|---|---|
+| `Cargo.toml` | a workspace of its own, depending on `paapeos-app-sdk` from this release's git tag |
+| `paapeos-app.toml` | the manifest: identity, section, levels, one widget |
+| `src/main.rs` | the app: one screen, served by the SDK's router |
+| `.gitignore` | `/target` |
+
+`--id` names the app (the directory's name by default); `--sdk-path`
+points at a local checkout of the SDK instead of git.
+
+## 2. Say what the app offers
+
+The manifest is the contract between the app and paapeOS: every level
+needs its declaration, and every declaration its level
+([manifest reference](../reference/app-manifest.md), or
+`paapeos docs app-manifest`). The bookmarks app shows a table, has two
+actions, reports an event and answers search:
+
+```toml
+[app]
+id = "bookmarks"
+version = "0.1.0"
+name = "Bookmarks"
+section = "apps"
+icon = "apps"
+levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
+
+[permissions]
+notify = true
+
+[[widgets]]
+id = "bookmarks"
+placement = "section"
+title = "Bookmarks"
+screen = "bookmarks"
+blocks = ["table", "notice"]
+
+[[actions]]
+id = "add"
+label = "Add a bookmark"
+role = "operator"
+confirm = "Add {title}?"
+audit = { verb = "bookmark.add", target = "bookmark {title}" }
+```
+
+Check it as you go, without a server:
+
+```sh
+paapeos app validate .
+```
+
+A broken rule names the field, and the command exits with 6:
+`manifest field actions[0].params[1].max_length must be from 1 to 1024`.
+
+## 3. Answer the protocol
+
+Implement [`App`] for a type of yours. Only `manifest` is required; every
+other method answers "nothing" until you write it. The router has already
+checked the secret when a method is called.
+
+```rust
+impl App for Bookmarks {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    async fn screen(&self, caller: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+        // Blocks, in the reader's language (caller.lang).
+    }
+
+    async fn action(&self, _: &Caller, action: &str, request: ActionRequest)
+        -> Result<ActionAnswer, AppError> {
+        // Already checked and audited by paapeOS; request.text("title").
+    }
+
+    async fn events(&self, _: &Caller, after: &str) -> Result<EventsAnswer, AppError> {
+        Ok(self.events.page(after))
+    }
+}
+```
+
+| Method | When paapeOS calls it | Answer |
+|---|---|---|
+| `screen` | a person opens a widget | `ScreenAnswer::new(blocks)`: only the block kinds the widget declares are kept |
+| `action` | an operator runs a granted action | `ActionAnswer::succeeded(..)` or `::failed(..)`; a retry with the same `request_id` gets the first answer, without calling you again |
+| `events` | at most once a minute | `EventLog::page(after)`: an `EventLog` keeps the cursor for you |
+| `search` | a person searches | `SearchAnswer`, of the kinds `[search]` declares |
+| `healthy` | the `[health]` path | `true` by default |
+
+The blocks are the core's own (`paapeos_app_sdk::ui`), so what you send is
+exactly what every front end draws. Send data, not markup: paapeOS drops
+forms, commands and anything that is not `http` or `https`.
+
+## 4. Run it
+
+```sh
+PAAPEOS_APP_SECRET=dev PAAPEOS_APP_ADDRESS=127.0.0.1:8080 cargo run
+```
+
+`main` reads the manifest with `include_str!`, the secret with
+`Secret::from_env()`, and calls `paapeos_app_sdk::run`. In production, use
+`PAAPEOS_APP_SECRET_FILE`: the file is read again at each call, so the app
+can start before it is installed and pick the secret up when it is written.
+
+## 5. Check it
+
+```sh
+PAAPEOS_APP_SECRET=dev paapeos app check http://127.0.0.1:8080
+```
+
+`check` asks every route the manifest declares and reads each answer as
+paapeOS would:
+
+```text
+✓ manifest — bookmarks 0.1.0 is a valid manifest (http entry; ...)
+✓ entry — served over HTTP (paapeos-app/1)
+✓ health — /healthz answered HTTP 200
+✓ secret (no secret) — refused with HTTP 401
+✓ secret (a wrong secret) — refused with HTTP 401
+✓ screen bookmarks — 1 block(s)
+✓ events — no events yet
+✓ search — 0 result(s) for "aa"
+· action add — not called: an action changes something; run it from paapeOS once installed
+```
+
+It never runs an action. It exits with 6 when a check fails, so it fits a
+CI job of the app's own.
+
+## 6. Install it
+
+On the server, allow the app's address and turn apps on
+(`[app_platform] allowed_hosts = ["192.0.2.40:8080"]`), then, as an
+operator:
+
+```sh
+paapeos app install --endpoint http://192.0.2.40:8080 --grant-action add --grant-notify
+```
+
+Write the secret it prints where `PAAPEOS_APP_SECRET_FILE` points. Then:
+
+```sh
+paapeos app screen bookmarks bookmarks
+paapeos app run bookmarks add --param title=Docs --param url=https://docs.example.org/
+paapeos app search doc
+```
+
+## 7. Keep it working across releases
+
+- Check what the server offers before using it: `GET /api/v1/version`
+  answers `api`, `min_client` and `features`; decide by feature, not by
+  version number ([compatibility](../reference/compatibility.md)).
+- Within v1 the protocol and the blocks only grow: an unknown block or cell
+  from a newer server is read as `Unknown`, never as an error.
+- Raise `app.version` in the manifest for each release, and
+  `paapeos app update bookmarks` on the server.
+
+[`App`]: ../../crates/paapeos-app-sdk/src/router.rs

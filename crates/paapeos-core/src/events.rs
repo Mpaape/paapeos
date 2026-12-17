@@ -23,7 +23,7 @@ use std::fmt;
 /// the workspace must learn it. A kind a newer server or state file writes
 /// that this build does not know is read as [`EventKind::Unknown`], so one
 /// such event never stops a page, a stream or the notification centre.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
     /// A service or an app went from one health to another.
@@ -169,7 +169,7 @@ impl EventKind {
 }
 
 /// One event of the log.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Event {
     /// Its place in the log, from 1, never reused.
     pub seq: u64,
@@ -271,7 +271,7 @@ pub const SUBSCRIPTIONS_MAX: usize = 64;
 
 /// One notification of one person: an event they subscribed to, and
 /// whether they read it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Notification {
     /// Its id: the event's sequence number, unique per person.
     pub id: u64,
@@ -282,7 +282,7 @@ pub struct Notification {
 }
 
 /// A page of the event log.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EventPage {
     /// The events after the cursor asked for, oldest first.
     pub events: Vec<Event>,

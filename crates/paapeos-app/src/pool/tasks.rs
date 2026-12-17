@@ -2,7 +2,7 @@
 
 use super::{
     actions, attempt_changes, conflict, printable, provider, refused, store_error, Pool, PoolError,
-    RETRIES,
+    SubmitPlan, RETRIES,
 };
 use paapeos_core::api::pool::{
     PoolRefusalKind, TaskChanged, TaskDetail, TaskList, TaskLogChunk, TaskLogs, TaskSubmitted,
@@ -112,6 +112,90 @@ impl Pool {
                 Err(error)
             }
         }
+    }
+
+    /// What submitting `request` would do now, changing nothing and
+    /// recording nothing: the same checks as [`Pool::submit`] (an operator,
+    /// a valid request, a profile that admits it), then one pass of the
+    /// pure scheduler ([`plan`](paapeos_core::pool::plan)) over the
+    /// machines and the queue as the store holds them, with the request
+    /// queued last. The answer names the machine it would go to, or why it
+    /// would wait, with every machine's verdict.
+    ///
+    /// # Errors
+    ///
+    /// [`PoolRefusalKind::Policy`] for a caller who is not an operator or a
+    /// profile that refuses the request, [`PoolRefusalKind::Invalid`], and
+    /// [`PoolError::Unavailable`] when the store cannot be read. None is
+    /// audited: a dry run changes nothing.
+    pub async fn dry_run_submit(
+        &self,
+        actor: &Principal,
+        request: TaskRequest,
+    ) -> Result<SubmitPlan, PoolError> {
+        use paapeos_core::pool::{plan, Holding, PoolView};
+        if !actor.role.may_act() {
+            return Err(refused(
+                PoolRefusalKind::Policy,
+                "only an operator may submit tasks",
+            ));
+        }
+        request
+            .validate()
+            .map_err(|error| refused(PoolRefusalKind::Invalid, error.to_string()))?;
+        let requirements = self
+            .settings
+            .profile(&request.profile)
+            .and_then(|profile| profile.admit(&request))
+            .map_err(|error| refused(PoolRefusalKind::Policy, error.to_string()))?;
+        let now = self.now();
+        let machines = self.store.machines().await.map_err(provider)?;
+        let attempts = self.store.active_attempts().await.map_err(provider)?;
+        let holdings = Holding::all(&attempts);
+        let query = TaskQuery {
+            active_only: true,
+            before: None,
+            limit: usize::MAX,
+        };
+        let mut tasks = self.store.tasks(query).await.map_err(provider)?;
+        let id = TaskId(tasks.iter().map(|task| task.id.0).max().unwrap_or(0) + 1);
+        tasks.push(Task::new(id, request, requirements, &actor.name, now));
+        let timing = self.settings.timing;
+        let reconciled_since = self.reconciled_since;
+        let decided = tokio::task::spawn_blocking(move || {
+            let view = PoolView {
+                machines: &machines,
+                holdings: &holdings,
+                now,
+                timing: &timing,
+                reconciled_since,
+            };
+            plan(&tasks, &view)
+        })
+        .await
+        .map_err(|error| PoolError::Unavailable(format!("the scheduler's pass failed: {error}")))?;
+        if let Some((_, placement)) = decided.placements.into_iter().find(|(task, _)| *task == id) {
+            return Ok(SubmitPlan {
+                machine: Some(placement.machine),
+                reason: format!(
+                    "the scheduler would place it on machine {} now",
+                    placement.machine
+                ),
+                verdicts: placement.verdicts,
+            });
+        }
+        let (reason, verdicts) = match decided.waiting.into_iter().find(|(task, _)| *task == id) {
+            Some((_, waiting)) => (
+                format!("it would wait: {}", waiting.summary()),
+                waiting.verdicts,
+            ),
+            None => ("it would wait behind the queue".to_string(), Vec::new()),
+        };
+        Ok(SubmitPlan {
+            machine: None,
+            reason,
+            verdicts,
+        })
     }
 
     /// An operator cancels a task. One that waits, or whose attempt was

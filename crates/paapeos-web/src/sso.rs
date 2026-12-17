@@ -12,6 +12,7 @@
 //! client_secret_file = "/run/secrets/paapeos/oidc-client-secret"
 //! operator_groups = ["lab-admins"]
 //! viewer_groups = ["family"]
+//! member_groups = ["kids"]
 //! ```
 
 use paapeos_app::sso::{RoleMapping, SsoConfig};
@@ -54,6 +55,10 @@ pub struct OidcSettings {
     /// Values of the role claim that make someone a viewer.
     #[serde(default)]
     pub viewer_groups: Vec<String>,
+    /// Values of the role claim that make someone a member: a person who
+    /// sees only the sections, apps and actions shown to members (ADR 22).
+    #[serde(default)]
+    pub member_groups: Vec<String>,
     /// The claim that names the person. `preferred_username` by default;
     /// the subject when it is missing.
     #[serde(default = "default_name_claim")]
@@ -193,10 +198,14 @@ impl OidcSettings {
                 .filter(|group| !group.is_empty())
                 .collect()
         };
-        let (operator, viewer) = (groups(&self.operator_groups), groups(&self.viewer_groups));
-        if operator.is_empty() && viewer.is_empty() {
+        let (operator, viewer, member) = (
+            groups(&self.operator_groups),
+            groups(&self.viewer_groups),
+            groups(&self.member_groups),
+        );
+        if operator.is_empty() && viewer.is_empty() && member.is_empty() {
             return Err(
-                "auth.oidc lists no operator_groups and no viewer_groups: nobody could sign in"
+                "auth.oidc lists no operator_groups, viewer_groups nor member_groups: nobody could sign in"
                     .to_string(),
             );
         }
@@ -236,6 +245,7 @@ impl OidcSettings {
                 claim: self.role_claim.trim().to_string(),
                 operator,
                 viewer,
+                member,
             },
             userinfo: self.userinfo,
             logout: self.logout,

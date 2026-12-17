@@ -29,11 +29,26 @@ pub async fn main() -> std::process::ExitCode {
         Err(CliError::OutputClosed) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             if json {
-                let body =
-                    json!({ "error": { "kind": error.kind(), "message": error.to_string() } });
+                // The action catalog's envelope as the server sent it
+                // (docs/reference/errors.md); else the command's own words.
+                let body = match error.envelope() {
+                    Some(envelope) => json!({ "error": envelope }),
+                    None => {
+                        json!({ "error": { "kind": error.kind(), "message": error.to_string() } })
+                    }
+                };
                 let _ = writeln!(stdout, "{}", pretty(&body));
             } else {
                 eprintln!("paapeos: {}", clean(&error.to_string()));
+                if let Some(envelope) = error.envelope() {
+                    eprintln!("  {}", clean(&envelope.hint));
+                    if let Some(needs) = &envelope.needs {
+                        eprintln!("  needs: {}", clean(needs));
+                    }
+                    if let Some(seconds) = envelope.retry_after {
+                        eprintln!("  retry after: {seconds} s");
+                    }
+                }
             }
             std::process::ExitCode::from(error.exit_code())
         }
@@ -53,6 +68,14 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         out.write_all(&script)?;
         out.flush()?;
         return Ok(());
+    }
+    if let Command::Docs { slug } = &cli.command {
+        return docs(slug.as_deref(), cli.global.json, out);
+    }
+    if let Command::App { command } = &cli.command {
+        if crate::app_dev::is_offline(command) {
+            return crate::app_dev::run(command, cli.global.json, out).await;
+        }
     }
     if let Command::Man { dir } = &cli.command {
         std::fs::create_dir_all(dir)?;
@@ -124,7 +147,26 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             }
         }
         Command::Alerts => alerts(&client, &mut ctx).await,
-        Command::Audit { limit } => audit(&client, *limit, &mut ctx).await,
+        Command::Audit {
+            limit,
+            actor,
+            action,
+            target,
+            since,
+            outcome,
+        } => {
+            let filter = paapeos_core::model::AuditFilter {
+                actor: actor.clone(),
+                action: action.clone(),
+                target: target.clone(),
+                since: since.clone(),
+                outcome: outcome.clone(),
+            };
+            audit(&client, *limit, &filter, &mut ctx).await
+        }
+        Command::Agents {
+            command: Some(command),
+        } => agents(&client, command, &mut ctx).await,
         Command::History { service, limit } => history(&client, service, *limit, &mut ctx).await,
         Command::Whoami => whoami(&client, settings, &mut ctx).await,
         Command::Sessions { action } => match action {
@@ -132,6 +174,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             SessionsAction::Revoke { id } => revoke_session(&client, id, &mut ctx).await,
         },
         Command::Version => version(&client, &mut ctx).await,
+        Command::Schema => {
+            let schema = client.schema().await?;
+            ctx.json_value(&schema)
+        }
         Command::Ping => {
             let body = client.health().await?;
             if ctx.json {
@@ -162,6 +208,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Actions { command } => {
+            crate::actions::run(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Notifications { command } => {
             crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
         }
@@ -205,7 +254,8 @@ pub fn client(settings: &Settings, texts: &Texts) -> Result<Client, CliError> {
         .ok_or_else(|| CliError::Usage(texts.t("cli.no_server")))?;
     let mut config = ClientConfig::new(url)?
         .with_timeout(settings.timeout)
-        .with_lang(settings.lang);
+        .with_lang(settings.lang)
+        .named("cli");
     if let Some(source) = &settings.token {
         config = config.with_token(source.read()?);
     }
@@ -508,14 +558,16 @@ fn outcome_cell(ctx: &Ctx<'_>, outcome: &AuditOutcome) -> Cell {
     Cell::Status { health, label }
 }
 
-async fn audit(client: &Client, limit: usize, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+async fn audit(
+    client: &Client,
+    limit: usize,
+    filter: &paapeos_core::model::AuditFilter,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let events = client.audit_filtered(limit, filter).await?;
     if ctx.json {
-        let value = client
-            .get_json(&format!("api/v1/audit?limit={limit}"))
-            .await?;
-        return ctx.json_value(&value);
+        return ctx.json_value(&serde_json::to_value(&events).unwrap_or(Value::Null));
     }
-    let events = client.audit(limit).await?;
     if let Some(notice) = section_notice(ctx, "cli.audit", &events) {
         return ctx.blocks(&[notice]);
     }
@@ -523,11 +575,21 @@ async fn audit(client: &Client, limit: usize, ctx: &mut Ctx<'_>) -> Result<(), C
     let rows = events
         .iter()
         .map(|event| {
+            let via = event.via.map_or("", |via| via.slug());
+            let mut target = event.target.clone();
+            if let Some(reason) = &event.reason {
+                // Untrusted: shown as a quotation, never as our own words.
+                target = format!("{target} «{reason}»");
+            }
             vec![
                 Cell::code(&event.at),
-                Cell::text(&event.actor),
+                Cell::text(if via.is_empty() {
+                    event.actor.clone()
+                } else {
+                    format!("{} ({via})", event.actor)
+                }),
                 Cell::text(&event.action),
-                Cell::code(&event.target),
+                Cell::code(target),
                 outcome_cell(ctx, &event.outcome),
             ]
         })
@@ -655,6 +717,48 @@ async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             Role::Muted,
         ),
     ])
+}
+
+/// `paapeos docs`: the reference pages compiled into this program, the
+/// same the server serves at `/api/v1/docs`.
+fn docs(slug: Option<&str>, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
+    let text = match slug {
+        Some(slug) => {
+            let page = paapeos_docs::page(slug).ok_or_else(|| {
+                CliError::Usage(format!(
+                    "no reference page is called {slug:?}; `paapeos docs` lists them"
+                ))
+            })?;
+            if json {
+                pretty(&json!({ "slug": page.slug, "title": page.title, "text": page.text }))
+            } else {
+                page.text.to_string()
+            }
+        }
+        None if json => pretty(&json!({
+            "pages": paapeos_docs::PAGES
+                .iter()
+                .map(|page| json!({ "slug": page.slug, "title": page.title }))
+                .collect::<Vec<_>>()
+        })),
+        None => {
+            let width = paapeos_docs::PAGES
+                .iter()
+                .map(|page| page.slug.len())
+                .max()
+                .unwrap_or(0);
+            paapeos_docs::PAGES
+                .iter()
+                .map(|page| format!("{:width$}  {}\n", page.slug, page.title))
+                .collect()
+        }
+    };
+    out.write_all(text.as_bytes())?;
+    if !text.ends_with('\n') {
+        writeln!(out)?;
+    }
+    out.flush()?;
+    Ok(())
 }
 
 /// Asks a yes-or-no question on the terminal; anything but yes is no.
@@ -1100,6 +1204,109 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
         });
     }
     ctx.blocks(&blocks)
+}
+
+/// `paapeos agents new|list|revoke`: credentials of programs (ADR 22).
+async fn agents(
+    client: &Client,
+    command: &crate::args::AgentsCommand,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    use crate::args::AgentsCommand;
+    match command {
+        AgentsCommand::New {
+            name,
+            kind,
+            role,
+            expires_in_days,
+            reason,
+        } => {
+            let client = client.clone().with_reason(reason.as_deref().unwrap_or(""));
+            let request = paapeos_core::credentials::NewCredential {
+                name: name.clone(),
+                kind: *kind,
+                role: *role,
+                expires_in_days: *expires_in_days,
+            };
+            let issued = client.issue_credential(&request).await?;
+            if ctx.json {
+                return ctx.json_value(&serde_json::to_value(&issued).unwrap_or(Value::Null));
+            }
+            let info = &issued.credential;
+            let text = ctx.texts.fill(
+                "cli.agents.issued",
+                &[
+                    ("name", &info.name),
+                    ("kind", info.kind.slug()),
+                    ("role", info.role.slug()),
+                    ("id", &info.id),
+                ],
+            );
+            ctx.lines(&[Line::of(format!("● {}", clean(&text)), Role::Good)])?;
+            ctx.write(&ctx.t("cli.agents.once"))?;
+            // The token alone on its line, to copy or pipe.
+            ctx.write(&issued.token)
+        }
+        AgentsCommand::List => {
+            let all = client.credentials().await?;
+            if ctx.json {
+                return ctx.json_value(&json!({ "credentials": all }));
+            }
+            let never = ctx.t("credentials.never");
+            let rows = all
+                .iter()
+                .map(|info| {
+                    vec![
+                        Cell::code(&info.id),
+                        Cell::text(format!(
+                            "{} · {}",
+                            info.name,
+                            ctx.t(&format!("role.{}", info.role.slug()))
+                        )),
+                        Cell::text(ctx.t(&format!("kind.{}", info.kind.slug()))),
+                        Cell::text(&info.owner),
+                        Cell::code(info.expires_at.as_deref().unwrap_or(&never)),
+                    ]
+                })
+                .collect();
+            let block = table(
+                ctx,
+                "cli.agents",
+                &[
+                    ("cli.col.id", false),
+                    ("credentials.name", false),
+                    ("credentials.kind", false),
+                    ("credentials.owner", false),
+                    ("sessions.expires", false),
+                ],
+                rows,
+            );
+            let block = empty_or(ctx, block, all.is_empty());
+            ctx.blocks(&[block])
+        }
+        AgentsCommand::Revoke { id, reason } => {
+            let client = client.clone().with_reason(reason.as_deref().unwrap_or(""));
+            let event = client.revoke_credential(id).await?;
+            if ctx.json {
+                ctx.json_value(&serde_json::to_value(&event).unwrap_or(Value::Null))?;
+            } else {
+                let text = ctx.texts.fill("cli.agents.revoked", &[("id", id)]);
+                let role = if event.outcome == AuditOutcome::Succeeded {
+                    Role::Good
+                } else {
+                    Role::Bad
+                };
+                ctx.lines(&[Line::of(format!("● {}", clean(&text)), role)])?;
+            }
+            if event.outcome != AuditOutcome::Succeeded {
+                return Err(CliError::NotDone(format!(
+                    "the revocation {}",
+                    event.outcome.slug()
+                )));
+            }
+            Ok(())
+        }
+    }
 }
 
 /// `paapeos sessions revoke <id>`.

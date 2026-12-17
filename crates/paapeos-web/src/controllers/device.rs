@@ -445,6 +445,10 @@ pub(crate) struct DecideForm {
     /// Present when "Remember that device" is ticked (browsers only).
     #[serde(default)]
     remember: Option<String>,
+    /// The program's name, for a program: it acts as
+    /// `<approver>/<name>` (ADR 22).
+    #[serde(default)]
+    name: String,
 }
 
 /// `GET /device`: the approval page. Shows what asks with the code given,
@@ -515,6 +519,10 @@ pub(crate) async fn decide(
     let remember = form.remember.is_some();
     let decision = match (form.decision.as_str(), form.role.as_str()) {
         ("deny", _) => Decision::Deny,
+        ("approve", "member") => Decision::Approve {
+            role: Role::Member,
+            remember,
+        },
         ("approve", "viewer") => Decision::Approve {
             role: Role::Viewer,
             remember,
@@ -533,7 +541,14 @@ pub(crate) async fn decide(
     };
     let decided = state
         .auth
-        .decide_device(&principal, &session, &form.code, decision, &form.token)
+        .decide_device(
+            &principal,
+            &session,
+            &form.code,
+            decision,
+            &form.token,
+            Some(form.name.as_str()),
+        )
         .await;
     let (status, view) = match decided {
         Ok(()) => (

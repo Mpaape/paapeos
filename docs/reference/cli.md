@@ -144,9 +144,21 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 Only the alerts firing now, by severity. `--json` prints the `alerts` section of `/api/v1/monitoring`.
 
-### `paapeos audit [--limit N]`
+### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
-The audit log, newest first: who did what, to what, when, and how it ended (50 events by default; the server allows at most 1000). `--json`: `/api/v1/audit`.
+The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
+
+### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reason TEXT]`
+
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+
+### `paapeos agents list`
+
+Every credential of a program: id, name and role, kind, who issued it, when it ends. Never a token. Operators only. `--json`: `GET /api/v1/credentials`.
+
+### `paapeos agents revoke <id> [--reason TEXT]`
+
+Revokes a credential: the program's next request is refused, without a restart. Audited, with the reason given. Exit code 4 for no such credential. `--json`: `DELETE /api/v1/credentials/{id}`.
 
 ### `paapeos history <service> [--limit N]`
 
@@ -172,6 +184,14 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
 
+### `paapeos schema`
+
+The JSON Schema (draft 2020-12) of the public JSON types: screens and their blocks, events, sections, the error envelope. Always JSON. The server must announce the `schema` feature; an older one is reported as incompatible (exit code 1, `--json` kind `incompatible`) instead of answering 404. See [compatibility](compatibility.md).
+
+### `paapeos docs [<page>]`
+
+The reference pages, compiled into this program: no server, no token. Without a page, their slugs and titles; with one, its Markdown, such as `paapeos docs compatibility`. A server serves the same pages at `/api/v1/docs/{slug}` and as MCP resources. Exit code 2 for a page that does not exist. `--json`: `{"pages": [{"slug", "title"}]}`, or `{"slug", "title", "text"}`.
+
 ### `paapeos ping`
 
 The liveness probe (`/healthz`), which needs no token. Use it to check the address and the certificate.
@@ -192,6 +212,43 @@ paapeos call restart_workload '{"namespace":"web","kind":"Deployment","name":"si
 ```
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
+
+### `paapeos actions [list|run|operation]`
+
+The [action catalog](api.md#action-catalog) of the server: every action it
+offers now, native and granted to apps, from the server itself, so an action
+created tomorrow runs with this build.
+
+```sh
+paapeos actions                                   # the list: id, role, what it takes
+paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
+paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
+paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
+```
+
+- `run <id> [NAME=VALUE]...` reads each value by the type the catalog gives
+  it (a whole number, `true` or `false`, JSON for a structured value, text);
+  `--arguments` takes them as one JSON object first. An action with a
+  confirmation question asks it `[y/N]`; `--yes` (`-y`) skips it, and
+  without a terminal it is required.
+- `--dry-run` only checks and says what would happen, for the actions that
+  can (`restart_workload`, and `pool_submit`, which names the machine the
+  scheduler would choose); nothing changes and nothing is recorded.
+- `--idempotency-key KEY` runs the action once however often the command is
+  sent again with the same key: the second time prints the first
+  operation.
+- `--wait` asks for the operation until it ends: a restart ends when every
+  replica is ready again. `operation <id>` prints where one of your
+  operations stands.
+
+It prints the operation (`op-... restart_workload: running · ...`), or the
+operation as JSON with `--json`. An operation that failed, was refused or
+ended uncertain exits with code 6. A refusal prints `kind: message` and the
+hint on standard error; with `--json` it prints `{"error": {...}}`, the
+[error envelope](errors.md) as the server sent it. Its exit code follows
+the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
+`not_found` and `unknown_action`, 1 for `unavailable`, 6 for the others.
 
 ### `paapeos login [--device | --prompt]`
 
@@ -273,6 +330,14 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 - `paapeos app search <query>`: asks every app that offers search; the apps that could not answer are listed after the results.
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
+
+### `paapeos app [new|validate|check]`
+
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+
+- `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
+- `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
+- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 
 ### `paapeos sections [<id>]`
 

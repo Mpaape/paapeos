@@ -163,6 +163,11 @@ pub(crate) async fn app(
     ctx: &mut Ctx<'_>,
 ) -> Result<(), CliError> {
     match command {
+        // Writing an app needs no server; `run` answers them before a
+        // client is made, and this keeps `execute` complete.
+        AppCommand::New { .. } | AppCommand::Validate { .. } | AppCommand::Check { .. } => {
+            crate::app_dev::run(command, ctx.json, ctx.out).await
+        }
         AppCommand::List => {
             let list = client.installed_apps().await?;
             if ctx.json {

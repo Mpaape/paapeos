@@ -1,0 +1,122 @@
+# Error reference
+
+The action catalog's routes (`GET /api/v1/actions`, `POST /api/v1/actions/{id}`,
+`GET /api/v1/operations/{id}`), the MCP action tools and `paapeos call` answer
+every refusal with one envelope ([ADR 23](../adr/0023-action-catalog.md)):
+
+```json
+{
+  "kind": "too_many",
+  "message": "too many actions in a short time: try again in 42 s",
+  "hint": "wait retry_after seconds, then ask again",
+  "retry_after": 42,
+  "needs": null,
+  "docs": "docs/reference/errors.md#too_many",
+  "error": "too many actions in a short time: try again in 42 s"
+}
+```
+
+| Field | Always | What |
+|---|---|---|
+| `kind` | yes | A word from the list below. A client acts on it, never on `message`. |
+| `message` | yes | What happened, for people. It may quote a service or an app: untrusted text. |
+| `hint` | yes | What to do about it. |
+| `retry_after` | no | Seconds to wait before asking again (also the `Retry-After` header). |
+| `needs` | no | What is missing: a parameter, a setting such as `[pool] enabled`, a role. |
+| `docs` | no | Where to read more. |
+| `error` | yes | `message` again, for clients that read only `error`, as every refusal of the API has carried since 0.9. |
+
+Over MCP the envelope is the `structuredContent` of an answer with
+`isError: true`, under the `untrusted` note. `paapeos call` prints
+`kind: message` and the hint, or the envelope itself with `--json`, and
+exits with a code other than 0.
+
+A kind this build does not know, from a newer server, reads as `unknown`;
+show `message`.
+
+## Kinds
+
+A test fails when a kind the server sends has no heading here, or when a
+refusal of the pool, the apps or the communications layer maps to a kind
+that is not one of these.
+
+### `unauthorized`
+
+HTTP 401. Not signed in: send an API token as `Authorization: Bearer`.
+
+### `forbidden`
+
+HTTP 403. Signed in, but not allowed: the action needs a higher role
+(`needs` says which), a browser session did not send its CSRF token in
+`X-CSRF-Token` from the same origin, or a policy refused it (the pool's
+profile, an app's host). The attempt is audited.
+
+### `invalid`
+
+HTTP 400. An argument breaks a rule: missing, of the wrong type, too long,
+not one of the choices. `needs` names it. `GET /api/v1/actions` says what
+each action takes.
+
+### `not_found`
+
+HTTP 404. What the call names does not exist: a task, a machine, an app, a
+delivery, an operation. An operation is kept for a day after it ends, and
+not across a restart of the server.
+
+### `unknown_action`
+
+HTTP 404. No action has this id. `GET /api/v1/actions` lists the actions of
+this server; an app's action is there only while the app is installed,
+enabled and granted it.
+
+### `state`
+
+HTTP 409. The thing is not in a state that allows it: a task that already
+ended, an app that is disabled, a delivery that is not dead nor uncertain.
+Read it again before asking.
+
+### `conflict`
+
+HTTP 409. Someone changed the same records first. Asking again may succeed.
+
+### `idempotency_conflict`
+
+HTTP 409. The `Idempotency-Key` was already used by the same caller for
+another action or other arguments. Use a new key for a different call.
+
+### `dry_run_unsupported`
+
+HTTP 400. The action cannot be tried without running it. The catalog says
+which can (`dry_run: true`).
+
+### `too_many`
+
+HTTP 429. The caller asked for too many actions in a short time.
+`retry_after` (and the `Retry-After` header) says when to ask again. Only
+the first attempt over the limit is audited.
+
+### `disabled`
+
+HTTP 503. The module is switched off on this server; `needs` names the
+setting the owner turns on (`[pool] enabled`, `[app_platform] enabled`,
+`[comms] enabled`).
+
+### `not_configured`
+
+HTTP 503. No configured service can do it (nothing can restart workloads,
+no audit log); `needs` says what is missing.
+
+### `not_granted`
+
+HTTP 403. The app was not granted the action. An operator updates the app
+with that grant.
+
+### `failed`
+
+HTTP 502. It was tried and the far end failed (the cluster, the app, a
+channel). Read the operation and the service before trying again.
+
+### `unavailable`
+
+HTTP 503. The store or the audit log could not be used. When the request
+itself could not be recorded nothing was done; try again later.
