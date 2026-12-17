@@ -1181,3 +1181,185 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
     }
     screen(tx, Module::Overview, Some(SettingsPart::History), blocks)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::Principal;
+    use paapeos_core::presentation::i18n::I18n;
+    use paapeos_core::service::TokenUse;
+
+    fn with<R>(role: Role, run: impl FnOnce(&Texts) -> R) -> R {
+        let i18n = I18n::load().unwrap();
+        let caller = Principal {
+            name: "someone".into(),
+            role,
+        };
+        run(&Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Lab",
+            adapters: &[],
+            caller: Some(&caller),
+        })
+    }
+
+    fn plex() -> AdapterInfo {
+        AdapterInfo {
+            name: "plex".into(),
+            summary: "Media".into(),
+            capabilities: vec![Capability::Media],
+            needs_url: true,
+            options: vec!["ca_file".into(), "library".into()],
+            token: TokenUse::Required,
+        }
+    }
+
+    fn films() -> ServiceRow {
+        let mut entry = ServiceEntry {
+            id: "films".into(),
+            adapter: "plex".into(),
+            url: Some("http://192.0.2.20:32400".into()),
+            token_file: Some("/etc/paapeos/plex.token".into()),
+            ..ServiceEntry::default()
+        };
+        entry.options.insert(
+            "ca_file".into(),
+            toml::Value::String("/etc/paapeos/ca.pem".into()),
+        );
+        entry
+            .options
+            .insert("library".into(), toml::Value::String("Films".into()));
+        ServiceRow {
+            entry,
+            health: Some(Health::Up),
+        }
+    }
+
+    fn forms(screen: &Screen) -> Vec<&Block> {
+        screen
+            .blocks
+            .iter()
+            .filter(|block| matches!(block, Block::Form { .. }))
+            .collect()
+    }
+
+    fn buttons(screen: &Screen) -> usize {
+        let json = serde_json::to_string(screen).unwrap();
+        json.matches("\"type\":\"command\"").count()
+    }
+
+    #[test]
+    fn a_credential_file_is_never_filled_in_and_every_change_carries_the_version() {
+        let file = toml::Table::new();
+        let current = Version {
+            version: 7,
+            ..Version::empty()
+        };
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let screen = with(Role::Operator, |tx| {
+            service(tx, &basis, &films(), Some(&plex()), true)
+        });
+        let [Block::Form {
+            fields, command, ..
+        }] = forms(&screen)[..]
+        else {
+            panic!("one form: {screen:?}");
+        };
+        let value = |name: &str| {
+            fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| field.value.clone())
+        };
+        assert_eq!(value("token_file").as_deref(), Some(""));
+        assert_eq!(value("options.ca_file").as_deref(), Some(""));
+        assert_eq!(value("options.library").as_deref(), Some("Films"));
+        assert_eq!(value("url").as_deref(), Some("http://192.0.2.20:32400"));
+        let Command::Call { action, arguments } = command else {
+            panic!("{command:?}");
+        };
+        assert_eq!(action, SETTINGS_SERVICE);
+        assert_eq!(arguments["version"], json!(7));
+        // The details name the files, never what they hold.
+        let text = serde_json::to_string(&screen).unwrap();
+        assert!(text.contains("/etc/paapeos/plex.token"));
+    }
+
+    #[test]
+    fn a_viewer_reads_and_gets_no_form_nor_button() {
+        let file: toml::Table = toml::from_str("[server]\ndefault_lang = \"es\"\n").unwrap();
+        let current = Version {
+            version: 2,
+            overlay: Overlay {
+                default_lang: Some("pt".into()),
+                ..Overlay::default()
+            },
+            ..Version::empty()
+        };
+        let merged = paapeos_core::settings::merge(&file, &current.overlay).unwrap();
+        let basis = Basis {
+            file: &file,
+            merged: &merged,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let sections = [SectionRow {
+            id: "media".into(),
+            name: "Media".into(),
+            order: 30,
+            hidden: false,
+        }];
+        for role in [Role::Viewer, Role::Operator] {
+            let screen = with(role, |tx| {
+                interface(tx, &basis, Lang::Pt, "auto", false, &sections)
+            });
+            let text = serde_json::to_string(&screen).unwrap();
+            assert!(text.contains("changed here, over the file"), "{text}");
+            if role == Role::Viewer {
+                assert!(forms(&screen).is_empty());
+                assert_eq!(buttons(&screen), 0);
+            } else {
+                assert_eq!(forms(&screen).len(), 1);
+                // Hide, and back to the file's value.
+                assert!(buttons(&screen) >= 2);
+            }
+        }
+        // Changes off in the file: even an operator only reads.
+        let closed = Basis {
+            enabled: false,
+            ..basis
+        };
+        let screen = with(Role::Operator, |tx| {
+            interface(tx, &closed, Lang::Pt, "auto", false, &sections)
+        });
+        assert!(forms(&screen).is_empty());
+        assert_eq!(buttons(&screen), 0);
+    }
+
+    #[test]
+    fn an_overlay_that_is_not_applied_says_why() {
+        let file = toml::Table::new();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: Some("services.metrics: no [[services]] entry of the file has this id"),
+            enabled: true,
+        };
+        let screen = with(Role::Viewer, |tx| index(tx, &basis));
+        let Block::Notice { tone, detail, .. } = &screen.blocks[0] else {
+            panic!("{screen:?}");
+        };
+        assert_eq!(*tone, Tone::Failed);
+        assert!(detail.as_deref().unwrap().contains("services.metrics"));
+    }
+}
