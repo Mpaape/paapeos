@@ -46,6 +46,7 @@ comments, and a test parses it, so it always matches this page.
 | `deadline_seconds` | integer | `3` | Seconds a page waits for its data (at least 1). When they take longer, the page says it is still loading and asks again; the load goes on meanwhile. |
 | `public_url` | string | none | The address people use to reach paapeOS, such as `https://paapeos.example.org`: an `http://` or `https://` address, which may end with a path. Starts the links to approve a device that signs in from another one, and their QR code. Without it they start with the request's `Host`, and `X-Forwarded-Proto` when a reverse proxy sets it. |
 | `trusted_proxies` | list of IP addresses | `[]` | The reverse proxies in front of paapeOS, such as `["192.0.2.1"]`. Only a request from one of them may say in `X-Forwarded-For` where its client is (read from the right, skipping these addresses); any other request is taken to come from the address that opened the connection. Used by device sign-in to show where a request came from and to count its limits. |
+| `shell` | boolean | `false` | The visual shell, a desktop and a phone drawn from the API, at `/shell` ([ADR 27](../adr/0027-visual-shell.md)). Off: every shell route answers 404 and the current interface is unchanged. |
 
 ## `[http]`
 
