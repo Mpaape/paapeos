@@ -5,9 +5,10 @@ use super::*;
 use axum::body::Body;
 use axum::http::Request;
 use paapeos_app::Providers;
+use paapeos_core::network::access::{ConfigFormat, Endpoint};
 use paapeos_core::network::{
-    DnsFilter, FilterStatus, ListKind, LocalRecord, NameCount, NameRule, Protection, QueryEntry,
-    Source,
+    AccessPath, DnsFilter, Enrolment, FilterStatus, ListKind, LocalRecord, NameCount, NameRule,
+    Peer, Protection, QueryEntry, Source,
 };
 use paapeos_core::ports::{AuditLog, ProviderResult};
 use paapeos_store::MemoryStore;
@@ -82,12 +83,57 @@ impl DnsFilter for Filter {
     }
 }
 
+const PRIVATE_KEY: &str = "WG-PRIVATE-KEY-SHOWN-ONCE";
+
+/// A mesh in memory, for these tests only.
+struct Mesh;
+
+#[paapeos_core::async_trait]
+impl AccessPath for Mesh {
+    fn kind(&self) -> paapeos_core::network::AccessKind {
+        paapeos_core::network::AccessKind::Mesh
+    }
+    async fn peers(&self) -> ProviderResult<Vec<Peer>> {
+        Ok(vec![Peer {
+            id: "12".into(),
+            name: "ana-laptop".into(),
+            owner: Some("ana".into()),
+            addresses: vec!["100.64.0.1".into()],
+            online: Some(true),
+            last_seen: Some(1_800_000_000),
+            enabled: true,
+        }])
+    }
+    async fn endpoint(&self) -> ProviderResult<Option<Endpoint>> {
+        Ok(Some(Endpoint {
+            host: "vpn.example.org".into(),
+            addresses: vec!["100.80.0.1".parse().unwrap()],
+        }))
+    }
+    async fn enrol(&self, device: &str) -> ProviderResult<Enrolment> {
+        Ok(Enrolment {
+            device: device.into(),
+            peer: Some("13".into()),
+            format: ConfigFormat::WireguardFile,
+            config: format!("[Interface]\nPrivateKey = {PRIVATE_KEY}\n"),
+            expires: None,
+        })
+    }
+    async fn revoke(&self, _peer: &str) -> ProviderResult<()> {
+        Ok(())
+    }
+}
+
 struct Lab {
     router: Router,
     store: Arc<MemoryStore>,
 }
 
 fn lab(query_log: bool) -> Lab {
+    lab_with(query_log, false)
+}
+
+fn lab_with(query_log: bool, remote_access: bool) -> Lab {
     let raw = format!(
         "mode = \"token\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -103,10 +149,16 @@ fn lab(query_log: bool) -> Lab {
             "Home DNS",
             Arc::new(Filter::default()) as Arc<dyn DnsFilter>,
         )],
+        access: vec![Source::new(
+            "vpn",
+            "Family mesh",
+            Arc::new(Mesh) as Arc<dyn AccessPath>,
+        )],
         ..Providers::default()
     };
     let network = paapeos_core::config::Network {
         query_log,
+        remote_access,
         ..paapeos_core::config::Network::default()
     };
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
@@ -418,4 +470,147 @@ async fn every_front_end_opens_a_filter_and_runs_its_commands() {
     let (status, body) = call(&lab, "POST", "/api/v1/commands", Some(OPERATOR), &form).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(json_of(&body)["target"]["kind"], "network_filter");
+}
+
+fn enrol_body() -> Value {
+    json!({ "action": { "action": "enrol_device", "source": "vpn", "device": "tablet" }, "confirm": true })
+}
+
+#[tokio::test]
+async fn a_device_is_let_in_only_when_the_owner_allows_it_and_its_key_is_shown_once() {
+    let off = lab(false);
+    let (status, body) = call(
+        &off,
+        "POST",
+        "/api/v1/network/actions",
+        Some(OPERATOR),
+        &enrol_body(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("remote_access"));
+    assert!(!body.contains(PRIVATE_KEY));
+    let (_, page) = call(
+        &off,
+        "POST",
+        "/api/v1/ui/open",
+        Some(OPERATOR),
+        &json!({ "kind": "network_access", "source": "vpn" }),
+    )
+    .await;
+    assert!(
+        page.contains("remote_access = true"),
+        "the place says how to turn it on"
+    );
+    assert!(!page.contains("enrol_device"), "and offers no form");
+
+    let lab = lab_with(false, true);
+    let (status, body) = call(
+        &lab,
+        "POST",
+        "/api/v1/network/actions",
+        Some(VIEWER),
+        &enrol_body(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!body.contains(PRIVATE_KEY));
+    let (status, body) = call(
+        &lab,
+        "POST",
+        "/api/v1/network/actions",
+        Some(OPERATOR),
+        &enrol_body(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(json_of(&body)["enrolment"]["config"]
+        .as_str()
+        .unwrap()
+        .contains(PRIVATE_KEY));
+
+    // Through a screen's form: one secret block, to draw once.
+    let form = json!({ "command": { "action": "network_form", "source": "vpn", "form": "enrol_device" },
+        "fields": { "device": "phone" } });
+    let (status, body) = call(&lab, "POST", "/api/v1/commands", Some(OPERATOR), &form).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer = json_of(&body);
+    assert_eq!(answer["screen"]["blocks"][0]["type"], "secret");
+    assert_eq!(answer["screen"]["blocks"][0]["qr"], true);
+
+    // An agent cannot enrol: the key would enter its context.
+    let (_, answer) = call(&lab, "POST", "/mcp", Some(OPERATOR), &json!({ "jsonrpc": "2.0", "id": 3,
+        "method": "tools/call", "params": { "name": "network_act", "arguments": {
+            "action": { "action": "enrol_device", "source": "vpn", "device": "agent-made" }, "confirm": true } } })).await;
+    assert_eq!(json_of(&answer)["result"]["isError"], true);
+    assert!(!answer.contains(PRIVATE_KEY));
+
+    // Nowhere else afterwards.
+    let audit = serde_json::to_string(&lab.store.recent(50).await.unwrap()).unwrap();
+    assert!(audit.contains("network.access.enrol"));
+    assert!(
+        !audit.contains("agent-made"),
+        "the agent's attempt never reached the use case"
+    );
+    let (_, context) = call(
+        &lab,
+        "GET",
+        "/context.md?detail=full",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    let (_, network) = call(&lab, "GET", "/api/v1/network", Some(OPERATOR), &Value::Null).await;
+    for text in [audit, context, network] {
+        assert!(!text.contains(PRIVATE_KEY), "the key was kept: {text}");
+    }
+}
+
+#[tokio::test]
+async fn the_network_screen_counts_devices_and_says_why_a_way_in_cannot_work() {
+    let lab = lab(false);
+    let (_, body) = call(&lab, "GET", "/api/v1/network", Some(VIEWER), &Value::Null).await;
+    let access = &json_of(&body)["access"][0];
+    assert_eq!(access["probe"]["data"]["works"], false);
+    assert_eq!(access["probe"]["data"]["issues"][0]["issue"], "shared_nat");
+    let (_, screen) = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/network",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert!(screen.contains("Devices connected"), "{screen}");
+    assert!(screen.contains("shared NAT"));
+    let (status, place) = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(OPERATOR),
+        &json!({ "kind": "network_access", "source": "vpn" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(place.contains("1 device connected"), "{place}");
+    assert!(
+        place.contains("revoke_peer"),
+        "an operator can take a device out"
+    );
+    let (status, body) = call(&lab, "POST", "/api/v1/network/actions", Some(OPERATOR),
+        &json!({ "action": { "action": "revoke_peer", "source": "vpn", "peer": "12" }, "confirm": true })).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "revoking needs no remote access: {body}"
+    );
+    let (status, _) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/access/nope",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -287,3 +287,122 @@ async fn the_module_lists_each_filter_and_the_detail_is_on_demand() {
     assert!(service.network_filter("nope").await.is_none());
     let _ = ProviderError::Unsupported(String::new());
 }
+
+const SECRET: &str = "PRIVATE-KEY-NEVER-KEPT";
+
+#[derive(Default)]
+struct Mesh {
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AccessPath for Mesh {
+    fn kind(&self) -> paapeos_core::network::AccessKind {
+        paapeos_core::network::AccessKind::Mesh
+    }
+    async fn peers(&self) -> ProviderResult<Vec<paapeos_core::network::Peer>> {
+        Ok(Vec::new())
+    }
+    async fn endpoint(&self) -> ProviderResult<Option<paapeos_core::network::access::Endpoint>> {
+        Ok(Some(paapeos_core::network::access::Endpoint {
+            host: "vpn.example.org".into(),
+            addresses: vec!["192.168.1.9".parse().unwrap()],
+        }))
+    }
+    async fn enrol(&self, device: &str) -> ProviderResult<Enrolment> {
+        self.calls.lock().unwrap().push(format!("enrol {device}"));
+        Ok(Enrolment {
+            device: device.into(),
+            peer: None,
+            format: paapeos_core::network::access::ConfigFormat::Command,
+            config: format!("join --key {SECRET}"),
+            expires: None,
+        })
+    }
+    async fn revoke(&self, peer: &str) -> ProviderResult<()> {
+        self.calls.lock().unwrap().push(format!("revoke {peer}"));
+        Ok(())
+    }
+}
+
+fn with_mesh(remote_access: bool) -> (Service, Arc<Mesh>, Arc<MemoryStore>) {
+    let mesh = Arc::new(Mesh::default());
+    let store = Arc::new(MemoryStore::default());
+    let providers = Providers {
+        access: vec![Source::new(
+            "vpn",
+            "Mesh",
+            mesh.clone() as Arc<dyn AccessPath>,
+        )],
+        ..Providers::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
+        .with_network(NetworkConfig {
+            remote_access,
+            ..NetworkConfig::default()
+        })
+        .with_audit(store.clone());
+    (service, mesh, store)
+}
+
+fn enrol(device: &str) -> ActionRequest {
+    ActionRequest {
+        action: NetworkAction::EnrolDevice {
+            source: "vpn".into(),
+            device: device.into(),
+        },
+        confirm: true,
+    }
+}
+
+#[tokio::test]
+async fn enrolling_is_off_by_default_and_revoking_is_not() {
+    let (service, mesh, _) = with_mesh(false);
+    let operator = who(Role::Operator);
+    let refused = service
+        .network_act(&operator, enrol("phone"))
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused.event.outcome, AuditOutcome::Refused(ref why) if why.contains("remote_access"))
+    );
+    assert!(refused.enrolment.is_none());
+    let revoke = ActionRequest {
+        action: NetworkAction::RevokePeer {
+            source: "vpn".into(),
+            peer: "12".into(),
+        },
+        confirm: true,
+    };
+    let revoked = service.network_act(&operator, revoke).await.unwrap();
+    assert_eq!(revoked.event.outcome, AuditOutcome::Succeeded);
+    assert_eq!(*mesh.calls.lock().unwrap(), vec!["revoke 12"]);
+}
+
+#[tokio::test]
+async fn an_enrolment_is_given_once_and_its_secret_is_never_kept() {
+    let (service, mesh, store) = with_mesh(true);
+    let operator = who(Role::Operator);
+    let bad = service
+        .network_act(&operator, enrol("my phone"))
+        .await
+        .unwrap();
+    assert!(matches!(bad.event.outcome, AuditOutcome::Refused(_)));
+    let answer = service
+        .network_act(&operator, enrol("phone"))
+        .await
+        .unwrap();
+    assert_eq!(answer.event.outcome, AuditOutcome::Succeeded);
+    assert!(answer.enrolment.unwrap().config.contains(SECRET));
+    assert_eq!(*mesh.calls.lock().unwrap(), vec!["enrol phone"]);
+    let audit = serde_json::to_string(&store.recent(20).await.unwrap()).unwrap();
+    assert!(audit.contains("network.access.enrol"));
+    assert!(!audit.contains(SECRET), "the secret reached the audit log");
+    let network = serde_json::to_string(&service.network().await).unwrap();
+    assert!(!network.contains(SECRET));
+    let probe = &service.network().await.access[0].probe;
+    assert!(
+        !probe.ready().unwrap().works,
+        "a private address cannot work from outside"
+    );
+}

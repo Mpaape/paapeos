@@ -661,6 +661,33 @@ pub enum NetCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// One way into the lab from outside: its devices and whether it can
+    /// work from outside, with why not.
+    Access {
+        /// The service id.
+        id: String,
+    },
+    /// Let a device in (operators; only when the server allows it). Prints
+    /// its configuration, with its key, once: paapeOS keeps no copy.
+    Enrol {
+        /// The way in's service id.
+        source: String,
+        /// The device's name: letters, digits, - and _.
+        device: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Take a device out: it cannot come in any more (operators).
+    Revoke {
+        /// The way in's service id.
+        source: String,
+        /// The device's peer id, as `paapeos net access` lists it.
+        peer: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// Take a name off the allow and block lists (operators).
     Unlist {
         /// The filter's service id.
@@ -678,7 +705,10 @@ impl NetCommand {
     #[must_use]
     pub fn yes(&self) -> bool {
         match self {
-            NetCommand::Filter { .. } | NetCommand::Queries { .. } => false,
+            NetCommand::Filter { .. } | NetCommand::Queries { .. } | NetCommand::Access { .. } => {
+                false
+            }
+            NetCommand::Enrol { yes, .. } | NetCommand::Revoke { yes, .. } => *yes,
             NetCommand::Pause { yes, .. }
             | NetCommand::Resume { yes, .. }
             | NetCommand::AddRecord { yes, .. }

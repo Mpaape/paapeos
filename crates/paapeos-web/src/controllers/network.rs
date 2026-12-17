@@ -29,6 +29,14 @@ pub(crate) async fn filter(State(state): State<Shared>, Path(id): Path<String>) 
     }
 }
 
+/// `GET /api/v1/network/access/{id}`.
+pub(crate) async fn access(State(state): State<Shared>, Path(id): Path<String>) -> Response {
+    match state.service.network_access(&id).await {
+        Some(view) => Json(view).into_response(),
+        None => error(StatusCode::NOT_FOUND, "no way into the lab has that id"),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct QueryParams {

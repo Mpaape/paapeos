@@ -2,6 +2,8 @@
 //! first, in a sentence ("Everything is being filtered"), then a row per
 //! source, and the details of a source on demand, as a place of its own.
 
+pub mod access;
+
 use super::Texts;
 use paapeos_core::model::{Health, Module};
 use paapeos_core::network::action::NetworkForm;
@@ -197,6 +199,27 @@ fn map<T>(data: &Section<T>, ready: impl FnOnce(&T) -> Block) -> Section<Block> 
         Section::NotConfigured => Section::NotConfigured,
         Section::Failed(error) => Section::Failed(error.clone()),
     }
+}
+
+/// Every network service on the Network screen: one hero over the filters
+/// and the ways in, then a table of each. Nothing when none is configured.
+#[must_use]
+pub fn services(
+    tx: &Texts,
+    filter_views: &[FilterView],
+    access_views: &[paapeos_core::network::AccessView],
+    may_act: bool,
+) -> Vec<Block> {
+    let mut blocks = filters(tx, filter_views, may_act);
+    if access_views.is_empty() {
+        return blocks;
+    }
+    match blocks.first_mut() {
+        Some(Block::Hero { facts, .. }) => facts.push(access::fact(tx, access_views)),
+        _ => blocks.push(access::hero(tx, access_views)),
+    }
+    blocks.push(access::table(tx, access_views));
+    blocks
 }
 
 fn list_label(tx: &Texts, list: ListKind) -> String {

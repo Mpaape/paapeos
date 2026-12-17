@@ -387,11 +387,16 @@ async fn network(
     principal: &Principal,
     act: paapeos_core::network::NetworkAction,
 ) -> Ran {
-    use paapeos_core::network::{ActionRequest, NetworkAction};
+    use paapeos_core::network::{ActionAnswer as ActionAnswerParts, ActionRequest, NetworkAction};
     let back = match &act {
         NetworkAction::PauseFiltering { .. } | NetworkAction::ResumeFiltering { .. } => {
             Target::Module {
                 module: Module::Network,
+            }
+        }
+        NetworkAction::EnrolDevice { source, .. } | NetworkAction::RevokePeer { source, .. } => {
+            Target::NetworkAccess {
+                source: source.clone(),
             }
         }
         other => Target::NetworkFilter {
@@ -403,6 +408,14 @@ async fn network(
         confirm: true,
     };
     match state.service.network_act(principal, request).await {
+        // A new device's configuration: drawn once, from this answer only.
+        Ok(ActionAnswerParts {
+            enrolment: Some(enrolment),
+            ..
+        }) => Ran::Screen(
+            StatusCode::OK,
+            paapeos_app::screens::network::access::enrolled(tx, &enrolment),
+        ),
         Ok(answer) if answer.event.outcome == AuditOutcome::Succeeded => Ran::Done(back),
         Ok(answer) => {
             let (tone, key, reason) = describe(&answer.event);

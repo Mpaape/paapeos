@@ -153,13 +153,23 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::EnrolmentForm => Some("/pool/enrol".to_string()),
         // A service id is lowercase letters, digits and hyphens; anything
         // else is no place of this server.
-        Target::NetworkFilter { source } => (!source.is_empty()
-            && source
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-        .then(|| format!("/network/filters/{source}")),
+        Target::NetworkFilter { source } => {
+            service_id(source).then(|| format!("/network/filters/{source}"))
+        }
+        Target::NetworkAccess { source } => {
+            service_id(source).then(|| format!("/network/access/{source}"))
+        }
         _ => None,
     }
+}
+
+/// Whether `id` can be a service's id: lowercase letters, digits and
+/// hyphens. Anything else is no place of this server.
+fn service_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// Every route the server answers, in the order they are listed.
@@ -238,6 +248,13 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators",
             || get(pages::network_filter),
+        ),
+        route(
+            "GET",
+            "/network/access/{id}",
+            Page,
+            "One way into the lab from outside: whether it can work, its devices, and letting one in (operators)",
+            || get(pages::network_access),
         ),
         route(
             "GET",
@@ -831,6 +848,13 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/api/v1/network/access/{id}",
+            Api,
+            "One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not",
+            || get(network::access),
+        ),
+        route(
+            "GET",
             "/api/v1/network/filters/{id}/queries",
             Api,
             "What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited",
@@ -841,7 +865,7 @@ pub fn catalog() -> Vec<Route> {
             "POST",
             "/api/v1/network/actions",
             Api,
-            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name; operator only, audited",
+            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited",
             || post(network::act),
         )
         .with(Access::Act),

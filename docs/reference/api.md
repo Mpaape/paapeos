@@ -53,6 +53,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
@@ -180,8 +181,9 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/api/v1/network/filters/{id}` | api | read | One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases |
+| `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
 | `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
-| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name; operator only, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
@@ -347,8 +349,12 @@ curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: appl
 | `add_record`, `remove_record` | `source`, `name`, `answer` (an IP address) | a name the filter answers itself |
 | `list_name` | `source`, `name`, `list` (`allow` or `block`) | a name never, or always, blocked |
 | `unlist_name` | `source`, `name` | back to what the lists say |
+| `enrol_device` | `source`, `device` (letters, digits, `-`, `_`) | let a new device in through a way in from outside; **refused unless `[network] remote_access = true`** |
+| `revoke_peer` | `source`, `peer` (its id, as `GET /api/v1/network/access/{id}` lists it) | take a device out; always allowed |
 
 The answer is `{"event": <audit event>}` with the statuses of a restart: 200 done, 403 refused (not an operator, not confirmed, an unknown source, a name that is not a plain DNS name, an answer that is not an IP address), 502 failed at the service, 429 too many actions, 503 no audit log. Names are written to the audit log as given; nothing from a query log ever is.
+
+A successful `enrol_device` also answers `"enrolment": {"device", "peer"?, "format", "config", "expires"?}`: `config` holds the device's secret (a WireGuard file with its private key, or a `tailscale up` command with a single-use key). It is in this answer and nowhere else: paapeOS does not store it, log it or audit it, and the MCP tool `network_act` refuses to enrol, so it never reaches an agent. The web page shows it once, as text and as a QR code.
 
 ### `GET /api/v1/network/filters/{id}/queries?limit=50`
 

@@ -62,7 +62,7 @@ const COMMS: &str = "no screen yet; paapeos comms, which asks first before it se
 
 /// Why the network services act from the command only.
 const NETWORK: &str =
-    "the Network tab shows every filter; details and actions with paapeos net, which asks first";
+    "the Network tab shows every filter and way in; details and actions with paapeos net, which asks first";
 
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
@@ -78,6 +78,12 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/network/filters/{id}",
         "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/network/access/{id}",
+        "net access",
         Tui::Gap(NETWORK),
     ),
     entry(
@@ -423,6 +429,12 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/network/filters/{id}",
         "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/access/{id}",
+        "net access",
         Tui::Gap(NETWORK),
     ),
     entry(

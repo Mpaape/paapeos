@@ -1129,7 +1129,8 @@ impl Service {
                 let data = self.network().await;
                 let mut screen = screens::network(tx, &data);
                 let may_act = self.may_act_on_network(tx.caller);
-                let mut blocks = screens::network::filters(tx, &data.filters, may_act);
+                let mut blocks =
+                    screens::network::services(tx, &data.filters, &data.access, may_act);
                 blocks.append(&mut screen.blocks);
                 screen.blocks = blocks;
                 screen

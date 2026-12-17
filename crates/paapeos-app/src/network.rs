@@ -166,6 +166,22 @@ impl Service {
         ))
     }
 
+    /// The place of one way in, as a screen; `None` when none has the id
+    /// `id`.
+    pub async fn network_access_screen(
+        &self,
+        id: &str,
+        tx: &crate::screens::Texts<'_>,
+    ) -> Option<paapeos_core::presentation::ui::Screen> {
+        let view = self.network_access(id).await?;
+        Some(crate::screens::network::access::place(
+            tx,
+            &view,
+            self.may_act_on_network(tx.caller),
+            self.network.remote_access,
+        ))
+    }
+
     /// Whether `caller` may act on the network services: an operator, with
     /// an audit log to record it.
     #[must_use]

@@ -91,6 +91,9 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
                 NetworkAction::UnlistName { name, .. } => {
                     cx.t("network.ask_unlist").replace("{name}", name)
                 }
+                NetworkAction::RevokePeer { peer, .. } => cx
+                    .t("network.ask_revoke")
+                    .replace("{name}", subject.unwrap_or(peer)),
                 other => cx
                     .t("network.ask_other")
                     .replace("{source}", other.source()),
@@ -654,6 +657,20 @@ mod tests {
     use crate::prefs::{Prefs, Theme};
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use paapeos_core::presentation::ui::{Column, Status};
+
+    #[test]
+    fn a_secret_is_shown_as_text_and_as_a_qr_code() {
+        let block = Block::Secret {
+            title: "Configuration for phone".into(),
+            note: "Shown once".into(),
+            text: "[Interface]\nPrivateKey = KEY".into(),
+            qr: true,
+        };
+        let html = with_cx(None, |cx| super::block(cx, &block).into_string());
+        assert!(html.contains("<svg"), "{html}");
+        assert!(html.contains("PrivateKey = KEY"));
+        assert!(html.contains("Shown once"));
+    }
 
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();

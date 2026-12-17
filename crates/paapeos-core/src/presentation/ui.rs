@@ -491,6 +491,12 @@ pub enum Target {
         /// The filter's service id.
         source: String,
     },
+    /// One way into the lab from outside: its devices, whether it can
+    /// work, and enrolling (ADR 28).
+    NetworkAccess {
+        /// The service id.
+        source: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

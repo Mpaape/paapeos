@@ -159,6 +159,17 @@ pub(crate) async fn place_screen(
     if let Target::Module { module } = target {
         return Some((StatusCode::OK, state.service.screen(*module, tx).await));
     }
+    if let Target::NetworkAccess { source } = target {
+        return Some(
+            match state.service.network_access_screen(source, tx).await {
+                Some(screen) => (StatusCode::OK, screen),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    paapeos_app::screens::network::access::not_found(tx),
+                ),
+            },
+        );
+    }
     if let Target::NetworkFilter { source } = target {
         return Some(
             match state.service.network_filter_screen(source, tx).await {
@@ -240,6 +251,24 @@ pub(crate) async fn network_filter(
         &cx,
         &Target::NetworkFilter { source: id },
         false,
+    )
+    .await
+}
+
+/// `GET /network/access/{id}`: one way into the lab from outside.
+pub(crate) async fn network_access(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Network));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::NetworkAccess { source: id },
+        true,
     )
     .await
 }

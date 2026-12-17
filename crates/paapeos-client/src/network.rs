@@ -3,7 +3,7 @@
 
 use crate::apps::encode;
 use crate::{Client, ClientError};
-use paapeos_core::network::{ActionAnswer, ActionRequest, FilterDetail, QueryEntry};
+use paapeos_core::network::{AccessView, ActionAnswer, ActionRequest, FilterDetail, QueryEntry};
 use reqwest::Method;
 use serde::Deserialize;
 
@@ -29,6 +29,17 @@ impl Client {
     /// Any [`ClientError`]; [`ClientError::NotFound`] for an unknown id.
     pub async fn network_filter(&self, id: &str) -> Result<FilterDetail, ClientError> {
         self.get(&format!("api/v1/network/filters/{}", encode(id)))
+            .await
+    }
+
+    /// `GET /api/v1/network/access/{id}`: one way in, its devices and
+    /// whether it can work from outside.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::NotFound`] for an unknown id.
+    pub async fn network_access(&self, id: &str) -> Result<AccessView, ClientError> {
+        self.get(&format!("api/v1/network/access/{}", encode(id)))
             .await
     }
 

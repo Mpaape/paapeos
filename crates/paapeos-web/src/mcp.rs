@@ -67,7 +67,7 @@ pub const TOOLS: [Tool; 23] = [
     tool(
         "network",
         "Network",
-        "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts.",
+        "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts; every way in from outside with its devices and whether it can work.",
     ),
     tool(
         "monitoring",
@@ -348,7 +348,7 @@ pub const PERSON_TOOLS: [PersonTool; 12] = [
     PersonTool {
         name: "network_act",
         title: "Act on a network service",
-        description: "Pause or resume filtering, add or remove a local record, allow, block or unlist a name. Use it only when the owner asked, and set confirm only once they agreed. Operators only; audited and limited. Returns the audit event.",
+        description: "Pause or resume filtering, add or remove a local record, allow, block or unlist a name, take a device out of a way in (revoke_peer {source, peer}). Never enrols a device: its key must not reach an agent. Use it only when the owner asked, and set confirm only once they agreed. Operators only; audited and limited. Returns the audit event.",
         schema: || json!({
             "type": "object",
             "properties": {
@@ -356,7 +356,8 @@ pub const PERSON_TOOLS: [PersonTool; 12] = [
                     "type": "object",
                     "description": "{\"action\": \"pause_filtering\", \"source\", \"minutes\"} | resume_filtering {source} | add_record / remove_record {source, name, answer} | list_name {source, name, list: allow|block} | unlist_name {source, name}",
                     "properties": {
-                        "action": { "type": "string", "enum": ["pause_filtering", "resume_filtering", "add_record", "remove_record", "list_name", "unlist_name"] },
+                        "action": { "type": "string", "enum": ["pause_filtering", "resume_filtering", "add_record", "remove_record", "list_name", "unlist_name", "revoke_peer"] },
+                        "peer": { "type": "string" },
                         "source": { "type": "string" },
                         "minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
                         "name": { "type": "string" },
@@ -755,6 +756,15 @@ async fn person_tool(
             });
         }
         let request: paapeos_core::network::ActionRequest = arguments(name, params)?;
+        if matches!(
+            request.action,
+            paapeos_core::network::NetworkAction::EnrolDevice { .. }
+        ) {
+            // A new device's key would enter the agent's context.
+            return Ok(tool_error(
+                "enrolling a device gives back its private key, which never enters an agent's context: enrol it from the Network page, the API or paapeos net enrol",
+            ));
+        }
         return Ok(match service.network_act(principal, request).await {
             Ok(answer) => {
                 let failed = answer.event.outcome != AuditOutcome::Succeeded;
