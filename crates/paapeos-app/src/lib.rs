@@ -25,6 +25,7 @@ pub mod apps;
 pub mod comms;
 pub mod device_login;
 pub mod events;
+pub mod home;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
@@ -328,6 +329,8 @@ pub struct Service {
     events: Option<Arc<dyn EventSink>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
+    /// The smart home: `[home]` and the last read (ADR 26).
+    home: home::HomePart,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -377,6 +380,7 @@ impl Service {
             notifier: None,
             events: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
+            home: home::HomePart::default(),
         }
     }
 

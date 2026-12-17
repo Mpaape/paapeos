@@ -381,6 +381,26 @@ impl HomeActionRequest {
     }
 }
 
+/// `GET /api/v1/home`: the home, as the caller may see and act on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HomeView {
+    /// The name of the home server, when one is configured.
+    pub name: Option<String>,
+    /// The areas and devices, each with the actions the caller may ask for.
+    pub home: crate::Section<HomeState>,
+}
+
+/// What an action on a device came to: the last audit event written, and
+/// whether it was refused only for want of a confirmation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HomeAnswer {
+    /// The last event written to the audit log for this attempt.
+    pub event: crate::model::AuditEvent,
+    /// `true` when the device opens the house and the request did not
+    /// confirm: nothing was done; send it again with `confirm`.
+    pub needs_confirmation: bool,
+}
+
 /// `[home]`: which devices may be acted on. Nothing by default: a home
 /// configured without it is read-only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
