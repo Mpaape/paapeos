@@ -193,6 +193,43 @@ paapeos call restart_workload '{"namespace":"web","kind":"Deployment","name":"si
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
 
+### `paapeos actions [list|run|operation]`
+
+The [action catalog](api.md#action-catalog) of the server: every action it
+offers now, native and granted to apps, from the server itself, so an action
+created tomorrow runs with this build.
+
+```sh
+paapeos actions                                   # the list: id, role, what it takes
+paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
+paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
+paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
+```
+
+- `run <id> [NAME=VALUE]...` reads each value by the type the catalog gives
+  it (a whole number, `true` or `false`, JSON for a structured value, text);
+  `--arguments` takes them as one JSON object first. An action with a
+  confirmation question asks it `[y/N]`; `--yes` (`-y`) skips it, and
+  without a terminal it is required.
+- `--dry-run` only checks and says what would happen, for the actions that
+  can (`restart_workload`, and `pool_submit`, which names the machine the
+  scheduler would choose); nothing changes and nothing is recorded.
+- `--idempotency-key KEY` runs the action once however often the command is
+  sent again with the same key: the second time prints the first
+  operation.
+- `--wait` asks for the operation until it ends: a restart ends when every
+  replica is ready again. `operation <id>` prints where one of your
+  operations stands.
+
+It prints the operation (`op-... restart_workload: running · ...`), or the
+operation as JSON with `--json`. An operation that failed, was refused or
+ended uncertain exits with code 6. A refusal prints `kind: message` and the
+hint on standard error; with `--json` it prints `{"error": {...}}`, the
+[error envelope](errors.md) as the server sent it. Its exit code follows
+the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
+`not_found` and `unknown_action`, 1 for `unavailable`, 6 for the others.
+
 ### `paapeos login [--device | --prompt]`
 
 Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed.

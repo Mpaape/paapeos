@@ -256,6 +256,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
+    /// The action catalog: every action the server offers, run one, or
+    /// follow what became of it. Alone, the list.
+    Actions {
+        /// What to do; nothing to list the actions.
+        #[command(subcommand)]
+        command: Option<ActionsCommand>,
+    },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
         /// What to do; nothing to list them.
@@ -663,6 +670,46 @@ pub enum NotificationsCommand {
     Subscribe {
         /// The topics.
         topics: Vec<String>,
+    },
+}
+
+/// What `paapeos actions` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ActionsCommand {
+    /// Every action the server offers now, with what it takes.
+    #[command(visible_alias = "ls")]
+    List,
+    /// Run an action. Asks first when it has a confirmation question.
+    Run {
+        /// The action's id, such as `restart_workload` or
+        /// `app.finance.mark_paid`.
+        id: String,
+        /// Its arguments, as `NAME=VALUE`, typed as the catalog says.
+        #[arg(value_name = "NAME=VALUE")]
+        values: Vec<String>,
+        /// Its arguments as one JSON object; `NAME=VALUE` adds to it.
+        #[arg(long, value_name = "JSON")]
+        arguments: Option<String>,
+        /// Only check, and say what would happen; nothing changes.
+        #[arg(long)]
+        dry_run: bool,
+        /// Run it once whatever the number of times this is sent.
+        #[arg(long, value_name = "KEY")]
+        idempotency_key: Option<String>,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Wait until the operation ends (a restart: every replica ready).
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Where one of your operations stands.
+    Operation {
+        /// The operation's id (`op-...`).
+        id: String,
+        /// Wait until it ends.
+        #[arg(long)]
+        wait: bool,
     },
 }
 

@@ -29,11 +29,26 @@ pub async fn main() -> std::process::ExitCode {
         Err(CliError::OutputClosed) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             if json {
-                let body =
-                    json!({ "error": { "kind": error.kind(), "message": error.to_string() } });
+                // The action catalog's envelope as the server sent it
+                // (docs/reference/errors.md); else the command's own words.
+                let body = match error.envelope() {
+                    Some(envelope) => json!({ "error": envelope }),
+                    None => {
+                        json!({ "error": { "kind": error.kind(), "message": error.to_string() } })
+                    }
+                };
                 let _ = writeln!(stdout, "{}", pretty(&body));
             } else {
                 eprintln!("paapeos: {}", clean(&error.to_string()));
+                if let Some(envelope) = error.envelope() {
+                    eprintln!("  {}", clean(&envelope.hint));
+                    if let Some(needs) = &envelope.needs {
+                        eprintln!("  needs: {}", clean(needs));
+                    }
+                    if let Some(seconds) = envelope.retry_after {
+                        eprintln!("  retry after: {seconds} s");
+                    }
+                }
             }
             std::process::ExitCode::from(error.exit_code())
         }
@@ -162,6 +177,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Actions { command } => {
+            crate::actions::run(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Notifications { command } => {
             crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
         }
