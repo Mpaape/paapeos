@@ -465,6 +465,18 @@ pub enum Target {
     Unknown,
 }
 
+impl Target {
+    /// Who may open it (ADR 22): a module's audience; viewers for the
+    /// pool's task and forms, and for a place this build does not know.
+    #[must_use]
+    pub fn audience(&self) -> crate::model::Audience {
+        match self {
+            Target::Module { module } => module.audience(),
+            _ => crate::model::Audience::Viewer,
+        }
+    }
+}
+
 /// One field of a [`Block::Form`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Field {

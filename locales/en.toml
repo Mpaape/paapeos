@@ -997,3 +997,4 @@
 "credentials.never" = "never"
 "device.program_name" = "Name of the program (optional)"
 "device.program_name_hint" = "It acts as {approver}/<name>, an actor of its own in the audit log. Letters, digits, - _ ."
+"audience.not_shown" = "This is not shown to your role."

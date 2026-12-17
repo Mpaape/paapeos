@@ -1115,12 +1115,35 @@ impl Service {
 
     /// Any module as a screen: generic blocks, in the reader's language,
     /// then what enabled installed apps place in the module's section.
+    /// A reader not in the module's audience (ADR 22) gets a screen that
+    /// says so, with none of the module's data: front ends ask
+    /// [`Service::shows`] first.
     pub async fn screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
+        if !self.shows(module, tx.caller) {
+            return Screen {
+                module,
+                title: tx.t(&format!("nav.{}", module.slug())),
+                blocks: vec![paapeos_core::presentation::ui::Block::Notice {
+                    title: String::new(),
+                    tone: paapeos_core::presentation::ui::Tone::Failed,
+                    text: tx.t("audience.not_shown"),
+                    detail: None,
+                    code: None,
+                }],
+            };
+        }
         let mut screen = self.module_screen(module, tx).await;
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
         screen
+    }
+
+    /// Whether `caller` is in the audience of `module`'s screen (ADR 22).
+    /// Anyone anonymous in open mode reads as a viewer.
+    #[must_use]
+    pub fn shows(&self, module: Module, caller: Option<&Principal>) -> bool {
+        module.audience().admits(caller)
     }
 
     /// The screen of `module` from its own data, without installed apps.

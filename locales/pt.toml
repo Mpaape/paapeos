@@ -997,3 +997,4 @@
 "credentials.never" = "nunca"
 "device.program_name" = "Nome do programa (opcional)"
 "device.program_name_hint" = "Age como {approver}/<nome>, um ator próprio no registro de auditoria. Letras, dígitos, - _ ."
+"audience.not_shown" = "Isto não é mostrado ao seu papel."

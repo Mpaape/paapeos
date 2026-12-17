@@ -117,6 +117,14 @@ pub enum Module {
 }
 
 impl Module {
+    /// Who sees the module's built-in screen (ADR 22): viewers, for every
+    /// module, since each shows the lab's machinery. Members see the
+    /// sections the owner declares for them instead.
+    #[must_use]
+    pub fn audience(self) -> Audience {
+        Audience::Viewer
+    }
+
     /// Every module, in navigation order.
     pub const ALL: [Module; 13] = [
         Module::Overview,
@@ -1545,6 +1553,15 @@ impl Audience {
             Audience::Viewer => Role::Viewer,
             Audience::Operator => Role::Operator,
         }
+    }
+
+    /// Whether `caller` is in the audience. Anyone anonymous (open mode,
+    /// where whoever reaches the server reads) counts as a viewer.
+    #[must_use]
+    pub fn admits(self, caller: Option<&Principal>) -> bool {
+        caller
+            .map_or(Role::Viewer, |caller| caller.role)
+            .reaches(self)
     }
 
     /// The audience as one word.

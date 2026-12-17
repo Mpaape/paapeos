@@ -99,6 +99,16 @@ own notifications.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. Operators; audited. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. Operators; audited. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. Operators; audited. |
+| `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
+| `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reason`. Answers the token once. Operators; audited. |
+| `credential_revoke` | Revoke a credential | `DELETE /api/v1/credentials/{id}`: `id`, `reason`. Operators; audited. |
+
+The `reason` of the credential tools is written in the audit log as the
+event's `reason`, with `via` = `mcp`: untrusted text, shown as a quotation.
+
+A **member** (ADR 22) lists and calls only the tools shown to members:
+`sections`, which lists the sections whose audience admits them. Every other
+tool answers a member with an error.
 
 Running an app's own action is not an MCP tool: an action changes something
 in another program, so it stays with an operator on the API or the

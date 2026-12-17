@@ -1254,6 +1254,13 @@ impl Apps {
     /// app's answer could not be had or read.
     pub async fn screen(&self, id: &str, widget: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
         let record = self.record(id).await?;
+        if !self.shown(&record, tx.caller) {
+            // Not said to exist to who is not in its audience (ADR 22).
+            return Err(AppError::refused(
+                AppRefusalKind::NotFound,
+                format!("no app \"{}\"", clean_to(id, 64)),
+            ));
+        }
         self.usable(&record)?;
         let Some(widget) = record.app.manifest.widget(widget) else {
             return Err(AppError::refused(
@@ -1281,7 +1288,14 @@ impl Apps {
     /// [`AppRefusalKind::NotFound`] for an unknown section, or
     /// [`AppError::Unavailable`] when the store cannot be read.
     pub async fn section_screen(&self, section: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
-        let Some(declaration) = self.settings.sections.get(section) else {
+        // A section the reader is not in the audience of is no section to
+        // them: it is not said to exist (ADR 22).
+        let Some(declaration) = self
+            .settings
+            .sections
+            .get(section)
+            .filter(|declaration| declaration.shown_to(tx.caller))
+        else {
             return Err(AppError::refused(
                 AppRefusalKind::NotFound,
                 format!("no section \"{}\"", clean_to(section, 64)),
@@ -1334,6 +1348,19 @@ impl Apps {
         }
     }
 
+    /// Whether `caller` sees the app `record`: they are in its audience and
+    /// in its section's (ADR 22). Anyone anonymous in open mode reads as a
+    /// viewer.
+    fn shown(&self, record: &AppRecord, caller: Option<&Principal>) -> bool {
+        let app = &record.app.manifest.app;
+        app.audience.admits(caller)
+            && self
+                .settings
+                .sections
+                .get(app.section.as_str())
+                .is_none_or(|section| section.shown_to(caller))
+    }
+
     /// A card per enabled app placed in `declaration`, then the blocks of
     /// every widget placed there; empty when no enabled app is.
     async fn section_blocks(
@@ -1349,7 +1376,9 @@ impl Apps {
             .map_err(unavailable)?
             .into_iter()
             .filter(|record| {
-                record.app.enabled() && record.app.manifest.app.section == declaration.id
+                record.app.enabled()
+                    && record.app.manifest.app.section == declaration.id
+                    && self.shown(record, tx.caller)
             })
             .collect();
         let mut blocks = Vec::new();
@@ -1470,6 +1499,22 @@ impl Apps {
             );
             return Err(self.refuse(actor, refused(refusal)).await);
         };
+        let audience = [record.app.manifest.app.audience, declared.audience];
+        if !audience
+            .iter()
+            .all(|audience| actor.role.reaches(*audience))
+        {
+            // An audience only narrows: an operator-only action of an app
+            // shown to members is still for operators (ADR 22).
+            let refusal = AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                format!(
+                    "the action \"{action}\" of {id} is not shown to a {}",
+                    actor.role.slug()
+                ),
+            );
+            return Err(self.refuse(actor, refused(refusal)).await);
+        }
         if !record.app.grants.may_run(action) {
             let refusal = AppRefusal::new(
                 AppRefusalKind::NotGranted,
@@ -1536,6 +1581,10 @@ impl Apps {
             let Some(declared) = record.app.manifest.search.clone() else {
                 continue;
             };
+            if !self.shown(&record, tx.caller) {
+                // Never asked, so it cannot even answer (ADR 22).
+                continue;
+            }
             if self.usable(&record).is_err() || length < declared.min_query() as usize {
                 continue;
             }

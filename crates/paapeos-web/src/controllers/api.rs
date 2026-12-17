@@ -85,6 +85,9 @@ pub(crate) async fn api_ui(
     let Some(module) = Module::from_slug(&slug) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !state.service.shows(module, caller.principal.as_ref()) {
+        return not_shown();
+    }
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
     Json(state.service.screen(module, &texts).await).into_response()
@@ -111,6 +114,9 @@ pub(crate) async fn api_open(
                 .into_response()
         }
     };
+    if !target.audience().admits(caller.principal.as_ref()) {
+        return not_shown();
+    }
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
     match crate::controllers::pages::place_screen(&state, &caller, &texts, &target).await {
@@ -121,6 +127,15 @@ pub(crate) async fn api_open(
         )
             .into_response(),
     }
+}
+
+/// `403`: the caller is not in the audience of what was asked (ADR 22).
+fn not_shown() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": "this is not shown to the caller's role" })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
