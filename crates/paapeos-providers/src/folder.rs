@@ -58,13 +58,18 @@ impl Folder {
     }
 }
 
-/// `path` as a path for the directory handle: `.` for the root.
-fn local(path: &RelPath) -> &Path {
+/// `path` as a path for the directory handle: `.` for the root. On Windows
+/// a `:` is refused in any name: `D:x` would name a drive and `notes.txt:s`
+/// (or `notes.txt::$DATA`) a stream of a file, and neither is a file of
+/// the folder.
+fn local(path: &RelPath) -> ProviderResult<&Path> {
     if path.is_root() {
-        Path::new(".")
-    } else {
-        Path::new(path.as_str())
+        return Ok(Path::new("."));
     }
+    if cfg!(windows) && path.as_str().contains(':') {
+        return Err(ProviderError::NotFound(format!("{ADAPTER}: no such entry")));
+    }
+    Ok(Path::new(path.as_str()))
 }
 
 /// An error of the file system, without the path: missing, a link that
@@ -105,7 +110,7 @@ impl FileLibrary for Folder {
     async fn item(&self, path: &RelPath) -> ProviderResult<Entry> {
         let path = path.clone();
         self.blocking(move |root| {
-            let metadata = root.metadata(local(&path)).map_err(|e| io_error(&e))?;
+            let metadata = root.metadata(local(&path)?).map_err(|e| io_error(&e))?;
             entry(path, &metadata)
                 .ok_or_else(|| ProviderError::NotFound(format!("{ADAPTER}: no such entry")))
         })
@@ -115,7 +120,7 @@ impl FileLibrary for Folder {
     async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
         let path = path.clone();
         self.blocking(move |root| {
-            let folder = root.open_dir(local(&path)).map_err(|e| io_error(&e))?;
+            let folder = root.open_dir(local(&path)?).map_err(|e| io_error(&e))?;
             let read = folder.entries().map_err(|e| io_error(&e))?;
             let mut entries = Vec::new();
             let mut truncated = false;
@@ -130,7 +135,7 @@ impl FileLibrary for Folder {
                 let Ok(name) = item.file_name().into_string() else {
                     continue;
                 };
-                if check_name(&name).is_err() {
+                if check_name(&name).is_err() || (cfg!(windows) && name.contains(':')) {
                     continue;
                 }
                 let Ok(child) = path.join(&name) else {
@@ -154,7 +159,7 @@ impl FileLibrary for Folder {
         let path = path.clone();
         let length = length.min(CHUNK_MAX);
         self.blocking(move |root| {
-            let file = root.open(local(&path)).map_err(|e| io_error(&e))?;
+            let file = root.open(local(&path)?).map_err(|e| io_error(&e))?;
             let metadata = file.metadata().map_err(|e| io_error(&e))?;
             if !metadata.is_file() {
                 return Err(ProviderError::NotFound(format!("{ADAPTER}: no such file")));
