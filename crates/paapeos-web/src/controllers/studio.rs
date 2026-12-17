@@ -11,7 +11,6 @@ use axum::{Extension, Json};
 use paapeos_app::screens::studio as screens;
 use paapeos_app::studio::photos::PhotoError;
 use paapeos_app::studio::{StudioError, StudioErrorKind};
-use paapeos_core::model::Principal;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::studio::games::{BuildRequest, GamesView};
 use paapeos_core::studio::images::{GenerateRequest, ImagesView};
@@ -19,12 +18,6 @@ use paapeos_core::studio::photos::PhotosView;
 use paapeos_core::studio::videos::VideoRequest;
 use paapeos_core::studio::VideosView;
 use serde::Deserialize;
-
-/// The caller as a person, when they are one: what the Studio's private
-/// parts are read for.
-fn reader(caller: &Caller) -> Option<&Principal> {
-    caller.principal.as_ref().filter(|_| caller.is_person())
-}
 
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({ "error": message }))).into_response()
@@ -37,8 +30,9 @@ pub(crate) async fn studio_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
-    Json(state.service.studio_screen(&texts, reader(&caller)).await)
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    Json(state.service.studio_screen(&texts, &caller.asker()).await)
 }
 
 /// `GET /api/v1/studio/photos`: the caller's own libraries.
@@ -46,7 +40,7 @@ pub(crate) async fn photos(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Json<PhotosView> {
-    Json(state.service.photos(reader(&caller)).await)
+    Json(state.service.photos(&caller.asker()).await)
 }
 
 /// `GET /api/v1/studio/photos/ui`.
@@ -56,8 +50,9 @@ pub(crate) async fn photos_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
-    let view = state.service.photos(reader(&caller)).await;
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let view = state.service.photos(&caller.asker()).await;
     Json(screens::photos(&texts, &view))
 }
 
@@ -84,10 +79,11 @@ pub(crate) async fn photo_search(
         // Nothing asked, nothing found.
         return Json(paapeos_core::studio::photos::PhotoSearch::default()).into_response();
     }
-    match state.service.photo_search(reader(&caller), &query.q).await {
+    match state.service.photo_search(&caller.asker(), &query.q).await {
         Ok(found) if query.view.as_deref() == Some("ui") => {
             let lang = lang_from(&headers, state.server.default_lang);
-            let texts = state.texts(lang, caller.principal.as_ref());
+            let asker = caller.asker();
+            let texts = state.texts_as(lang, &asker);
             Json(screens::photo_search(&texts, &found)).into_response()
         }
         Ok(found) => Json(found).into_response(),
@@ -105,7 +101,7 @@ pub(crate) async fn photo_thumbnail(
 ) -> Response {
     match state
         .service
-        .photo_thumbnail(reader(&caller), &service, &id)
+        .photo_thumbnail(&caller.asker(), &service, &id)
         .await
     {
         Ok(thumbnail) => image_response(thumbnail.content_type, thumbnail.bytes),
@@ -148,7 +144,8 @@ pub(crate) async fn images_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(screens::images(&texts, &state.service.images().await))
 }
 
@@ -238,7 +235,8 @@ pub(crate) async fn videos_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(screens::videos(&texts, &state.service.videos().await))
 }
 
@@ -282,7 +280,8 @@ pub(crate) async fn games_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(screens::games(&texts, &state.service.games().await))
 }
 

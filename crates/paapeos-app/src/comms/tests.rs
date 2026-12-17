@@ -1025,3 +1025,76 @@ async fn a_channel_that_cannot_be_reached_is_not_tried_again_in_the_same_pass() 
     let later = lab.comms.tick().await.unwrap();
     assert!(later.delivered >= 4, "{later:?}");
 }
+
+#[tokio::test]
+async fn the_outbox_forgets_what_settled_long_ago_never_what_waits() {
+    let lab = lab(CommsSettings {
+        outbox_days: 2,
+        ..settings()
+    });
+    // One delivered, one that will fail for good, one left pending.
+    let delivered = lab
+        .comms
+        .publish("x", message(MessageKind::Alert, Priority::High))
+        .await
+        .unwrap()
+        .deliveries[0];
+    lab.comms.tick().await.unwrap();
+    assert_eq!(
+        delivery(&lab.comms, delivered).await.state,
+        DeliveryState::Delivered
+    );
+    lab.wire
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Outcome::failed(Reason::Rejected, "550 no such user"));
+    let dead = lab
+        .comms
+        .publish("x", message(MessageKind::Alert, Priority::High))
+        .await
+        .unwrap()
+        .deliveries[0];
+    lab.comms.tick().await.unwrap();
+    assert_eq!(delivery(&lab.comms, dead).await.state, DeliveryState::Dead);
+    for _ in 0..3 {
+        lab.wire
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(Outcome::deferred(Reason::Throttled, "421 busy"));
+    }
+    let waiting = lab
+        .comms
+        .publish("x", message(MessageKind::Alert, Priority::High))
+        .await
+        .unwrap()
+        .deliveries[0];
+    lab.comms.tick().await.unwrap();
+    assert_eq!(
+        delivery(&lab.comms, waiting).await.state,
+        DeliveryState::Pending
+    );
+
+    // Not old enough yet.
+    assert_eq!(lab.comms.prune().await.unwrap(), 0);
+    // Long after: what settled goes; what waits stays.
+    lab.clock.set(NOW + 3 * 86_400);
+    assert_eq!(lab.comms.prune().await.unwrap(), 2);
+    assert!(lab.comms.store.delivery(delivered).await.unwrap().is_none());
+    assert!(lab.comms.store.delivery(dead).await.unwrap().is_none());
+    assert!(lab.comms.store.delivery(waiting).await.unwrap().is_some());
+    // An outbox that keeps everything keeps everything.
+    let keeper = self::lab(CommsSettings {
+        outbox_days: 0,
+        ..settings()
+    });
+    keeper
+        .comms
+        .publish("x", message(MessageKind::Alert, Priority::High))
+        .await
+        .unwrap();
+    keeper.comms.tick().await.unwrap();
+    keeper.clock.set(NOW + 10_000 * 86_400);
+    assert_eq!(keeper.comms.prune().await.unwrap(), 0);
+}

@@ -15,7 +15,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::screens::study as screens;
-use paapeos_core::model::Principal;
 use paapeos_core::study::{
     CardId, DeckId, NewCard, NewDeck, ReviewRequest, StudyRefusal, StudyRefusalKind,
 };
@@ -40,10 +39,6 @@ fn answer<T: Serialize>(result: Result<T, StudyRefusal>) -> Response {
     }
 }
 
-fn reader(caller: &Caller) -> Option<&Principal> {
-    caller.principal.as_ref().filter(|_| caller.is_person())
-}
-
 fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Response> {
     serde_json::from_slice(bytes).map_err(|error| {
         refusal(StudyRefusal::new(
@@ -58,7 +53,7 @@ pub(crate) async fn study(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
-    answer(state.service.study(reader(&caller)).await)
+    answer(state.service.study(&caller.asker()).await)
 }
 
 /// `GET /api/v1/study/ui`.
@@ -68,8 +63,9 @@ pub(crate) async fn study_ui(
     headers: HeaderMap,
 ) -> Response {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, reader(&caller));
-    let view = state.service.study(reader(&caller)).await;
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let view = state.service.study(&asker).await;
     Json(screens::study(&texts, &view)).into_response()
 }
 
@@ -80,17 +76,16 @@ pub(crate) async fn create_deck(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: NewDeck = match body(&bytes) {
         Ok(request) => request,
         Err(response) => return response,
     };
     match state
         .service
-        .create_deck(Some(&principal), &request.name)
+        .create_deck(&caller.asker(), &request.name)
         .await
     {
         Ok(deck) => (StatusCode::CREATED, Json(deck)).into_response(),
@@ -105,15 +100,10 @@ pub(crate) async fn delete_deck(
     headers: HeaderMap,
     Path(id): Path<u64>,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
-    match state
-        .service
-        .delete_deck(Some(&principal), DeckId(id))
-        .await
-    {
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
+    match state.service.delete_deck(&caller.asker(), DeckId(id)).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(refused) => refusal(refused),
     }
@@ -125,7 +115,7 @@ pub(crate) async fn cards(
     Extension(caller): Extension<Caller>,
     Path(id): Path<u64>,
 ) -> Response {
-    answer(state.service.deck_cards(reader(&caller), DeckId(id)).await)
+    answer(state.service.deck_cards(&caller.asker(), DeckId(id)).await)
 }
 
 /// `POST /api/v1/study/decks/{id}/cards`.
@@ -136,17 +126,16 @@ pub(crate) async fn add_card(
     Path(id): Path<u64>,
     bytes: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: NewCard = match body(&bytes) {
         Ok(request) => request,
         Err(response) => return response,
     };
     match state
         .service
-        .add_card(Some(&principal), DeckId(id), &request.front, &request.back)
+        .add_card(&caller.asker(), DeckId(id), &request.front, &request.back)
         .await
     {
         Ok(card) => (StatusCode::CREATED, Json(card)).into_response(),
@@ -160,7 +149,7 @@ pub(crate) async fn due(
     Extension(caller): Extension<Caller>,
     Path(id): Path<u64>,
 ) -> Response {
-    answer(state.service.due_cards(reader(&caller), DeckId(id)).await)
+    answer(state.service.due_cards(&caller.asker(), DeckId(id)).await)
 }
 
 /// `GET /api/v1/study/decks/{id}/due/ui`.
@@ -171,8 +160,9 @@ pub(crate) async fn due_ui(
     Path(id): Path<u64>,
 ) -> Response {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, reader(&caller));
-    let view = state.service.study(reader(&caller)).await;
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let view = state.service.study(&asker).await;
     let name = view
         .ok()
         .and_then(|view| {
@@ -182,7 +172,7 @@ pub(crate) async fn due_ui(
                 .map(|summary| summary.deck.name)
         })
         .unwrap_or_default();
-    match state.service.due_cards(reader(&caller), DeckId(id)).await {
+    match state.service.due_cards(&caller.asker(), DeckId(id)).await {
         Ok(cards) => Json(screens::due(&texts, &name, &cards)).into_response(),
         Err(refused) => refusal(refused),
     }
@@ -196,10 +186,9 @@ pub(crate) async fn review(
     Path(id): Path<u64>,
     bytes: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: ReviewRequest = match body(&bytes) {
         Ok(request) => request,
         Err(response) => return response,
@@ -207,7 +196,7 @@ pub(crate) async fn review(
     answer(
         state
             .service
-            .review_card(Some(&principal), CardId(id), request.grade)
+            .review_card(&caller.asker(), CardId(id), request.grade)
             .await,
     )
 }
@@ -219,15 +208,10 @@ pub(crate) async fn delete_card(
     headers: HeaderMap,
     Path(id): Path<u64>,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
-    match state
-        .service
-        .delete_card(Some(&principal), CardId(id))
-        .await
-    {
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
+    match state.service.delete_card(&caller.asker(), CardId(id)).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(refused) => refusal(refused),
     }

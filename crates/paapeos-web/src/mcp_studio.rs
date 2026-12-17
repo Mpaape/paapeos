@@ -99,11 +99,12 @@ pub async fn call(
     name: &str,
     params: Option<&Value>,
 ) -> Result<Value, (i64, String)> {
-    let Some(person) = caller
+    if caller
         .principal
         .as_ref()
         .filter(|_| caller.via == Via::Token && caller.is_person())
-    else {
+        .is_none()
+    {
         return Ok(refusal(
             "Not signed in: send a person's API token as Authorization: Bearer.",
         ));
@@ -113,11 +114,11 @@ pub async fn call(
         "studio_photos" => {
             let arguments: PhotosArguments = arguments(name, params)?;
             let data = match arguments.query {
-                Some(query) => match service.photo_search(Some(person), &query).await {
+                Some(query) => match service.photo_search(&caller.asker(), &query).await {
                     Ok(found) => serde_json::to_value(found),
                     Err(error) => return Ok(refusal(&error.to_string())),
                 },
-                None => serde_json::to_value(service.photos(Some(person)).await),
+                None => serde_json::to_value(service.photos(&caller.asker()).await),
             };
             let data = data.map_err(|error| (-32603, error.to_string()))?;
             Ok(answer(marked(data), false))

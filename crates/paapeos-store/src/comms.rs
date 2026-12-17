@@ -408,6 +408,92 @@ pub(crate) fn stats(tables: &impl Tables, channel: &str) -> ProviderResult<Chann
         .unwrap_or_default())
 }
 
+/// Removes, oldest first, at most `limit` messages whose every delivery has
+/// settled (delivered, merged or dead) and last changed before `before`,
+/// with their deliveries and indexes; a message still on its way or
+/// uncertain stays, however old. Returns how many it removed.
+pub(crate) fn prune(
+    tables: &mut impl TablesMut,
+    before: u64,
+    limit: usize,
+) -> ProviderResult<usize> {
+    let mut removed = 0;
+    let mut from: Option<Vec<u8>> = None;
+    loop {
+        let lower = match &from {
+            Some(key) => Bound::Excluded(key.as_slice()),
+            None => Bound::Unbounded,
+        };
+        let page: Vec<Entry> =
+            tables.scan(Table::CommsDeliveries, lower, Bound::Unbounded, false, PAGE)?;
+        let complete = page.len() < PAGE;
+        let mut groups: Vec<(MessageId, Vec<Delivery>, Vec<u8>)> = Vec::new();
+        for (key, value) in &page {
+            let delivery: Delivery = decode(value, "a delivery")?;
+            match groups.last_mut() {
+                Some((message, deliveries, last)) if *message == delivery.message => {
+                    deliveries.push(delivery);
+                    last.clone_from(key);
+                }
+                _ => groups.push((delivery.message, vec![delivery], key.clone())),
+            }
+        }
+        // A message's deliveries are numbered together; the last group of
+        // a full page may go on in the next one.
+        if !complete && groups.len() > 1 {
+            groups.pop();
+        }
+        let Some((_, _, last_key)) = groups.last() else {
+            return Ok(removed);
+        };
+        let next = last_key.clone();
+        for (message, deliveries, _) in &groups {
+            // Numbers grow with time: from here on, nothing is old enough.
+            if deliveries
+                .iter()
+                .any(|delivery| delivery.created_at >= before)
+            {
+                return Ok(removed);
+            }
+            let settled = deliveries
+                .iter()
+                .all(|delivery| delivery.state.is_settled() && delivery.updated_at < before);
+            if !settled {
+                continue;
+            }
+            for delivery in deliveries {
+                tables.remove(Table::CommsDeliveries, &delivery.id.0.to_be_bytes())?;
+                if delivery.state == DeliveryState::Delivered {
+                    tables.remove(Table::CommsSent, &sent_key(delivery))?;
+                }
+            }
+            let key = message.0.to_be_bytes();
+            if let Some(bytes) = tables.get(Table::CommsMessages, &key)? {
+                let stored: StoredMessage = decode(&bytes, "a message")?;
+                if let Some(dedup) = &stored.message.dedup_key {
+                    let dedup = text_key(&[&stored.message.recipient.key(), dedup]);
+                    // Only when it still names this message.
+                    let names_it = tables
+                        .get(Table::CommsDedup, &dedup)?
+                        .is_some_and(|bytes| bytes.get(..8) == Some(&key[..]));
+                    if names_it {
+                        tables.remove(Table::CommsDedup, &dedup)?;
+                    }
+                }
+                tables.remove(Table::CommsMessages, &key)?;
+            }
+            removed += 1;
+            if removed >= limit {
+                return Ok(removed);
+            }
+        }
+        if complete {
+            return Ok(removed);
+        }
+        from = Some(next);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod contract {
     //! What every outbox must do, run against each store.
@@ -461,6 +547,79 @@ pub(crate) mod contract {
             updated_at: at,
             ..delivery.clone()
         }
+    }
+
+    /// What pruning must do: remove what settled before the cut, keep what
+    /// is on its way or uncertain, however old, and keep what is newer.
+    pub(crate) async fn prune(store: &dyn OutboxStore) {
+        let settle = |state: DeliveryState| (state, state);
+        let mut made = Vec::new();
+        for (at, states) in [
+            // Settled long ago: goes.
+            (
+                100,
+                vec![
+                    settle(DeliveryState::Delivered),
+                    settle(DeliveryState::Dead),
+                ],
+            ),
+            // Old but one delivery still pending: stays.
+            (
+                110,
+                vec![
+                    settle(DeliveryState::Delivered),
+                    settle(DeliveryState::Pending),
+                ],
+            ),
+            // Old and uncertain: stays for the operator.
+            (120, vec![settle(DeliveryState::Uncertain)]),
+            // Merged into a digest long ago: goes.
+            (130, vec![settle(DeliveryState::Merged)]),
+            // Settled, but recently: stays.
+            (5000, vec![settle(DeliveryState::Delivered)]),
+        ] {
+            let channels: Vec<(&str, DeliveryState)> = states
+                .iter()
+                .map(|_| ("mail", DeliveryState::Pending))
+                .collect();
+            let enqueued = store
+                .enqueue(new(Some(&format!("k{at}")), at, &channels))
+                .await
+                .unwrap();
+            for (id, (_, state)) in enqueued.deliveries.iter().zip(&states) {
+                let delivery = store.delivery(*id).await.unwrap().unwrap();
+                if *state != DeliveryState::Pending {
+                    let changed = with(&delivery, *state, None, at + 1);
+                    assert!(store.update(changed, delivery.version).await.unwrap());
+                }
+            }
+            made.push(enqueued);
+        }
+        assert_eq!(store.prune(1000, 100).await.unwrap(), 2);
+        let kept: Vec<bool> = {
+            let mut kept = Vec::new();
+            for enqueued in &made {
+                kept.push(store.message(enqueued.message).await.unwrap().is_some());
+            }
+            kept
+        };
+        assert_eq!(kept, [false, true, true, false, true]);
+        for gone in [&made[0], &made[3]] {
+            for id in &gone.deliveries {
+                assert!(store.delivery(*id).await.unwrap().is_none());
+            }
+        }
+        // The pending one is still due, and nothing more goes.
+        assert_eq!(store.due(u64::MAX, 10).await.unwrap().len(), 1);
+        assert_eq!(store.prune(1000, 100).await.unwrap(), 0);
+        // A deduplication key of a removed message no longer holds.
+        let again = store
+            .enqueue(new(Some("k100"), 1001, &[("mail", DeliveryState::Pending)]))
+            .await
+            .unwrap();
+        assert!(!again.duplicate);
+        // The limit holds.
+        assert_eq!(store.prune(u64::MAX, 1).await.unwrap(), 1);
     }
 
     pub(crate) async fn outbox(store: &dyn OutboxStore, centre: &dyn NotificationStore) {

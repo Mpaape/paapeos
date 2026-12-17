@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use paapeos_core::api::actions::{CallRequest, ErrorKind, OperationState};
 use paapeos_core::config::Actions;
 use paapeos_core::model::{App, ClusterNode, Role, Workload, WorkloadVerb};
+use paapeos_core::people::Asker;
 use paapeos_core::ports::{
     AuditLog, ClusterProvider, ProviderResult, Providers, Sourced, WorkloadControl,
 };
@@ -196,6 +197,8 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
         Command::Call {
             action: RESTART.into(),
             arguments: Map::new(),
+            confirm: None,
+            then: None,
         },
     ];
     for command in commands {
@@ -238,7 +241,13 @@ async fn a_restart_runs_until_every_replica_is_ready_and_its_events_carry_the_op
     let ops = person("ops", Role::Operator);
     let answer = ran(lab
         .service
-        .call(&ops, RESTART, restart_args(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            None,
+            "en",
+        )
         .await
         .unwrap());
     assert_eq!(answer.operation.state, OperationState::Running);
@@ -269,7 +278,13 @@ async fn old_replicas_still_ready_are_not_the_end_of_a_restart() {
     let ops = person("ops", Role::Operator);
     let answer = ran(stuck
         .service
-        .call(&ops, RESTART, restart_args(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            None,
+            "en",
+        )
         .await
         .unwrap());
     let done = settled(&stuck.service, &ops, &answer.operation.id).await;
@@ -286,7 +301,13 @@ async fn old_replicas_still_ready_are_not_the_end_of_a_restart() {
     );
     let answer = ran(rolling
         .service
-        .call(&ops, RESTART, restart_args(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            None,
+            "en",
+        )
         .await
         .unwrap());
     let done = settled(&rolling.service, &ops, &answer.operation.id).await;
@@ -299,7 +320,13 @@ async fn a_restart_not_ready_in_time_fails_and_one_nobody_can_see_is_uncertain()
     let ops = person("ops", Role::Operator);
     let answer = ran(lab_slow
         .service
-        .call(&ops, RESTART, restart_args(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            None,
+            "en",
+        )
         .await
         .unwrap());
     let done = settled(&lab_slow.service, &ops, &answer.operation.id).await;
@@ -309,7 +336,13 @@ async fn a_restart_not_ready_in_time_fails_and_one_nobody_can_see_is_uncertain()
     let blind = lab(None, 50);
     let answer = ran(blind
         .service
-        .call(&ops, RESTART, restart_args(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            None,
+            "en",
+        )
         .await
         .unwrap());
     let done = settled(&blind.service, &ops, &answer.operation.id).await;
@@ -323,12 +356,24 @@ async fn the_same_idempotency_key_restarts_once() {
     let ops = person("ops", Role::Operator);
     let first = ran(lab
         .service
-        .call(&ops, RESTART, restart_args(), Some("restart-site-1"), "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            Some("restart-site-1"),
+            "en",
+        )
         .await
         .unwrap());
     let again = ran(lab
         .service
-        .call(&ops, RESTART, restart_args(), Some("restart-site-1"), "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            Some("restart-site-1"),
+            "en",
+        )
         .await
         .unwrap());
     assert!(again.replayed);
@@ -339,7 +384,13 @@ async fn the_same_idempotency_key_restarts_once() {
     other.arguments.insert("name".into(), json!("blog"));
     let error = lab
         .service
-        .call(&ops, RESTART, other, Some("restart-site-1"), "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            other,
+            Some("restart-site-1"),
+            "en",
+        )
         .await
         .unwrap_err();
     assert_eq!(error.body.kind, ErrorKind::IdempotencyConflict);
@@ -355,7 +406,13 @@ async fn concurrent_calls_with_one_key_restart_once() {
         let ops = ops.clone();
         async move {
             lab.service
-                .call(&ops, RESTART, restart_args(), Some("same"), "en")
+                .call(
+                    &Asker::person(ops.clone()),
+                    RESTART,
+                    restart_args(),
+                    Some("same"),
+                    "en",
+                )
                 .await
         }
     });
@@ -370,7 +427,13 @@ async fn a_refusal_is_audited_with_its_operation_and_frees_the_key() {
     let viewer = person("watcher", Role::Viewer);
     let error = lab
         .service
-        .call(&viewer, RESTART, restart_args(), Some("k1"), "en")
+        .call(
+            &Asker::person(viewer.clone()),
+            RESTART,
+            restart_args(),
+            Some("k1"),
+            "en",
+        )
         .await
         .unwrap_err();
     assert_eq!(error.body.kind, ErrorKind::Forbidden);
@@ -389,7 +452,7 @@ async fn a_refusal_is_audited_with_its_operation_and_frees_the_key() {
     elsewhere.arguments.insert("namespace".into(), json!("db"));
     let error = lab
         .service
-        .call(&ops, RESTART, elsewhere, None, "en")
+        .call(&Asker::person(ops.clone()), RESTART, elsewhere, None, "en")
         .await
         .unwrap_err();
     assert_eq!(
@@ -406,7 +469,13 @@ async fn the_throttle_still_holds_through_the_catalog() {
     for _ in 0..12 {
         last = Some(
             lab.service
-                .call(&ops, RESTART, restart_args(), None, "en")
+                .call(
+                    &Asker::person(ops.clone()),
+                    RESTART,
+                    restart_args(),
+                    None,
+                    "en",
+                )
                 .await,
         );
     }
@@ -424,7 +493,13 @@ async fn a_dry_run_changes_and_records_nothing() {
     request.dry_run = true;
     let Called::DryRun(dry) = lab
         .service
-        .call(&ops, RESTART, request.clone(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            request.clone(),
+            None,
+            "en",
+        )
         .await
         .unwrap()
     else {
@@ -437,7 +512,13 @@ async fn a_dry_run_changes_and_records_nothing() {
     // A viewer is refused a dry run too.
     let error = lab
         .service
-        .call(&person("v", Role::Viewer), RESTART, request, None, "en")
+        .call(
+            &Asker::person(person("v", Role::Viewer)),
+            RESTART,
+            request,
+            None,
+            "en",
+        )
         .await
         .unwrap_err();
     assert_eq!(error.body.kind, ErrorKind::Forbidden);
@@ -449,7 +530,13 @@ async fn unknown_actions_bad_arguments_and_dry_runs_that_cannot_be_are_refused()
     let ops = person("ops", Role::Operator);
     let error = lab
         .service
-        .call(&ops, "format_disk", CallRequest::default(), None, "en")
+        .call(
+            &Asker::person(ops.clone()),
+            "format_disk",
+            CallRequest::default(),
+            None,
+            "en",
+        )
         .await
         .unwrap_err();
     assert_eq!(error.body.kind, ErrorKind::UnknownAction);
@@ -457,7 +544,7 @@ async fn unknown_actions_bad_arguments_and_dry_runs_that_cannot_be_are_refused()
     missing.arguments.remove("name");
     let error = lab
         .service
-        .call(&ops, RESTART, missing, None, "en")
+        .call(&Asker::person(ops.clone()), RESTART, missing, None, "en")
         .await
         .unwrap_err();
     assert_eq!(error.body.kind, ErrorKind::Invalid);
@@ -466,13 +553,19 @@ async fn unknown_actions_bad_arguments_and_dry_runs_that_cannot_be_are_refused()
     wrong.arguments.insert("kind".into(), json!("CronJob"));
     let error = lab
         .service
-        .call(&ops, RESTART, wrong, None, "en")
+        .call(&Asker::person(ops.clone()), RESTART, wrong, None, "en")
         .await
         .unwrap_err();
     assert_eq!(error.body.needs.as_deref(), Some("kind"));
     let error = lab
         .service
-        .call(&ops, RESTART, restart_args(), Some("with space"), "en")
+        .call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            Some("with space"),
+            "en",
+        )
         .await
         .unwrap_err();
     assert_eq!(error.body.needs.as_deref(), Some("Idempotency-Key"));
@@ -490,7 +583,7 @@ async fn unknown_actions_bad_arguments_and_dry_runs_that_cannot_be_are_refused()
     };
     let error = lab
         .service
-        .call(&ops, POOL_CANCEL, cancel, None, "en")
+        .call(&Asker::person(ops.clone()), POOL_CANCEL, cancel, None, "en")
         .await
         .unwrap_err();
     assert_eq!(error.body.kind, ErrorKind::Disabled);
@@ -506,7 +599,13 @@ async fn the_end_of_a_restart_is_audited_as_the_request_that_asked_for_it() {
     let ops = person("ops", Role::Operator);
     let Called::Ran(answer) = within(
         AuditContext::new(AuditVia::Cli, Some("new certificate")),
-        lab.service.call(&ops, RESTART, restart_args(), None, "en"),
+        lab.service.call(
+            &Asker::person(ops.clone()),
+            RESTART,
+            restart_args(),
+            None,
+            "en",
+        ),
     )
     .await
     .unwrap() else {

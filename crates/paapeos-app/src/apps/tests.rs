@@ -206,6 +206,7 @@ impl World {
             site: "",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         }
     }
 
@@ -1252,6 +1253,7 @@ async fn an_app_for_operators_vanishes_from_sections_search_and_screens_for_a_me
     let (kid, guest, owner) = (member(), viewer(), operator());
     let as_ = |who| Texts {
         caller: Some(who),
+        asker: &paapeos_core::people::NOBODY,
         ..w.tx()
     };
 

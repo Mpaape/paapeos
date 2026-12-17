@@ -267,4 +267,68 @@ names = {{ en = "Home", es = "Casa", pt = "Casa" }}
         matches!(&screen.blocks[0], Block::Hero { .. }),
         "{screen:?}"
     );
+    // A viewer's screen has no button; an operator's has one per device it
+    // may act on, and pressing it runs the action, as a page or the shell
+    // does (ADR 32).
+    let buttons = |screen: &Screen| -> Vec<(String, paapeos_core::presentation::ui::Command)> {
+        screen
+            .blocks
+            .iter()
+            .flat_map(|block| match block {
+                Block::Table { rows, .. } => rows.clone(),
+                _ => Vec::new(),
+            })
+            .filter_map(|row| match (row.first(), row.last()) {
+                (
+                    Some(paapeos_core::presentation::ui::Cell::Text { text }),
+                    Some(paapeos_core::presentation::ui::Cell::Command { command, .. }),
+                ) => Some((text.clone(), command.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let viewed: Screen = lab.viewer.get("api/v1/home/ui").await.unwrap();
+    assert!(buttons(&viewed).is_empty());
+    let operated: Screen = lab.operator.get("api/v1/home/ui").await.unwrap();
+    let pressable = buttons(&operated);
+    let (_, light) = pressable
+        .iter()
+        .find(|(name, _)| name.contains("Kitchen") || name.contains("kitchen"))
+        .unwrap_or_else(|| panic!("a button on the kitchen light: {pressable:?}"));
+    let (_, lock) = pressable
+        .iter()
+        .find(|(_, command)| {
+            serde_json::to_string(command)
+                .unwrap()
+                .contains("lock.front_door")
+        })
+        .unwrap_or_else(|| panic!("a button on the front door: {pressable:?}"));
+    let paapeos_core::presentation::ui::Command::Call {
+        confirm, arguments, ..
+    } = lock
+    else {
+        panic!("a call: {lock:?}")
+    };
+    assert!(confirm.is_some(), "what opens the house asks first");
+    assert_eq!(arguments["confirm"], json!(true));
+    let before = ha.calls.lock().unwrap().len();
+    for command in [light, lock] {
+        let ran = lab
+            .operator
+            .run_command(command, &std::collections::BTreeMap::new())
+            .await
+            .unwrap();
+        assert_eq!(ran.status, 200, "{ran:?}");
+    }
+    assert_eq!(ha.calls.lock().unwrap().len(), before + 2);
+    // Pressed by a viewer, the same command is refused and recorded.
+    let refused = lab
+        .viewer
+        .run_command(light, &std::collections::BTreeMap::new())
+        .await;
+    assert!(
+        refused.as_ref().map_or(true, |ran| ran.status >= 400),
+        "{refused:?}"
+    );
+    assert_eq!(ha.calls.lock().unwrap().len(), before + 2);
 }

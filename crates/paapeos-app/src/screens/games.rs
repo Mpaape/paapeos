@@ -118,6 +118,7 @@ mod tests {
             site: "lab",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         };
         assert!(matches!(
             &games_blocks(&tx, &GamesView::default())[0],

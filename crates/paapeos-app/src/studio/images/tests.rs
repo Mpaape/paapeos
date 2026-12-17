@@ -202,7 +202,7 @@ async fn the_catalog_runs_a_workflow_in_an_operation_that_never_holds_the_prompt
             };
             service
                 .call(
-                    &who(role),
+                    &paapeos_core::people::Asker::person(who(role)),
                     catalog::STUDIO_IMAGE,
                     request,
                     Some("cake-1"),
