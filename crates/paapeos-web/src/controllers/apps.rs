@@ -142,7 +142,8 @@ pub(crate) async fn section_apps(
         }
     }
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     if id == paapeos_core::studio::SECTION && state.sections.get(&id).is_some() {
         return Ok(ok(studio_section(&state, &caller, &texts, &id).await));
     }
@@ -328,7 +329,8 @@ pub(crate) async fn screen(
     Path((id, widget)): Path<(String, String)>,
 ) -> Answer {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     apps(&state)?
         .screen(&id, &widget, &texts)
         .await
@@ -368,7 +370,8 @@ pub(crate) async fn search(
     Query(query): Query<SearchQuery>,
 ) -> Answer {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     apps(&state)?
         .search(&query.q, &texts)
         .await

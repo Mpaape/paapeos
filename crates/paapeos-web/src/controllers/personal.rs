@@ -85,7 +85,8 @@ pub(crate) async fn section_screen(
         .sections
         .get(id)
         .filter(|section| seen_by(section, caller))?;
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     let module = section.module.unwrap_or(Module::Apps);
     let title = section.names.get(lang.code()).to_string();
     if id == paapeos_core::studio::SECTION && section.shows.is_none() {

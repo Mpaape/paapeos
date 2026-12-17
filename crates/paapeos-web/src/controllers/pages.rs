@@ -26,7 +26,8 @@ async fn show(state: &Shared, headers: &HeaderMap, caller: &Caller, module: Modu
     let task = {
         let (state, caller, lang) = (state.clone(), caller.clone(), cx.lang);
         tokio::spawn(async move {
-            let texts = state.texts(lang, caller.principal.as_ref());
+            let asker = caller.asker();
+            let texts = state.texts_as(lang, &asker);
             state.service.screen(module, &texts).await
         })
     };
@@ -337,7 +338,8 @@ async fn place_page(
     target: &Target,
     still: bool,
 ) -> Response {
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     match place_screen(state, caller, &tx, target).await {
         Some((status, screen)) if still => {
             (status, page(render::still_screen(cx, &screen))).into_response()

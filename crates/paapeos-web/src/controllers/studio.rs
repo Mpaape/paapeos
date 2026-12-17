@@ -30,7 +30,8 @@ pub(crate) async fn studio_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(state.service.studio_screen(&texts, &caller.asker()).await)
 }
 
@@ -49,7 +50,8 @@ pub(crate) async fn photos_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     let view = state.service.photos(&caller.asker()).await;
     Json(screens::photos(&texts, &view))
 }
@@ -80,7 +82,8 @@ pub(crate) async fn photo_search(
     match state.service.photo_search(&caller.asker(), &query.q).await {
         Ok(found) if query.view.as_deref() == Some("ui") => {
             let lang = lang_from(&headers, state.server.default_lang);
-            let texts = state.texts(lang, caller.principal.as_ref());
+            let asker = caller.asker();
+            let texts = state.texts_as(lang, &asker);
             Json(screens::photo_search(&texts, &found)).into_response()
         }
         Ok(found) => Json(found).into_response(),
@@ -141,7 +144,8 @@ pub(crate) async fn images_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(screens::images(&texts, &state.service.images().await))
 }
 
@@ -231,7 +235,8 @@ pub(crate) async fn videos_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(screens::videos(&texts, &state.service.videos().await))
 }
 
@@ -275,7 +280,8 @@ pub(crate) async fn games_ui(
     headers: HeaderMap,
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(screens::games(&texts, &state.service.games().await))
 }
 
