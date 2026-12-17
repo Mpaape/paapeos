@@ -27,6 +27,7 @@ a new status.
 | [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed |
 | [18](0018-communications.md) | One outbound port for messages, a durable outbox, channels as adapters | 2026-12-16 | Proposed |
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed |
+| [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
 
 ## Writing a new record
 

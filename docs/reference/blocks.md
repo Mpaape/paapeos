@@ -47,7 +47,7 @@ type on this page.
 | Targets are tagged by `kind`, field kinds by `type` | `{"kind": "task", "task": 7}`, `{"type": "number", "min": 1, "max": null}`. |
 | Identifiers of the pool are numbers | `TaskId` and `MachineId` are written as plain integers: `"task": 7`. |
 | Enums of words are `snake_case` | `CardStyle`, `Tone`, `Health`, `Module`. |
-| `WorkloadKind` keeps the cluster's spelling | `"Deployment"`, `"StatefulSet"`, `"DaemonSet"`. |
+| `WorkloadKind` is a neutral word | `"service"`, `"replicated"`, `"per_machine"`, `"unit"`, `"virtual_machine"`; the older `"Deployment"`, `"StatefulSet"` and `"DaemonSet"` are still read ([ADR 24](../adr/0024-neutral-workloads.md)). |
 | `None` is `null` | No field is skipped. `Option` fields are written as `null` when empty. |
 | Lists are always written | An empty `Vec` is `[]`. |
 | Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` is the exception that was added later: a card without it reads as `null`. |
@@ -480,8 +480,9 @@ shown, not obeyed.
     "label": "Restart",
     "command": {
       "action": "restart_workload",
-      "kind": "Deployment",
-      "namespace": "web",
+      "kind": "service",
+      "source": "cluster",
+      "scope": "web",
       "name": "site"
     }
   },
@@ -506,7 +507,7 @@ An action a `command` cell asks for. Tagged by `action`.
 
 | `action` | Fields | What it does | Who may |
 |---|---|---|---|
-| `restart_workload` | `kind: WorkloadKind`, `namespace: String`, `name: String` | Rolling restart of a cluster workload, one replica at a time. | An `operator`, in a namespace listed in `[actions] restart_namespaces`. |
+| `restart_workload` | `kind: WorkloadKind` (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`), `source: String`, `scope: String`, `name: String` | Rolling restart of a workload, one instance at a time. `namespace` and the older kinds (`Deployment`) are still read. | An `operator`, in a scope allowed for that source in `[actions.allowed_scopes]`. |
 | `create_enrolment` | none; its arguments are the fields of a `form` | Creates a single-use token for a machine to join the pool. | An `operator`, with `[pool] enabled = true`. |
 | `submit_task` | none; its arguments are the fields of a `form` | Submits a task under a profile of `[pool.profiles]`; the scheduler picks the machine. | An `operator`, under a profile that allows what the task asks for. |
 | `cancel_task` | `task: TaskId` | Cancels a task; one that runs stops when its machine confirms. | An `operator`. |

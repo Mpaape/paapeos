@@ -1,17 +1,23 @@
 # How to allow the restart action
 
-paapeOS has one action: a rolling restart of a Deployment, StatefulSet or
-DaemonSet, the way `kubectl rollout restart` does it. It is off until you
-allow it, in three places that must all agree.
+paapeOS has one action on workloads: a rolling restart, every instance
+replaced one at a time (for Kubernetes, what `kubectl rollout restart`
+does to a deployment, stateful set or daemon set). It is off until you
+allow it, in places that must all agree. A source restarts only what its
+adapter can: the Kubernetes adapter can, the Docker adapter is read-only.
 
-1. **Name the namespaces** whose workloads may be restarted:
+1. **Name the scopes, per source,** whose workloads may be restarted: the
+   key is the `id` of the `[[services]]` entry, the scopes its namespaces.
 
    ```toml
-   [actions]
-   restart_namespaces = ["apps", "media"]
+   [actions.allowed_scopes]
+   cluster = ["apps", "media"]
    ```
 
-   Empty, the default, switches restarting off.
+   Empty, the default, switches restarting off. Before 0.10 this was
+   `[actions] restart_namespaces = ["apps", "media"]`; that key is still
+   read, for every source, and `paaped --check` prints a warning with the
+   line to write instead.
 
 2. **Grant `patch`** to paapeOS's service account in each of those
    namespaces. The shipped role only reads. One Role and one RoleBinding per
@@ -55,11 +61,11 @@ allow it, in three places that must all agree.
 ## Restarting
 
 - **Web:** on **Infrastructure**, an operator sees a restart button on the
-  workloads of the allowed namespaces. It asks for confirmation first.
-- **Command line:** `paapeos restart apps/deployment/wiki` (asks first;
+  workloads of the allowed scopes. It asks for confirmation first.
+- **Command line:** `paapeos restart cluster/apps/service/wiki` (asks first;
   `--yes` skips the question).
 - **API:** `POST /api/v1/actions/restart` with
-  `{"namespace":"apps","kind":"Deployment","name":"wiki"}`.
+  `{"source":"cluster","scope":"apps","kind":"service","name":"wiki"}`.
 - **MCP:** the `restart_workload` tool, with an operator's bearer token.
 
 ## Reading the audit log

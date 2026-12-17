@@ -121,9 +121,18 @@ provider](../tutorials/sign-in-with-an-identity-provider.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `restart_namespaces` | list of strings | `[]` | Namespaces whose workloads an operator may restart. Empty switches restarting off. Each must be a valid namespace name. |
+| `allowed_scopes` | table of lists of strings | `{}` | Per source: the `[[services]]` id of a service that runs workloads, and the scopes (Kubernetes namespaces, Compose projects) whose workloads an operator may restart there. Empty switches restarting off. Each key and scope must be a plain name (letters, digits, `-`, `_`, `.`). |
+| `restart_namespaces` | list of strings | `[]` | **Deprecated** (still read): namespaces whose workloads an operator may restart, in every source. `paaped --check` warns about it; write `allowed_scopes` instead. Each must be a valid namespace name. |
 
-See [allow the restart action](../how-to/allow-restart.md).
+```toml
+[actions.allowed_scopes]
+cluster = ["apps", "media"]   # the [[services]] id of the cluster
+```
+
+`paaped --check` also warns about a key of `allowed_scopes` that is not a
+service that runs workloads. A source restarts only what its adapter can:
+the Docker adapter is read-only. See [allow the restart action](../how-to/allow-restart.md)
+and [ADR 24](../adr/0024-neutral-workloads.md).
 
 ## `[state]`
 

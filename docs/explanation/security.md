@@ -23,7 +23,8 @@ paapeOS is a control panel for one owner's lab. It is meant to be reached from a
 |---|---|---|
 | The inventory and the context for agents (`/api/v1/inventory`, `/api/v1/context`, `/context.md`, the MCP `lab_context` and `inventory` tools): host names, addresses, how to reach each machine, and whatever the owner's notes file says | anyone on the network, a compromised device, a web page the owner visits | `[auth] mode = "token"` |
 | The live state: machines, workloads, alerts, app addresses | the same | `[auth] mode = "token"` |
-| The workloads of the cluster | anyone who can call an action | operator token, `[actions] restart_namespaces`, audit log |
+| The workloads of every source | anyone who can call an action | operator token, `[actions.allowed_scopes]` per source, audit log |
+| What workloads write to their logs (often secrets) | a viewer, an agent, anyone who reads a screen | logs for operators only, bounded, values that look like secrets redacted on the server, every read audited ([ADR 24](../adr/0024-neutral-workloads.md)) |
 | API tokens | anyone who reads the configuration file | only hashes are stored; token files are read once |
 | The server's reach on the network, through installed apps | an app's author, a manifest, an operator's mistake | apps off by default; the server contacts an app only at a host in `[app_platform] allowed_hosts`, checked on every call; no redirect to another origin; bounded answers ([ADR 14](../adr/0014-app-protocol.md)) |
 | The front ends, through what an app sends | an app's author | blocks only, read as untrusted data: undeclared types, commands, forms, internal links and non-web addresses dropped, texts cut and cleaned |
@@ -47,7 +48,9 @@ Even in open mode, actions need an operator token.
 
 ### Actions
 
-- There is one action: a rolling restart of a Deployment, StatefulSet or DaemonSet. It needs the `operator` role, a namespace listed in `[actions] restart_namespaces` (empty by default, so off), and a Kubernetes role that grants `patch` in that namespace, which the shipped manifests do not.
+- There is one action on workloads: a rolling restart. It needs the `operator` role, a scope allowed for that source in `[actions.allowed_scopes]` (empty by default, so off; the older `restart_namespaces` still applies to every source), a source whose adapter can restart (the Docker adapter cannot), and for Kubernetes a role that grants `patch` in that namespace, which the shipped manifests do not.
+- Reading a workload's logs is not an action but is treated like one: operators only, bounded (lines, bytes, one day), redacted, recorded in the audit log as `workload.logs` before the logs are read, and counted in the 10 actions a minute. The redaction is a heuristic that hides the usual shapes of secrets, not every secret a program can print.
+- Reasons, event messages and log lines are written by workloads and their sources: control and direction characters are removed, every front end shows them as text, and the MCP tools mark them `untrusted`.
 - Every attempt is recorded in the audit log (who, when, what, outcome), refusals included. An attempt is recorded before anything changes; if it cannot be recorded, nothing is done.
 - Without `[state] path`, the audit log is kept in memory and lost on restart. It holds the latest 10 000 events, and refusals are dropped before real actions, so a caller that only gets refused cannot push actions out of it.
 - Each caller may ask for 10 actions a minute, refusals included; beyond that the API answers 429 and only the first attempt over the limit is recorded. Any signed-in caller, a viewer too, can reach the action endpoints, so without the limit it could write audit events as fast as it can send requests. The file log keeps every event, so its growth is bounded by this rate ([configuration](../reference/configuration.md#state)).
