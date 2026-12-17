@@ -138,6 +138,55 @@ pub(crate) fn slug(text: &str) -> String {
     out.chars().take(60).collect()
 }
 
+/// What a person calls an app known only by its host: `wiki.example.org` is
+/// `wiki`. Any other name stays as it is.
+fn short_name(name: &str) -> &str {
+    let host = name.contains('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+    match name.split('.').next() {
+        Some(first) if host && !first.is_empty() => first,
+        _ => name,
+    }
+}
+
+/// What else a person may call a module when they search for it: the things
+/// it holds, in the languages of the interface. Never shown.
+fn words_of(module: Module) -> Vec<String> {
+    let more = match module {
+        Module::Media => "film series music video filme pelicula torrent",
+        Module::Code => "git repository repositorio",
+        Module::Agents => "ai ia assistant assistente asistente",
+        Module::Infra => "server servidor cluster workload node cpu memory memoria",
+        Module::Pool => "machine maquina task tarefa tarea",
+        Module::Storage => "disk disco volume nas backup zfs",
+        Module::Network => "dns vpn firewall adblock dhcp certificate certificado",
+        Module::Monitoring => "alert alerta metric metrica check",
+        Module::Ml => "ai ia model modelo llm",
+        Module::Vault => "password senha contrasena secret",
+        _ => "",
+    };
+    vec![module.slug().to_string(), more.to_string()]
+}
+
+/// The section a category the owner wrote means: by id, or by its name in
+/// any language of the interface, whatever the case.
+fn section_of_category(sections: &SectionCatalog, category: &str) -> Option<String> {
+    let category = category.trim().to_lowercase();
+    sections
+        .all()
+        .iter()
+        .filter(|s| !s.module.is_some_and(|m| OWN_PARTS.contains(&m)))
+        .find(|s| {
+            s.id.as_str() == category
+                || [&s.names.en, &s.names.es, &s.names.pt]
+                    .iter()
+                    .any(|name| name.to_lowercase() == category)
+        })
+        .map(|s| s.id.as_str().to_string())
+}
+
 fn group_of_module(sections: &SectionCatalog, module: Module) -> Option<String> {
     if OWN_PARTS.contains(&module) {
         return None;
@@ -177,7 +226,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 section: Some(section.id.as_str().to_string()),
                 health: None,
                 open: Open::Module(module),
-                words: vec![module.slug().to_string()],
+                words: words_of(module),
             });
         } else {
             items.push(Item {
@@ -204,7 +253,16 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         let section = info
             .modules
             .iter()
-            .find_map(|m| group_of_module(src.sections, *m));
+            .find_map(|m| group_of_module(src.sections, *m))
+            // One that feeds no module goes where its category says.
+            .or_else(|| {
+                let url = info.url.as_deref()?.trim_end_matches('/');
+                let app = src
+                    .apps
+                    .iter()
+                    .find(|app| app.url.trim_end_matches('/') == url)?;
+                section_of_category(src.sections, &app.category)
+            });
         let open = match &info.url {
             Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
                 urls.push(url.trim_end_matches('/').to_string());
@@ -234,19 +292,15 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         if key == "web:" || items.iter().any(|i| i.key == key) {
             continue;
         }
-        let section = src
-            .sections
-            .get(&app.category)
-            .filter(|s| !s.module.is_some_and(|m| OWN_PARTS.contains(&m)))
-            .map(|s| s.id.as_str().to_string());
+        let section = section_of_category(src.sections, &app.category);
         items.push(Item {
             key,
-            name: app.name.clone(),
-            icon: icons::for_name(&app.name),
+            name: short_name(&app.name).to_string(),
+            icon: icons::for_name(short_name(&app.name)),
             section,
             health: Some(app.health),
             open: Open::Url(app.url.clone()),
-            words: vec![app.category.clone()],
+            words: vec![app.category.clone(), app.name.clone()],
         });
     }
     // Installed apps, in the section their manifest names.
@@ -489,6 +543,50 @@ mod tests {
         assert_eq!(plex.open, Open::Url("https://plex.example.org".into()));
         let prom = built.items.iter().find(|i| i.key == "svc:prom").unwrap();
         assert_eq!(prom.open, Open::Service("prom".into()));
+    }
+
+    #[test]
+    fn a_service_of_no_module_goes_where_its_category_says() {
+        let mut backup = service(
+            "sync",
+            "web",
+            Module::Media,
+            Some("http://sync.example.org"),
+        );
+        backup.service.modules.clear();
+        let app = |category: &str| App {
+            name: "Sync".into(),
+            url: "http://sync.example.org/".into(),
+            category: category.into(),
+            source: AppSource::Declared,
+            health: Health::Up,
+        };
+        for (category, group) in [
+            ("mídia", Some("media")),
+            ("FINANZAS", Some("finance")),
+            ("other", None),
+        ] {
+            let built = home(&[backup.clone()], &[app(category)], &Arrangement::default());
+            let at = built
+                .groups
+                .iter()
+                .find(|g| g.items.iter().any(|i| built.items[*i].key == "svc:sync"));
+            assert_eq!(at.map(|g| g.id.as_str()), group, "{category}");
+        }
+    }
+
+    #[test]
+    fn an_app_known_by_its_host_is_called_by_its_first_part() {
+        assert_eq!(short_name("grafana.example.org"), "grafana");
+        assert_eq!(short_name("My wiki 2.0"), "My wiki 2.0");
+        assert_eq!(short_name("Plex"), "Plex");
+    }
+
+    #[test]
+    fn a_module_is_found_by_what_it_holds() {
+        let built = home(&[], &[], &Arrangement::default());
+        let network = built.items.iter().find(|i| i.key == "m:network").unwrap();
+        assert!(network.words.join(" ").contains("dns"));
     }
 
     #[test]

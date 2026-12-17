@@ -114,7 +114,7 @@ template{display:none}
 #dots i{width:7px;height:7px;border-radius:4px;background:var(--on-wall);opacity:.36;transition:.25s var(--ease)}
 #dots [aria-current="true"] i{width:18px;opacity:.9}
 #hint{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);color:var(--on-wall);text-shadow:var(--wall-glow);font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center}
-#os.mobile #hint{bottom:136px}
+#os.mobile #hint{bottom:136px;left:16px;right:16px;max-width:none;transform:none}
 #os.mobile:has(#hint:not([hidden])) #pages{bottom:186px}
 
 /* ---------- layers ---------- */
@@ -261,7 +261,7 @@ tbody tr+tr th,tbody tr+tr td{box-shadow:inset 0 1px 0 var(--fill)}
 tbody th{font-weight:650}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13px}
-.pill{display:inline-flex;align-items:center;gap:6px;font-weight:650;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-weight:650;font-size:13px;white-space:nowrap}
 .pill i{width:9px;height:9px;border-radius:50%;background:var(--mute)}
 .p-up i{background:#2ea44f}.p-degraded i{background:var(--warn)}.p-down i{background:#d6334a}
 .p-unknown i{background:none;box-shadow:inset 0 0 0 2px var(--mute)}
@@ -274,7 +274,7 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;border-radius:calc(16px*var(--r,1));background:var(--fill);text-align:left;min-height:44px;width:100%}
 button.card:hover,a.card:hover{background:var(--sel)}
 .ct{font-size:15px}.cs,.cl,.cf{color:var(--ink2s);font-size:13.5px}
-.cm{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2s);width:100%}.cm .bar{flex:1}
+.cmt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2s);width:100%}.cmt .bar{flex:1;width:auto;min-width:0}
 .cw{display:flex;flex-direction:column;gap:4px}
 .notice p{max-width:40em}
 .notice.t-failed>p:first-of-type{font-weight:650}
@@ -425,3 +425,5 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile #b-new span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #os.mobile .bt{padding:0 10px;min-width:44px;justify-content:center}
 .ly.away{opacity:0;pointer-events:none}
+/* A heading takes the focus so a screen reader starts there; it is not a control. */
+#os :is(h1,h2,h3,.h1)[tabindex="-1"]:focus{outline:none}

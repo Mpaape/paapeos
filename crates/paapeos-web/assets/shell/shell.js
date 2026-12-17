@@ -437,7 +437,7 @@
 
   /* ---------- the one hint of the first run ---------- */
   const HINT = 'paapeos.shell.hint';
-  try { if (!localStorage.getItem(HINT)) { const hint = $('#hint'); if (phone()) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
+  try { if (!localStorage.getItem(HINT)) { const hint = $('#hint'); if (mqPhone.matches) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
   const dropHint = () => { if (!$('#hint').hidden) { $('#hint').hidden = true; try { localStorage.setItem(HINT, '1'); } catch (e) { } } };
 
   /* ---------- events ---------- */
@@ -582,7 +582,7 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
-      ...(c.meters || []).map(m => h('span', { class: 'cm' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
@@ -780,7 +780,9 @@
       const w = Math.min(820, o.width - 60);
       el.style.width = w + 'px';
       el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
-      el.style.top = (70 + (cascade % 5) * 26) + 'px';
+      const top = 70 + (cascade % 5) * 26;
+      el.style.top = top + 'px';
+      el.style.maxHeight = `calc(100% - ${top + 112}px)`;
       cascade++;
     } else if (S.carry) S.carry = false;
     else if (S.pushStep) S.pushStep();
@@ -878,7 +880,9 @@
     return true;
   };
   S.services = from => S.open('services', null, from);
-  if (location.hash === '#settings') setTimeout(() => S.open('settings', null, $('#b-brand')), 0);
+  const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
+  setTimeout(fromHash, 0);
+  addEventListener('hashchange', fromHash);
   S.window = { show, screen, paint, closeWin, W, focusWin, makeWin };
   S.dockMark = dockMark;
   /* the dock: an open app's icon brings its window back */

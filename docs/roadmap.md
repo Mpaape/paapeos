@@ -27,38 +27,46 @@ Not promises; the order the work makes sense in. What has shipped is in
 - **Remembered devices and signing in from another device**: sessions that
   survive a restart, a Devices page, and approving a new device with a
   short code or a QR code ([ADR 12](adr/0012-remembered-devices.md)) (0.9.1).
-- **The machine pool** (0.10, unreleased): any machine joins with a
+- **The machine pool** (0.10): any machine joins with a
   single-use token and runs `paapeos-agent`; tasks say what they need and
   a scheduler picks the machine; a Kubernetes cluster's nodes can be
   machines too ([the pool and its scheduler](explanation/pool-and-scheduler.md),
   [ADR 9](adr/0009-machine-pool-and-scheduler.md),
   [ADR 10](adr/0010-agent-protocol.md)).
 
+- **Single sign-on** with any OpenID Connect provider
+  ([ADR 17](adr/0017-single-sign-on.md)) and **communications**: SMTP, push,
+  webhook and the notification centre behind one port
+  ([ADR 18](adr/0018-communications.md)) (0.10).
+- **Sections and installed apps by manifest**, the action catalog, and
+  credentials and audiences for agents, programs and the household
+  (ADR 13 to 16, 22, 23) (0.10).
+- **Workloads in neutral words**, from several sources, with the reason one
+  is not running and its logs ([ADR 24](adr/0024-neutral-workloads.md)) (0.10).
+- **Personal and household sections**: finance, health, reading, news, the
+  smart home, messages, games, study and the Studio (ADR 25, 26 and 29), and
+  **network services**: DNS filters, ways in from outside and firewalls
+  ([ADR 28](adr/0028-network-services.md)) (0.10).
+- **The visual shell**, desktop and phone, drawn from the API
+  ([ADR 27](adr/0027-visual-shell.md)), off by default (0.10).
+
 ## Next
 
-The order of 0.10 is kept in [AGENTS.md](../AGENTS.md#next-010-in-this-order).
-
-1. **Single sign-on**, in progress ([ADR 17](adr/0017-single-sign-on.md)):
-   paapeOS signs people in through any OpenID Connect provider, with roles
-   from the provider's groups, and keeps tokens for machines and agents;
-   the apps it lists sign in through the same provider
-   ([how-to](how-to/put-apps-behind-the-same-provider.md)). Then reading
-   logs and more actions.
-2. **Communications.** In place ([ADR 18](adr/0018-communications.md)):
-   one outbound port with SMTP, push, webhook and notification-centre
-   channels, a policy of routes, quiet hours, rate limits and digests, and
-   a durable outbox that retries and never sends twice by itself. Next: a
-   retention for the outbox, a screen in the web and terminal interfaces,
-   and more channels behind the same port.
+1. **Try every new adapter against live products.** Those of 0.10 were
+   written from the products' API documentation and tested against fake
+   servers.
+2. **Settings in the interface.** Network, DNS, certificates, people and
+   sections, changed from a screen instead of the configuration file; a
+   screen for the outbox of messages; buttons where a section still asks for
+   a command.
 3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
 4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-5. **The visual shell** (desktop and phone), drawn from the API, then
-   **modules as apps**: library, news, finance, health, study, games, and
-   playback control in Media.
+5. **The household.** Members reaching their own photos, messages and
+   decks.
 6. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
 7. **Update notice.** An opt-in check for a newer release. Off by default:
