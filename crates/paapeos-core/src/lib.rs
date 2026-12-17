@@ -9,6 +9,7 @@ pub mod credentials;
 pub mod events;
 pub mod identity;
 pub mod model;
+pub mod network;
 pub mod pool;
 pub mod ports;
 pub mod presentation;
@@ -17,6 +18,7 @@ pub mod sections;
 pub mod service;
 pub mod session;
 pub mod strict;
+pub mod studio;
 
 pub use section::Section;
 

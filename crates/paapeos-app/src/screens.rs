@@ -24,7 +24,9 @@ use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
+pub mod network;
 pub mod pool;
+pub mod studio;
 
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
@@ -1853,6 +1855,9 @@ mod tests {
                         dns: Section::<Dns>::NotConfigured,
                         load_balancers: Section::NotConfigured,
                         ingresses: Section::NotConfigured,
+                        filters: Vec::new(),
+                        access: Vec::new(),
+                        firewalls: Vec::new(),
                     },
                 ),
                 infra(
@@ -2224,6 +2229,9 @@ mod tests {
                         ports: vec!["53/UDP".to_string()],
                     }]),
                     ingresses: Section::Failed("kubernetes: HTTP 403".into()),
+                    filters: Vec::new(),
+                    access: Vec::new(),
+                    firewalls: Vec::new(),
                 },
             )
         });

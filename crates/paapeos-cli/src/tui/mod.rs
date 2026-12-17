@@ -104,6 +104,25 @@ fn read_input(sender: UnboundedSender<Msg>, stop: Arc<AtomicBool>) {
     });
 }
 
+/// The Studio in a terminal: its first screen, then every part's screen
+/// one after the other, since a terminal scrolls where a page links.
+async fn studio(
+    client: &Client,
+) -> Result<paapeos_core::presentation::ui::Screen, paapeos_client::ClientError> {
+    use paapeos_core::presentation::ui::{Block, Target};
+    use paapeos_core::studio::StudioPart;
+    let mut screen = client.studio_screen().await?;
+    // The cards only lead to the parts, which follow in full.
+    screen
+        .blocks
+        .retain(|block| !matches!(block, Block::Cards { .. }));
+    for part in StudioPart::ALL {
+        let opened = client.open(&Target::Studio { part }).await?;
+        screen.blocks.extend(opened.screen.blocks);
+    }
+    Ok(screen)
+}
+
 /// Loads what a view shows, as the message that carries it.
 async fn load(client: &Client, view: View) -> Msg {
     match view {
@@ -111,6 +130,7 @@ async fn load(client: &Client, view: View) -> Msg {
             module,
             client.screen(module).await.map_err(|e| e.to_string()),
         ),
+        View::Studio => Msg::Studio(studio(client).await.map_err(|e| e.to_string())),
         View::Pool => Msg::Pool(
             crate::pool::load_pool(client, app::POOL_TASKS)
                 .await

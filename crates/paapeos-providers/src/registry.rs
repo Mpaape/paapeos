@@ -7,10 +7,12 @@
 
 use crate::alertmanager::Alertmanager;
 use crate::arr::{Arr, Flavour};
+use crate::comfyui::ComfyUi;
 use crate::dns::UdpDns;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
 use crate::http::{self, HttpSettings};
+use crate::immich::Immich;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
@@ -20,6 +22,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
+use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
@@ -71,6 +74,16 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// One person's photo library (ADR 29).
+    pub photos: Option<paapeos_core::studio::photos::PhotoAccount>,
+    /// An image generator (ADR 29).
+    pub images: Option<paapeos_core::studio::images::GeneratorEntry>,
+    /// A DNS filter (ad blocking).
+    pub filter: Option<Arc<dyn DnsFilter>>,
+    /// A way into the lab from outside.
+    pub access: Option<Arc<dyn AccessPath>>,
+    /// A firewall, read only.
+    pub firewall: Option<Arc<dyn Firewall>>,
 }
 
 impl Plug {
@@ -89,6 +102,11 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::Photos, self.photos.is_some()),
+            (Capability::Images, self.images.is_some()),
+            (Capability::DnsFilter, self.filter.is_some()),
+            (Capability::Access, self.access.is_some()),
+            (Capability::Firewall, self.firewall.is_some()),
         ];
         present
             .into_iter()
@@ -243,6 +261,69 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "immich",
+        summary: "One person's photos, videos and albums in Immich, with that person's own API key; shown only to them",
+        capabilities: &[Capability::Photos],
+        needs_url: true,
+        options: &["person"],
+        token: TokenUse::Required,
+        build: immich,
+    },
+    Adapter {
+        name: "comfyui",
+        summary: "Image generation with the workflows of [studio.images] on a ComfyUI server, which has no authentication of its own",
+        capabilities: &[Capability::Images],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::None,
+        build: comfyui,
+    },
+    Adapter {
+        name: "adguard-home",
+        summary: "State, counts, local records and allow and block lists of an AdGuard Home DNS filter; DHCP leases",
+        capabilities: &[Capability::DnsFilter],
+        needs_url: true,
+        options: &["username"],
+        token: TokenUse::Optional,
+        build: adguard_home,
+    },
+    Adapter {
+        name: "pihole",
+        summary: "State, counts, local records and allow and block lists of a Pi-hole 6 DNS filter; DHCP leases",
+        capabilities: &[Capability::DnsFilter],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Optional,
+        build: pihole,
+    },
+    Adapter {
+        name: "headscale",
+        summary: "Devices of a Headscale mesh (Tailscale clients): who is online, enrolling with a one-time key, revoking",
+        capabilities: &[Capability::Access],
+        needs_url: true,
+        options: &["user", "public_url"],
+        token: TokenUse::Required,
+        build: headscale,
+    },
+    Adapter {
+        name: "wg-easy",
+        summary: "Devices of a WireGuard tunnel managed by wg-easy 15: last handshake, enrolling with a one-time configuration, revoking",
+        capabilities: &[Capability::Access],
+        needs_url: true,
+        options: &["username", "endpoint"],
+        token: TokenUse::Required,
+        build: wg_easy,
+    },
+    Adapter {
+        name: "opnsense",
+        summary: "Zones, rules, port forwards, what is open to the outside, DHCP leases and certificates of an OPNsense firewall; read only",
+        capabilities: &[Capability::Firewall],
+        needs_url: true,
+        options: &["outside"],
+        token: TokenUse::Required,
+        build: opnsense,
     },
     Adapter {
         name: "web",
@@ -487,6 +568,128 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let person = entry
+        .string("person")
+        .map_err(|e| e.to_string())?
+        .filter(|person| !person.trim().is_empty())
+        .ok_or_else(|| {
+            "options.person is required: the name (a token's or a sign-in's) whose photos these are"
+                .to_string()
+        })?;
+    Ok(Plug {
+        photos: Some(paapeos_core::studio::photos::PhotoAccount {
+            service: entry.id.clone(),
+            name: entry.display_name().to_string(),
+            person,
+            library: Arc::new(Immich::new(
+                cx.client.clone(),
+                url(entry),
+                required_token(entry)?,
+            )),
+        }),
+        ..Plug::default()
+    })
+}
+
+fn comfyui(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        images: Some(paapeos_core::studio::images::GeneratorEntry {
+            service: entry.id.clone(),
+            name: entry.display_name().to_string(),
+            generator: Arc::new(ComfyUi::new(cx.client.clone(), url(entry))),
+        }),
+        ..Plug::default()
+    })
+}
+
+fn adguard_home(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    let login = match (username, entry.token_file.clone()) {
+        (Some(username), Some(password_file)) => Some(crate::network::adguard::Login {
+            username,
+            password_file,
+        }),
+        (None, None) => None,
+        (Some(_), None) => {
+            return Err("options.username needs a token_file with the password".into())
+        }
+        (None, Some(_)) => return Err("token_file (the password) needs options.username".into()),
+    };
+    Ok(Plug {
+        filter: Some(Arc::new(crate::network::adguard::AdGuardHome::new(
+            cx.client.clone(),
+            url(entry),
+            login,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn pihole(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        filter: Some(Arc::new(crate::network::pihole::PiHole::new(
+            cx.client.clone(),
+            url(entry),
+            entry.token_file.clone(),
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn headscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let public_url = entry.string("public_url").map_err(|e| e.to_string())?;
+    if let Some(public) = &public_url {
+        if !(public.starts_with("https://") || public.starts_with("http://")) {
+            return Err("options.public_url must be an http or https address".into());
+        }
+    }
+    Ok(Plug {
+        access: Some(Arc::new(crate::network::headscale::Headscale::new(
+            cx.client.clone(),
+            url(entry),
+            public_url.as_deref(),
+            entry.string("user").map_err(|e| e.to_string())?,
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn wg_easy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let Some(username) = entry.string("username").map_err(|e| e.to_string())? else {
+        return Err("options.username (a user of the web interface) is required".into());
+    };
+    Ok(Plug {
+        access: Some(Arc::new(crate::network::wg_easy::WgEasy::new(
+            cx.client.clone(),
+            url(entry),
+            entry.string("endpoint").map_err(|e| e.to_string())?,
+            crate::network::wg_easy::Login {
+                username,
+                password_file: required_token(entry)?,
+            },
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn opnsense(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let outside = entry
+        .strings("outside")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| vec!["wan".to_string()]);
+    Ok(Plug {
+        firewall: Some(Arc::new(crate::network::opnsense::OpnSense::new(
+            cx.client.clone(),
+            url(entry),
+            required_token(entry)?,
+            outside,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -601,8 +804,25 @@ pub fn build(
                 unknown.join(", ")
             )));
         }
-        let plug = (adapter.build)(entry, &cx).map_err(&fail)?;
+        let mut plug = (adapter.build)(entry, &cx).map_err(&fail)?;
         let capabilities = plug.capabilities();
+        if let Some(firewall) = plug.firewall.take() {
+            providers.firewalls.push(Source::new(
+                entry.id.clone(),
+                entry.display_name(),
+                firewall,
+            ));
+        }
+        if let Some(access) = plug.access.take() {
+            providers
+                .access
+                .push(Source::new(entry.id.clone(), entry.display_name(), access));
+        }
+        if let Some(filter) = plug.filter.take() {
+            providers
+                .filters
+                .push(Source::new(entry.id.clone(), entry.display_name(), filter));
+        }
         plug_in(&mut providers, plug).map_err(&fail)?;
         built.push(ServiceInfo {
             name: entry.display_name().to_string(),
@@ -649,6 +869,8 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.downloads.extend(plug.downloads);
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
+    providers.photos.extend(plug.photos);
+    providers.images.extend(plug.images);
     Ok(())
 }
 
@@ -747,6 +969,22 @@ mod tests {
     }
 
     #[test]
+    fn dns_filters_plug_into_the_network_module_side_by_side() {
+        let filters = "[[services]]\nid = \"dns\"\nadapter = \"adguard-home\"\nurl = \"http://192.0.2.53\"\ntoken_file = \"/run/p\"\n[services.options]\nusername = \"ana\"\n\
+                       [[services]]\nid = \"dns2\"\nname = \"Second DNS\"\nadapter = \"pihole\"\nurl = \"http://192.0.2.54\"\n";
+        let (providers, services) = built(filters).expect("builds");
+        assert_eq!(providers.filters.len(), 2, "several filters side by side");
+        assert_eq!(providers.filters[1].id, "dns2");
+        assert_eq!(providers.filters[1].name, "Second DNS");
+        assert_eq!(
+            services[0].modules,
+            vec![paapeos_core::model::Module::Network]
+        );
+        let half = "[[services]]\nid = \"d\"\nadapter = \"adguard-home\"\nurl = \"http://d\"\ntoken_file = \"/run/p\"\n";
+        assert!(built(half).err().unwrap().contains("username"));
+    }
+
+    #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
             let mut raw = format!(
@@ -756,8 +994,14 @@ mod tests {
             if adapter.token == TokenUse::Required {
                 raw.push_str("token_file = \"/run/k\"\n");
             }
+            if adapter.name == "wg-easy" {
+                raw.push_str("[services.options]\nusername = \"admin\"\n");
+            }
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
+            }
+            if adapter.options.contains(&"person") {
+                raw.push_str("[services.options]\nperson = \"someone\"\n");
             }
             let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
             for capability in &services[0].capabilities {
@@ -769,6 +1013,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_photo_library_needs_its_person() {
+        let bare = "[[services]]\nid = \"p\"\nadapter = \"immich\"\nurl = \"http://p\"\ntoken_file = \"/run/k\"\n";
+        assert!(built(bare).err().unwrap().contains("options.person"));
+        let blank = format!("{bare}[services.options]\nperson = \" \"\n");
+        assert!(built(&blank).err().unwrap().contains("options.person"));
+        let (providers, services) =
+            built(&format!("{bare}[services.options]\nperson = \"alice\"\n")).unwrap();
+        assert_eq!(providers.photos[0].person, "alice");
+        assert_eq!(services[0].capabilities, vec![Capability::Photos]);
     }
 
     #[test]

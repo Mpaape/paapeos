@@ -54,6 +54,8 @@ pub struct PoolSettings {
     pub timing: Timing,
     /// Most output kept per task, in bytes.
     pub task_log_bytes: u64,
+    /// Most bytes of artifacts kept per task (ADR 29).
+    pub artifact_bytes: u64,
     /// How long an enrolment token is valid when its creator does not say.
     pub enrolment_ttl_seconds: u64,
     /// `[pool.profiles.<name>]`: what may run.
@@ -66,6 +68,7 @@ impl Default for PoolSettings {
             enabled: false,
             timing: Timing::default(),
             task_log_bytes: limits::TASK_LOG_DEFAULT_BYTES,
+            artifact_bytes: super::TASK_ARTIFACT_DEFAULT_BYTES,
             enrolment_ttl_seconds: limits::ENROLMENT_TTL_DEFAULT_SECONDS,
             profiles: BTreeMap::new(),
         }
@@ -84,6 +87,12 @@ impl PoolSettings {
             return Err(format!(
                 "pool.task_log_bytes must be at least {}",
                 limits::LOG_CHUNK_MAX_BYTES
+            ));
+        }
+        if self.artifact_bytes < super::ARTIFACT_PIECE_MAX_BYTES as u64 {
+            return Err(format!(
+                "pool.artifact_bytes must be at least {}",
+                super::ARTIFACT_PIECE_MAX_BYTES
             ));
         }
         if !(limits::ENROLMENT_TTL_MIN_SECONDS..=limits::ENROLMENT_TTL_MAX_SECONDS)

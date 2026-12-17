@@ -177,6 +177,20 @@ fn comms_error(error: crate::comms::CommsError) -> ErrorBody {
     }
 }
 
+fn studio_error(error: crate::studio::StudioError) -> ErrorBody {
+    use crate::studio::StudioErrorKind;
+    let body = |kind| ErrorBody::new(kind, error.message.clone());
+    match error.kind {
+        StudioErrorKind::Forbidden => body(ErrorKind::Forbidden).needs("role operator"),
+        StudioErrorKind::NotFound => body(ErrorKind::NotFound),
+        StudioErrorKind::Invalid => body(ErrorKind::Invalid),
+        StudioErrorKind::NotConfigured => body(ErrorKind::NotConfigured).needs("[studio]"),
+        StudioErrorKind::TooMany => body(ErrorKind::TooMany),
+        StudioErrorKind::Failed => body(ErrorKind::Failed),
+        StudioErrorKind::NotAudited => body(ErrorKind::Unavailable),
+    }
+}
+
 fn off(setting: &str, what: &str) -> ErrorBody {
     ErrorBody::new(ErrorKind::Disabled, format!("{what} is off on this server")).needs(setting)
 }
@@ -329,6 +343,14 @@ struct UpdateArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BuildArguments {
+    project: String,
+    export: String,
+    commit: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeliveryArgument {
     id: u64,
 }
@@ -366,6 +388,14 @@ impl Service {
             self.installed_apps().is_some_and(|apps| apps.enabled())
         } else if id.starts_with("comms_") {
             self.comms().is_some()
+        } else if id == NETWORK_ACT {
+            !self.providers.filters.is_empty() || !self.providers.access.is_empty()
+        } else if id == STUDIO_IMAGE {
+            !self.studio.workflows.is_empty()
+        } else if id == STUDIO_VIDEO {
+            self.studio.videos.configured() && self.pool().is_some()
+        } else if id == STUDIO_BUILD {
+            self.studio.games.configured() && self.pool().is_some()
         } else if id == NOTIFICATIONS_READ {
             self.notifier().is_some()
         } else {
@@ -572,6 +602,26 @@ impl Service {
         }
         match spec.id.as_str() {
             RESTART => self.run_restart(actor, arguments).await,
+            NETWORK_ACT => self.run_network(actor, arguments).await,
+            STUDIO_IMAGE => {
+                let request = read(&arguments)?;
+                let generated = self.generate_image(actor, &request).await;
+                Ok(done(json_of(&generated.map_err(studio_error)?)))
+            }
+            STUDIO_VIDEO => {
+                let request = read(&arguments)?;
+                let submitted = self.submit_video(actor, &request).await;
+                Ok(done(json_of(&submitted.map_err(studio_error)?)))
+            }
+            STUDIO_BUILD => {
+                let build: BuildArguments = read(&arguments)?;
+                let request = paapeos_core::studio::games::BuildRequest {
+                    export: build.export,
+                    commit: build.commit,
+                };
+                let submitted = self.build_game(actor, &build.project, &request).await;
+                Ok(done(json_of(&submitted.map_err(studio_error)?)))
+            }
             id if id.starts_with("pool_") => {
                 let Some(pool) = self.pool() else {
                     return Err(off("[pool] enabled", "the machine pool").into());
@@ -749,20 +799,72 @@ impl Service {
                     }),
                 }
             }
-            Err(ActionError::TooMany { retry_after }) => Err(ErrorBody::new(
+            Err(error) => Err(self.not_carried_out(error).into()),
+        }
+    }
+
+    /// Why an action was neither refused nor carried out, as an envelope.
+    fn not_carried_out(&self, error: ActionError) -> ErrorBody {
+        match error {
+            ActionError::TooMany { retry_after } => ErrorBody::new(
                 ErrorKind::TooMany,
                 ActionError::TooMany { retry_after }.to_string(),
             )
-            .retry_after(retry_after.as_secs())
-            .into()),
-            Err(ActionError::NotAudited(message)) => {
-                let body = if self.audit_log.is_none() {
-                    ErrorBody::new(ErrorKind::NotConfigured, message).needs("an audit log")
-                } else {
-                    ErrorBody::new(ErrorKind::Unavailable, message)
-                };
-                Err(body.into())
+            .retry_after(retry_after.as_secs()),
+            ActionError::NotAudited(message) if self.audit_log.is_none() => {
+                ErrorBody::new(ErrorKind::NotConfigured, message).needs("an audit log")
             }
+            ActionError::NotAudited(message) => ErrorBody::new(ErrorKind::Unavailable, message),
+        }
+    }
+
+    /// Acts on a network service (ADR 28). Enrolling a device is refused
+    /// here, before its use case: the answer would hold the device's private
+    /// key, which an operation must not keep nor an agent read.
+    async fn run_network(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use paapeos_core::network::{ActionRequest, NetworkAction};
+        let request: ActionRequest = read(&arguments)?;
+        if matches!(request.action, NetworkAction::EnrolDevice { .. }) {
+            return Err(ErrorBody::new(
+                ErrorKind::Invalid,
+                "enrolling a device gives back its private key, which is neither kept in an operation nor given to an agent: enrol it from the Network page, POST /api/v1/network/actions or paapeos net enrol",
+            )
+            .needs("action")
+            .into());
+        }
+        let confirmed = request.confirm;
+        let event = self
+            .network_act(actor, request)
+            .await
+            .map_err(|error| self.not_carried_out(error))?
+            .event;
+        // The audit event, under `event` as the route answers it.
+        let result = Some(json!({ "event": event }));
+        let ran = |state, detail| {
+            Ok(Ran {
+                state,
+                detail,
+                result: result.clone(),
+            })
+        };
+        match &event.outcome {
+            AuditOutcome::Succeeded => ran(OperationState::Succeeded, None),
+            AuditOutcome::Failed(reason) => ran(OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let body = if !actor.role.may_act() {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
+                } else if !confirmed {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("action")
+                };
+                Err(Refused { body, result })
+            }
+            _ => ran(OperationState::Uncertain, None),
         }
     }
 

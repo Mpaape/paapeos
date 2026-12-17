@@ -126,13 +126,54 @@ pub(crate) async fn section_apps(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Answer {
-    let apps = apps(&state)?;
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
+    // The Studio shows itself only to who is in the section's audience; for
+    // anyone else the use case below says there is no such section (ADR 22).
+    if id == paapeos_core::studio::SECTION
+        && state
+            .sections
+            .get(&id)
+            .is_some_and(|section| section.shown_to(caller.principal.as_ref()))
+    {
+        return Ok(ok(studio_section(&state, &caller, &texts, &id).await));
+    }
+    let apps = apps(&state)?;
     apps.section_screen(&id, &texts)
         .await
         .map(ok)
         .map_err(failure)
+}
+
+/// The declared section `studio` (ADR 29): the Studio first, then the apps
+/// placed in it, when apps are on.
+async fn studio_section(
+    state: &Shared,
+    caller: &Caller,
+    texts: &paapeos_app::screens::Texts<'_>,
+    id: &str,
+) -> Screen {
+    let reader = caller.principal.as_ref().filter(|_| caller.is_person());
+    let mut screen = state.service.studio_screen(texts, reader).await;
+    if let Some(section) = state.sections.get(id) {
+        screen.title = section.names.get(texts.lang.code()).to_string();
+    }
+    if let Some(apps) = state.service.installed_apps() {
+        if let Ok(placed) = apps.section_screen(id, texts).await {
+            screen
+                .blocks
+                .extend(placed.blocks.into_iter().filter(|block| {
+                    !matches!(
+                        block,
+                        Block::Notice {
+                            tone: Tone::Empty,
+                            ..
+                        }
+                    )
+                }));
+        }
+    }
+    screen
 }
 
 /// `GET /sections/{id}`: the page of a section.
@@ -172,6 +213,10 @@ pub(crate) async fn section_page(
             code: None,
         }],
     };
+    if id == paapeos_core::studio::SECTION {
+        let screen = studio_section(&state, &caller, &texts, &id).await;
+        return crate::page(render::screen(&cx, &screen));
+    }
     let (status, screen) = match state.service.installed_apps() {
         Some(apps) => match apps.section_screen(&id, &texts).await {
             Ok(screen) => (StatusCode::OK, screen),

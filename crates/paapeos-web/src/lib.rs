@@ -5,6 +5,7 @@ mod context;
 mod controllers;
 mod icons;
 mod mcp;
+mod mcp_studio;
 mod prefs;
 mod qr;
 mod render;
@@ -698,6 +699,10 @@ mod pool_page_tests;
 mod apps_tests;
 #[cfg(test)]
 mod comms_tests;
+#[cfg(test)]
+mod network_tests;
+#[cfg(test)]
+mod studio_tests;
 
 #[cfg(test)]
 mod tests {
@@ -826,6 +831,7 @@ mod tests {
             tools.len(),
             mcp::TOOLS.len()
                 + mcp::PERSON_READS.len()
+                + mcp_studio::STUDIO_READS.len()
                 + mcp::CREDENTIAL_TOOLS.len()
                 + mcp::action_tools(&[]).len()
         );

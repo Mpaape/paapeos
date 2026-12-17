@@ -932,6 +932,11 @@ pub struct TaskRequest {
     /// back the task the first submit created, instead of a second one.
     #[serde(default)]
     pub idempotency_key: Option<String>,
+    /// A directory of the scratch space, relative to it, whose files the
+    /// agent keeps as the attempt's artifacts after a successful run
+    /// (ADR 29). A task with one never goes to the cluster runner.
+    #[serde(default)]
+    pub artifacts: Option<String>,
 }
 
 fn default_attempts() -> u32 {
@@ -954,6 +959,7 @@ impl TaskRequest {
             max_attempts: limits::ATTEMPTS_DEFAULT,
             priority: Priority::Normal,
             idempotency_key: None,
+            artifacts: None,
         }
     }
 
@@ -989,6 +995,9 @@ impl TaskRequest {
         )?;
         if self.priority == Priority::Unknown {
             return Err(unknown("priority"));
+        }
+        if let Some(artifacts) = &self.artifacts {
+            validate_relative_path("artifacts", artifacts)?;
         }
         if let Some(key) = &self.idempotency_key {
             if key.is_empty() {
@@ -1169,6 +1178,10 @@ pub struct Task {
     pub waiting: Option<String>,
     /// The record's version, one higher on every change.
     pub version: u64,
+    /// The scratch directory whose files are kept as artifacts, when the
+    /// task asked for them.
+    #[serde(default)]
+    pub artifacts: Option<String>,
 }
 
 impl Task {
@@ -1196,6 +1209,7 @@ impl Task {
             max_attempts: request.max_attempts,
             priority: request.priority,
             idempotency_key: request.idempotency_key,
+            artifacts: request.artifacts,
             state: TaskState::Queued,
             generation: 0,
             runs: 0,

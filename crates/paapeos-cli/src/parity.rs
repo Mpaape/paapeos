@@ -63,6 +63,17 @@ const ACTIONS: &str = "the interface runs the restart with its own dialog; any a
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
+/// Why a search is a command only.
+const STUDIO_SEARCH: &str = "the tab shows the Studio; paapeos studio photos --search";
+/// Why the Studio's actions are commands only.
+const STUDIO_ACTS: &str = "the tab only reads the Studio; the command acts";
+/// Why an image is a command only.
+const STUDIO_IMAGE: &str =
+    "a terminal draws no images; paapeos studio thumbnail writes it to a file";
+/// Why the network services act from the command only.
+const NETWORK: &str =
+    "the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -75,6 +86,24 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/network", "dns", Tui::Module("network")),
     entry(
         "GET",
+        "/network/filters/{id}",
+        "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/network/access/{id}",
+        "net access",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/network/firewalls/{id}",
+        "net firewall",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
         "/monitoring",
         "monitoring",
         Tui::Module("monitoring"),
@@ -85,6 +114,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool", "pool", Tui::Module("pool")),
     entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
+    entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
     entry("GET", "/pool/tasks/{id}", "tasks show", Tui::Module("pool")),
     entry(
         "GET",
@@ -476,6 +506,31 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/api/v1/network/filters/{id}",
+        "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/firewalls/{id}",
+        "net firewall",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/access/{id}",
+        "net access",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/filters/{id}/queries",
+        "net queries",
+        Tui::Gap(NETWORK),
+    ),
+    entry("POST", "/api/v1/network/actions", "net pause", Tui::Gap(NETWORK)),
+    entry(
+        "GET",
         "/api/v1/comms/channels",
         "comms channels",
         Tui::Gap(COMMS),
@@ -567,11 +622,65 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/pool/work", "--", Tui::Gap(AGENT)),
     entry("POST", "/api/v1/pool/attempts/start", "--", Tui::Gap(AGENT)),
     entry("POST", "/api/v1/pool/attempts/logs", "--", Tui::Gap(AGENT)),
+    entry("PUT", "/api/v1/pool/attempts/artifacts", "--", Tui::Gap(AGENT)),
+    entry(
+        "GET",
+        "/api/v1/tasks/{id}/artifacts",
+        "tasks artifacts",
+        Tui::Gap("the studio tab lists the files of its jobs; any task's with paapeos tasks artifacts"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/tasks/{id}/artifacts/{generation}/{*name}",
+        "tasks artifacts",
+        Tui::Gap("a file to save, with paapeos tasks artifacts ID GENERATION/NAME"),
+    ),
     entry(
         "POST",
         "/api/v1/pool/attempts/report",
         "--",
         Tui::Gap(AGENT),
+    ),
+    entry("GET", "/api/v1/studio/ui", "studio", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/photos", "studio photos", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/photos/ui", "studio photos", Tui::Module("studio")),
+    entry(
+        "GET",
+        "/api/v1/studio/photos/search",
+        "studio photos",
+        Tui::Gap(STUDIO_SEARCH),
+    ),
+    entry(
+        "GET",
+        "/api/v1/studio/photos/{service}/{id}/thumbnail",
+        "studio thumbnail",
+        Tui::Gap(STUDIO_IMAGE),
+    ),
+    entry("GET", "/api/v1/studio/images", "studio images", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/images/ui", "studio images", Tui::Module("studio")),
+    entry("POST", "/api/v1/studio/images", "studio generate", Tui::Gap(STUDIO_ACTS)),
+    entry(
+        "GET",
+        "/api/v1/studio/images/{service}/{job}",
+        "studio image",
+        Tui::Gap(STUDIO_ACTS),
+    ),
+    entry(
+        "GET",
+        "/api/v1/studio/images/{service}/{job}/{index}",
+        "studio image",
+        Tui::Gap(STUDIO_IMAGE),
+    ),
+    entry("GET", "/api/v1/studio/videos", "studio videos", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/videos/ui", "studio videos", Tui::Module("studio")),
+    entry("POST", "/api/v1/studio/videos", "studio video", Tui::Gap(STUDIO_ACTS)),
+    entry("GET", "/api/v1/studio/games", "studio games", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/games/ui", "studio games", Tui::Module("studio")),
+    entry(
+        "POST",
+        "/api/v1/studio/games/{project}/builds",
+        "studio build",
+        Tui::Gap(STUDIO_ACTS),
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
     entry("GET", "/healthz", "ping", Tui::Header),

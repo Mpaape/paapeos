@@ -95,6 +95,10 @@ pub struct Config {
     /// installation without it sends nothing and behaves as before.
     #[serde(default)]
     pub comms: crate::comms::CommsSettings,
+    /// `[studio]`: the Studio's workflows, presets, engines and projects
+    /// (ADR 29). Empty by default.
+    #[serde(default)]
+    pub studio: crate::studio::StudioSettings,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -431,6 +435,16 @@ pub struct Network {
     pub names: Vec<String>,
     /// Resolve the host of every app on every DNS server.
     pub check_app_hosts: bool,
+    /// Whether operators may read the query logs of the DNS filters: what
+    /// each device asked for. `false` (the default) refuses the query
+    /// route. Even when on, queries never reach the context for agents, the
+    /// MCP tools, the logs or the audit log (ADR 28).
+    pub query_log: bool,
+    /// Whether operators may enrol devices through a way into the lab
+    /// (a mesh, a tunnel). A new device can reach the lab from outside, so
+    /// `false` (the default) refuses every enrolment; revoking a device is
+    /// always allowed (ADR 28).
+    pub remote_access: bool,
 }
 
 impl Default for Network {
@@ -439,6 +453,8 @@ impl Default for Network {
             resolvers: Vec::new(),
             names: Vec::new(),
             check_app_hosts: true,
+            query_log: false,
+            remote_access: false,
         }
     }
 }
@@ -522,6 +538,7 @@ impl Config {
         SectionCatalog::new(self.sections.clone())
             .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         self.comms.validate().map_err(ConfigError::Invalid)?;
+        self.studio.validate().map_err(ConfigError::Invalid)?;
         if !(100..=1_000_000).contains(&self.events.retention) {
             return Err(ConfigError::Invalid(
                 "events.retention must be from 100 to 1000000".to_string(),

@@ -72,7 +72,7 @@ pub const TOOLS: [Tool; 25] = [
     tool(
         "network",
         "Network",
-        "Each DNS server and how it resolves every name that matters.",
+        "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts; every way in from outside with its devices and whether it can work.",
     ),
     tool(
         "monitoring",
@@ -188,18 +188,31 @@ pub struct PersonTool {
     pub schema: fn() -> Value,
 }
 
-/// The reads of the caller's own things. Every action is a tool generated
+/// The reads that take arguments of their own. Every action is a tool generated
 /// from the catalog ([`action_tools`]).
-pub const PERSON_READS: [PersonTool; 1] = [PersonTool {
-    name: "notifications",
-    title: "My notifications",
-    description: "The caller's notifications, newest first, and how many are unread. Only what the caller subscribed to.",
-    schema: || json!({
-        "type": "object",
-        "properties": { "unread": { "type": "boolean" } },
-        "additionalProperties": false,
-    }),
-}];
+pub const PERSON_READS: [PersonTool; 2] = [
+    PersonTool {
+        name: "notifications",
+        title: "My notifications",
+        description: "The caller's notifications, newest first, and how many are unread. Only what the caller subscribed to.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "unread": { "type": "boolean" } },
+            "additionalProperties": false,
+        }),
+    },
+    PersonTool {
+        name: "network_filter",
+        title: "DNS filter in detail",
+        description: "One DNS filter (ad blocking) by its service id: whether it blocks, its counts, the names it blocks most, local records, allow and block lists, DHCP leases. Never the query log: what each device browsed is not given to agents.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "id": { "type": "string", "description": "The filter's service id" } },
+            "required": ["id"],
+            "additionalProperties": false,
+        }),
+    },
+];
 
 /// The tools for the credentials of programs (ADR 22). They are written by
 /// hand, not generated: credentials belong to authentication, which the
@@ -460,7 +473,7 @@ async fn list_tools(state: &AppState, caller: &Caller) -> Value {
             })
         })
         .collect();
-    for tool in &PERSON_READS {
+    for tool in PERSON_READS.iter().chain(&crate::mcp_studio::STUDIO_READS) {
         tools.push(json!({
             "name": tool.name,
             "title": tool.title,
@@ -508,8 +521,17 @@ async fn call_tool(
             "This tool is not shown to a member: a member sees only the sections, apps and actions shown to members.",
         ));
     }
+    if crate::mcp_studio::STUDIO_READS
+        .iter()
+        .any(|tool| tool.name == name)
+    {
+        return crate::mcp_studio::call(state, caller, name, params).await;
+    }
     if CREDENTIAL_TOOLS.iter().any(|(tool, _)| tool.name == name) {
         return credential_tool(state, caller, name, params).await;
+    }
+    if name == "network_filter" {
+        return network_filter(state, caller, params).await;
     }
     if PERSON_READS.iter().any(|tool| tool.name == name) {
         return notifications(state, caller, params).await;
@@ -839,6 +861,34 @@ async fn credential_tool(
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilterArgument {
+    id: String,
+}
+
+/// One DNS filter in detail (ADR 28), without its query log. A person's
+/// token is asked for, as before the catalog.
+async fn network_filter(
+    state: &AppState,
+    caller: &Caller,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    let wanted: FilterArgument = arguments("network_filter", params)?;
+    if caller.via != Via::Token || !caller.is_person() {
+        return Ok(tool_error(
+            "Not signed in: send a person's API token as Authorization: Bearer.",
+        ));
+    }
+    Ok(match state.service.network_filter(&wanted.id).await {
+        Some(detail) => structured(
+            &marked(serde_json::to_value(detail).unwrap_or_default()),
+            false,
+        ),
+        None => tool_error("no DNS filter has that id"),
+    })
+}
+
 /// The action of the catalog whose tool is `name`, if any.
 async fn action_of_tool(state: &AppState, name: &str) -> Option<ActionSpec> {
     let native = paapeos_app::actions::catalog::native()
@@ -1055,6 +1105,11 @@ mod tests {
             .iter()
             .map(|tool| tool.name.to_string())
             .chain(PERSON_READS.iter().map(|tool| tool.name.to_string()))
+            .chain(
+                crate::mcp_studio::STUDIO_READS
+                    .iter()
+                    .map(|tool| tool.name.to_string()),
+            )
             .chain(
                 CREDENTIAL_TOOLS
                     .iter()

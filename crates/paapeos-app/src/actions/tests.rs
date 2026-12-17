@@ -152,6 +152,15 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
             machine: MachineId(1),
             drain: true,
         },
+        Command::Network {
+            act: paapeos_core::network::NetworkAction::ResumeFiltering {
+                source: "dns".into(),
+            },
+        },
+        Command::NetworkForm {
+            source: "dns".into(),
+            form: paapeos_core::network::action::NetworkForm::AddRecord,
+        },
         Command::Call {
             action: RESTART.into(),
             arguments: Map::new(),

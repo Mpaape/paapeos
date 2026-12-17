@@ -83,9 +83,67 @@ pub(crate) async fn tasks(
         }
         TasksCommand::Show { id } => show_task(client, *id, ctx).await,
         TasksCommand::Logs { id, follow } => logs(client, *id, *follow, ctx).await,
+        TasksCommand::Artifacts { id, file, out } => {
+            artifacts(client, *id, file.as_deref(), out.as_deref(), ctx).await
+        }
         TasksCommand::Cancel { id, yes } => cancel(client, *id, *yes, false, ctx).await,
         TasksCommand::Retry { id, yes } => cancel(client, *id, *yes, true, ctx).await,
     }
+}
+
+/// `paapeos tasks artifacts`: the list, or one file saved.
+async fn artifacts(
+    client: &Client,
+    id: TaskId,
+    file: Option<&str>,
+    out: Option<&std::path::Path>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let Some(file) = file else {
+        let list = client.task_artifacts(id).await?;
+        if ctx.json {
+            return ctx.json_value(&to_json(&list));
+        }
+        if list.artifacts.is_empty() {
+            return ctx.lines(&[Line::of(ctx.t("cli.tasks.no_artifacts"), Role::Muted)]);
+        }
+        let lines: Vec<Line> = list
+            .artifacts
+            .iter()
+            .map(|artifact| {
+                Line::of(
+                    format!(
+                        "{}/{}  {} B  {}",
+                        artifact.generation,
+                        crate::text::clean(&artifact.name),
+                        artifact.bytes,
+                        artifact.sha256.as_deref().unwrap_or("…")
+                    ),
+                    Role::Plain,
+                )
+            })
+            .collect();
+        return ctx.lines(&lines);
+    };
+    let Some((generation, name)) = file
+        .split_once('/')
+        .and_then(|(generation, name)| Some((generation.parse::<u32>().ok()?, name)))
+    else {
+        return Err(CliError::Usage(
+            "name the file as GENERATION/NAME, such as 1/game.x86_64".into(),
+        ));
+    };
+    let bytes = client.task_artifact(id, generation, name).await?;
+    let target = out.map_or_else(
+        || std::path::PathBuf::from(name.rsplit('/').next().unwrap_or("artifact")),
+        std::path::Path::to_path_buf,
+    );
+    std::fs::write(&target, &bytes)
+        .map_err(|error| CliError::Usage(format!("cannot write {}: {error}", target.display())))?;
+    ctx.lines(&[Line::of(
+        format!("{} ({} bytes)", target.display(), bytes.len()),
+        Role::Muted,
+    )])
 }
 
 fn to_json<T: serde::Serialize>(value: &T) -> Value {

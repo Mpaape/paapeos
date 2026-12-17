@@ -28,10 +28,12 @@ pub mod comms;
 pub mod credentials;
 pub mod device_login;
 pub mod events;
+pub mod network;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
 pub mod sso;
+pub mod studio;
 
 pub use paapeos_core::ports::Providers;
 
@@ -337,6 +339,8 @@ pub struct Service {
     events: Option<Arc<dyn EventSink>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
+    /// The Studio's workflows, presets, engines and projects (ADR 29).
+    studio: studio::Studio,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -388,6 +392,7 @@ impl Service {
             notifier: None,
             events: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
+            studio: studio::Studio::default(),
         }
     }
 
@@ -984,6 +989,9 @@ impl Service {
             dns,
             load_balancers,
             ingresses,
+            filters: self.filter_views().await,
+            access: self.access_views().await,
+            firewalls: self.firewall_views().await,
         }
     }
 
@@ -1217,7 +1225,23 @@ impl Service {
                 screens::infra(tx, &self.infra().await, &restartable)
             }
             Module::Storage => screens::storage(tx, &self.storage().await),
-            Module::Network => screens::network(tx, &self.network().await),
+            Module::Network => {
+                let data = self.network().await;
+                let mut screen = screens::network(tx, &data);
+                let may_act = self.may_act_on_network(tx.caller);
+                let mut blocks =
+                    screens::network::services(tx, &data.filters, &data.access, may_act);
+                let alone = blocks.is_empty();
+                blocks.extend(screens::network::firewall::blocks(
+                    tx,
+                    &data.firewalls,
+                    paapeos_core::model::time::now_unix(),
+                    alone,
+                ));
+                blocks.append(&mut screen.blocks);
+                screen.blocks = blocks;
+                screen
+            }
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),
@@ -2497,6 +2521,8 @@ mod tests {
                 .collect(),
             names: names.iter().map(|name| name.to_string()).collect(),
             check_app_hosts: true,
+            query_log: false,
+            remote_access: false,
         }
     }
 

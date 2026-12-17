@@ -66,6 +66,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
+| `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
@@ -73,6 +76,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
+| `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
 | `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
@@ -151,6 +155,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/tasks` | api | read | Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted |
 | `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts, and what the scheduler thought of every machine |
 | `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted |
+| `GET` | `/api/v1/tasks/{id}/artifacts` | api | read | The files a task's attempts left, oldest attempt first, with their size and SHA-256 (ADR 29) |
+| `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | api | read | One complete artifact, as a download |
 | `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task; one that runs stops when its machine confirms; operator only, audited |
 | `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited |
 | `POST` | `/api/v1/pool/join` | api | public | A machine joins with an enrolment token and gets its own credential, shown once |
@@ -159,6 +165,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds) |
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
+| `PUT` | `/api/v1/pool/attempts/artifacts` | api | machine | A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
 
 ### Apps, sections, events and notifications
@@ -204,11 +211,39 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/network/filters/{id}` | api | read | One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases |
+| `GET` | `/api/v1/network/firewalls/{id}` | api | read | One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates |
+| `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
+| `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
 | `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
+
+### Studio
+
+Where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). A declared section with the id `studio` shows the Studio first (`/sections/studio`, `GET /api/v1/sections/studio/apps`); these routes answer whether or not it is declared. Photos are the caller's own: a library is shown only to the person its service names in `options.person`, never to anyone else (operators included), and another person's library reads as one that does not exist (`404`). Image jobs are run by operators only, with the parameters the workflow's slots take; a refusal is `{"error", "kind"}` with `kind` `forbidden` (403), `not_found` (404), `invalid` (422), `not_configured` (409), `too_many` (429), `failed` (502) or `not_audited` (503). paapeOS adds no content filter.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/studio/ui` | api | read | The Studio as a screen of generic blocks: what each part holds, then the parts |
+| `GET` | `/api/v1/studio/photos` | api | read | The caller's own photo libraries: counts, the newest items, albums (never another person's) |
+| `GET` | `/api/v1/studio/photos/ui` | api | read | The caller's own photos as a screen of generic blocks, translated |
+| `GET` | `/api/v1/studio/photos/search` | api | read | Search the caller's own photos (q=...; view=ui for a screen) |
+| `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | api | read | A small image of one of the caller's own photos, through the server |
+| `GET` | `/api/v1/studio/images` | api | read | The image generators: their workflows, models and jobs |
+| `GET` | `/api/v1/studio/images/ui` | api | read | The image generators as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited |
+| `GET` | `/api/v1/studio/images/{service}/{job}` | api | read | One image job: where it stands, who asked, how many images it made |
+| `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | api | read | One image a job made, through the server, as the job's result names it |
+| `GET` | `/api/v1/studio/videos` | api | read | Video jobs: the presets, and the newest jobs with their progress and results |
+| `GET` | `/api/v1/studio/videos/ui` | api | read | Video jobs as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/videos` | api | act | Apply a preset to a source ({preset, source: {bundle, file}, start_ms?, end_ms?, at_ms?}): a task of the pool; operator only, audited |
+| `GET` | `/api/v1/studio/games` | api | read | Game projects, each with its exports and its newest builds: state, who started it, what it left |
+| `GET` | `/api/v1/studio/games/ui` | api | read | Game projects as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/games/{project}/builds` | api | act | Build a project at a commit ({export, commit}): a task of the pool; operator only, audited |
 
 ### MCP (AI agents)
 
@@ -377,7 +412,8 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry` and `notifications_read`, each listed while its module is on.
+`comms_retry`, `network_act`, `studio_image_generate`, `studio_video_submit`,
+`studio_build` and `notifications_read`, each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
 ### `POST /api/v1/actions/{id}`
@@ -460,6 +496,34 @@ use case with the status its kind has in the pool's API, or `403` when the
 session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
+
+### `POST /api/v1/network/actions`
+
+An action on a network service ([ADR 28](../adr/0028-network-services.md)), by the id of its `[[services]]` entry. The caller says it was confirmed:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -d '{"action":{"action":"pause_filtering","source":"dns","minutes":15},"confirm":true}' \
+  https://paapeos.homelab.example/api/v1/network/actions
+```
+
+| `action` | Fields | What |
+|---|---|---|
+| `pause_filtering` | `source`, `minutes` (1 to 1440) | stop blocking for a while; it comes back by itself |
+| `resume_filtering` | `source` | block again now |
+| `add_record`, `remove_record` | `source`, `name`, `answer` (an IP address) | a name the filter answers itself |
+| `list_name` | `source`, `name`, `list` (`allow` or `block`) | a name never, or always, blocked |
+| `unlist_name` | `source`, `name` | back to what the lists say |
+| `enrol_device` | `source`, `device` (letters, digits, `-`, `_`) | let a new device in through a way in from outside; **refused unless `[network] remote_access = true`** |
+| `revoke_peer` | `source`, `peer` (its id, as `GET /api/v1/network/access/{id}` lists it) | take a device out; always allowed |
+
+The answer is `{"event": <audit event>}` with the statuses of a restart: 200 done, 403 refused (not an operator, not confirmed, an unknown source, a name that is not a plain DNS name, an answer that is not an IP address), 502 failed at the service, 429 too many actions, 503 no audit log. Names are written to the audit log as given; nothing from a query log ever is.
+
+A successful `enrol_device` also answers `"enrolment": {"device", "peer"?, "format", "config", "expires"?}`: `config` holds the device's secret (a WireGuard file with its private key, or a `tailscale up` command with a single-use key). It is in this answer and nowhere else: paapeOS does not store it, log it or audit it, and the MCP tool `network_act` refuses to enrol, so it never reaches an agent. The web page shows it once, as text and as a QR code.
+
+### `GET /api/v1/network/filters/{id}/queries?limit=50`
+
+What each device asked one filter for: `{"queries": [{"at", "client", "name", "blocked"}]}`. It shows what people browse, so it is **off by default**: `404` until `[network] query_log = true`, and then only for an operator (a viewer gets `403`). Every read is audited with the source's id alone. Queries never reach `/context.md`, the MCP tools, the server's log or the audit log.
 
 ### `GET /api/v1/audit?limit=100`
 

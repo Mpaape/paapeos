@@ -33,6 +33,14 @@ pub const COMMS_SEND: &str = "comms_send";
 pub const COMMS_TEST: &str = "comms_test";
 /// Send a delivery again.
 pub const COMMS_RETRY: &str = "comms_retry";
+/// Act on a network service.
+pub const NETWORK_ACT: &str = "network_act";
+/// Run a workflow of an image generator.
+pub const STUDIO_IMAGE: &str = "studio_image_generate";
+/// Apply a video preset to a source.
+pub const STUDIO_VIDEO: &str = "studio_video_submit";
+/// Build a game project.
+pub const STUDIO_BUILD: &str = "studio_build";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
 
@@ -45,6 +53,13 @@ fn text(name: &str, max: u32, description: &str) -> ActionParam {
 fn number(name: &str, description: &str) -> ActionParam {
     let mut param = ActionParam::new(name, ParamKind::Integer, description);
     param.minimum = Some(1);
+    param
+}
+
+/// A whole number from `least`, for a size, a seed or a time.
+fn from(least: i64, name: &str, description: &str) -> ActionParam {
+    let mut param = number(name, description);
+    param.minimum = Some(least);
     param
 }
 
@@ -310,6 +325,94 @@ pub fn native() -> Vec<ActionSpec> {
                 COMMS_RETRY,
                 "Send a delivery again",
                 "Send again a delivery that is dead or uncertain; an uncertain one may then arrive twice. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                object(
+                    "action",
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "action": { "type": "string", "enum": ["pause_filtering", "resume_filtering", "add_record", "remove_record", "list_name", "unlist_name", "revoke_peer"] },
+                            "source": { "type": "string" },
+                            "minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+                            "name": { "type": "string" },
+                            "answer": { "type": "string" },
+                            "list": { "type": "string", "enum": ["allow", "block"] },
+                            "peer": { "type": "string" },
+                        },
+                        "required": ["action", "source"],
+                        "additionalProperties": false,
+                    }),
+                    "{\"action\": \"pause_filtering\", \"source\", \"minutes\"} | resume_filtering {source} | add_record / remove_record {source, name, answer} | list_name {source, name, list: allow|block} | unlist_name {source, name} | revoke_peer {source, peer}",
+                ),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed to this exact action"),
+            ],
+            destructive: true,
+            ..Native::operator(
+                NETWORK_ACT,
+                "Act on a network service",
+                "Pause or resume filtering, add or remove a local record, allow, block or unlist a name, take a device out of a way in (revoke_peer). Never enrols a device: its key is shown once to a person, never kept nor given to an agent. Use it only when the owner asked, and set confirm only once they agreed. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("workflow", 64, "The workflow's id, as the image generators list it"),
+                text("prompt", 2000, "What to make"),
+                text("negative", 2000, "What to avoid").optional(),
+                from(0, "seed", "The same seed makes the same image again").optional(),
+                from(64, "width", "In pixels, a multiple of 8").optional(),
+                from(64, "height", "In pixels, a multiple of 8").optional(),
+                number("steps", "How many steps").optional(),
+                text("model", 256, "A model the generator lists").optional(),
+            ],
+            ..Native::operator(
+                STUDIO_IMAGE,
+                "Generate an image",
+                "Run one of the operator's workflows with typed parameters only; each workflow says which it takes. Answers the generator's service and the job's id: the operation succeeds once the generator took the job. Audited as studio.images.generate, without the prompt. paapeOS adds no content filter.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("preset", 64, "The preset's id, as the video jobs list it"),
+                object(
+                    "source",
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "bundle": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                            "file": { "type": "string" },
+                        },
+                        "required": ["bundle", "file"],
+                        "additionalProperties": false,
+                    }),
+                    "{\"bundle\": the SHA-256 of a bundle of the pool, \"file\": a file in it}",
+                ),
+                from(0, "start_ms", "For a cut: where it starts, in milliseconds").optional(),
+                from(0, "end_ms", "For a cut: where it ends, in milliseconds").optional(),
+                from(0, "at_ms", "For a thumbnail: the moment, in milliseconds").optional(),
+            ],
+            ..Native::operator(
+                STUDIO_VIDEO,
+                "Start a video job",
+                "Apply one of the operator's presets to a file of a bundle of the pool, never a command line. A task of the machine pool, under the Studio's profile: the scheduler chooses the machine. The operation succeeds once the task is accepted; follow it with tasks. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("project", 64, "The project's id, as the game projects list it"),
+                text("export", 128, "One of the project's exports"),
+                text("commit", 64, "The commit, by its full id"),
+            ],
+            ..Native::operator(
+                STUDIO_BUILD,
+                "Build a game project",
+                "Build a project at a commit with one of the exports it lists, never a command line. A task of the machine pool, under the Studio's profile: the scheduler chooses the machine. The operation succeeds once the task is accepted; follow it with tasks. Audited.",
             )
         }
         .spec(),
