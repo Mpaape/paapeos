@@ -1,0 +1,46 @@
+[package]
+name = "paapeos-tv"
+description = "The paapeOS television prototype: one WebAssembly module, driven by a remote control."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[lib]
+# The module a television loads, and a plain library so the rules of focus,
+# navigation and diagnosis are tested on the machine that builds them.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+paapeos-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Everything that touches a browser is compiled for WebAssembly only, so the
+# workspace's checks on other targets build none of it.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Element",
+    "Headers",
+    "HtmlElement",
+    "KeyboardEvent",
+    "Location",
+    "Navigator",
+    "Performance",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Response",
+    "Storage",
+    "Window",
+] }
