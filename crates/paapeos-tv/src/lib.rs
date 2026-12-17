@@ -18,9 +18,11 @@
 //! server the screen says so.
 
 pub mod diagnosis;
+pub mod draw;
 pub mod focus;
 pub mod nav;
 pub mod page;
+pub mod settings;
 
 #[cfg(target_arch = "wasm32")]
 mod web;
