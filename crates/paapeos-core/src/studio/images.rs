@@ -252,7 +252,7 @@ impl Workflow {
             }
             set(pointer, Value::from(model.clone()));
         }
-        let numbers: [(&str, &Option<String>, Option<u64>, (u64, u64)); 4] = [
+        let numbers: [NumberSlot<'_>; 4] = [
             ("seed", &slots.seed, request.seed, (0, (1 << 53) - 1)),
             (
                 "width",
@@ -289,6 +289,9 @@ impl Workflow {
         Ok(document)
     }
 }
+
+/// A number parameter: its name, its slot, its value and its range.
+type NumberSlot<'a> = (&'a str, &'a Option<String>, Option<u64>, (u64, u64));
 
 fn printable(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(80).collect()

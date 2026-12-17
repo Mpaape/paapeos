@@ -7,6 +7,7 @@
 
 use crate::alertmanager::Alertmanager;
 use crate::arr::{Arr, Flavour};
+use crate::comfyui::ComfyUi;
 use crate::dns::UdpDns;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
@@ -74,6 +75,8 @@ pub struct Plug {
     pub requests: Option<Arc<dyn RequestProvider>>,
     /// One person's photo library (ADR 29).
     pub photos: Option<paapeos_core::studio::photos::PhotoAccount>,
+    /// An image generator (ADR 29).
+    pub images: Option<paapeos_core::studio::images::GeneratorEntry>,
 }
 
 impl Plug {
@@ -93,6 +96,7 @@ impl Plug {
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
             (Capability::Photos, self.photos.is_some()),
+            (Capability::Images, self.images.is_some()),
         ];
         present
             .into_iter()
@@ -256,6 +260,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &["person"],
         token: TokenUse::Required,
         build: immich,
+    },
+    Adapter {
+        name: "comfyui",
+        summary: "Image generation with the workflows of [studio.images] on a ComfyUI server, which has no authentication of its own",
+        capabilities: &[Capability::Images],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::None,
+        build: comfyui,
     },
     Adapter {
         name: "web",
@@ -524,6 +537,17 @@ fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn comfyui(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        images: Some(paapeos_core::studio::images::GeneratorEntry {
+            service: entry.id.clone(),
+            name: entry.display_name().to_string(),
+            generator: Arc::new(ComfyUi::new(cx.client.clone(), url(entry))),
+        }),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -687,6 +711,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
     providers.photos.extend(plug.photos);
+    providers.images.extend(plug.images);
     Ok(())
 }
 

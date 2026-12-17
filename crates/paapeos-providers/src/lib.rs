@@ -3,6 +3,7 @@
 pub mod alertmanager;
 pub mod app_protocol;
 pub mod arr;
+pub mod comfyui;
 pub mod comms;
 pub mod dns;
 pub mod forgejo;
