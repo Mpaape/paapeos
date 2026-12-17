@@ -77,6 +77,9 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
             return crate::app_dev::run(command, cli.global.json, out).await;
         }
     }
+    if let Command::Tv { command } = &cli.command {
+        return crate::tv::run(command, out);
+    }
     if let Command::Man { dir } = &cli.command {
         std::fs::create_dir_all(dir)?;
         clap_mangen::generate_to(Cli::command(), dir)?;

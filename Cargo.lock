@@ -1691,6 +1691,7 @@ dependencies = [
  "clap_mangen",
  "crossterm",
  "dirs",
+ "flate2",
  "paapeos-app",
  "paapeos-app-sdk",
  "paapeos-client",
