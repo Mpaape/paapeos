@@ -700,5 +700,6 @@ impl Settings {
     }
 }
 
+mod place;
 #[cfg(test)]
 mod tests;

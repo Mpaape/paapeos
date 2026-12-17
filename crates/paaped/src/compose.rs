@@ -97,7 +97,11 @@ impl Runtime {
             .with_notifier(self.notifier.clone())
             .with_apps(self.apps.clone())
             .with_people(Arc::new(self.auth.clone()))
-            .with_interface(config.interface.clone());
+            .with_interface(config.interface.clone())
+            .with_sections(sections.clone())
+            .with_certificates(Arc::new(paapeos_providers::certificates::Watch::new(
+                &self.http,
+            )));
         if let Some(comms) = &self.comms {
             service = service.with_comms(comms.clone());
         }

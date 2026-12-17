@@ -33,6 +33,72 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+/// One part of the settings screens.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SettingsPart {
+    /// The service registry.
+    Services,
+    /// The DNS servers and names compared, and the network services.
+    Network,
+    /// The certificates watched and the extra certificate authorities.
+    Certificates,
+    /// Who signs in: sessions, devices, credentials.
+    People,
+    /// What every interface starts from.
+    Interface,
+    /// The versions saved, to go back to one.
+    History,
+    /// A part this build does not know, sent by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+impl SettingsPart {
+    /// Every part, in the order the screens list them.
+    pub const ALL: [SettingsPart; 6] = [
+        SettingsPart::Services,
+        SettingsPart::Network,
+        SettingsPart::Certificates,
+        SettingsPart::People,
+        SettingsPart::Interface,
+        SettingsPart::History,
+    ];
+
+    /// Its name in addresses and the API.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            SettingsPart::Services => "services",
+            SettingsPart::Network => "network",
+            SettingsPart::Certificates => "certificates",
+            SettingsPart::People => "people",
+            SettingsPart::Interface => "interface",
+            SettingsPart::History => "history",
+            SettingsPart::Unknown => "unknown",
+        }
+    }
+
+    /// The part of `slug`, when it is one.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<SettingsPart> {
+        SettingsPart::ALL
+            .into_iter()
+            .find(|part| part.slug() == slug)
+    }
+}
+
 /// How many earlier versions the history keeps.
 pub const HISTORY_KEPT: usize = 100;
 
@@ -287,6 +353,24 @@ impl Overlay {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Overlay::default()
+    }
+
+    /// Every key the overlay sets, sorted.
+    #[must_use]
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = SCALAR_KEYS
+            .iter()
+            .filter(|key| self.sets(key))
+            .map(|key| (*key).to_string())
+            .chain(self.services.keys().map(|id| service_key(id)))
+            .chain(
+                self.sections
+                    .keys()
+                    .map(|id| format!("interface.sections.{id}")),
+            )
+            .collect();
+        keys.sort();
+        keys
     }
 
     /// Whether the overlay sets `key` (`services.<id>`,
@@ -724,6 +808,29 @@ pub fn check_files(
         }
     }
     Ok(())
+}
+
+/// A certificate as the Certificates screen shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Certificate {
+    /// When it stops being valid, in unix seconds.
+    pub not_after: Option<u64>,
+    /// Whether this server trusts it (the public roots and `[http]
+    /// extra_ca_files`); `None` when not known.
+    pub trusted: Option<bool>,
+    /// Why it could not be read.
+    pub error: Option<String>,
+}
+
+/// Reads certificates: those a service presents, and those of the extra
+/// certificate authorities (ADR 30). Read only.
+#[crate::async_trait]
+pub trait CertificateWatch: Send + Sync {
+    /// The certificate the server at `url` (an `https` address) presents.
+    async fn presented(&self, url: &str) -> Certificate;
+
+    /// Each certificate of `[http] extra_ca_files`, by file.
+    fn authorities(&self) -> Vec<(String, Certificate)>;
 }
 
 #[cfg(test)]

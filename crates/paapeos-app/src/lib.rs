@@ -364,6 +364,10 @@ pub struct Service {
     people: Option<Arc<dyn people::Directory>>,
     /// `[interface]`: the default theme, the sections' layout.
     interface: paapeos_core::settings::Interface,
+    /// Reads the certificates the settings screens watch.
+    certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
+    /// The sections as laid out, for the settings' Interface part.
+    section_catalog: Option<paapeos_core::sections::SectionCatalog>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -491,7 +495,26 @@ impl Service {
             settings: None,
             people: None,
             interface: paapeos_core::settings::Interface::default(),
+            certificates: None,
+            section_catalog: None,
         }
+    }
+
+    /// The sections as laid out (`[interface]`), for the settings' screens.
+    #[must_use]
+    pub fn with_sections(mut self, catalog: paapeos_core::sections::SectionCatalog) -> Service {
+        self.section_catalog = Some(catalog);
+        self
+    }
+
+    /// Reads the certificates the settings screens watch.
+    #[must_use]
+    pub fn with_certificates(
+        mut self,
+        watch: Arc<dyn paapeos_core::settings::CertificateWatch>,
+    ) -> Service {
+        self.certificates = Some(watch);
+        self
     }
 
     /// Keeps what `previous` remembers across a rebuild (ADR 30): the

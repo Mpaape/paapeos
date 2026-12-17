@@ -234,6 +234,7 @@ fn settings() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            dry_run: true,
             params: vec![
                 id(),
                 ActionParam::new("disabled", ParamKind::Boolean, "true leaves it out; false takes it back"),
@@ -244,12 +245,14 @@ fn settings() -> Vec<ActionSpec> {
         .spec(),
         Native {
             destructive: true,
+            dry_run: true,
             confirm: Some("Remove service {id}? It was added here; the configuration file is not changed."),
             params: vec![id(), version()],
             ..Native::operator(SETTINGS_REMOVE, "Remove a service", "Remove a service that was added from paapeOS. One declared in the configuration file can only be disabled.")
         }
         .spec(),
         Native {
+            dry_run: true,
             params: vec![
                 object(
                     "resolvers",
@@ -269,6 +272,7 @@ fn settings() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            dry_run: true,
             params: vec![
                 choice("default_lang", &["en", "es", "pt"], "The language for whoever asks for none").optional(),
                 optional_text("theme", 32, "auto, or a built-in theme: light, dark, cyberpunk..."),
@@ -285,6 +289,7 @@ fn settings() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            dry_run: true,
             params: vec![
                 text("key", 128, "The key changed here, such as services.films or server.default_lang"),
                 version(),
@@ -293,6 +298,7 @@ fn settings() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            dry_run: true,
             confirm: Some("Go back to the settings of version {to}?"),
             params: vec![from(0, "to", "The version to go back to"), version()],
             ..Native::operator(SETTINGS_RESTORE, "Go back to an earlier version", "Save the settings as they were at an earlier version, as a new version.")
