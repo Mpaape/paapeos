@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Files** ([ADR 36](docs/adr/0036-files.md), [how-to](docs/how-to/set-up-files.md)): each person opens their own folders and the folders shared with them, read only: browse a page at a time, search by name, open pictures, video, sound, PDF and text, download. A source is one person's (`options.person`) or shared with the people `options.readers` names; nobody else reads it, an operator included, and someone else's folder answers exactly as one that does not exist. A program reads them only with a credential granted `files` (a new kind of `reads`); a machine and an anonymous caller never.
+- Two adapters of the new capability `files`: `folder`, a folder of the machine, read through a handle that cannot be left by `..` or a link (resolved again for each piece of a file, so a link swapped during a download fails it), and `smb`, a share of an SMB 3 server in pure Rust (`smb2`): signed, encrypted whenever the server offers it (`encryption = "required"` to insist), never as a guest (an SMB 2 server is refused before the password is sent), no DFS referrals, no link the server marks as one at any component of a path, the password in `token_file`; on Windows `folder` refuses a `:` in a name (a drive or a stream). Both pass one contract; `smb` is tested against Samba in a container in the Linux CI.
+- Content is typed from its first bytes; only a short list of types is shown in the browser, and HTML, SVG and anything else are downloaded, always with `X-Content-Type-Options: nosniff`, a policy that runs no script and a download name escaped (RFC 6266/8187). Files are streamed a piece at a time with one `Range`, at most 8 at once on a server and 3 for one person (a search takes one too), and a read nobody takes for a minute gives its place up; a file that changes size or date while it is read is not served whole, and a source that fails mid-download cuts the answer, and one that does not answer says so instead of looking empty. Search is bounded in depth, entries, results and time, and says when it stopped early.
+- `GET /api/v1/files`, `/api/v1/files/ui`, `/api/v1/files/search`, `/api/v1/files/{source}`, `/api/v1/files/{source}/item` and `/api/v1/files/{source}/content`, the page `/files/{source}`, a declared section `files`, the places `folder` and `file`, `paapeos files ls|find|get`, a **files** tab in the terminal interface, and the MCP tools `files_list`, `files_search` and `files_read_text` (text only, at most 64 KiB). Texts in English, Spanish and Portuguese.
+
+### Changed
+
+- A service's `url` may use a scheme other than `http(s)` when its adapter speaks another protocol (`smb://` for `smb`); every HTTP adapter still refuses anything but `http://` and `https://`, now with the adapter's name in the message.
+- The terminal draws a cell that leads to another place (a conversation, a folder) with its text instead of a dash (#40).
+- A service whose address is not HTTP is not known to answer, never shown as down, and the Security module does not ask it for a page.
+- An unreadable credential file is named by what it holds (`the smb password file`), never by its path.
+
 ### Fixed
 
 - What to look at in the security screen names what an internal authority permits beyond the house, instead of the placeholder `{beyond}`.
@@ -14,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.11.0] - 2026-12-17
 
 ### Added
+
 
 - **Settings, changed from paapeOS itself** ([ADR 30](docs/adr/0030-settings.md), [how-to](docs/how-to/change-settings-from-paapeos.md)): services, the DNS servers and names, the default language and theme, the shell, and the sections' order and visibility are changed on the screens, with `paapeos settings`, through the action catalog and MCP. `config.toml` stays the declared base and is never written: what is changed is a typed, versioned overlay kept in the `[state]` store, laid over the file and checked as `paaped --check` checks it, then applied at once (the registry, its adapters and every use case over them are built again and swapped in). Every value says where it comes from (default, file, changed here), and "Back to the file's value" forgets a change. A save is checked as a whole, compared with the version the caller read (`conflict` otherwise), audited as `settings.change` with the old and the new value, and the last 100 versions are kept to go back to.
 - What the overlay may not do: authentication, the listen address, the state path, `[http]`, the pool, apps, communications and the other keys listed in the configuration reference stay in the file. Moving a service that has a credential file needs that file given again; a credential file may only be the one the file already gives that service, or one inside the new `[settings] files_dir`; a `kubernetes` service given an address needs its own token file; no secret is ever taken, stored or shown. An agent's credential reads settings and changes them only when `[settings] agents` names it. Revoking the last way an operator has in is refused.

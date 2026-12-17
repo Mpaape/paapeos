@@ -557,6 +557,11 @@
           "type": "string"
         },
         {
+          "const": "files",
+          "description": "Folders of files (ADR 36): each source is one person's or shared\nwith the people it names, never read by an app.",
+          "type": "string"
+        },
+        {
           "const": "dns_filter",
           "description": "A DNS filter (ad blocking): its state, local records and lists.",
           "type": "string"
@@ -2309,6 +2314,11 @@
         }
       ]
     },
+    "RelPath": {
+      "description": "A path relative to a source's root, `/` between names; empty for the root (ADR 36)",
+      "maxLength": 4096,
+      "type": "string"
+    },
     "Screen": {
       "description": "Everything one module shows, in one language.",
       "properties": {
@@ -2758,6 +2768,61 @@
           "required": [
             "kind",
             "deck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One folder of one of the reader's sources of files (ADR 36): its\nentries, a page at a time.",
+          "properties": {
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            },
+            "offset": {
+              "description": "The first entry of the page; the first page when absent.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "$ref": "#/$defs/RelPath",
+              "description": "The folder, from the source's root; empty for the root."
+            },
+            "source": {
+              "description": "The source's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One file of one of the reader's sources (ADR 36): what it is, and\nopening or downloading it.",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/$defs/RelPath",
+              "description": "The file, from the source's root."
+            },
+            "source": {
+              "description": "The source's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "path"
           ],
           "type": "object"
         },

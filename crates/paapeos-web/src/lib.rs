@@ -762,6 +762,8 @@ mod apps_tests;
 #[cfg(test)]
 mod comms_tests;
 #[cfg(test)]
+mod files_tests;
+#[cfg(test)]
 mod network_tests;
 #[cfg(test)]
 mod personal_tests;

@@ -100,6 +100,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
+| `GET` | `/files/{source}` | page | act | A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36) |
 | `GET` | `/messages/{inbox}/thread` | page | act | One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32) |
 | `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, remove it (ADR 32) |
 | `GET` | `/study/decks/{deck}/review` | page | act | Review a deck one card at a time (?card= shows its answer and the grades) |
@@ -298,6 +299,19 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 |---|---|---|---|---|
 | `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
 | `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+
+### Files
+
+A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)), read only: a source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
+| `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
+| `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time |
+| `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
+| `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
+| `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
 
 ### Messages
 

@@ -74,6 +74,9 @@ const COMMS: &str = "the outbox is a screen of the web and the shell; in the ter
 /// Why one conversation is a command only.
 const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
 
+/// Why a folder, a search and a download are commands only.
+const FILES: &str = "the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads";
+
 /// Why changing decks is a command only.
 const STUDY: &str =
     "the interface shows your decks and what is due; paapeos study adds, reviews and removes";
@@ -161,6 +164,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
+    entry("GET", "/files/{source}", "files ls", Tui::Gap(FILES)),
     entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Gap(MESSAGES)),
     entry("GET", "/study/decks/{deck}", "study cards", Tui::Gap(STUDY)),
     entry("GET", "/study/decks/{deck}/review", "study review", Tui::Gap(STUDY)),
@@ -650,6 +654,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Gap(STUDY)),
     entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Gap(STUDY)),
     entry("DELETE", "/api/v1/study/cards/{id}", "study delete-card", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/files", "files", Tui::Module("files")),
+    entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
+    entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}/item", "files ls", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}/content", "files get", Tui::Gap(FILES)),
     entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
     entry("GET", "/api/v1/messages/ui", "messages", Tui::Module("messages")),
     entry(

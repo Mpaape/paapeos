@@ -47,4 +47,5 @@ unicode-width = "0.2"
 axum.workspace = true
 paapeos-app.workspace = true
 paapeos-store.workspace = true
+paapeos-providers.workspace = true
 paapeos-web.workspace = true

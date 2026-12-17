@@ -657,3 +657,24 @@ async fn the_public_trust_routes_ask_no_service() {
     assert!(lab.service.house_authority().await.is_none());
     assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_service_that_is_not_http_is_not_asked_for_a_page() {
+    let pages = Arc::new(Pages::default());
+    let mut part = SecurityPart::new(Settings::default());
+    part.prober = Some(pages.clone());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(500))
+        .with_services(vec![ServiceInfo {
+            id: "family".into(),
+            name: "Family".into(),
+            adapter: "smb".into(),
+            capabilities: vec![],
+            modules: vec![],
+            url: Some("smb://192.0.2.40/family".into()),
+            runs_on: None,
+            health_url: None,
+        }])
+        .with_security(part);
+    let _ = service.security().await;
+    assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
+}

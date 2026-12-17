@@ -1580,6 +1580,9 @@ pub struct Providers {
     pub photos: Vec<crate::studio::photos::PhotoAccount>,
     /// Every image generator, in configuration order (ADR 29).
     pub images: Vec<crate::studio::images::GeneratorEntry>,
+    /// Every source of files, in configuration order (ADR 36). The use case
+    /// shows each only to its person or its readers.
+    pub files: Vec<crate::files::FileSource>,
     /// Every DNS filter, in configuration order, by its service id.
     pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
     /// Every way into the lab from outside, in configuration order.

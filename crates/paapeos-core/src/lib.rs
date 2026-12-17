@@ -8,6 +8,7 @@ pub mod contract;
 pub mod credentials;
 pub mod events;
 pub mod exposure;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod identity;

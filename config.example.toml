@@ -560,6 +560,33 @@ machine_labels = { trust = "builds" }
 # order = 18
 # names = { en = "Study", es = "Estudio", pt = "Estudo" }
 
+# Files (ADR 36): folders of a machine (folder) or shares of an SMB 3
+# server (smb), read only. Each is one person's (person) or shared with the
+# people it names (readers), never neither: nobody else sees it, operators
+# included. A declared section whose id is files shows the reader's own.
+# [[services]]
+# id = "files-ana"
+# adapter = "folder"
+# [services.options]
+# path = "/srv/files/ana"          # absolute; never left, by .. or by a link
+# person = "ana"
+# [[services]]
+# id = "family"
+# name = "Family"
+# adapter = "smb"
+# url = "smb://192.0.2.40/family/Documents"        # server, share, folder
+# token_file = "/run/secrets/paapeos/smb-family"   # the account's password
+# [services.options]
+# user = "paapeos"                 # never guest
+# readers = ["ana", "bruno"]
+# # encryption = "required"        # refuse a server that cannot encrypt
+# [[sections]]
+# id = "files"
+# icon = "folder"
+# order = 19
+# audience = "member"
+# names = { en = "Files", es = "Archivos", pt = "Arquivos" }
+
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and
 # from where is decided here only.

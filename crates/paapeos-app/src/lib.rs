@@ -31,6 +31,7 @@ pub mod credentials;
 pub mod device_login;
 pub mod domains;
 pub mod events;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod household;
@@ -376,6 +377,8 @@ pub struct Service {
     certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
     /// The Security module (ADR 33).
     security: security::SecurityPart,
+    /// The permits to read files' content (ADR 36).
+    file_reads: files::Reads,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -507,6 +510,7 @@ impl Service {
             interface: paapeos_core::settings::Interface::default(),
             certificates: None,
             security: security::SecurityPart::default(),
+            file_reads: files::Reads::default(),
         }
     }
 

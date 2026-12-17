@@ -562,10 +562,21 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
+| `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |
+| `folder`, `smb` | `person` | string | none | Whose folder it is: only that person reads it (ADR 36). Exactly one of `person` and `readers`. |
+| `folder`, `smb` | `readers` | list of strings | none | The people a shared folder is shared with; at least one. |
+| `smb` | `user` | string | none (required) | The account it signs in with; never empty, never `guest`. `token_file` holds its password. |
+| `smb` | `domain` | string | `""` | The account's domain; empty for a local account. |
+| `smb` | `encryption` | `offered` or `required` | `offered` | `offered` encrypts whenever the server offers a cipher; `required` refuses a server that offers none. |
 
 The capabilities `machines`, `alerts`, `checks`, `cluster`, `volumes` and
 `vault` take one service each; `models`, `code`, `media`, `downloads`,
 `wanted` and `requests` take any number.
+
+A source of files (`folder`, `smb`) is one person's (`options.person`) or
+shared with the people `options.readers` names ([ADR 36](../adr/0036-files.md)):
+nobody else reads it, operators included, and a service `url` of `smb`
+starts with `smb://` (every other adapter's with `http://` or `https://`).
 
 An account that belongs to one person (an inbox: `matrix`; a photo
 library: `immich`) names that person in `options.person`: the name they
