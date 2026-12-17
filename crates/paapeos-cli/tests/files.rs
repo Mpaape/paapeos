@@ -236,3 +236,51 @@ async fn a_stream_or_a_drive_in_a_name_reads_nothing_of_the_file() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_download_leaves_the_file_that_was_there() {
+    let dir = scratch("keep");
+    let url = serve(&dir).await;
+    let config = dir.join("config.toml");
+    let kept = dir.join("kept.txt");
+    std::fs::write(&kept, "mine").unwrap();
+    for args in [vec!["--force"], Vec::new()] {
+        let mut all = vec![
+            "files",
+            "get",
+            "ana-files:docs/nothing.txt",
+            "-o",
+            kept.to_str().unwrap(),
+        ];
+        all.extend(args);
+        assert!(run(&url, ANA, &all, &config).await.is_err());
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "mine", "{all:?}");
+    }
+    // A whole download with --force replaces it, and leaves nothing beside.
+    run(
+        &url,
+        ANA,
+        &[
+            "files",
+            "get",
+            "ana-files:docs/notes.txt",
+            "-o",
+            kept.to_str().unwrap(),
+            "--force",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&kept).unwrap(),
+        files_contract::NOTES
+    );
+    let beside: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
+        .collect();
+    assert!(beside.is_empty(), "a partial file was left");
+    let _ = std::fs::remove_dir_all(&dir);
+}
