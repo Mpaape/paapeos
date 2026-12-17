@@ -25,6 +25,7 @@ pub mod apps;
 pub mod comms;
 pub mod device_login;
 pub mod events;
+pub mod personal;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
@@ -442,6 +443,14 @@ impl Service {
         secret: &str,
         capability: Capability,
     ) -> Result<serde_json::Value, apps::AppError> {
+        // Personal data is never an app's to read, whatever it was granted
+        // (ADR 25).
+        if capability.personal() {
+            return Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::NotGranted,
+                "personal data is never read by apps",
+            )));
+        }
         let Some(apps) = &self.apps else {
             return Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::Off,
