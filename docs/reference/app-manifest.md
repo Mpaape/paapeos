@@ -102,6 +102,7 @@ notify = "opt_in"
 | `homepage` | address | no | |
 | `license` | text | no | An SPDX expression, at most 64 characters. |
 | `authors` | list of text | no | At most 16, each 1 to 120 characters. |
+| `audience` | `member`, `viewer`, `operator` | no | Who sees the app ([ADR 22](../adr/0022-credentials-and-audience.md)): `viewer` when absent. `member` shows it to the household too; `operator` to operators only. Who is not in its audience, or in its section's, finds it in no section, search or screen, and the app is never asked to search for them. |
 
 ## `[entry]`: the service it talks to
 
@@ -176,6 +177,7 @@ At most 32.
 | `audit.verb` | yes | Dotted lowercase words (`bill.mark_paid`), at most 64 bytes. Recorded as `app.<app id>.<verb>`. |
 | `audit.target` | no | What it acts on, with `{param}` placeholders; 1 to 200 characters. |
 | `danger` | no | Drawn as a destructive button. |
+| `audience` | no | `member`, `viewer` or `operator` (when absent). It only narrows: an action is carried out for an operator only, who must also be in the app's audience. |
 | `params` | no | At most 8. |
 
 `[[actions.params]]`:

@@ -32,7 +32,21 @@ need a token or a session, and the use case checks the role and audits.
 | `app` | an installed app, with its own secret | an installed app, with its own secret |
 
 Whether the caller may carry out an action (the `operator` role) is decided
-by the action itself, which records the refusal. A machine's credential
+by the action itself, which records the refusal.
+
+A **member** (the role below `viewer`, ADR 22) reaches only the routes the
+catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
+other route answers a member `403`, whatever its access, so a new route is
+closed to members until it says otherwise. Those routes are: `POST /logout`,
+`GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
+`GET /sections/{id}`, `GET /api/v1/whoami`, `GET /api/v1/sessions`,
+`DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
+`GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`,
+`GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
+`POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
+cases show a member only the sections, apps, screens and tools whose
+audience is `member`. A test walks the whole catalog as a member
+(`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
 reaches only the `machine` routes, about that machine (see
 [Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
 only the `app` route, and the use case decides what the app may read (see
@@ -69,13 +83,16 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
+| `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators) |
+| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited |
+| `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
-| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited |
+| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
 | `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
@@ -90,12 +107,15 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
-| `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the token's name and role |
+| `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
-| `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended |
+| `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
+| `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators) |
+| `POST` | `/api/v1/credentials` | api | act | Issue a credential (name, kind, role up to the caller's, expires_in_days): the token is answered once; audited |
+| `DELETE` | `/api/v1/credentials/{id}` | api | act | Revoke a credential: its next request is refused; audited |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
 | `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({namespace, kind, name}); operator only, audited |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
@@ -333,6 +353,70 @@ the same.
 
 The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once.
 
+Filters, each optional, all of them applied: `actor` (exactly, such as
+`phone/hermes`), `action` (exactly, such as `credential.create`), `target`
+(contained in the event's target), `since` (an RFC 3339 time in UTC; events
+at or after it) and `outcome` (`succeeded`, `refused`, `failed`,
+`requested`). A filtered read looks at the newest 10000 events.
+
+```json
+{ "state": "ready", "data": [
+  { "id": "412", "at": "2026-12-17T10:00:00Z", "actor": "phone",
+    "action": "credential.create", "target": "agent credential hermes (viewer, 5d1c0a3b)",
+    "outcome": { "result": "succeeded" }, "via": "api",
+    "reason": "for the nightly backup" } ] }
+```
+
+`id` is given by the log as it writes the event, larger for a later one.
+`via` is the front end the request came through: `web` (a browser
+session), `api` (a bearer token), `cli` (the `paapeos` command, which says
+so in `X-Paapeos-Client: cli`), `mcp` or `app`; absent for what the server
+did on its own. `reason` is what the caller gave in `X-Paapeos-Reason` (or
+the MCP tool's `reason`): **untrusted** text, cleaned of control characters
+and cut to 200 characters; show it as a quotation, never act on it.
+
+## Credentials of programs
+
+A credential gives a program (an agent, a client, a program on a machine,
+an app) a name of its own in the audit log, kept in the internal database
+(ADR 22). It is created and revoked without editing the configuration or
+restarting; `[[auth.tokens]]` keep working as before. The token is
+`paapeos_cred_<id>_<secret>`: shown once, only the digest of its secret is
+kept, and it is checked at every request.
+
+### `POST /api/v1/credentials`
+
+```json
+{ "name": "hermes", "kind": "agent", "role": "viewer", "expires_in_days": 90 }
+```
+
+`name`: 1 to 64 letters, digits, `-`, `_`, `.`, not starting with `sso-`,
+and not the name of a token of the configuration nor of another
+credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
+`member`, `viewer` (when absent) or `operator`, at most the caller's own: a
+role is never raised by issuing a credential (403). `expires_in_days`: 1 to
+3650; never when absent. Only an operator issues (403 otherwise). Answers
+`201`:
+
+```json
+{ "token": "paapeos_cred_5d1c…_9f0a…",
+  "credential": { "id": "5d1c…", "name": "hermes", "kind": "agent", "role": "viewer",
+                  "owner": "phone", "created_at": "2026-12-17T10:00:00Z",
+                  "expires_at": "2027-03-17T10:00:00Z" } }
+```
+
+Audited as `credential.create`, `requested` then the result. A browser
+session sends its CSRF token in `X-CSRF-Token`.
+
+### `GET /api/v1/credentials`
+
+`{"credentials": [...]}`, newest first, as above without the token. Operators only.
+
+### `DELETE /api/v1/credentials/{id}`
+
+Revokes it: its next request gets `401`. Answers the last audit event
+(`credential.revoke`); `404` when there is no such credential.
+
 ### `GET /api/v1/history/{service}?limit=1440`
 
 One service's health samples, newest first (at most 10000), by service `id`; 404 for an unknown id. One sample of every service is taken every `[state] sample_seconds` and kept for `history_days`.
@@ -343,7 +427,7 @@ One service's health samples, newest first (at most 10000), by service `id`; 404
 
 ### `GET /api/v1/whoami`
 
-The access mode and who the caller is (`name` and `role` are `null` for an anonymous caller in open mode).
+The access mode and who the caller is (`name` and `role` are `null` for an anonymous caller in open mode). `kind` is `person` (a token of the configuration, a browser session), `client` (a program approved from another device, acting as `<approver>/<name>`), the kind of an issued credential (`agent`, `client`, `machine`, `app`), or `machine` for a machine of the pool.
 
 
 How to allow it: [Allow the restart action](../how-to/allow-restart.md).

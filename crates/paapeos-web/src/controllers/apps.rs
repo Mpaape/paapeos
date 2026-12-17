@@ -110,9 +110,12 @@ fn ok<T: serde::Serialize>(value: T) -> Response {
 // ---------------------------------------------------------------- sections
 
 /// `GET /api/v1/sections`.
-pub(crate) async fn sections(State(state): State<Shared>) -> Json<Sections> {
+pub(crate) async fn sections(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Json<Sections> {
     Json(Sections {
-        sections: state.sections.all().to_vec(),
+        sections: state.sections.shown_to(caller.principal.as_ref()),
     })
 }
 
@@ -140,10 +143,16 @@ pub(crate) async fn section_page(
     uri: Uri,
     Path(id): Path<String>,
 ) -> Response {
-    let module = state.sections.get(&id).and_then(|section| section.module);
+    // A section the caller is not in the audience of is no section to them
+    // (ADR 22).
+    let shown = state
+        .sections
+        .get(&id)
+        .filter(|section| section.shown_to(caller.principal.as_ref()));
+    let module = shown.and_then(|section| section.module);
     let cx = state.ctx(&headers, &caller, module);
     let texts = state.texts(cx.lang, caller.principal.as_ref());
-    let Some(section) = state.sections.get(&id) else {
+    let Some(section) = shown else {
         return crate::controllers::pages::not_found(
             State(state.clone()),
             Some(Extension(caller)),
@@ -170,6 +179,9 @@ pub(crate) async fn section_page(
             // is not "no such page".
             Err(AppError::Unavailable(error)) => {
                 (StatusCode::SERVICE_UNAVAILABLE, failed(Some(error)))
+            }
+            Err(AppError::Refused(refusal)) if refusal.kind == AppRefusalKind::NotFound => {
+                (StatusCode::NOT_FOUND, failed(Some(refusal.message)))
             }
             Err(AppError::Refused(refusal)) => (
                 StatusCode::SERVICE_UNAVAILABLE,

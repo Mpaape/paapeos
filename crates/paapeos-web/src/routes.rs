@@ -3,7 +3,8 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, contract, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, contract, credentials, device, mcp, pages, pool, session, sso,
+    system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -80,6 +81,11 @@ pub struct Route {
     pub access: Access,
     /// One line on what it answers.
     pub summary: &'static str,
+    /// Whether a member (ADR 22) may call it. Every other route answers a
+    /// member `403`, whatever its access: a new route is closed to members
+    /// until it says otherwise, and its use case then shows a member only
+    /// what is shown to members.
+    pub members: bool,
     /// When the route is on its way out of the contract (ADR 21).
     pub deprecated: Option<Deprecation>,
     pub(crate) handler: fn() -> MethodRouter<Shared>,
@@ -88,6 +94,15 @@ pub struct Route {
 impl Route {
     const fn with(self, access: Access) -> Route {
         Route { access, ..self }
+    }
+
+    /// Opens the route to members: its use case shows them only what is in
+    /// their audience.
+    const fn for_members(self) -> Route {
+        Route {
+            members: true,
+            ..self
+        }
     }
 
     /// Marks the route deprecated since `since`, to be removed in
@@ -174,6 +189,7 @@ const fn route(
         kind,
         access,
         summary,
+        members: false,
         deprecated: None,
         handler,
     }
@@ -351,7 +367,8 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "A section: the apps installed in it and the widgets they place there",
             || get(apps::section_page),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/lang/{code}",
@@ -399,7 +416,8 @@ pub fn catalog() -> Vec<Route> {
             "Sign out form (csrf): closes the session",
             || post(session::logout),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/sessions",
@@ -407,13 +425,39 @@ pub fn catalog() -> Vec<Route> {
             "Devices: the signed-in sessions the caller may see, to sign out or revoke",
             || get(session::sessions_page),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/sessions/revoke",
             Page,
             "Revoke button of the Devices page (id, csrf); audited",
             || post(session::form_revoke),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/credentials",
+            Page,
+            "Programs: the credentials of agents, clients and other programs, to issue and revoke (operators)",
+            || get(credentials::page_list),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/credentials",
+            Page,
+            "Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited",
+            || post(credentials::page_issue),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/credentials/revoke",
+            Page,
+            "Revoke button of the Programs page (id, csrf); audited",
+            || post(credentials::page_revoke),
         )
         .with(Access::Act),
         route(
@@ -463,7 +507,8 @@ pub fn catalog() -> Vec<Route> {
             "Approve a device (code): shows what asks to sign in; changes nothing",
             || get(device::approve_page),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/device",
@@ -471,7 +516,8 @@ pub fn catalog() -> Vec<Route> {
             "Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited",
             || post(device::decide),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/actions/restart",
@@ -541,9 +587,10 @@ pub fn catalog() -> Vec<Route> {
             "GET",
             "/api/v1/whoami",
             Api,
-            "Who the caller is: the access mode, and the token's name and role",
+            "Who the caller is: the access mode, and the caller's name, role and kind",
             || get(api::api_whoami),
-        ),
+        )
+        .for_members(),
         route(
             "POST",
             "/api/v1/device/code",
@@ -567,7 +614,8 @@ pub fn catalog() -> Vec<Route> {
             "Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret",
             || get(session::api_sessions),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "DELETE",
             "/api/v1/sessions/{id}",
@@ -575,14 +623,39 @@ pub fn catalog() -> Vec<Route> {
             "Revoke one session the caller may see; audited",
             || delete(session::api_revoke),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/audit",
             Api,
-            "The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended",
+            "The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended",
             || get(api::api_audit),
         ),
+        route(
+            "GET",
+            "/api/v1/credentials",
+            Api,
+            "Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators)",
+            || get(credentials::api_list),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/credentials",
+            Api,
+            "Issue a credential (name, kind, role up to the caller's, expires_in_days): the token is answered once; audited",
+            || post(credentials::api_create),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/credentials/{id}",
+            Api,
+            "Revoke a credential: its next request is refused; audited",
+            || delete(credentials::api_revoke),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/history/{service}",
@@ -702,21 +775,24 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "One module's screen as generic blocks, translated (Accept-Language): for any front end",
             || get(api::api_ui),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/sections",
             Api,
             "Every section of the navigation, built-in and declared, in order",
             || get(apps::sections),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/sections/{id}/apps",
             Api,
             "The apps of a section and the widgets they place there, as blocks",
             || get(apps::section_apps),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/apps/installed",
@@ -777,7 +853,8 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "One widget of an app as blocks, read from the app as untrusted data",
             || get(apps::screen),
-        ),
+        )
+        .for_members(),
         route(
             "POST",
             "/api/v1/apps/installed/{id}/actions/{action}",
@@ -792,7 +869,8 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Ask every app that offers search (q)",
             || get(apps::search),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/apps/self/capabilities/{capability}",
@@ -853,7 +931,8 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end",
             || post(api::api_open),
-        ),
+        )
+        .for_members(),
         route(
             "POST",
             "/api/v1/commands",
@@ -861,7 +940,8 @@ pub fn catalog() -> Vec<Route> {
             "Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits",
             || post(actions::api_command),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/comms/channels",
@@ -1053,7 +1133,8 @@ pub fn catalog() -> Vec<Route> {
             Mcp,
             "Model Context Protocol over HTTP: one JSON-RPC message per request",
             || post(mcp::post),
-        ),
+        )
+        .for_members(),
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)
         }),
@@ -1100,6 +1181,7 @@ pub fn as_json() -> Value {
                 "path": route.path,
                 "kind": route.kind.slug(),
                 "access": route.access.slug(),
+                "members": route.members,
                 "summary": route.summary,
             });
             if let Some(deprecation) = route.deprecated {

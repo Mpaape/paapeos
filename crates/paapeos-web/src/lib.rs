@@ -24,6 +24,7 @@ use paapeos_app::pool::Pool;
 use paapeos_app::screens::Texts;
 use paapeos_app::Service;
 use paapeos_core::config::Config;
+use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::{time, Module, Principal, Role};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
@@ -172,9 +173,9 @@ pub fn router(state: AppState) -> Router {
     let shared: Shared = Arc::new(state);
     let mut router: Router<Shared> = Router::new();
     for route in routes::catalog() {
-        let (access, kind) = (route.access, route.kind);
+        let (access, kind, members) = (route.access, route.kind, route.members);
         let mut handler = (route.handler)().route_layer(middleware::from_fn(
-            move |request: Request, next: Next| guard(access, kind, request, next),
+            move |request: Request, next: Next| guard(access, kind, members, request, next),
         ));
         if let Some(deprecation) = route.deprecated {
             handler =
@@ -266,15 +267,39 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
     let mut session = None;
     let caller = if let Some(token) = bearer {
         let device = token.starts_with(auth::DEVICE_CREDENTIAL_PREFIX);
+        let issued = token.starts_with(paapeos_core::credentials::CREDENTIAL_PREFIX);
+        let mut kind = Some(ActorKind::Person);
         if device {
             session = state.auth.resume_credential(&token, arrived).await;
+            // A program a person approved from another device.
+            kind = Some(ActorKind::Client);
         }
-        let principal = match &session {
-            Some(device) => Some(device.principal.clone()),
-            None => state.auth.verify(&token),
+        let principal = if issued {
+            // A credential of the internal database, checked at every
+            // request: a revoked one is refused at once (ADR 22).
+            match state.auth.verify_credential(&token, arrived).await {
+                Ok(Some((principal, of))) => {
+                    kind = Some(of);
+                    Some(principal)
+                }
+                Ok(None) => None,
+                Err(error) => {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(serde_json::json!({ "error": error })),
+                    )
+                        .into_response()
+                }
+            }
+        } else {
+            match &session {
+                Some(device) => Some(device.principal.clone()),
+                None => state.auth.verify(&token),
+            }
         };
         if principal.is_none()
             && !device
+            && !issued
             && token.starts_with(paapeos_app::apps::SECRET_PREFIX)
             && state
                 .service
@@ -288,12 +313,8 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 .extensions_mut()
                 .insert(controllers::apps::AppSecret(token));
             Caller {
-                principal: None,
-                via: Via::Nothing,
-                csrf: None,
-                session: None,
-                mode,
-                machine: None,
+                kind: Some(ActorKind::App),
+                ..Caller::nobody(mode)
             }
         } else if let Some(principal) = principal {
             Caller {
@@ -303,11 +324,12 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 session: session.as_ref().map(|device| device.id.clone()),
                 mode,
                 machine: None,
+                kind,
             }
         } else {
-            // A device credential is never a machine's.
+            // A device credential or an issued one is never a machine's.
             let machine = match state.pool() {
-                Some(pool) if !device => match pool.authenticate(&token).await {
+                Some(pool) if !device && !issued => match pool.authenticate(&token).await {
                     Ok(machine) => machine,
                     Err(error) => {
                         return (
@@ -332,6 +354,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 session: None,
                 mode,
                 machine: Some(machine.id),
+                kind: Some(ActorKind::Machine),
             }
         }
     } else {
@@ -346,19 +369,14 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 session: Some(session.id.clone()),
                 mode,
                 machine: None,
+                kind: Some(ActorKind::Person),
             },
-            None => Caller {
-                principal: None,
-                via: Via::Nothing,
-                csrf: None,
-                session: None,
-                mode,
-                machine: None,
-            },
+            None => Caller::nobody(mode),
         }
     };
+    let context = audit_context(&request, &caller);
     request.extensions_mut().insert(caller);
-    let mut response = next.run(request).await;
+    let mut response = paapeos_app::audit::within(context, next.run(request)).await;
     if let Some(session) = session {
         if !kept_by_the_app && may_carry_a_session(&response) {
             if let Some(cookie) = state.auth.renew(&session, arrived).await {
@@ -371,6 +389,47 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         }
     }
     response
+}
+
+/// The header a client names itself with in the audit log: `cli` is the
+/// only value read; anything else is the API.
+pub(crate) const CLIENT_HEADER: &str = "x-paapeos-client";
+/// The header a caller gives a reason in, for the audit log. Untrusted.
+pub(crate) const REASON_HEADER: &str = "x-paapeos-reason";
+
+/// Through which front end a request came, and the reason it gives, for
+/// every audit event its work writes (ADR 22). The MCP endpoint and the
+/// routes of apps are named by what they are; a browser session is the
+/// web; a bearer token is the API, or the command line when it says so.
+/// What a client says about itself is a label, never a permission.
+fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::AuditContext {
+    use paapeos_core::model::AuditVia;
+    let headers = request.headers();
+    let path = request.uri().path();
+    let via = if path == "/mcp" {
+        AuditVia::Mcp
+    } else if request
+        .extensions()
+        .get::<controllers::apps::AppSecret>()
+        .is_some()
+    {
+        AuditVia::App
+    } else if caller.via == Via::Token || path.starts_with("/api/") {
+        let cli = headers
+            .get(CLIENT_HEADER)
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"cli"));
+        if cli {
+            AuditVia::Cli
+        } else {
+            AuditVia::Api
+        }
+    } else {
+        AuditVia::Web
+    };
+    let reason = headers
+        .get(REASON_HEADER)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+    paapeos_app::audit::AuditContext::new(via, reason.as_deref())
 }
 
 /// Whether the installed app's service worker keeps a copy of what `path`
@@ -400,8 +459,15 @@ fn may_carry_a_session(response: &Response) -> bool {
 
 /// Applies one route's access rule to the caller `identify` found. A
 /// caller who is known but may not use the route (a machine on any other
-/// route, a person on a machine's route) is refused with 403.
-async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Response {
+/// route, a person on a machine's route, a member on a route that is not
+/// open to members) is refused with 403.
+async fn guard(
+    access: Access,
+    kind: Kind,
+    members: bool,
+    request: Request,
+    next: Next,
+) -> Response {
     if access != Access::App
         && request
             .extensions()
@@ -413,9 +479,19 @@ async fn guard(access: Access, kind: Kind, request: Request, next: Next) -> Resp
         return unauthorized("invalid_token", "the bearer token is not valid");
     }
     let caller = request.extensions().get::<Caller>().cloned();
+    let member = caller.as_ref().is_some_and(Caller::is_member);
+    if member && !members && access != Access::Public {
+        // A member reaches only the routes opened to members, whose use
+        // cases show them what is in their audience (ADR 22).
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "a member may not use this route" })),
+        )
+            .into_response();
+    }
     let allowed = match (access, &caller) {
         (Access::Public, _) => true,
-        (Access::Read, Some(caller)) => caller.may_read(),
+        (Access::Read, Some(caller)) => caller.may_read() || (members && member),
         (Access::Act, Some(caller)) => caller.is_person(),
         (Access::Machine, Some(caller)) => caller.machine.is_some(),
         (Access::App, _) => request
@@ -607,6 +683,8 @@ mod session_tests;
 #[cfg(test)]
 mod machine_session_tests;
 
+#[cfg(test)]
+mod audience_tests;
 #[cfg(test)]
 mod sso_tests;
 

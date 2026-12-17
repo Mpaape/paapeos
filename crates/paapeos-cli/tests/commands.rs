@@ -68,13 +68,15 @@ async fn serve() -> String {
         control: Some(Arc::new(Control)),
         ..Providers::default()
     };
+    // Sessions in memory, as a server without `[state] path` keeps them;
+    // the audit log stamped as the server stamps it.
+    let store = Arc::new(MemoryStore::default());
+    let audit = paapeos_app::audit::stamped(store.clone());
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_actions(Actions {
             restart_namespaces: vec!["web".into()],
         })
-        .with_audit(Arc::new(MemoryStore::default()));
-    // Sessions in memory, as a server without `[state] path` keeps them.
-    let store = Arc::new(MemoryStore::default());
+        .with_audit(audit.clone());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -82,7 +84,8 @@ async fn serve() -> String {
         server: ServerSettings::default(),
         auth: Auth::from_settings(&settings)
             .unwrap()
-            .with_sessions(store.clone(), store, false),
+            .with_sessions(store.clone(), audit.clone(), false)
+            .with_credentials(store, audit),
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
@@ -504,7 +507,9 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
     result.unwrap();
     assert_eq!(decided, 200);
     assert!(printed.contains(&format!("{url}/device")), "{printed}");
-    assert!(printed.contains("laptop (viewer)"), "{printed}");
+    // The program acts as an actor of its own, under its approver (ADR 22).
+    assert!(printed.contains("as laptop/program-"), "{printed}");
+    assert!(printed.contains(" (viewer)"), "{printed}");
     let file = UserConfig::load(&config).unwrap();
     assert_eq!(file.url.as_deref(), Some(url.as_str()));
     let credential = file.token.expect("the credential is saved");
@@ -520,16 +525,20 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    // With the file alone, commands act as the approver, with the role
-    // granted.
+    // With the file alone, commands act as a program of the approver's,
+    // an actor of its own (ADR 22), with the role granted.
     let me: Value =
         serde_json::from_str(&run(&["whoami", "--json"], &config).await.unwrap()).unwrap();
-    assert_eq!(
-        (me["name"].as_str(), me["role"].as_str()),
-        (Some("laptop"), Some("viewer"))
+    assert!(
+        me["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("laptop/program-")),
+        "{me}"
     );
+    assert_eq!(me["role"].as_str(), Some("viewer"));
     let list = run(&["sessions", "list"], &config).await.unwrap();
-    assert!(list.contains("laptop · viewer"), "{list}");
+    assert!(list.contains("laptop/program-"), "{list}");
+    assert!(list.contains(" · viewer"), "{list}");
     assert!(list.contains("in memory"), "{list}");
     let value: Value =
         serde_json::from_str(&run(&["sessions", "list", "--json"], &config).await.unwrap())
@@ -737,6 +746,86 @@ async fn a_place_opens_as_any_front_end_opens_it() {
     assert!(matches!(task, Err(CliError::NotDone(_))), "{task:?}");
     let typo = run(&[&base[..], &["open", "{}"]].concat(), &config).await;
     assert!(matches!(typo, Err(CliError::Usage(_))), "{typo:?}");
+}
+
+#[tokio::test]
+async fn agents_new_issues_a_credential_that_works_until_it_is_revoked() {
+    let url = serve().await;
+    let dir = scratch("agents");
+    let config = dir.join("x.toml");
+    let as_operator = |args: &[&str]| -> Vec<String> {
+        ["--url", &url, "--token", OPERATOR]
+            .iter()
+            .chain(args)
+            .map(ToString::to_string)
+            .collect()
+    };
+    let args = as_operator(&[
+        "agents",
+        "new",
+        "hermes",
+        "--kind",
+        "agent",
+        "--reason",
+        "nightly report",
+    ]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let printed = run(&args, &config).await.unwrap();
+    let token = printed.lines().last().unwrap().trim().to_string();
+    assert!(token.starts_with("paapeos_cred_"), "{printed}");
+    assert!(printed.contains("hermes"), "{printed}");
+
+    let me: Value = serde_json::from_str(
+        &run(
+            &["--url", &url, "--token", &token, "whoami", "--json"],
+            &config,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(me["name"], "hermes");
+    assert_eq!(me["kind"], "agent");
+    assert_eq!(me["role"], "viewer");
+
+    let args = as_operator(&["agents", "list", "--json"]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let list: Value = serde_json::from_str(&run(&args, &config).await.unwrap()).unwrap();
+    let id = list["credentials"][0]["id"].as_str().unwrap().to_string();
+    assert!(!list.to_string().contains(&token));
+
+    // The audit log says it came from the command line, with the reason.
+    let args = as_operator(&[
+        "audit",
+        "--actor",
+        "laptop",
+        "--action",
+        "credential.create",
+        "--json",
+    ]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let log: Value = serde_json::from_str(&run(&args, &config).await.unwrap()).unwrap();
+    let events = log["data"].as_array().unwrap();
+    assert!(!events.is_empty(), "{log}");
+    assert!(events.iter().all(|event| event["actor"] == "laptop"));
+    assert_eq!(events[0]["via"], "cli");
+    assert_eq!(events[0]["reason"], "nightly report");
+
+    let args = as_operator(&["agents", "revoke", &id]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(&args, &config).await.unwrap();
+    let refused = run(&["--url", &url, "--token", &token, "whoami"], &config)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.exit_code(), 3, "refused at once, no restart");
+    // A viewer issues nothing.
+    let refused = run(
+        &["--url", &url, "--token", VIEWER, "agents", "new", "x"],
+        &config,
+    )
+    .await
+    .unwrap_err();
+    assert_ne!(refused.exit_code(), 0);
 }
 
 #[tokio::test]

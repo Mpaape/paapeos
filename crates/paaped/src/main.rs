@@ -101,7 +101,8 @@ enum TokenAction {
         /// Who will hold it; the audit log records this name.
         #[arg(long)]
         name: String,
-        /// viewer (reads) or operator (reads and acts).
+        /// member (sees what is shown to members), viewer (reads) or
+        /// operator (reads and acts).
         #[arg(long, value_parser = parse_role, default_value = "viewer")]
         role: Role,
     },
@@ -111,9 +112,10 @@ enum TokenAction {
 
 fn parse_role(text: &str) -> Result<Role, String> {
     match text {
+        "member" => Ok(Role::Member),
         "viewer" => Ok(Role::Viewer),
         "operator" => Ok(Role::Operator),
-        _ => Err("expected viewer or operator".to_string()),
+        _ => Err("expected member, viewer or operator".to_string()),
     }
 }
 
@@ -233,18 +235,23 @@ async fn serve(
 
     let listen = server.listen.clone();
     let limit = Duration::from_secs(http.timeout_seconds.max(1) + 1);
-    let stores = paapeos_store::open(&state_settings)
+    let mut stores = paapeos_store::open(&state_settings)
         .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
+    // Every event says which front end it came through, and the caller's
+    // reason (ADR 22).
+    stores.audit = paapeos_app::audit::stamped(stores.audit);
     if !stores.persistent {
         tracing::warn!(
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    let mut auth = auth.with_sessions(
-        stores.sessions.clone(),
-        stores.audit.clone(),
-        stores.persistent,
-    );
+    let mut auth = auth
+        .with_sessions(
+            stores.sessions.clone(),
+            stores.audit.clone(),
+            stores.persistent,
+        )
+        .with_credentials(stores.state.clone(), stores.audit.clone());
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
         auth = auth.with_sso(Sso::new(

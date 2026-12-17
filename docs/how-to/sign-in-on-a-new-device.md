@@ -40,8 +40,8 @@ every request, and the limits count all requests through it as one place.
    address it came from and when it asked. Approve it only if you started
    this sign-in yourself, on a device in front of you that shows this same
    code.
-5. Choose the role to grant, at most your own: an operator grants viewer or
-   operator, a viewer only viewer. To grant operator, type the token you
+5. Choose the role to grant, at most your own: an operator grants member,
+   viewer or operator, a viewer member or viewer, a member only member. To grant operator, type the token you
    signed in with on the phone again: a copy of the phone's cookie alone
    cannot grant it.
 6. For a browser, tick **Remember that device** to keep it signed in after
@@ -66,7 +66,12 @@ Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
 Waiting for approval; the code expires in 10 min…
 ```
 
-Approve it on your phone as above. The command then saves the server's
+Approve it on your phone as above, and give the program a name (`laptop`,
+`backup`): it then acts as `<you>/<name>`, an actor of its own in the audit
+log, so two programs you approve are never confused ([ADR 22](../adr/0022-credentials-and-audience.md)).
+Without a name it is `<you>/program-` and eight hexadecimal digits. A
+program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)
+instead. The command then saves the server's
 address and a credential of this device (`paapeos_device_…`) in its
 configuration file, readable only by you, and later commands use it as
 they would a token. Use `paapeos login --device` to ask for a code even
@@ -92,7 +97,7 @@ seconds until it gets its credential.
 |---|---|
 | No device is waiting with this code | It was mistyped, has expired, or was used. Check the code on the new device. |
 | To approve, use a browser where you signed in | Approving needs a browser session, not a token sent by a program. Sign in on the phone first. |
-| You cannot grant a role above your own | A viewer can only grant viewer, and granting operator needs your token typed again in the form. |
+| You cannot grant a role above your own | A viewer can grant member or viewer, a member only member, and granting operator needs your token typed again in the form. |
 | Too many codes were looked up | More than 10 codes in a minute. Wait a minute. |
 
 A restart of the server cancels the codes that are waiting: ask again.

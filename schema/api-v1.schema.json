@@ -63,6 +63,26 @@
       "description": "The id of an app, such as `personal-finance`: a\n[slug](crate::sections::is_slug), unique in an installation.",
       "type": "string"
     },
+    "Audience": {
+      "description": "Who may see a module, a section, an app or an action (ADR 22): the\nlowest role it is shown to. A role sees what is shown to it and to every\nrole below it ([`Role::reaches`]). An audience only ever narrows what a\nrole may already do: it never lets a member act, nor a viewer carry out\nan action.\n\n# Examples\n\n```\nuse paapeos_core::model::{Audience, Role};\n\nassert!(Role::Member.reaches(Audience::Member));\nassert!(!Role::Member.reaches(Audience::Viewer));\nassert!(Role::Viewer.reaches(Audience::Viewer));\nassert!(!Role::Viewer.reaches(Audience::Operator));\nassert!(Role::Operator.reaches(Audience::Operator));\nassert!(!Role::Machine.reaches(Audience::Member));\nlet read: Audience = serde_json::from_str(\"\\\"member\\\"\").unwrap();\nassert_eq!(read, Audience::Member);\n// A word this build does not know is the narrowest audience.\nlet newer: Audience = serde_json::from_str(\"\\\"admin\\\"\").unwrap();\nassert_eq!(newer, Audience::Operator);\n```",
+      "oneOf": [
+        {
+          "const": "member",
+          "description": "Everyone signed in, a member of the household too.",
+          "type": "string"
+        },
+        {
+          "const": "viewer",
+          "description": "Viewers and operators: the default of the built-in modules.",
+          "type": "string"
+        },
+        {
+          "const": "operator",
+          "description": "Operators only. A word this build does not know reads as this, so a\nnewer manifest never shows more than it meant to.",
+          "type": "string"
+        }
+      ]
+    },
     "AuditOutcome": {
       "description": "How an audited action ended.",
       "oneOf": [
@@ -1794,6 +1814,11 @@
     "SectionDeclaration": {
       "description": "One section of the navigation.\nA key a configuration file adds that this type does not know is refused\nby [`Config::from_table`](crate::config::Config::from_table); a client\nreading the API ignores it, so a newer server's optional key does not\nbreak it.",
       "properties": {
+        "audience": {
+          "$ref": "#/$defs/Audience",
+          "default": "viewer",
+          "description": "Who sees it (ADR 22): `viewer` when absent, as every built-in\nsection. A section for the household says `member`; one only\noperators should see says `operator`. Who does not see a section\nsees none of the apps placed in it."
+        },
         "icon": {
           "$ref": "#/$defs/IconName",
           "description": "Its icon, from the front end's set."

@@ -200,7 +200,7 @@ fn grants_schema() -> Value {
     })
 }
 
-pub const PERSON_TOOLS: [PersonTool; 10] = [
+pub const PERSON_TOOLS: [PersonTool; 13] = [
     PersonTool {
         name: "app_install",
         title: "Install an app",
@@ -333,6 +333,46 @@ pub const PERSON_TOOLS: [PersonTool; 10] = [
         }),
         changes: true,
     },
+    PersonTool {
+        name: "credentials_list",
+        title: "Credentials of programs",
+        description: "The credentials of agents, clients and other programs, newest first: name, kind, role, who issued it, when it ends. Never a token. Operators only.",
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        changes: false,
+    },
+    PersonTool {
+        name: "credential_create",
+        title: "Issue a credential",
+        description: "Issue a credential for a program, with a name of its own in the audit log and a role up to the caller's; answers its token once. Use it only when the owner asked. Operators only; audited, with the reason given.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+                "kind": { "type": "string", "enum": ["agent", "client", "machine", "app"] },
+                "role": { "type": "string", "enum": ["member", "viewer", "operator"], "default": "viewer" },
+                "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+                "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
+            },
+            "required": ["name", "kind"],
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "credential_revoke",
+        title: "Revoke a credential",
+        description: "Revoke a program's credential: its next request is refused. Operators only; audited, with the reason given.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The credential's id, 32 hexadecimal digits" },
+                "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
+            },
+            "required": ["id"],
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
 ];
 
 fn restart_tool() -> Value {
@@ -380,7 +420,7 @@ pub async fn handle(state: &AppState, caller: &Caller, message: &Value) -> Optio
     let outcome = match method {
         "initialize" => Ok(initialize(state, params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(list_tools()),
+        "tools/list" => Ok(list_tools(caller)),
         "tools/call" => call_tool(state, caller, params).await,
         "resources/list" => Ok(list_resources()),
         "resources/read" => read_resource(params),
@@ -433,11 +473,21 @@ fn read_schema(name: &str) -> Value {
     json!({ "type": "object", "properties": properties, "additionalProperties": false })
 }
 
+/// The tools a member may list and call (ADR 22): what is shown to
+/// members, and nothing else. Every other tool is for viewers and above
+/// (and its use case may ask for more): a new tool is, until listed here.
+const FOR_MEMBERS: [&str; 1] = ["sections"];
+
+/// Whether `caller` may list and call the tool `name`.
+fn shown_to(caller: &Caller, name: &str) -> bool {
+    !caller.is_member() || FOR_MEMBERS.contains(&name)
+}
+
 /// The read tools whose whole answer paapeOS or the owner's configuration
 /// wrote. Every other one is [`marked`]: a new tool is, until listed here.
 const OWN_WORDS: [&str; 4] = ["inventory", "adapters", "routes", "sections"];
 
-fn list_tools() -> Value {
+fn list_tools(caller: &Caller) -> Value {
     let mut tools: Vec<Value> = TOOLS
         .iter()
         .map(|tool| {
@@ -465,6 +515,11 @@ fn list_tools() -> Value {
             },
         }));
     }
+    tools.retain(|tool| {
+        tool.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| shown_to(caller, name))
+    });
     json!({ "tools": tools })
 }
 
@@ -479,6 +534,11 @@ async fn call_tool(
     else {
         return Err((-32602, "Missing tool name".to_string()));
     };
+    if !shown_to(caller, name) {
+        return Ok(tool_error(
+            "This tool is not shown to a member: a member sees only the sections, apps and actions shown to members.",
+        ));
+    }
     if name == RESTART_TOOL {
         return restart(state, caller, params).await;
     }
@@ -521,7 +581,7 @@ async fn call_tool(
                 machines: Vec::new(),
             }),
         },
-        "sections" => Ok(json!({ "sections": state.sections.all() })),
+        "sections" => Ok(json!({ "sections": state.sections.shown_to(caller.principal.as_ref()) })),
         "installed_apps" => match service.installed_apps() {
             Some(apps) => match apps.list().await {
                 Ok(list) => serde_json::to_value(AppList {
@@ -676,6 +736,9 @@ async fn person_tool(
         ));
     };
     let service = &state.service;
+    if name.starts_with("credential") {
+        return credential_tool(state, principal, name, params).await;
+    }
     if name.starts_with("comms_") {
         let Some(comms) = service.comms() else {
             return Ok(tool_error("the communications layer is off on this server"));
@@ -775,6 +838,84 @@ async fn person_tool(
     };
     Ok(match result {
         Ok(data) => structured(&data, false),
+        Err(error) => tool_error(&error.to_string()),
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateCredential {
+    name: String,
+    kind: paapeos_core::credentials::ActorKind,
+    #[serde(default = "viewer")]
+    role: paapeos_core::model::Role,
+    #[serde(default)]
+    expires_in_days: Option<u64>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+fn viewer() -> paapeos_core::model::Role {
+    paapeos_core::model::Role::Viewer
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeCredential {
+    id: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct NoArguments {}
+
+/// The credential tools (ADR 22). The reason given is written in the
+/// audit log, marked untrusted, with `via` = `mcp`.
+async fn credential_tool(
+    state: &AppState,
+    principal: &paapeos_core::model::Principal,
+    name: &str,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    use paapeos_app::audit::{within, AuditContext};
+    use paapeos_core::model::AuditVia;
+    let result = match name {
+        "credentials_list" => {
+            let NoArguments {} = arguments(name, params)?;
+            state.auth.credentials(principal).await.map(|all| {
+                let list: Vec<_> = all.iter().map(|record| record.info()).collect();
+                json!({ "credentials": list })
+            })
+        }
+        "credential_create" => {
+            let create: CreateCredential = arguments(name, params)?;
+            let context = AuditContext::new(AuditVia::Mcp, create.reason.as_deref());
+            let request = paapeos_core::credentials::NewCredential {
+                name: create.name,
+                kind: create.kind,
+                role: create.role,
+                expires_in_days: create.expires_in_days,
+            };
+            within(context, state.auth.issue_credential(principal, request))
+                .await
+                .map(|issued| serde_json::to_value(issued).unwrap_or_default())
+        }
+        _ => {
+            let revoke: RevokeCredential = arguments(name, params)?;
+            let context = AuditContext::new(AuditVia::Mcp, revoke.reason.as_deref());
+            within(context, state.auth.revoke_credential(principal, &revoke.id))
+                .await
+                .map(|event| match event {
+                    Some(event) => serde_json::to_value(event).unwrap_or_default(),
+                    None => json!({ "revoked": false, "error": "no such credential" }),
+                })
+        }
+    };
+    Ok(match result {
+        // A program's name and its owner's are not paapeOS's own words.
+        Ok(data) => structured(&marked(data), false),
         Err(error) => tool_error(&error.to_string()),
     })
 }

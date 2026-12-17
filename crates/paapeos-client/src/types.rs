@@ -17,8 +17,12 @@ pub struct WhoAmI {
     pub signed_in: bool,
     /// The token's or session's name.
     pub name: Option<String>,
-    /// `viewer` or `operator`.
+    /// `member`, `viewer` or `operator`.
     pub role: Option<String>,
+    /// What kind of caller: `person`, `agent`, `client`, `machine` or
+    /// `app` (ADR 22); absent from a server before 0.10.
+    #[serde(default)]
+    pub kind: Option<String>,
     /// How the caller proved it: `token`, `session` or `nothing`.
     #[serde(default)]
     pub via: Option<String>,

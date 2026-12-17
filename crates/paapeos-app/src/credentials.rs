@@ -1,0 +1,579 @@
+//! Credentials of programs (ADR 22): issued, listed and revoked by an
+//! operator, kept in the internal database through the [`StateStore`]
+//! port, under `credentials/<id>`.
+//!
+//! Only the digest of a token's secret is kept. A token is checked against
+//! the store at every request, so a revoked credential is refused at the
+//! program's next request, without a restart. Issuing and revoking are
+//! recorded in the audit log before anything changes.
+
+use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::ports::{AuditLog, StateStore};
+use paapeos_core::session::SecretDigest;
+use std::sync::Arc;
+
+/// Where the records live in the state store.
+const KEY_PREFIX: &str = "credentials/";
+/// Where each credential's name points to its id, so single sign-on can
+/// tell a name is a program's without reading the records (ADR 22).
+pub const NAME_PREFIX: &str = "credential-names/";
+/// Where single sign-on binds the names of people to their subject
+/// (`sso/names/<provider>/<name>`): a credential never takes one.
+const SSO_NAMES: &str = "sso/names/";
+/// The most credentials one server keeps.
+pub const MAX_CREDENTIALS: usize = 1000;
+/// The longest a credential may be issued for, in days.
+pub const MAX_DAYS: u64 = 3650;
+/// The audit action of issuing one.
+pub const CREATE_ACTION: &str = "credential.create";
+/// The audit action of revoking one.
+pub const REVOKE_ACTION: &str = "credential.revoke";
+
+/// Why a credential was not issued or revoked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CredentialError {
+    /// Only an operator may issue, list or revoke credentials, and only for
+    /// a role up to their own.
+    NotAllowed(String),
+    /// What was asked is not valid: the name, the kind, the duration.
+    Invalid(String),
+    /// The name is already taken: by a credential, an API token or a
+    /// person.
+    Taken(String),
+    /// [`MAX_CREDENTIALS`] are issued.
+    Full,
+    /// The store could not be read or written.
+    Store(String),
+    /// The change could not be recorded; the message says whether it was
+    /// made anyway.
+    NotAudited(String),
+}
+
+impl std::fmt::Display for CredentialError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CredentialError::NotAllowed(why)
+            | CredentialError::Invalid(why)
+            | CredentialError::Taken(why)
+            | CredentialError::Store(why)
+            | CredentialError::NotAudited(why) => f.write_str(why),
+            CredentialError::Full => write!(
+                f,
+                "{MAX_CREDENTIALS} credentials are issued, the most this server keeps: revoke some first"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CredentialError {}
+
+/// A request to issue a credential, with what the front end made up for
+/// it: the id and the digest of the secret it will hand out once.
+#[derive(Debug, Clone)]
+pub struct Issue {
+    /// What was asked.
+    pub request: NewCredential,
+    /// 32 hexadecimal digits.
+    pub id: String,
+    /// The digest of the token's secret.
+    pub secret: SecretDigest,
+}
+
+/// The credentials use case.
+pub struct Credentials {
+    store: Arc<dyn StateStore>,
+    audit: Arc<dyn AuditLog>,
+    /// Held while a name is checked and a credential written, so two
+    /// requests cannot take the same name.
+    issuing: tokio::sync::Mutex<()>,
+}
+
+impl Credentials {
+    /// Credentials kept in `store`, recorded in `audit`.
+    #[must_use]
+    pub fn new(store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Credentials {
+        Credentials {
+            store,
+            audit,
+            issuing: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// Who the credential `id` is, when `presented` is the digest of its
+    /// secret and it is live at `now`; with its kind. The digest is
+    /// compared in constant time.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Store`] when the store cannot be read.
+    pub async fn verify(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+    ) -> Result<Option<(Principal, ActorKind)>, CredentialError> {
+        let Some(record) = self.record(id).await? else {
+            return Ok(None);
+        };
+        Ok((record.secret.matches(presented) && record.live(now))
+            .then(|| (record.principal(), record.kind)))
+    }
+
+    /// Every credential, live or expired, newest first, for an operator.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::NotAllowed`] for anyone but an operator, and
+    /// [`CredentialError::Store`].
+    pub async fn list(&self, by: &Principal) -> Result<Vec<CredentialRecord>, CredentialError> {
+        if !by.role.may_act() {
+            return Err(CredentialError::NotAllowed(
+                "only an operator may see the credentials of programs".into(),
+            ));
+        }
+        let mut all = self.all().await?;
+        all.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(all)
+    }
+
+    /// Whether a credential has the name `name`.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Store`].
+    pub async fn name_taken(&self, name: &str) -> Result<bool, CredentialError> {
+        Ok(self.all().await?.iter().any(|record| record.name == name))
+    }
+
+    /// Issues the credential `issue` describes, for `by`, at `now`.
+    /// `reserved` says whether a name belongs to someone else already (an
+    /// API token, a person with a session): such a name is refused, so an
+    /// actor in the audit log is always one holder.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::NotAllowed`] when `by` is not an operator, or
+    /// asks for a role above their own or one no program may hold;
+    /// [`CredentialError::Invalid`] for a name, kind, id or duration that
+    /// is not valid; [`CredentialError::Taken`]; [`CredentialError::Full`];
+    /// [`CredentialError::Store`]; [`CredentialError::NotAudited`] when the
+    /// request cannot be recorded (nothing is issued then).
+    pub async fn issue(
+        &self,
+        by: &Principal,
+        issue: Issue,
+        reserved: impl Fn(&str) -> bool,
+        now: u64,
+    ) -> Result<CredentialRecord, CredentialError> {
+        let request = issue.request;
+        if !by.role.may_act() {
+            return Err(CredentialError::NotAllowed(
+                "only an operator may issue a credential".into(),
+            ));
+        }
+        if !request.role.for_people() || request.role > by.role {
+            return Err(CredentialError::NotAllowed(format!(
+                "a {} may issue a credential with the role viewer or operator, up to their own",
+                by.role.slug()
+            )));
+        }
+        if !valid_name(&request.name) {
+            return Err(CredentialError::Invalid(format!(
+                "\"{}\" is not a valid name: 1 to 64 letters, digits, - _ ., not starting with sso-",
+                request.name
+            )));
+        }
+        if !request.kind.for_programs() {
+            return Err(CredentialError::Invalid(
+                "the kind must be agent, client or app".into(),
+            ));
+        }
+        let expires_at = match request.expires_in_days {
+            None => None,
+            Some(days) if (1..=MAX_DAYS).contains(&days) => Some(now + days * 86_400),
+            Some(_) => {
+                return Err(CredentialError::Invalid(format!(
+                    "expires_in_days must be from 1 to {MAX_DAYS}"
+                )))
+            }
+        };
+        let id_ok = issue.id.len() == 32 && issue.id.bytes().all(|b| b.is_ascii_hexdigit());
+        if !id_ok {
+            return Err(CredentialError::Invalid(
+                "the id must be 32 hexadecimal digits".into(),
+            ));
+        }
+        let _issuing = self.issuing.lock().await;
+        let all = self.all().await?;
+        let people = self
+            .store
+            .keys(SSO_NAMES)
+            .await
+            .map_err(|error| CredentialError::Store(error.to_string()))?;
+        let a_person = people
+            .iter()
+            .any(|key| key.rsplit('/').next() == Some(request.name.as_str()));
+        if reserved(&request.name)
+            || a_person
+            || all.iter().any(|record| record.name == request.name)
+        {
+            return Err(CredentialError::Taken(format!(
+                "the name \"{}\" is already taken by a credential, an API token or a person",
+                request.name
+            )));
+        }
+        if all.len() >= MAX_CREDENTIALS {
+            return Err(CredentialError::Full);
+        }
+        let record = CredentialRecord {
+            id: issue.id,
+            name: request.name,
+            kind: request.kind,
+            role: request.role,
+            owner: by.name.clone(),
+            created_at: now,
+            expires_at,
+            secret: issue.secret,
+        };
+        let target = describe(&record);
+        self.audit
+            .record(event(
+                &by.name,
+                CREATE_ACTION,
+                &target,
+                AuditOutcome::Requested,
+                now,
+            ))
+            .await
+            .map_err(|error| {
+                CredentialError::NotAudited(format!(
+                    "the request could not be recorded, so nothing was issued: {error}"
+                ))
+            })?;
+        let bytes = serde_json::to_vec(&record)
+            .map_err(|error| CredentialError::Store(error.to_string()))?;
+        let mut written = self
+            .store
+            .put(&name_key(&record.name), record.id.clone().into_bytes())
+            .await;
+        if written.is_ok() {
+            written = self.store.put(&key(&record.id), bytes).await;
+        }
+        let outcome = match &written {
+            Ok(()) => AuditOutcome::Succeeded,
+            Err(error) => AuditOutcome::Failed(error.to_string()),
+        };
+        let recorded = self
+            .audit
+            .record(event(&by.name, CREATE_ACTION, &target, outcome, now))
+            .await;
+        written.map_err(|error| CredentialError::Store(error.to_string()))?;
+        if let Err(error) = recorded {
+            return Err(CredentialError::NotAudited(format!(
+                "the credential was issued but its result could not be recorded; revoke it if unsure: {error}"
+            )));
+        }
+        Ok(record)
+    }
+
+    /// Revokes the credential `id` for `by`: its next request is refused.
+    /// Returns the last event, or `None` when there is no such credential
+    /// (nothing is recorded then).
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::NotAllowed`] when `by` is not an operator;
+    /// [`CredentialError::Store`]; [`CredentialError::NotAudited`] when an
+    /// event cannot be recorded (nothing is revoked when the request
+    /// cannot be).
+    pub async fn revoke(
+        &self,
+        by: &Principal,
+        id: &str,
+        now: u64,
+    ) -> Result<Option<AuditEvent>, CredentialError> {
+        if !by.role.may_act() {
+            return Err(CredentialError::NotAllowed(
+                "only an operator may revoke a credential".into(),
+            ));
+        }
+        let Some(record) = self.record(id).await? else {
+            return Ok(None);
+        };
+        let target = describe(&record);
+        self.audit
+            .record(event(
+                &by.name,
+                REVOKE_ACTION,
+                &target,
+                AuditOutcome::Requested,
+                now,
+            ))
+            .await
+            .map_err(|error| {
+                CredentialError::NotAudited(format!(
+                    "the request could not be recorded, so nothing was revoked: {error}"
+                ))
+            })?;
+        // The record first: once it is gone, the token is refused. The
+        // name stays held until its index goes too.
+        let mut deleted = self.store.delete(&key(id)).await;
+        if deleted.is_ok() {
+            deleted = self.store.delete(&name_key(&record.name)).await;
+        }
+        let outcome = match deleted {
+            Ok(()) => AuditOutcome::Succeeded,
+            Err(error) => AuditOutcome::Failed(error.to_string()),
+        };
+        let done = event(&by.name, REVOKE_ACTION, &target, outcome, now);
+        self.audit.record(done.clone()).await.map_err(|error| {
+            CredentialError::NotAudited(format!(
+                "the revocation was tried but its result could not be recorded: {error}"
+            ))
+        })?;
+        Ok(Some(done))
+    }
+
+    async fn record(&self, id: &str) -> Result<Option<CredentialRecord>, CredentialError> {
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let Some(bytes) = self
+            .store
+            .get(&key(id))
+            .await
+            .map_err(|error| CredentialError::Store(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
+    async fn all(&self) -> Result<Vec<CredentialRecord>, CredentialError> {
+        let keys = self
+            .store
+            .keys(KEY_PREFIX)
+            .await
+            .map_err(|error| CredentialError::Store(error.to_string()))?;
+        let mut all = Vec::with_capacity(keys.len());
+        for key in keys {
+            let id = key.trim_start_matches(KEY_PREFIX);
+            if let Some(record) = self.record(id).await? {
+                all.push(record);
+            }
+        }
+        Ok(all)
+    }
+}
+
+fn key(id: &str) -> String {
+    format!("{KEY_PREFIX}{id}")
+}
+
+fn name_key(name: &str) -> String {
+    format!("{NAME_PREFIX}{name}")
+}
+
+/// The credential as the audit log names it.
+fn describe(record: &CredentialRecord) -> String {
+    format!(
+        "{} credential {} ({}, {})",
+        record.kind.slug(),
+        record.name,
+        record.role.slug(),
+        &record.id[..8.min(record.id.len())]
+    )
+}
+
+fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome, now: u64) -> AuditEvent {
+    AuditEvent {
+        id: String::new(),
+        via: None,
+        reason: None,
+        at: time::rfc3339(now),
+        actor: actor.to_string(),
+        action: action.to_string(),
+        target: target.to_string(),
+        outcome,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::Role;
+    use paapeos_store::MemoryStore;
+
+    fn operator() -> Principal {
+        Principal {
+            name: "phone".into(),
+            role: Role::Operator,
+        }
+    }
+
+    fn issue(name: &str, id: u8) -> Issue {
+        Issue {
+            request: NewCredential {
+                name: name.into(),
+                kind: ActorKind::Agent,
+                role: Role::Viewer,
+                expires_in_days: None,
+            },
+            id: format!("{id:032x}"),
+            secret: SecretDigest([id; 32]),
+        }
+    }
+
+    fn use_case() -> (Credentials, Arc<MemoryStore>) {
+        let store = Arc::new(MemoryStore::default());
+        (Credentials::new(store.clone(), store.clone()), store)
+    }
+
+    #[tokio::test]
+    async fn issued_verified_listed_and_revoked() {
+        let (credentials, store) = use_case();
+        let record = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        assert_eq!(record.owner, "phone");
+        let (who, kind) = credentials
+            .verify(&record.id, &SecretDigest([1; 32]), 101)
+            .await
+            .unwrap()
+            .expect("valid");
+        assert_eq!((who.name.as_str(), kind), ("hermes", ActorKind::Agent));
+        assert!(credentials
+            .verify(&record.id, &SecretDigest([2; 32]), 101)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(credentials.list(&operator()).await.unwrap().len(), 1);
+        let done = credentials
+            .revoke(&operator(), &record.id, 102)
+            .await
+            .unwrap()
+            .expect("there");
+        assert_eq!(done.outcome, AuditOutcome::Succeeded);
+        assert!(credentials
+            .verify(&record.id, &SecretDigest([1; 32]), 103)
+            .await
+            .unwrap()
+            .is_none());
+        let log = AuditLog::recent(store.as_ref(), 10).await.unwrap();
+        assert!(log.iter().any(|event| event.action == CREATE_ACTION));
+        assert!(log.iter().any(|event| event.action == REVOKE_ACTION));
+    }
+
+    #[tokio::test]
+    async fn names_are_one_holder_and_only_operators_issue() {
+        let (credentials, _) = use_case();
+        credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        assert!(matches!(
+            credentials
+                .issue(&operator(), issue("hermes", 2), |_| false, 100)
+                .await,
+            Err(CredentialError::Taken(_))
+        ));
+        assert!(matches!(
+            credentials
+                .issue(&operator(), issue("tv", 3), |name| name == "tv", 100)
+                .await,
+            Err(CredentialError::Taken(_))
+        ));
+        let viewer = Principal {
+            name: "tv".into(),
+            role: Role::Viewer,
+        };
+        assert!(matches!(
+            credentials
+                .issue(&viewer, issue("x", 4), |_| false, 100)
+                .await,
+            Err(CredentialError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            credentials.list(&viewer).await,
+            Err(CredentialError::NotAllowed(_))
+        ));
+        let mut machine = issue("m", 5);
+        machine.request.role = Role::Machine;
+        assert!(matches!(
+            credentials
+                .issue(&operator(), machine, |_| false, 100)
+                .await,
+            Err(CredentialError::NotAllowed(_))
+        ));
+        let mut person = issue("p", 6);
+        person.request.kind = ActorKind::Person;
+        assert!(matches!(
+            credentials.issue(&operator(), person, |_| false, 100).await,
+            Err(CredentialError::Invalid(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_expired_credential_is_refused() {
+        let (credentials, _) = use_case();
+        let mut short = issue("short", 1);
+        short.request.expires_in_days = Some(1);
+        let record = credentials
+            .issue(&operator(), short, |_| false, 0)
+            .await
+            .unwrap();
+        let digest = SecretDigest([1; 32]);
+        assert!(credentials
+            .verify(&record.id, &digest, 86_399)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(credentials
+            .verify(&record.id, &digest, 86_400)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_name_a_person_signed_in_with_is_never_a_programs() {
+        let (credentials, store) = use_case();
+        StateStore::put(
+            store.as_ref(),
+            "sso/names/0123abcd/alex",
+            b"fingerprint".to_vec(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            credentials
+                .issue(&operator(), issue("alex", 1), |_| false, 100)
+                .await,
+            Err(CredentialError::Taken(_))
+        ));
+        // A credential's name is indexed for single sign-on, and freed when
+        // it is revoked.
+        let record = credentials
+            .issue(&operator(), issue("hermes", 2), |_| false, 100)
+            .await
+            .unwrap();
+        let indexed = StateStore::get(store.as_ref(), "credential-names/hermes")
+            .await
+            .unwrap();
+        assert_eq!(indexed, Some(record.id.clone().into_bytes()));
+        credentials
+            .revoke(&operator(), &record.id, 101)
+            .await
+            .unwrap();
+        assert!(StateStore::get(store.as_ref(), "credential-names/hermes")
+            .await
+            .unwrap()
+            .is_none());
+    }
+}

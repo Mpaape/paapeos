@@ -345,15 +345,18 @@ async fn a_device_signs_in_when_another_approves_it_and_is_revoked() {
     else {
         panic!("approved");
     };
-    assert_eq!(credential.name, "tv");
+    // An actor of its own, under its approver (ADR 22).
+    assert!(
+        credential.name.starts_with("tv/program-"),
+        "{}",
+        credential.name
+    );
     assert!(!format!("{credential:?}").contains(&credential.access_token));
 
     let device = client(&url, Some(&credential.access_token));
     let me = device.whoami().await.unwrap();
-    assert_eq!(
-        (me.name.as_deref(), me.role.as_deref()),
-        (Some("tv"), Some("viewer"))
-    );
+    assert_eq!(me.name.as_deref(), Some(credential.name.as_str()));
+    assert_eq!(me.role.as_deref(), Some("viewer"));
     let list = device.sessions().await.unwrap();
     assert!(list.persistent);
     let Section::Ready(sessions) = list.sessions else {

@@ -156,6 +156,11 @@ pub struct AppInfo {
     /// Its authors' names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    /// Who sees it (ADR 22): `viewer` when absent. An app for the
+    /// household says `member`; who is not in its audience finds it in no
+    /// section, no search and no screen.
+    #[serde(default)]
+    pub audience: crate::model::Audience,
 }
 
 /// `[entry]`: how the core reaches the app — the service it talks to.
@@ -408,6 +413,14 @@ pub struct ActionDeclaration {
     /// Its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
+    /// Who sees it (ADR 22): `operator` when absent. It only narrows: an
+    /// action is only ever carried out for an operator ([`Self::role`]).
+    #[serde(default = "operators")]
+    pub audience: crate::model::Audience,
+}
+
+fn operators() -> crate::model::Audience {
+    crate::model::Audience::Operator
 }
 
 /// How serious an event is.

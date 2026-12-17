@@ -30,7 +30,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use crate::model::Module;
+use crate::model::{Audience, Module, Principal};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
@@ -261,9 +261,22 @@ pub struct SectionDeclaration {
     /// file may not set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<Module>,
+    /// Who sees it (ADR 22): `viewer` when absent, as every built-in
+    /// section. A section for the household says `member`; one only
+    /// operators should see says `operator`. Who does not see a section
+    /// sees none of the apps placed in it.
+    #[serde(default)]
+    pub audience: Audience,
 }
 
 impl SectionDeclaration {
+    /// Whether `caller` sees it; anyone anonymous in open mode reads as a
+    /// viewer.
+    #[must_use]
+    pub fn shown_to(&self, caller: Option<&Principal>) -> bool {
+        self.audience.admits(caller)
+    }
+
     /// Checks what serde cannot: the names' lengths and characters, and that
     /// the id is not reserved.
     ///
@@ -333,6 +346,7 @@ pub fn builtin() -> Vec<SectionDeclaration> {
                 icon: IconName(module.slug().to_string()),
                 order: place * 10,
                 module: Some(*module),
+                audience: Audience::Viewer,
             }
         })
         .collect()
@@ -455,6 +469,17 @@ impl SectionCatalog {
         self.sections
             .iter()
             .find(|section| section.id.as_str() == id)
+    }
+
+    /// The sections `caller` sees, in order (see
+    /// [`SectionDeclaration::shown_to`]).
+    #[must_use]
+    pub fn shown_to(&self, caller: Option<&Principal>) -> Vec<SectionDeclaration> {
+        self.sections
+            .iter()
+            .filter(|section| section.shown_to(caller))
+            .cloned()
+            .collect()
     }
 
     /// The sections that are not a built-in module, in order.

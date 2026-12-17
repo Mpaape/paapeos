@@ -144,9 +144,21 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 Only the alerts firing now, by severity. `--json` prints the `alerts` section of `/api/v1/monitoring`.
 
-### `paapeos audit [--limit N]`
+### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
-The audit log, newest first: who did what, to what, when, and how it ended (50 events by default; the server allows at most 1000). `--json`: `/api/v1/audit`.
+The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
+
+### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reason TEXT]`
+
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+
+### `paapeos agents list`
+
+Every credential of a program: id, name and role, kind, who issued it, when it ends. Never a token. Operators only. `--json`: `GET /api/v1/credentials`.
+
+### `paapeos agents revoke <id> [--reason TEXT]`
+
+Revokes a credential: the program's next request is refused, without a restart. Audited, with the reason given. Exit code 4 for no such credential. `--json`: `DELETE /api/v1/credentials/{id}`.
 
 ### `paapeos history <service> [--limit N]`
 

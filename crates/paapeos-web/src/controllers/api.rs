@@ -85,6 +85,9 @@ pub(crate) async fn api_ui(
     let Some(module) = Module::from_slug(&slug) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !state.service.shows(module, caller.principal.as_ref()) {
+        return not_shown();
+    }
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
     Json(state.service.screen(module, &texts).await).into_response()
@@ -111,6 +114,9 @@ pub(crate) async fn api_open(
                 .into_response()
         }
     };
+    if !target.audience().admits(caller.principal.as_ref()) {
+        return not_shown();
+    }
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
     match crate::controllers::pages::place_screen(&state, &caller, &texts, &target).await {
@@ -121,6 +127,15 @@ pub(crate) async fn api_open(
         )
             .into_response(),
     }
+}
+
+/// `403`: the caller is not in the audience of what was asked (ADR 22).
+fn not_shown() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": "this is not shown to the caller's role" })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -135,6 +150,7 @@ pub(crate) async fn api_whoami(Extension(caller): Extension<Caller>) -> Json<ser
         "signed_in": caller.principal.is_some(),
         "name": caller.principal.as_ref().map(|p| p.name.as_str()),
         "role": caller.principal.as_ref().map(|p| p.role.slug()),
+        "kind": caller.kind,
         "via": caller.via,
     }))
 }
@@ -142,10 +158,29 @@ pub(crate) async fn api_whoami(Extension(caller): Extension<Caller>) -> Json<ser
 /// The audit log, newest first.
 pub(crate) async fn api_audit(
     State(state): State<Shared>,
-    Query(query): Query<Limit>,
+    Query(query): Query<AuditQuery>,
 ) -> Json<Section<Vec<AuditEvent>>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    Json(state.service.audit(limit).await)
+    let filter = paapeos_core::model::AuditFilter {
+        actor: query.actor,
+        action: query.action,
+        target: query.target,
+        since: query.since,
+        outcome: query.outcome,
+    };
+    Json(state.service.audit_query(&filter, limit).await)
+}
+
+/// The query of `/api/v1/audit`: how many, and what to keep (see
+/// [`paapeos_core::model::AuditFilter`]).
+#[derive(Deserialize)]
+pub(crate) struct AuditQuery {
+    limit: Option<usize>,
+    actor: Option<String>,
+    action: Option<String>,
+    target: Option<String>,
+    since: Option<String>,
+    outcome: Option<String>,
 }
 
 /// One service's health samples, newest first.

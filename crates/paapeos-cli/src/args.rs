@@ -4,6 +4,8 @@ use crate::pool::parse::{self, LabelChange};
 use crate::tui::app::Tab;
 use clap::{Args, Parser, Subcommand};
 use clap_complete::Shell;
+use paapeos_core::credentials::ActorKind;
+use paapeos_core::model::Role as CoreRole;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
@@ -103,8 +105,13 @@ pub enum Command {
     Ml,
     /// Whether the password vault answers. Never secrets.
     Vault,
-    /// AI agents and the workloads that run them.
-    Agents,
+    /// AI agents and the workloads that run them; with a subcommand, the
+    /// credentials of agents and other programs (ADR 22).
+    Agents {
+        /// What to do with credentials; nothing for the Agents module.
+        #[command(subcommand)]
+        command: Option<AgentsCommand>,
+    },
     /// Every name as each DNS server resolves it, load balancers, ingresses.
     #[command(visible_alias = "network")]
     Dns,
@@ -127,6 +134,22 @@ pub enum Command {
         /// How many events, at most.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Only what this actor did, such as `phone/hermes`.
+        #[arg(long)]
+        actor: Option<String>,
+        /// Only this action, such as `credential.create`.
+        #[arg(long)]
+        action: Option<String>,
+        /// Only targets that contain this text.
+        #[arg(long)]
+        target: Option<String>,
+        /// Only events at or after this RFC 3339 time, such as
+        /// `2026-12-17T00:00:00Z`.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only this outcome: succeeded, refused, failed or requested.
+        #[arg(long)]
+        outcome: Option<String>,
     },
     /// One service's health samples, newest first.
     History {
@@ -392,6 +415,56 @@ pub enum ShellCommand {
         #[arg(long)]
         restore: bool,
     },
+}
+
+/// What `paapeos agents` does with credentials of programs.
+#[derive(Debug, Clone, Subcommand)]
+pub enum AgentsCommand {
+    /// Issue a credential for a program, with a name of its own in the
+    /// audit log; prints its token once. Operators only; audited.
+    New {
+        /// The program's name: letters, digits, - _ .
+        name: String,
+        /// agent, client, machine or app.
+        #[arg(long, default_value = "agent", value_parser = parse_kind)]
+        kind: ActorKind,
+        /// member, viewer or operator; at most your own role.
+        #[arg(long, default_value = "viewer", value_parser = parse_person_role)]
+        role: CoreRole,
+        /// How many days it works; forever when absent.
+        #[arg(long, value_name = "DAYS")]
+        expires_in_days: Option<u64>,
+        /// Why, for the audit log.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Every credential of a program: name, kind, role, who issued it,
+    /// when it ends. Never a token. Operators only.
+    #[command(visible_alias = "ls")]
+    List,
+    /// Revoke a credential: its next request is refused. Audited.
+    Revoke {
+        /// The credential's id, as `paapeos agents list` shows it.
+        id: String,
+        /// Why, for the audit log.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
+fn parse_kind(text: &str) -> Result<ActorKind, String> {
+    ActorKind::parse(text)
+        .filter(|kind| kind.for_programs())
+        .ok_or_else(|| format!("{text:?} is not one of agent, client, machine, app"))
+}
+
+fn parse_person_role(text: &str) -> Result<CoreRole, String> {
+    match text.trim() {
+        "member" => Ok(CoreRole::Member),
+        "viewer" => Ok(CoreRole::Viewer),
+        "operator" => Ok(CoreRole::Operator),
+        _ => Err(format!("{text:?} is not one of member, viewer, operator")),
+    }
 }
 
 /// What `paapeos sessions` does.
@@ -982,7 +1055,7 @@ impl Command {
             Command::Code => Module::Code,
             Command::Ml => Module::Ml,
             Command::Vault => Module::Vault,
-            Command::Agents => Module::Agents,
+            Command::Agents { command: None } => Module::Agents,
             Command::Dns => Module::Network,
             Command::Services => Module::Services,
             _ => return None,
