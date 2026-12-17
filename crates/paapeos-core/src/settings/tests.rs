@@ -1,0 +1,392 @@
+use super::*;
+
+const FILE: &str = r#"
+[server]
+default_lang = "es"
+
+[[services]]
+id = "metrics"
+adapter = "prometheus"
+url = "http://192.0.2.10:9090"
+
+[[services]]
+id = "films"
+adapter = "plex"
+url = "http://192.0.2.20:32400"
+token_file = "/etc/paapeos/plex.token"
+
+[network]
+names = ["wiki.example.org"]
+"#;
+
+fn file() -> toml::Table {
+    toml::from_str(FILE).unwrap()
+}
+
+fn entry(id: &str, adapter: &str, url: &str) -> ServiceEntry {
+    ServiceEntry {
+        id: id.into(),
+        adapter: adapter.into(),
+        url: Some(url.into()),
+        ..ServiceEntry::default()
+    }
+}
+
+#[test]
+fn an_empty_overlay_leaves_the_file_as_it_is() {
+    assert_eq!(merge(&file(), &Overlay::default()).unwrap(), file());
+}
+
+#[test]
+fn the_overlay_wins_for_the_keys_it_sets_and_the_file_for_the_rest() {
+    let mut overlay = Overlay::default();
+    overlay.default_lang = Some("pt".into());
+    overlay.shell = Some(true);
+    overlay.names = Some(vec!["git.example.org".into()]);
+    let merged = view(&merge(&file(), &overlay).unwrap());
+    assert_eq!(merged["server.default_lang"], "\"pt\"");
+    assert_eq!(merged["server.shell"], "true");
+    assert_eq!(merged["network.names"], "[\"git.example.org\"]");
+    // Untouched: the file's services.
+    assert!(merged["services.films"].contains("192.0.2.20"));
+    let file = file();
+    assert_eq!(overlay.origin(&file, "server.default_lang"), Origin::Here);
+    assert_eq!(overlay.origin(&file, "services.films"), Origin::File);
+    assert_eq!(overlay.origin(&file, "interface.theme"), Origin::Default);
+}
+
+#[test]
+fn a_service_is_replaced_whole_added_after_the_file_or_disabled() {
+    let mut overlay = Overlay::default();
+    overlay.services.insert(
+        "metrics".into(),
+        ServiceChange {
+            entry: Some(entry("metrics", "prometheus", "http://192.0.2.11:9090")),
+            disabled: false,
+        },
+    );
+    overlay.services.insert(
+        "alerts".into(),
+        ServiceChange {
+            entry: Some(entry("alerts", "alertmanager", "http://192.0.2.12:9093")),
+            disabled: false,
+        },
+    );
+    overlay.services.insert(
+        "films".into(),
+        ServiceChange {
+            entry: None,
+            disabled: true,
+        },
+    );
+    let merged = merge(&file(), &overlay).unwrap();
+    let ids: Vec<&str> = merged["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["metrics", "alerts"]);
+    assert_eq!(
+        merged["services"][0]["url"].as_str(),
+        Some("http://192.0.2.11:9090")
+    );
+    // The merged table reads as the kernel's configuration.
+    let mut kernel = merged.clone();
+    kernel.remove("server");
+    let config = crate::config::Config::from_table(kernel).unwrap();
+    assert_eq!(config.services.len(), 2);
+}
+
+#[test]
+fn disabling_a_service_nobody_defines_is_refused() {
+    let mut overlay = Overlay::default();
+    overlay.services.insert(
+        "ghost".into(),
+        ServiceChange {
+            entry: None,
+            disabled: true,
+        },
+    );
+    assert!(merge(&file(), &overlay).unwrap_err().contains("services.ghost"));
+}
+
+#[test]
+fn back_to_the_file_removes_the_key_only() {
+    let mut overlay = Overlay::default();
+    overlay.default_lang = Some("pt".into());
+    overlay.theme = Some("dark".into());
+    let back = overlay.without("server.default_lang");
+    assert_eq!(back.default_lang, None);
+    assert_eq!(back.theme.as_deref(), Some("dark"));
+    assert_eq!(view(&merge(&file(), &back).unwrap())["server.default_lang"], "\"es\"");
+    assert!(back.without("interface.theme").is_empty());
+}
+
+#[test]
+fn changes_name_each_key_with_its_old_and_new_value() {
+    let mut overlay = Overlay::default();
+    overlay.default_lang = Some("pt".into());
+    overlay.sections.insert(
+        "media".into(),
+        SectionLayout {
+            order: Some(5),
+            hidden: None,
+        },
+    );
+    let before = file();
+    let after = merge(&before, &overlay).unwrap();
+    let changes = changes(&before, &after);
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert_eq!(changes[0].key, "interface.sections.media");
+    assert_eq!(changes[0].old, None);
+    assert_eq!(changes[1].key, "server.default_lang");
+    assert_eq!(changes[1].old.as_deref(), Some("\"es\""));
+    assert_eq!(changes[1].new.as_deref(), Some("\"pt\""));
+}
+
+#[test]
+fn the_overlay_has_no_field_for_what_stays_in_the_file() {
+    for forbidden in [
+        r#"{"auth": {"mode": "open"}}"#,
+        r#"{"listen": "0.0.0.0:80"}"#,
+        r#"{"state": {"path": "/tmp/x"}}"#,
+        r#"{"pool": {"enabled": true}}"#,
+        r#"{"settings": {"files_dir": "/"}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Overlay>(forbidden).is_err(),
+            "{forbidden} must not be read"
+        );
+    }
+    assert!(known_key("services.films"));
+    assert!(known_key("interface.sections.media"));
+    assert!(!known_key("auth.mode"));
+    assert!(!known_key("services."));
+    assert!(!known_key("services.../etc"));
+}
+
+#[test]
+fn a_new_service_needs_its_adapter_and_fields_patch_the_current_one() {
+    let request = ServiceRequest {
+        id: "wiki".into(),
+        url: Some("https://wiki.example.org".into()),
+        ..ServiceRequest::default()
+    };
+    assert_eq!(request.entry(None).unwrap_err().field, "adapter");
+    let current = entry("metrics", "prometheus", "http://192.0.2.10:9090");
+    let renamed = ServiceRequest {
+        id: "metrics".into(),
+        name: Some("Metrics".into()),
+        runs_on: Some(String::new()),
+        ..ServiceRequest::default()
+    }
+    .entry(Some(&current))
+    .unwrap();
+    assert_eq!(renamed.name.as_deref(), Some("Metrics"));
+    assert_eq!(renamed.url, current.url);
+    assert_eq!(renamed.runs_on, None);
+}
+
+#[test]
+fn moving_a_service_with_a_credential_needs_the_credential_given_again() {
+    let mut current = entry("films", "plex", "http://192.0.2.20:32400");
+    current.token_file = Some("/etc/paapeos/plex.token".into());
+    let moved = ServiceRequest {
+        id: "films".into(),
+        url: Some("http://192.0.2.99:32400".into()),
+        ..ServiceRequest::default()
+    };
+    let refusal = moved.entry(Some(&current)).unwrap_err();
+    assert_eq!(refusal.field, "token_file");
+    // Given again: it goes along.
+    let again = ServiceRequest {
+        token_file: Some("/etc/paapeos/plex.token".into()),
+        ..moved.clone()
+    };
+    assert!(again.entry(Some(&current)).unwrap().token_file.is_some());
+    // Emptied: no credential goes to the new address.
+    let none = ServiceRequest {
+        token_file: Some(String::new()),
+        ..moved
+    };
+    assert_eq!(none.entry(Some(&current)).unwrap().token_file, None);
+    // Not moving: kept without saying so.
+    let renamed = ServiceRequest {
+        id: "films".into(),
+        name: Some("Films".into()),
+        ..ServiceRequest::default()
+    };
+    assert!(renamed.entry(Some(&current)).unwrap().token_file.is_some());
+    // A *_file option counts as a credential too.
+    let mut cluster = entry("cluster", "kubernetes", "https://192.0.2.30:6443");
+    cluster.token_file = Some("/etc/paapeos/k8s.token".into());
+    cluster
+        .options
+        .insert("ca_file".into(), toml::Value::String("/etc/paapeos/ca.pem".into()));
+    let moved = ServiceRequest {
+        id: "cluster".into(),
+        url: Some("https://192.0.2.31:6443".into()),
+        token_file: Some("/etc/paapeos/k8s.token".into()),
+        ..ServiceRequest::default()
+    };
+    assert_eq!(moved.entry(Some(&cluster)).unwrap_err().field, "options.ca_file");
+}
+
+#[test]
+fn an_adapter_with_an_implicit_credential_needs_its_own_with_an_address() {
+    let request = ServiceRequest {
+        id: "cluster".into(),
+        adapter: Some("kubernetes".into()),
+        url: Some("https://192.0.2.30:6443".into()),
+        ..ServiceRequest::default()
+    };
+    assert_eq!(request.entry(None).unwrap_err().field, "token_file");
+    let in_cluster = ServiceRequest {
+        url: None,
+        ..request
+    };
+    assert!(in_cluster.entry(None).is_ok());
+}
+
+#[test]
+fn a_secret_in_an_option_is_refused() {
+    let mut options = toml::Table::new();
+    options.insert("password".into(), toml::Value::String("hunter2".into()));
+    let request = ServiceRequest {
+        id: "torrents".into(),
+        adapter: Some("qbittorrent".into()),
+        options: Some(options),
+        ..ServiceRequest::default()
+    };
+    assert_eq!(request.entry(None).unwrap_err().field, "options.password");
+}
+
+#[test]
+fn credential_files_come_from_the_file_or_the_allowed_directory() {
+    let resolve = |path: &Path| -> Option<PathBuf> {
+        // A pretend file system: /srv/secrets/link points outside.
+        match path.to_str()? {
+            "/srv/secrets" => Some(PathBuf::from("/srv/secrets")),
+            "/srv/secrets/plex.token" => Some(PathBuf::from("/srv/secrets/plex.token")),
+            "/srv/secrets/link" => Some(PathBuf::from("/etc/shadow")),
+            "/srv/secrets/../../etc/shadow" => Some(PathBuf::from("/etc/shadow")),
+            _ => None,
+        }
+    };
+    let mut file_entry = entry("films", "plex", "http://192.0.2.20:32400");
+    file_entry.token_file = Some("/etc/paapeos/plex.token".into());
+    let mut wanted = file_entry.clone();
+    let closed = Policy::default();
+    // The file's own reference, for the same service: allowed.
+    assert!(check_files(&wanted, Some(&file_entry), &closed, &resolve).is_ok());
+    // Any other file, without files_dir: refused.
+    wanted.token_file = Some("/srv/secrets/plex.token".into());
+    assert!(check_files(&wanted, Some(&file_entry), &closed, &resolve).is_err());
+    // The file's reference for another service does not count.
+    let mut other = wanted.clone();
+    other.id = "music".into();
+    other.token_file = Some("/etc/paapeos/plex.token".into());
+    assert!(check_files(&other, None, &closed, &resolve).is_err());
+    let open = Policy {
+        files_dir: Some("/srv/secrets".into()),
+        ..Policy::default()
+    };
+    assert!(check_files(&wanted, Some(&file_entry), &open, &resolve).is_ok());
+    for outside in [
+        "/srv/secrets/link",
+        "/srv/secrets/../../etc/shadow",
+        "/srv/secrets/missing",
+        "relative/file",
+        "/srv/secrets",
+    ] {
+        wanted.token_file = Some(outside.into());
+        assert!(
+            check_files(&wanted, None, &open, &resolve).is_err(),
+            "{outside} must be refused"
+        );
+    }
+}
+
+#[test]
+fn the_policy_and_the_interface_are_checked() {
+    assert!(Policy::default().enabled);
+    assert!(Policy {
+        files_dir: Some("relative".into()),
+        ..Policy::default()
+    }
+    .validate()
+    .is_err());
+    assert!(Policy {
+        files_dir: Some("/srv/../etc".into()),
+        ..Policy::default()
+    }
+    .validate()
+    .is_err());
+    let mut interface = Interface {
+        theme: Some("dark".into()),
+        ..Interface::default()
+    };
+    assert!(interface.validate(&[]).is_ok());
+    interface.theme = Some("neon-pink".into());
+    assert!(interface.validate(&[]).is_err());
+    interface.theme = None;
+    interface.sections.insert(
+        "nowhere".into(),
+        SectionLayout {
+            order: Some(1),
+            hidden: None,
+        },
+    );
+    assert!(interface.validate(&[]).is_err());
+    interface.sections.clear();
+    interface.sections.insert(
+        "overview".into(),
+        SectionLayout {
+            order: None,
+            hidden: Some(true),
+        },
+    );
+    assert!(interface.validate(&[]).is_err());
+    interface.sections.clear();
+    interface.sections.insert(
+        "media".into(),
+        SectionLayout {
+            order: Some(5),
+            hidden: Some(true),
+        },
+    );
+    assert!(interface.validate(&[]).is_ok());
+    assert!(interface.hidden("media"));
+    assert_eq!(interface.order("media"), Some(5));
+}
+
+#[test]
+fn an_overlay_is_kept_and_read_back_as_json() {
+    let mut overlay = Overlay::default();
+    let mut service = entry("films", "plex", "http://192.0.2.20:32400");
+    service
+        .options
+        .insert("library".into(), toml::Value::String("Films".into()));
+    overlay.services.insert(
+        "films".into(),
+        ServiceChange {
+            entry: Some(service),
+            disabled: false,
+        },
+    );
+    overlay.resolvers = Some(vec![ResolverEntry {
+        name: "router".into(),
+        address: "192.0.2.1".into(),
+    }]);
+    let version = Version {
+        version: 3,
+        at: 1,
+        by: "ops".into(),
+        keys: vec!["services.films".into()],
+        overlay,
+    };
+    let json = serde_json::to_vec(&version).unwrap();
+    let back: Version = serde_json::from_slice(&json).unwrap();
+    assert_eq!(back, version);
+}
