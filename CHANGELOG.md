@@ -36,17 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The routes of the home, the games, messages, study, photos, a conversation's and a deck's pages, and the routes that press a screen's buttons (`POST /actions/command`, `POST /api/v1/actions/{id}`, `GET /api/v1/operations/{id}`) are open to members, each cut by its use case. `GET /api/v1/home` and `/api/v1/games` answer `404` to a member the declared section does not admit.
-- The catalog's actions on a person's own things (`messages_*`, `study_*`) have the least role `member`.
-- A credential issued for a program no longer reads the messages, photos or decks of a person who happens to have its name.
-- The `kubernetes` adapter also reads what its ingresses publish (capability `routes`, ADR 33), with the same `list` calls; and the Certificates part of the settings shows the house's authority, what was issued and what each address serves before the watched hosts.
-
-### Changed
-
 - How changes reach `main`: a pull request needs an entry under `[Unreleased]` (or the label `no-changelog`), and its commits and text credit no AI; a check refuses it otherwise. Branches are pushed from their first commit, so nobody starts work another has taken.
 - The routes of the home, the games, messages, study, photos, a conversation's and a deck's pages, and the routes that press a screen's buttons (`POST /actions/command`, `POST /api/v1/actions/{id}`, `GET /api/v1/operations/{id}`) are open to members, each cut by its use case. `GET /api/v1/home` and `/api/v1/games` answer `404` to a member the declared section does not admit.
 - The catalog's actions on a person's own things (`messages_*`, `study_*`) have the least role `member`.
 - A credential issued for a program no longer reads the messages, photos or decks of a person who happens to have its name.
+- The `kubernetes` adapter also reads what its ingresses publish (capability `routes`, ADR 33), with the same `list` calls; and the Certificates part of the settings shows the house's authority, what was issued and what each address serves before the watched hosts.
 
 ### Fixed
 
