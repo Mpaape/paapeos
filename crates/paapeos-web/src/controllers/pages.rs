@@ -13,6 +13,7 @@ use paapeos_core::model::{time, Module};
 use paapeos_core::pool::TaskId;
 use paapeos_core::presentation::forms;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
+use paapeos_core::presentation::ui::{Screen, Target};
 
 /// Every module page is the same three steps: ask the kernel for the screen,
 /// in the reader's language, and draw its blocks.
@@ -144,7 +145,63 @@ pub(crate) async fn pool(
     show(&state, &headers, &caller, Module::Pool).await
 }
 
-/// `GET /pool/tasks/{id}`: one task, its attempts and its output.
+/// The screen of a place a screen leads to (a [`Target`]), with the status
+/// that says how it went: what `/pool/tasks/{id}`, `/pool/enrol` and
+/// `/pool/tasks/new` draw as pages and `POST /api/v1/ui/open` answers as
+/// JSON. `None` for a place this build does not know.
+pub(crate) async fn place_screen(
+    state: &Shared,
+    caller: &Caller,
+    tx: &paapeos_app::screens::Texts<'_>,
+    target: &Target,
+) -> Option<(StatusCode, Screen)> {
+    let now = time::now_unix();
+    if let Target::Module { module } = target {
+        return Some((StatusCode::OK, state.service.screen(*module, tx).await));
+    }
+    let Some(pool) = state.pool() else {
+        // Like a module's page: what is missing, not an error.
+        let status = match target {
+            Target::Task { .. } => StatusCode::NOT_FOUND,
+            _ => StatusCode::OK,
+        };
+        return Some((status, screens::overview(tx, &PoolOverview::off(now))));
+    };
+    Some(match target {
+        Target::Task { task } => match TaskPage::load(pool, *task, now).await {
+            Ok(page) => (StatusCode::OK, screens::task(tx, &page)),
+            Err(error) => {
+                let status = match error.kind() {
+                    Some(PoolRefusalKind::NotFound) => StatusCode::NOT_FOUND,
+                    Some(kind) => crate::controllers::pool::status_of(kind),
+                    None => StatusCode::SERVICE_UNAVAILABLE,
+                };
+                (status, screens::task_failed(tx, *task, &error))
+            }
+        },
+        Target::EnrolmentForm => (
+            form_status(caller),
+            screens::enrolment_form(
+                tx,
+                pool.settings().enrolment_ttl_seconds,
+                &FormState::default(),
+            ),
+        ),
+        Target::TaskForm => {
+            let profiles: Vec<String> = pool.settings().profiles.keys().cloned().collect();
+            let mut values = forms::task::defaults();
+            let key = crate::auth::random_hex::<32>().ok()?;
+            values.insert(forms::task::KEY.into(), key);
+            (
+                form_status(caller),
+                screens::task_form(tx, &profiles, &FormState::new(values)),
+            )
+        }
+        _ => return None,
+    })
+}
+
+/// `GET /pool/tasks/{id}`: one task of the pool.
 pub(crate) async fn pool_task(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -155,26 +212,26 @@ pub(crate) async fn pool_task(
     let Ok(id) = id.parse::<u64>().map(TaskId) else {
         return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
     };
+    place_page(&state, &caller, &cx, &Target::Task { task: id }, false).await
+}
+
+/// A place's screen as a page; `still` for a form, which the automatic
+/// refresh must not reload.
+async fn place_page(
+    state: &Shared,
+    caller: &Caller,
+    cx: &crate::views::Ctx<'_>,
+    target: &Target,
+    still: bool,
+) -> Response {
     let tx = state.texts(cx.lang, caller.principal.as_ref());
-    let now = time::now_unix();
-    let (status, screen) = match state.pool() {
-        None => (
-            StatusCode::NOT_FOUND,
-            screens::overview(&tx, &PoolOverview::off(now)),
-        ),
-        Some(pool) => match TaskPage::load(pool, id, now).await {
-            Ok(task) => (StatusCode::OK, screens::task(&tx, &task)),
-            Err(error) => {
-                let status = match error.kind() {
-                    Some(PoolRefusalKind::NotFound) => StatusCode::NOT_FOUND,
-                    Some(kind) => crate::controllers::pool::status_of(kind),
-                    None => StatusCode::SERVICE_UNAVAILABLE,
-                };
-                (status, screens::task_failed(&tx, id, &error))
-            }
-        },
-    };
-    (status, page(render::screen(&cx, &screen))).into_response()
+    match place_screen(state, caller, &tx, target).await {
+        Some((status, screen)) if still => {
+            (status, page(render::still_screen(cx, &screen))).into_response()
+        }
+        Some((status, screen)) => (status, page(render::screen(cx, &screen))).into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 /// The status of a form's page: a refusal for a caller who may not use it.
@@ -197,58 +254,18 @@ pub(crate) async fn pool_enrol(
     headers: HeaderMap,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
-    let (status, screen) = match state.pool() {
-        // Like a module's page: what is missing, not an error.
-        None => (
-            StatusCode::OK,
-            screens::overview(&tx, &PoolOverview::off(time::now_unix())),
-        ),
-        Some(pool) => (
-            form_status(&caller),
-            screens::enrolment_form(
-                &tx,
-                pool.settings().enrolment_ttl_seconds,
-                &FormState::default(),
-            ),
-        ),
-    };
-    (status, page(render::still_screen(&cx, &screen))).into_response()
+    place_page(&state, &caller, &cx, &Target::EnrolmentForm, true).await
 }
 
 /// `GET /pool/tasks/new`: the form that submits a task, with a new
-/// idempotency key, so sending it twice submits one task.
+/// idempotency key.
 pub(crate) async fn pool_task_form(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
-    let (status, screen) = match state.pool() {
-        // Like a module's page: what is missing, not an error.
-        None => (
-            StatusCode::OK,
-            screens::overview(&tx, &PoolOverview::off(time::now_unix())),
-        ),
-        Some(pool) => {
-            let profiles: Vec<String> = pool.settings().profiles.keys().cloned().collect();
-            let mut values = forms::task::defaults();
-            match crate::auth::random_hex::<32>() {
-                Ok(key) => {
-                    values.insert(forms::task::KEY.into(), key);
-                }
-                Err(_) => {
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-            }
-            (
-                form_status(&caller),
-                screens::task_form(&tx, &profiles, &FormState::new(values)),
-            )
-        }
-    };
-    (status, page(render::still_screen(&cx, &screen))).into_response()
+    place_page(&state, &caller, &cx, &Target::TaskForm, true).await
 }
 
 /// Sets a preference cookie and returns to the page the person was on.

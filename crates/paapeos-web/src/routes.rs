@@ -731,6 +731,13 @@ pub fn catalog() -> Vec<Route> {
         .with(Access::Act),
         route(
             "POST",
+            "/api/v1/ui/open",
+            Api,
+            "The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end",
+            || post(api::api_open),
+        ),
+        route(
+            "POST",
             "/api/v1/commands",
             Api,
             "Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits",

@@ -736,3 +736,79 @@ async fn any_front_end_runs_a_screens_commands_as_json() {
     .await;
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
 }
+
+/// `POST /api/v1/ui/open`: a front end opens the place a card or cell
+/// leads to without knowing any address.
+#[tokio::test]
+async fn any_front_end_opens_the_places_screens_lead_to() {
+    let lab = lab("token");
+    let form = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(OPERATOR),
+        &json!({ "kind": "task_form" }),
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK, "{}", form.body);
+    assert!(form.json()["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["type"] == "form"));
+    // The form carries the command a front end sends back to run it.
+    let viewer = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "enrolment_form" }),
+    )
+    .await;
+    assert_eq!(
+        viewer.status,
+        StatusCode::FORBIDDEN,
+        "a viewer may not use it, and gets the screen"
+    );
+    assert_eq!(viewer.json()["module"], "pool");
+    let missing = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "task", "task": 404 }),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert!(missing.json()["blocks"].is_array());
+    let module = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "module", "module": "pool" }),
+    )
+    .await;
+    assert_eq!(module.status, StatusCode::OK);
+    let newer = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "spaceship" }),
+    )
+    .await;
+    assert_eq!(newer.status, StatusCode::NOT_FOUND);
+    assert!(newer.json()["error"].is_string());
+    let garbage = call(&lab, "POST", "/api/v1/ui/open", Some(VIEWER), &json!([1])).await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
+    let nobody = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        None,
+        &json!({ "kind": "task_form" }),
+    )
+    .await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+}

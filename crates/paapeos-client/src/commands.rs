@@ -1,8 +1,9 @@
-//! Running a screen's command or form (`POST /api/v1/commands`).
+//! Opening the places a screen leads to (`POST /api/v1/ui/open`) and
+//! running its commands and forms (`POST /api/v1/commands`).
 
 use crate::{decode, Client, ClientError};
 use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
-use paapeos_core::presentation::ui::Command;
+use paapeos_core::presentation::ui::{Command, Screen, Target};
 use reqwest::Method;
 use std::collections::BTreeMap;
 
@@ -24,7 +25,46 @@ impl Ran {
     }
 }
 
+/// A place's screen, with the HTTP status that says how it went.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    /// `200`, or `403` for a form the caller may not use, `404` for what
+    /// does not exist: there is a screen to draw either way.
+    pub status: u16,
+    /// The screen.
+    pub screen: Screen,
+}
+
 impl Client {
+    /// `POST /api/v1/ui/open`: the screen of a place a card or a cell leads
+    /// to, sent back as the screen carried it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] for a place this server does not know; any
+    /// [`ClientError`] when the answer is not a screen.
+    pub async fn open(&self, target: &Target) -> Result<Opened, ClientError> {
+        let path = "api/v1/ui/open";
+        let body = serde_json::to_value(target)
+            .map_err(|error| ClientError::Config(format!("cannot encode the place: {error}")))?;
+        let (status, text) = self
+            .send_with(Method::POST, path, Some(&body), None)
+            .await?;
+        match serde_json::from_str::<Screen>(&text) {
+            Ok(screen) => Ok(Opened {
+                status: status.as_u16(),
+                screen,
+            }),
+            Err(_) if !status.is_success() => {
+                Err(ClientError::from_status(status.as_u16(), path, &text))
+            }
+            Err(_) => decode(path, &text).map(|screen| Opened {
+                status: status.as_u16(),
+                screen,
+            }),
+        }
+    }
+
     /// `POST /api/v1/commands`: runs a command a screen carried (a button,
     /// or a form's submit with its `fields` by name). The answer comes back
     /// whatever its status, since a form with mistakes or a refusal is a
@@ -41,7 +81,7 @@ impl Client {
     /// ```no_run
     /// use paapeos_client::{Client, ClientConfig};
     /// use paapeos_core::api::commands::CommandAnswer;
-    /// use paapeos_core::presentation::ui::Command;
+    /// use paapeos_core::presentation::ui::{Command, Screen, Target};
     /// use std::collections::BTreeMap;
     ///
     /// # async fn run() -> Result<(), paapeos_client::ClientError> {

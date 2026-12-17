@@ -282,6 +282,10 @@ Every section of the navigation, built-in and declared (`[[sections]]`), with it
 
 The event log, oldest first: health changes, actions that ran (refusals included), apps installed, updated, removed, enabled or disabled, tasks that finished, and apps' own events. `--follow` (`-f`) keeps printing them as they come. When the log's retention dropped events before they could be read, a line says how many. `--json`: one page of `/api/v1/events` per line.
 
+### `paapeos open <json>`
+
+Draws the screen of a place a screen leads to, as a phone or desktop app does (`POST /api/v1/ui/open`): the place as the screen's JSON has it, such as `'{"kind": "task", "task": 7}'` or `'{"kind": "task_form"}'`. It exits with 6 when the answer is a refusal (a form you may not use, a task that does not exist), after drawing it.
+
 ### `paapeos command <json> [--field NAME=VALUE]...`
 
 Runs a command a screen carries, as a phone or desktop app does (`POST /api/v1/commands`): the command as the screen's JSON has it, and a form's fields by name. It draws the answer: the place now shown, or a screen (the form again with what is wrong, a result, a refusal). It exits with 6 when the command was not carried out. Mostly for trying a front end's calls by hand:

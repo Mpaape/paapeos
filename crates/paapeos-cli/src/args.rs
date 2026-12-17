@@ -229,6 +229,13 @@ pub enum Command {
         #[arg(long, short = 'f')]
         follow: bool,
     },
+    /// Open a place a screen leads to (a card or a cell), as a phone or
+    /// desktop app would, and draw its screen.
+    Open {
+        /// The place, as the screen's JSON carries it, such as
+        /// '{"kind": "task", "task": 7}'.
+        target: String,
+    },
     /// Run a command a screen carries (a button or a form), as a phone or
     /// desktop app would: the command as JSON, the form's fields by name.
     Command {

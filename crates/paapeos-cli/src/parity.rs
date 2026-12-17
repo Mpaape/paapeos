@@ -381,6 +381,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "POST",
+        "/api/v1/ui/open",
+        "open",
+        Tui::Gap("the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open"),
+    ),
+    entry(
+        "POST",
         "/api/v1/commands",
         "command",
         Tui::Gap("the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command"),

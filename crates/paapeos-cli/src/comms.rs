@@ -11,7 +11,7 @@ use paapeos_client::Client;
 use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::comms::{DeliveryId, Message, MessageKind, Outcome, Priority, Recipient};
 use paapeos_core::model::time;
-use paapeos_core::presentation::ui::{Cell, Command};
+use paapeos_core::presentation::ui::{Cell, Command, Target};
 use std::collections::BTreeMap;
 
 /// A recipient as typed: an address when it holds `@`, a user otherwise.
@@ -219,6 +219,31 @@ pub(crate) async fn run(
             let line = ctx.texts.fill("cli.comms.retried", &[("id", &id_text)]);
             done(ctx, &json_of(&delivery), line)
         }
+    }
+}
+
+/// Runs `paapeos open <json>`: draws the screen of a place a screen leads
+/// to, as any front end does.
+pub(crate) async fn open_place(
+    client: &Client,
+    target: &str,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let target: Target = serde_json::from_str(target)
+        .map_err(|error| CliError::Usage(format!("the place is not a screen's place: {error}")))?;
+    let opened = client.open(&target).await?;
+    if ctx.json {
+        ctx.json_value(&json_of(&opened.screen))?;
+    } else {
+        draw(ctx, opened.screen.blocks.clone())?;
+    }
+    if (200..300).contains(&opened.status) {
+        Ok(())
+    } else {
+        Err(CliError::NotDone(ctx.texts.fill(
+            "cli.command.not_done",
+            &[("status", &opened.status.to_string())],
+        )))
     }
 }
 

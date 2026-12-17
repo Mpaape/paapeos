@@ -677,3 +677,42 @@ async fn a_screens_command_runs_as_any_front_end_runs_it() {
     .await;
     assert!(matches!(field, Err(CliError::Usage(_))), "{field:?}");
 }
+
+#[tokio::test]
+async fn a_place_opens_as_any_front_end_opens_it() {
+    let url = serve().await;
+    let config = scratch("open-place").join("config.toml");
+    let base = ["--url", url.as_str(), "--token", VIEWER];
+    let infra = run(
+        &[
+            &base[..],
+            &["open", r#"{"kind": "module", "module": "infra"}"#],
+        ]
+        .concat(),
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(infra.contains("site"), "{infra}");
+    let json = run(
+        &[
+            &base[..],
+            &["open", r#"{"kind": "module", "module": "infra"}"#, "--json"],
+        ]
+        .concat(),
+        &config,
+    )
+    .await
+    .unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["module"], "infra");
+    // The pool is off here: a task is not there, and that is said.
+    let task = run(
+        &[&base[..], &["open", r#"{"kind": "task", "task": 1}"#]].concat(),
+        &config,
+    )
+    .await;
+    assert!(matches!(task, Err(CliError::NotDone(_))), "{task:?}");
+    let typo = run(&[&base[..], &["open", "{}"]].concat(), &config).await;
+    assert!(matches!(typo, Err(CliError::Usage(_))), "{typo:?}");
+}
