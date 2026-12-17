@@ -56,10 +56,7 @@ names = { en = "Study", es = "Estudio", pt = "Estudo" }
             .await
             .unwrap_err(),
         lab.operator.delete_deck(deck.id).await.unwrap_err(),
-        lab.operator
-            .add_card(deck.id, "x", "y")
-            .await
-            .unwrap_err(),
+        lab.operator.add_card(deck.id, "x", "y").await.unwrap_err(),
     ] {
         assert_eq!(status(&refused), Some(404), "{refused}");
     }
@@ -80,11 +77,16 @@ names = { en = "Study", es = "Estudio", pt = "Estudo" }
 
     // The section shows the person's own decks.
     let screen: Screen = lab.viewer.get("api/v1/sections/study/apps").await.unwrap();
-    assert!(matches!(&screen.blocks[0], Block::Hero { .. }), "{screen:?}");
+    assert!(
+        matches!(&screen.blocks[0], Block::Hero { .. }),
+        "{screen:?}"
+    );
     let theirs: Screen = lab
         .operator
         .get("api/v1/sections/study/apps")
         .await
         .unwrap();
-    assert!(!serde_json::to_string(&theirs).unwrap().contains("Castellano B1"));
+    assert!(!serde_json::to_string(&theirs)
+        .unwrap()
+        .contains("Castellano B1"));
 }

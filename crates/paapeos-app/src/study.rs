@@ -295,7 +295,7 @@ mod tests {
             (1, 1, 1)
         );
         let due = service.due_cards(Some(&ana), deck.id).await.unwrap();
-        assert_eq!(due, [card.clone()]);
+        assert_eq!(due, std::slice::from_ref(&card));
         let answered = service
             .review_card(Some(&ana), card.id, Grade::Good)
             .await

@@ -4,8 +4,8 @@
 //! # The algorithm: SM-2
 //!
 //! Reviews are scheduled with SM-2, the algorithm Piotr Woźniak published
-//! for SuperMemo 2 in 1987, unchanged but for integer arithmetic (the
-//! ease is kept in thousandths) and four answers instead of six grades:
+//! in 1987 for the second version of his program, unchanged but for integer
+//! arithmetic (the ease is kept in thousandths) and four answers instead of six grades:
 //!
 //! | Answer | Quality `q` |
 //! |---|---|

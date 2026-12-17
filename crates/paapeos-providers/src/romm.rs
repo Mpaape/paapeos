@@ -1,4 +1,4 @@
-//! A game library in RomM, through its REST API (read for RomM 5.5.2,
+//! A game library in `RomM`, through its REST API (read for `RomM` 5.5.2,
 //! `docs.romm.app/latest/developers/api-reference`, whose interactive
 //! reference each server serves at `/api/docs`), with a client API token
 //! (`rmm_...`, scopes `platforms.read` and `roms.read`) sent as
@@ -22,7 +22,7 @@ const PROVIDER: &str = "romm";
 /// The largest answer read.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
-/// A RomM server.
+/// A `RomM` server.
 pub struct Romm {
     client: Client,
     url: String,

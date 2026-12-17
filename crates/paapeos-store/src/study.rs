@@ -246,7 +246,10 @@ pub(crate) mod contract {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(store.decks("ana").await.unwrap(), [deck.clone()]);
+        assert_eq!(
+            store.decks("ana").await.unwrap(),
+            std::slice::from_ref(&deck)
+        );
         // Nobody reaches another person's deck or card, even by its id.
         assert!(store.cards("ana", other.id).await.unwrap().is_none());
         assert!(store

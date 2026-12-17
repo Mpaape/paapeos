@@ -1,5 +1,5 @@
 //! The game libraries end to end (ADR 26): the real `paaped` binary reads
-//! a RomM served by this test through the real adapter, with the client
+//! a `RomM` served by this test through the real adapter, with the client
 //! token from its file, and shows it in the declared section `games`.
 
 mod support;
@@ -39,7 +39,10 @@ async fn platforms(headers: HeaderMap) -> impl IntoResponse {
     )
 }
 
-async fn roms(headers: HeaderMap, Query(query): Query<HashMap<String, String>>) -> impl IntoResponse {
+async fn roms(
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
     if !authorized(&headers) {
         return (StatusCode::FORBIDDEN, Json(json!({"detail": "Forbidden"})));
     }
