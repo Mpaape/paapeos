@@ -28,7 +28,7 @@ body:
     attributes:
       label: Version
       description: "`paaped --version`, or `GET /api/v1/version`."
-      placeholder: "0.10.0"
+      placeholder: "0.11.0"
     validations:
       required: true
   - type: dropdown

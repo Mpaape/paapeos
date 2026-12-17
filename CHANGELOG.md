@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-17
+
 ### Added
 
 - **Settings, changed from paapeOS itself** ([ADR 30](docs/adr/0030-settings.md), [how-to](docs/how-to/change-settings-from-paapeos.md)): services, the DNS servers and names, the default language and theme, the shell, and the sections' order and visibility are changed on the screens, with `paapeos settings`, through the action catalog and MCP. `config.toml` stays the declared base and is never written: what is changed is a typed, versioned overlay kept in the `[state]` store, laid over the file and checked as `paaped --check` checks it, then applied at once (the registry, its adapters and every use case over them are built again and swapped in). Every value says where it comes from (default, file, changed here), and "Back to the file's value" forgets a change. A save is checked as a whole, compared with the version the caller read (`conflict` otherwise), audited as `settings.change` with the old and the new value, and the last 100 versions are kept to go back to.
@@ -440,7 +442,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Mpaape/paapeos/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Mpaape/paapeos/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/Mpaape/paapeos/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Mpaape/paapeos/compare/v0.8.0...v0.9.0
