@@ -70,7 +70,9 @@ And check that:
   missing in one of them.
 - **The changelog says what changed**, for people, under `[Unreleased]` in
   [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog: Added, Changed,
-  Deprecated, Removed, Fixed, Security).
+  Deprecated, Removed, Fixed, Security). Releases are planned from it: a
+  pull request without an entry does not pass, unless it has the label
+  `no-changelog`.
 - **Nothing is made up.** paapeOS shows what services report. Do not add
   default or placeholder values to make a screen look complete.
 - **Nothing personal.** Examples and tests use made-up names
