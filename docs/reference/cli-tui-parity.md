@@ -46,6 +46,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `POST` | `/sessions/revoke` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
+| `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
+| `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |

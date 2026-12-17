@@ -10,6 +10,7 @@ mod qr;
 mod render;
 pub mod routes;
 pub mod settings;
+pub mod sso;
 mod views;
 
 use auth::{Auth, AuthMode, Caller, Via, SESSION_COOKIE};
@@ -583,6 +584,9 @@ mod session_tests;
 mod machine_session_tests;
 
 #[cfg(test)]
+mod sso_tests;
+
+#[cfg(test)]
 mod pool_tests;
 
 #[cfg(test)]
@@ -666,6 +670,8 @@ mod tests {
             // A route for the signed-in sends a browser to sign in, and a
             // client is told to.
             let expected = match (route.access, route.kind) {
+                // Single sign-on is not configured here, and says so.
+                _ if route.path == "/login/sso/callback" => StatusCode::NOT_FOUND,
                 (Access::Act, Kind::Page) => StatusCode::SEE_OTHER,
                 (Access::Act, _) => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::OK,

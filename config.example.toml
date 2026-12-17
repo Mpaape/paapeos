@@ -18,6 +18,7 @@ timeout_seconds = 5
 # the inventory and the context for agents (the default, as in earlier
 # versions; paaped logs a warning). mode = "token": everything but /healthz,
 # the stylesheet and /login needs an API token or a browser session.
+# mode = "oidc" is token mode plus single sign-on ([auth.oidc] below).
 # Actions always need a token of role "operator". Create one with
 #   paaped token new --name phone --role operator
 # and paste the entry it prints. Only the hash is stored here.
@@ -40,6 +41,25 @@ remember_max_days = 90
 # name = "agent"
 # role = "viewer"
 # token_file = "/run/secrets/paapeos/agent-token"   # the token itself, e.g. a Kubernetes Secret
+
+# Single sign-on with an OpenID Connect provider (off by default): set
+# mode = "oidc" above and fill this in. Tokens keep working next to it.
+# Register paapeOS at the provider with the redirect URL
+#   <server.public_url>/login/sso/callback
+# See docs/tutorials/sign-in-with-an-identity-provider.md.
+# [auth.oidc]
+# provider_name = "Example ID"                        # the button says "Sign in with Example ID"
+# issuer = "https://id.example.com/realms/lab"        # exactly as the provider's metadata writes it
+# client_id = "paapeos"
+# client_secret_file = "/run/secrets/paapeos/oidc-client-secret"   # leave out for a public client
+# scopes = ["profile", "email", "groups"]             # openid is always asked for
+# role_claim = "groups"                               # or a dotted path, such as "realm_access.roles"
+# operator_groups = ["lab-admins"]
+# viewer_groups = ["family"]                          # anyone in neither list cannot sign in
+# name_claim = "preferred_username"
+# userinfo = false                                    # true if groups are only in the userinfo answer
+# logout = true                                       # offer signing out at the provider too
+# reauthenticate_after_hours = 168                    # a sign-in with the provider, and what it approved, lasts a week at most
 
 # ---- Actions ----------------------------------------------------------------
 # Namespaces whose workloads an operator may restart (rolling restart, like

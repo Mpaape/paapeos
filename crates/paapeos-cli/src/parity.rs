@@ -129,6 +129,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a list to act on once; paapeos sessions"),
     ),
     entry(
+        "POST",
+        "/login/sso",
+        "login",
+        Tui::Gap("a browser signs in at the identity provider; paapeos login is approved from such a session"),
+    ),
+    entry(
+        "GET",
+        "/login/sso/callback",
+        "login",
+        Tui::Gap("a browser signs in at the identity provider; paapeos login is approved from such a session"),
+    ),
+    entry(
+        "POST",
+        "/login/sso/logout",
+        "--",
+        Tui::Gap("the identity provider calls it, never a person"),
+    ),
+    entry(
         "GET",
         "/login/device",
         "login",
