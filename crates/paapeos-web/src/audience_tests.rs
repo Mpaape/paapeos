@@ -195,7 +195,14 @@ async fn a_member_reaches_only_the_routes_opened_to_members() {
         );
     }
     // Named in ADR 22.
-    for path in ["/api/v1/inventory", "/context.md", "/api/v1/audit"] {
+    for path in [
+        "/api/v1/inventory",
+        "/context.md",
+        "/api/v1/audit",
+        "/infra/topology",
+        "/api/v1/infra/topology",
+        "/api/v1/ui/infra/topology",
+    ] {
         let (status, _) = call(&lab, "GET", path, MEMBER, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
         let (status, _) = call(&lab, "GET", path, VIEWER, None).await;

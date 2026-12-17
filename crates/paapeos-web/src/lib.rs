@@ -760,6 +760,10 @@ mod tests {
     use tower::ServiceExt;
 
     fn app() -> Router {
+        configured(Config::default())
+    }
+
+    fn configured(config: Config) -> Router {
         router(AppState {
             service: Arc::new(Service::new(
                 Providers::default(),
@@ -767,7 +771,7 @@ mod tests {
                 Duration::from_millis(50),
             )),
             adapters: Vec::new(),
-            config: Config::default(),
+            config,
             server: ServerSettings::default(),
             auth: Auth::default(),
             i18n: I18n::load().expect("locales"),
@@ -1103,6 +1107,80 @@ mod tests {
         assert!(text.contains("- **nas** · 10.0.0.2 · storage\n"));
         assert!(text.contains("  - runs: media server\n"));
         assert!(text.contains("  - access: ssh by key\n"));
+    }
+
+    #[tokio::test]
+    async fn topology_is_accessible_escaped_and_can_be_focused() {
+        let app = configured(
+            Config::from_toml(
+                r#"
+            [[inventory]]
+            name = "A&B"
+            access = "omit this"
+            [[inventory]]
+            name = "B"
+            [[inventory]]
+            name = "C"
+            [[inventory]]
+            name = "isolated"
+            [[topology.links]]
+            from = "A&B"
+            to = "B"
+            label = "<script>bad()</script>"
+            [[topology.links]]
+            from = "A&B"
+            to = "C"
+            [[topology.links]]
+            from = "B"
+            to = "C"
+            [[topology.links]]
+            from = "B"
+            to = "C"
+            from_port = "2"
+        "#,
+            )
+            .unwrap(),
+        );
+        let pt = &[("accept-language", "pt")];
+        let (_, _, infra) = get_full(app.clone(), "/infra", pt).await;
+        assert!(infra.contains("href=\"/infra/topology\""));
+        let (status, _, page) = get_full(app.clone(), "/infra/topology", pt).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("Topologia do lab"));
+        assert!(page.contains("node=A%26B"));
+        assert!(page.contains("isolated"));
+        for path in [
+            "/infra/topology?svg=true",
+            "/infra/topology?node=A%26B&svg=true",
+        ] {
+            let (status, headers, svg) = get_full(app.clone(), path, pt).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            assert!(headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("image/svg+xml"));
+            assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
+            assert!(svg.contains("A&amp;B") && svg.contains("&lt;script&gt;"));
+            assert!(!svg.contains("href=") && !svg.contains("<script>"));
+            assert_eq!(svg.contains("isolated"), !path.contains("node="));
+        }
+        let (_, _, data) = get_full(app.clone(), "/api/v1/infra/topology", pt).await;
+        assert!(!data.contains("omit this"));
+        let graph: paapeos_core::topology::Topology = serde_json::from_str(&data).unwrap();
+        assert_eq!(graph.links.len(), 4);
+        assert_eq!(graph.devices.len(), 4);
+        assert_eq!(
+            get_full(app, "/infra/topology?node=unknown", pt).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_topology_offers_configuration_instead_of_a_fake_map() {
+        let (_, body) = get_page("/infra/topology", "accept-language", "en").await;
+        assert!(body.contains("[[inventory]]"));
+        assert!(!body.contains("map-viewport"));
     }
 
     #[tokio::test]
