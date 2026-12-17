@@ -98,8 +98,7 @@ impl Service {
                             _ => Health::Unknown,
                         };
                         let host = Entity::host(&m.name).state(state);
-                        let id = graph.node("pool", Layer::Compute, &host);
-                        let d = graph.devices.get_mut(&id).expect("just inserted");
+                        let d = graph.node("pool", Layer::Compute, &host);
                         d.layers.insert(Layer::Physical);
                         d.runs.push(format!(
                             "{} · {} · {} CPU · {} MiB RAM",
@@ -228,11 +227,15 @@ fn tagged<'a, T>(
         .zip(section.ready().into_iter().flatten())
 }
 
+// The provider and both ports are part of the identity. Parallel
+// connections and corroborating observations from other sources survive.
+type EdgeKey = (String, Layer, String, String, String, [Option<String>; 2]);
+
 #[derive(Default)]
 struct Graph {
     devices: BTreeMap<String, Device>,
     links: Vec<Link>,
-    seen: BTreeSet<(String, Layer, String, String, String, [Option<String>; 2])>,
+    seen: BTreeSet<EdgeKey>,
     sources: Vec<SourceOutcome>,
 }
 
@@ -241,7 +244,7 @@ fn segment(value: &str) -> String {
 }
 
 impl Graph {
-    fn node(&mut self, source: &str, layer: Layer, entity: &Entity) -> String {
+    fn node(&mut self, source: &str, layer: Layer, entity: &Entity) -> &mut Device {
         let name = &entity.name;
         let key = match entity.kind {
             "machine" => name.clone(),
@@ -275,15 +278,15 @@ impl Graph {
                 d.health.worst(entity.health)
             };
         }
-        key
+        d
     }
 
     fn edge(&mut self, source: &str, r: Relation) {
         if r.from.name.trim().is_empty() || r.to.name.trim().is_empty() {
             return;
         }
-        let from = self.node(source, r.layer, &r.from);
-        let to = self.node(source, r.layer, &r.to);
+        let from = self.node(source, r.layer, &r.from).name.clone();
+        let to = self.node(source, r.layer, &r.to).name.clone();
         if from == to {
             return;
         }
@@ -336,15 +339,15 @@ impl Graph {
     fn base(config: &Config, services: &[ServiceInfo], infra: Infra) -> Self {
         let mut g = Self::default();
         for host in &config.inventory {
-            let id = g.node("inventory", Layer::Physical, &Entity::host(&host.name));
-            let d = g.devices.get_mut(&id).expect("inserted");
+            let id = &host.name;
+            let d = g.node("inventory", Layer::Physical, &Entity::host(id));
             d.role = host.role.clone();
             d.address = host.address.clone();
             d.runs = host.runs.clone();
             if let Some(ip) = host.address.as_deref().and_then(|s| s.parse().ok()) {
                 g.edge(
                     "inventory",
-                    Relation::new(Layer::Logical, Entity::host(&id), address(ip), "IP"),
+                    Relation::new(Layer::Logical, Entity::host(id), address(ip), "IP"),
                 );
             }
             for name in &host.runs {
@@ -352,8 +355,8 @@ impl Graph {
                     "inventory",
                     Relation::new(
                         Layer::Applications,
-                        Entity::host(&id),
-                        Entity::new("application", &id, name),
+                        Entity::host(id),
+                        Entity::new("application", id, name),
                         "runs",
                     ),
                 );
@@ -371,15 +374,13 @@ impl Graph {
             // The scrape target may be a proxy. It is not proof of a NIC.
         }
         for (source, n) in tagged(&infra.nodes, &infra.sources, "nodes") {
-            let id = g.node(
+            let d = g.node(
                 source,
                 Layer::Compute,
                 &Entity::host(&n.name).state(if n.ready { Health::Up } else { Health::Down }),
             );
-            if let Some(d) = g.devices.get_mut(&id) {
-                if d.role.is_none() && !n.roles.is_empty() {
-                    d.role = Some(n.roles.join(", "));
-                }
+            if d.role.is_none() && !n.roles.is_empty() {
+                d.role = Some(n.roles.join(", "));
             }
         }
         for w in infra.workloads.ready().into_iter().flatten() {
@@ -440,6 +441,10 @@ impl Graph {
                 nic.clone(),
                 "interface",
             ),
+        );
+        self.edge(
+            "pool",
+            Relation::new(Layer::Logical, Entity::host(host), ip.clone(), &i.name),
         );
         self.edge("pool", Relation::new(Layer::Logical, nic, ip.clone(), "IP"));
         let prefix = i.prefix;
