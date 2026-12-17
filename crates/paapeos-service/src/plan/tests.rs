@@ -244,7 +244,11 @@ fn a_dynamic_user_gets_no_account_and_a_safe_configuration_once() {
     }));
     assert!(plan.steps.contains(&Step::File {
         path: PathBuf::from("/etc/demo/config.toml"),
-        contents: "state = \"/var/lib/demo/state.redb\"\n".into(),
+        // Joined as the host running the tests joins paths.
+        contents: format!(
+            "state = {:?}\n",
+            Path::new("/var/lib/demo").join("state.redb")
+        ),
         mode: 0o644,
         owner: Owner::Root,
     }));
