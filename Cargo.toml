@@ -57,7 +57,7 @@ paapeos-store = { path = "crates/paapeos-store" }
 paapeos-client = { path = "crates/paapeos-client" }
 paapeos-agent = { path = "crates/paapeos-agent" }
 paapeos-docs = { path = "crates/paapeos-docs" }
-paapeos-app-sdk = { path = "crates/paapeos-app-sdk" }
+paapeos-app-sdk = { path = "crates/paapeos-app-sdk", default-features = false }
 
 # Lints shared by every crate (each manifest has `lints.workspace = true`).
 # Every public item is documented, and no crate opts out.

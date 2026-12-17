@@ -1650,6 +1650,7 @@ dependencies = [
  "crossterm",
  "dirs",
  "paapeos-app",
+ "paapeos-app-sdk",
  "paapeos-client",
  "paapeos-core",
  "paapeos-docs",

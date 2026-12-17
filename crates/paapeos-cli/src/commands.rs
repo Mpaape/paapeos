@@ -57,6 +57,11 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
     if let Command::Docs { slug } = &cli.command {
         return docs(slug.as_deref(), cli.global.json, out);
     }
+    if let Command::App { command } = &cli.command {
+        if crate::app_dev::is_offline(command) {
+            return crate::app_dev::run(command, cli.global.json, out).await;
+        }
+    }
     if let Command::Man { dir } = &cli.command {
         std::fs::create_dir_all(dir)?;
         clap_mangen::generate_to(Cli::command(), dir)?;

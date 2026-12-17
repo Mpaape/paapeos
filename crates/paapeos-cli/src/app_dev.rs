@@ -1,0 +1,824 @@
+//! Writing an app: `paapeos app new` starts one, `paapeos app validate`
+//! checks its manifest without a server, and `paapeos app check` asks a
+//! running app every route of the protocol and reads each answer as the
+//! core would. None of them needs a paapeOS server.
+
+use crate::args::AppCommand;
+use crate::CliError;
+use paapeos_app_sdk::{paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer};
+use paapeos_core::apps::{Entry, Level, Placement};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The manifest's file name in an app's directory.
+pub const MANIFEST_FILE: &str = "paapeos-app.toml";
+
+/// The most an answer may weigh, as the core reads it.
+const ANSWER_MAX: usize = 256 * 1024;
+
+/// Whether `command` is one of these, which need no server.
+#[must_use]
+pub fn is_offline(command: &AppCommand) -> bool {
+    matches!(
+        command,
+        AppCommand::New { .. } | AppCommand::Validate { .. } | AppCommand::Check { .. }
+    )
+}
+
+/// Runs `paapeos app new`, `validate` or `check`.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for a directory that cannot be used, and
+/// [`CliError::NotDone`] for a manifest that is not valid or a check that
+/// failed.
+pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
+    match command {
+        AppCommand::New { dir, id, sdk_path } => {
+            let made = new(dir, id.as_deref(), sdk_path.as_deref())?;
+            if json {
+                writeln!(out, "{}", json!({ "id": made.0, "files": made.1 }))?;
+            } else {
+                writeln!(out, "Created the app {} in {}:", made.0, dir.display())?;
+                for file in &made.1 {
+                    writeln!(out, "  {file}")?;
+                }
+                writeln!(
+                    out,
+                    "Next: PAAPEOS_APP_SECRET=dev cargo run, then paapeos app check http://127.0.0.1:8080 with the same secret."
+                )?;
+            }
+            Ok(())
+        }
+        AppCommand::Validate { path } => {
+            let manifest = validate(path)?;
+            if json {
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::to_string_pretty(&manifest).unwrap_or_default()
+                )?;
+            } else {
+                writeln!(out, "{}", summary(&manifest))?;
+            }
+            Ok(())
+        }
+        AppCommand::Check {
+            url,
+            secret_file,
+            timeout,
+        } => {
+            let secret = secret_for_check(secret_file.as_deref())?;
+            let checks = check(url, secret.as_deref(), Duration::from_secs(*timeout)).await;
+            report(&checks, json, out)?;
+            let failed = checks
+                .iter()
+                .filter(|check| check.ok == Some(false))
+                .count();
+            if failed == 0 {
+                Ok(())
+            } else {
+                Err(CliError::NotDone(format!(
+                    "{failed} of {} checks failed",
+                    checks.len()
+                )))
+            }
+        }
+        _ => Err(CliError::Usage("this command needs a server".into())),
+    }
+}
+
+fn secret_for_check(file: Option<&Path>) -> Result<Option<String>, CliError> {
+    if let Some(file) = file {
+        let text = std::fs::read_to_string(file)
+            .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", file.display())))?;
+        return Ok(Some(text.trim().to_string()).filter(|secret| !secret.is_empty()));
+    }
+    Ok(std::env::var("PAAPEOS_APP_SECRET")
+        .ok()
+        .map(|secret| secret.trim().to_string())
+        .filter(|secret| !secret.is_empty()))
+}
+
+/// Reads and validates the manifest at `path`: a manifest file, or a
+/// directory that holds `paapeos-app.toml`. Every rule that does not depend
+/// on an installation is checked; the section must still exist where the
+/// app is installed.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] when the file cannot be read, [`CliError::NotDone`]
+/// with the field and the rule when the manifest breaks one.
+pub fn validate(path: &Path) -> Result<Manifest, CliError> {
+    let file = if path.is_dir() {
+        path.join(MANIFEST_FILE)
+    } else {
+        path.to_path_buf()
+    };
+    let text = std::fs::read_to_string(&file)
+        .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", file.display())))?;
+    Manifest::from_toml(&text)
+        .map_err(|error| CliError::NotDone(format!("{}: {error}", file.display())))
+}
+
+fn summary(manifest: &Manifest) -> String {
+    let levels: Vec<&str> = manifest
+        .app
+        .levels
+        .iter()
+        .map(|level| level.slug())
+        .collect();
+    format!(
+        "✓ {} {} is a valid manifest ({} entry; levels: {}; {} widgets, {} actions, {} events). \
+         Its section, {}, must exist where it is installed.",
+        manifest.app.id.as_str(),
+        manifest.app.version,
+        manifest.entry.kind(),
+        levels.join(", "),
+        manifest.widgets.len(),
+        manifest.actions.len(),
+        manifest.events.len(),
+        manifest.app.section.as_str(),
+    )
+}
+
+/// Writes a new app into `dir`, which must not exist or be empty, and
+/// returns its id and the files written.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for a directory that is not empty, an id that is not
+/// a slug, or a file that cannot be written.
+pub fn new(
+    dir: &Path,
+    id: Option<&str>,
+    sdk_path: Option<&Path>,
+) -> Result<(String, Vec<String>), CliError> {
+    if dir.exists()
+        && std::fs::read_dir(dir)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(true)
+    {
+        return Err(CliError::Usage(format!(
+            "{} is not empty; give a new directory",
+            dir.display()
+        )));
+    }
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => slug_of(dir),
+    };
+    let name = title_of(&id);
+    let manifest = template::MANIFEST
+        .replace("{id}", &id)
+        .replace("{name}", &name);
+    Manifest::from_toml(&manifest).map_err(|error| {
+        CliError::Usage(format!(
+            "{id:?} cannot be an app's id ({error}); give one with --id, such as my-app"
+        ))
+    })?;
+    let sdk = match sdk_path {
+        Some(path) => format!("{{ path = {:?} }}", path.display().to_string()),
+        None => format!(
+            "{{ git = \"{}\", tag = \"v{}\" }}",
+            env!("CARGO_PKG_REPOSITORY"),
+            env!("CARGO_PKG_VERSION")
+        ),
+    };
+    let files = [
+        (
+            "Cargo.toml",
+            template::CARGO.replace("{id}", &id).replace("{sdk}", &sdk),
+        ),
+        (MANIFEST_FILE, manifest),
+        ("src/main.rs", template::MAIN.replace("{name}", &name)),
+        (".gitignore", template::GITIGNORE.to_string()),
+    ];
+    for (name, text) in &files {
+        let path: PathBuf = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, text)?;
+    }
+    Ok((
+        id,
+        files.iter().map(|(name, _)| (*name).to_string()).collect(),
+    ))
+}
+
+/// The directory's name as an app id: lower case, letters, digits and
+/// dashes.
+fn slug_of(dir: &Path) -> String {
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("my-app")
+        .to_lowercase();
+    let slug: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    slug.trim_matches('-').to_string()
+}
+
+fn title_of(id: &str) -> String {
+    let words: Vec<String> = id
+        .split('-')
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            })
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// One check of a running app: passed, failed, or not run (`None`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    /// What was checked.
+    pub name: String,
+    /// Passed, failed, or not run.
+    pub ok: Option<bool>,
+    /// What was seen, or why it was not run.
+    pub detail: String,
+}
+
+impl Check {
+    fn pass(name: impl Into<String>, detail: impl Into<String>) -> Check {
+        Check {
+            name: name.into(),
+            ok: Some(true),
+            detail: detail.into(),
+        }
+    }
+
+    fn fail(name: impl Into<String>, detail: impl Into<String>) -> Check {
+        Check {
+            name: name.into(),
+            ok: Some(false),
+            detail: detail.into(),
+        }
+    }
+
+    fn skip(name: impl Into<String>, detail: impl Into<String>) -> Check {
+        Check {
+            name: name.into(),
+            ok: None,
+            detail: detail.into(),
+        }
+    }
+}
+
+fn report(checks: &[Check], json: bool, out: &mut dyn Write) -> Result<(), CliError> {
+    if json {
+        let list: Vec<Value> = checks
+            .iter()
+            .map(|check| json!({ "name": check.name, "ok": check.ok, "detail": check.detail }))
+            .collect();
+        writeln!(out, "{}", json!({ "checks": list }))?;
+        return Ok(());
+    }
+    for check in checks {
+        let mark = match check.ok {
+            Some(true) => "✓",
+            Some(false) => "✗",
+            None => "·",
+        };
+        writeln!(
+            out,
+            "{mark} {} — {}",
+            crate::text::clean(&check.name),
+            crate::text::clean(&check.detail)
+        )?;
+    }
+    Ok(())
+}
+
+/// An answer: its status and at most [`ANSWER_MAX`] bytes of its body.
+struct Answer {
+    status: u16,
+    json: bool,
+    body: Vec<u8>,
+}
+
+async fn ask(
+    http: &reqwest::Client,
+    url: &str,
+    secret: Option<&str>,
+    method: reqwest::Method,
+) -> Result<Answer, String> {
+    let mut request = http
+        .request(method, url)
+        .header("accept-language", "en")
+        .header("x-paapeos-version", env!("CARGO_PKG_VERSION"))
+        .header("x-paapeos-request", "paapeos-app-check");
+    if let Some(secret) = secret {
+        request = request.bearer_auth(secret);
+    }
+    if url.contains("/actions/") {
+        request = request.json(&json!({ "request_id": "paapeos-app-check", "params": {} }));
+    }
+    let mut response = request.send().await.map_err(|error| error.to_string())?;
+    let status = response.status().as_u16();
+    let json = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        body.extend_from_slice(&chunk);
+        if body.len() > ANSWER_MAX {
+            return Err(format!(
+                "the answer is larger than {} KiB",
+                ANSWER_MAX / 1024
+            ));
+        }
+    }
+    Ok(Answer { status, json, body })
+}
+
+/// Asks the app at `url` every route its manifest declares, without
+/// carrying out any action, and reads each answer as the core would.
+pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Check> {
+    let base = url.trim_end_matches('/');
+    let mut checks = Vec::new();
+    let http = match reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(http) => http,
+        Err(error) => return vec![Check::fail("client", error.to_string())],
+    };
+
+    let manifest = match ask(
+        &http,
+        &format!("{base}{}", paths::MANIFEST),
+        None,
+        reqwest::Method::GET,
+    )
+    .await
+    {
+        Err(error) => {
+            checks.push(Check::fail(
+                "manifest",
+                format!("{}: {error}", paths::MANIFEST),
+            ));
+            return checks;
+        }
+        Ok(answer) if answer.status != 200 || !answer.json => {
+            checks.push(Check::fail(
+                "manifest",
+                format!(
+                    "{} answered HTTP {} ({}); it must answer 200 with JSON, without a secret",
+                    paths::MANIFEST,
+                    answer.status,
+                    if answer.json { "JSON" } else { "not JSON" }
+                ),
+            ));
+            return checks;
+        }
+        Ok(answer) => match Manifest::from_json(&answer.body) {
+            Ok(manifest) => {
+                checks.push(Check::pass("manifest", summary(&manifest)));
+                manifest
+            }
+            Err(error) => {
+                checks.push(Check::fail("manifest", error.to_string()));
+                return checks;
+            }
+        },
+    };
+    match &manifest.entry {
+        Entry::Http { .. } => checks.push(Check::pass("entry", "served over HTTP (paapeos-app/1)")),
+        other => {
+            checks.push(Check::fail(
+                "entry",
+                format!(
+                    "the entry is {}, not http: nothing else to ask",
+                    other.kind()
+                ),
+            ));
+            return checks;
+        }
+    }
+
+    if let Some(health) = &manifest.health {
+        let path = health.path.clone().unwrap_or_else(|| "/".to_string());
+        checks.push(
+            match ask(&http, &format!("{base}{path}"), None, reqwest::Method::GET).await {
+                Ok(answer) => {
+                    let up = if health.expect_status.is_empty() {
+                        (200..300).contains(&answer.status)
+                    } else {
+                        health.expect_status.contains(&answer.status)
+                    };
+                    if up {
+                        Check::pass("health", format!("{path} answered HTTP {}", answer.status))
+                    } else {
+                        Check::fail(
+                            "health",
+                            format!(
+                                "{path} answered HTTP {}, which does not mean up",
+                                answer.status
+                            ),
+                        )
+                    }
+                }
+                Err(error) => Check::fail("health", format!("{path}: {error}")),
+            },
+        );
+    }
+
+    // Every route but the manifest and health refuses a call without the
+    // secret, or with a wrong one.
+    let guarded = manifest.widgets.first().map_or_else(
+        || format!("{base}{}?after=", paths::EVENTS),
+        |widget| format!("{base}/paapeos/v1/screens/{}", widget.screen.as_str()),
+    );
+    for (what, given) in [
+        ("no secret", None),
+        ("a wrong secret", Some("paapeos-app-check-wrong-secret")),
+    ] {
+        checks.push(
+            match ask(&http, &guarded, given, reqwest::Method::GET).await {
+                Ok(answer) if answer.status == 401 => {
+                    Check::pass(format!("secret ({what})"), "refused with HTTP 401")
+                }
+                Ok(answer) => Check::fail(
+                    format!("secret ({what})"),
+                    format!(
+                        "answered HTTP {} with {what}; it must refuse with 401",
+                        answer.status
+                    ),
+                ),
+                Err(error) => Check::fail(format!("secret ({what})"), error),
+            },
+        );
+    }
+
+    let Some(secret) = secret else {
+        checks.push(Check::skip(
+            "routes",
+            "not asked: give the secret with --secret-file or PAAPEOS_APP_SECRET",
+        ));
+        return checks;
+    };
+
+    for widget in &manifest.widgets {
+        let name = format!("screen {}", widget.screen.as_str());
+        let url = format!("{base}/paapeos/v1/screens/{}", widget.screen.as_str());
+        checks.push(
+            match ask(&http, &url, Some(secret), reqwest::Method::GET).await {
+                Ok(answer) if answer.status == 200 => screen_check(&name, widget, &answer.body),
+                Ok(answer) => Check::fail(name, format!("answered HTTP {}", answer.status)),
+                Err(error) => Check::fail(name, error),
+            },
+        );
+    }
+
+    if manifest.offers(Level::Notifications) || !manifest.events.is_empty() {
+        checks.push(events_check(&http, base, secret, &manifest).await);
+    }
+
+    if let Some(search) = &manifest.search {
+        let query = "a".repeat(search.min_query().max(1) as usize);
+        let url = format!("{base}{}?q={query}&limit=1", paths::SEARCH);
+        checks.push(
+            match ask(&http, &url, Some(secret), reqwest::Method::GET).await {
+                Ok(answer) if answer.status == 200 => {
+                    match serde_json::from_slice::<SearchAnswer>(&answer.body) {
+                        Ok(found) if found.results.len() > 1 => Check::fail(
+                            "search",
+                            format!("asked for 1 result, got {}", found.results.len()),
+                        ),
+                        Ok(found) => match found
+                            .results
+                            .iter()
+                            .find(|hit| !search.kinds.iter().any(|kind| kind.as_str() == hit.kind))
+                        {
+                            Some(hit) => Check::fail(
+                                "search",
+                                format!("kind {:?} is not declared in [search] kinds", hit.kind),
+                            ),
+                            None => Check::pass(
+                                "search",
+                                format!("{} result(s) for {query:?}", found.results.len()),
+                            ),
+                        },
+                        Err(error) => {
+                            Check::fail("search", format!("not {{\"results\": [...]}}: {error}"))
+                        }
+                    }
+                }
+                Ok(answer) => Check::fail("search", format!("answered HTTP {}", answer.status)),
+                Err(error) => Check::fail("search", error),
+            },
+        );
+    }
+
+    for action in &manifest.actions {
+        checks.push(Check::skip(
+            format!("action {}", action.id.as_str()),
+            "not called: an action changes something; run it from paapeOS once installed",
+        ));
+    }
+    checks
+}
+
+fn screen_check(name: &str, widget: &paapeos_core::apps::Widget, body: &[u8]) -> Check {
+    let screen: ScreenAnswer = match serde_json::from_slice(body) {
+        Ok(screen) => screen,
+        Err(error) => {
+            return Check::fail(
+                name,
+                format!("not {{\"blocks\": [...]}} of known blocks: {error}"),
+            )
+        }
+    };
+    let declared: Vec<String> = widget
+        .blocks
+        .iter()
+        .filter_map(|kind| serde_json::to_value(kind).ok())
+        .filter_map(|value| value.as_str().map(ToString::to_string))
+        .collect();
+    for block in &screen.blocks {
+        let kind = serde_json::to_value(block)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_default();
+        if !declared.contains(&kind) {
+            return Check::fail(
+                name,
+                format!(
+                    "a {kind} block is not declared in the widget's blocks ({}): the core drops it",
+                    declared.join(", ")
+                ),
+            );
+        }
+    }
+    if widget.placement == Placement::Overview && screen.blocks.len() > 1 {
+        return Check::fail(
+            name,
+            format!(
+                "an overview widget shows one block, and this one sends {}",
+                screen.blocks.len()
+            ),
+        );
+    }
+    Check::pass(name, format!("{} block(s)", screen.blocks.len()))
+}
+
+async fn events_check(
+    http: &reqwest::Client,
+    base: &str,
+    secret: &str,
+    manifest: &Manifest,
+) -> Check {
+    let first_url = format!("{base}{}?after=", paths::EVENTS);
+    let first = match ask(http, &first_url, Some(secret), reqwest::Method::GET).await {
+        Ok(answer) if answer.status == 200 => answer,
+        Ok(answer) => return Check::fail("events", format!("answered HTTP {}", answer.status)),
+        Err(error) => return Check::fail("events", error),
+    };
+    let page: EventsAnswer = match serde_json::from_slice(&first.body) {
+        Ok(page) => page,
+        Err(error) => {
+            return Check::fail(
+                "events",
+                format!("not {{\"events\": [...], \"next\"}}: {error}"),
+            )
+        }
+    };
+    if page.events.len() > 100 {
+        return Check::fail(
+            "events",
+            format!(
+                "{} events in one page; the core reads 100",
+                page.events.len()
+            ),
+        );
+    }
+    if let Some(event) = page
+        .events
+        .iter()
+        .find(|event| manifest.event(&event.id).is_none())
+    {
+        return Check::fail(
+            "events",
+            format!("event id {:?} is not declared in [[events]]", event.id),
+        );
+    }
+    if page.next.len() > 512 || page.next.chars().any(char::is_control) {
+        return Check::fail("events", "next must be printable text of at most 512 bytes");
+    }
+    if page.events.is_empty() {
+        return Check::pass("events", "no events yet");
+    }
+    if page.next.is_empty() {
+        return Check::fail(
+            "events",
+            "a page with events needs a next cursor that differs from after",
+        );
+    }
+    let again_url = format!("{base}{}?after={}", paths::EVENTS, encode(&page.next));
+    match ask(http, &again_url, Some(secret), reqwest::Method::GET).await {
+        Ok(answer) if answer.status == 200 => {
+            match serde_json::from_slice::<EventsAnswer>(&answer.body) {
+                Ok(again) if again.events.iter().any(|event| page.events.contains(event)) => {
+                    Check::fail(
+                        "events",
+                        "asked again after the cursor, the same events came back: honour after",
+                    )
+                }
+                Ok(_) => Check::pass(
+                    "events",
+                    format!(
+                        "{} event(s), and nothing sent twice after the cursor",
+                        page.events.len()
+                    ),
+                ),
+                Err(error) => Check::fail("events", format!("the second page: {error}")),
+            }
+        }
+        Ok(answer) => Check::fail(
+            "events",
+            format!("the second page answered HTTP {}", answer.status),
+        ),
+        Err(error) => Check::fail("events", error),
+    }
+}
+
+/// Percent-encodes a query value.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// What `paapeos app new` writes.
+mod template {
+    pub(super) const CARGO: &str = r#"[workspace]
+
+[package]
+name = "{id}"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+paapeos-app-sdk = {sdk}
+"#;
+
+    pub(super) const MANIFEST: &str = r#"# The manifest of this app: what paapeOS shows and grants. Check it with
+# `paapeos app validate .`; the reference is `paapeos docs app-manifest`.
+manifest_version = 1
+
+[app]
+id = "{id}"
+version = "0.1.0"
+name = "{name}"
+section = "apps"
+icon = "apps"
+levels = ["shortcut", "health", "screen"]
+paapeos = ">=0.10.0"
+
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[health]
+path = "/healthz"
+
+[[widgets]]
+id = "hello"
+placement = "section"
+title = "{name}"
+screen = "hello"
+blocks = ["notice"]
+"#;
+
+    pub(super) const MAIN: &str = r#"//! {name}: an app for paapeOS, built with paapeos-app-sdk.
+//!
+//! `PAAPEOS_APP_SECRET` (or `PAAPEOS_APP_SECRET_FILE`) is the secret
+//! paapeOS printed at install; `PAAPEOS_APP_ADDRESS` is where it listens.
+
+use paapeos_app_sdk::ui::{Block, Tone};
+use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer, Secret};
+use std::process::ExitCode;
+
+struct Hello {
+    manifest: Manifest,
+}
+
+impl App for Hello {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    async fn screen(&self, _: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+        match screen {
+            "hello" => Ok(ScreenAnswer::new(vec![Block::Notice {
+                title: String::new(),
+                tone: Tone::Good,
+                text: "Hello from {name}.".to_string(),
+                detail: None,
+                code: None,
+            }])),
+            _ => Err(AppError::NotFound),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let start = || -> Result<(), String> {
+        let manifest = Manifest::from_toml(include_str!("../paapeos-app.toml"))
+            .map_err(|error| error.to_string())?;
+        let secret = Secret::from_env()?;
+        let address =
+            std::env::var("PAAPEOS_APP_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+        paapeos_app_sdk::run(Hello { manifest }, secret, &address).map_err(|error| error.to_string())
+    };
+    match start() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+"#;
+
+    pub(super) const GITIGNORE: &str = "/target\n";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_name_becomes_an_id_and_a_name() {
+        assert_eq!(slug_of(Path::new("/tmp/My Notes")), "my-notes");
+        assert_eq!(title_of("my-notes"), "My Notes");
+    }
+
+    #[test]
+    fn a_new_app_has_a_valid_manifest_and_refuses_a_used_directory() {
+        let dir = std::env::temp_dir().join(format!("paapeos-app-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (id, files) = new(&dir, Some("hello-world"), Some(Path::new("/sdk"))).unwrap();
+        assert_eq!(id, "hello-world");
+        assert!(files.contains(&"src/main.rs".to_string()));
+        let manifest = validate(&dir).unwrap();
+        assert_eq!(manifest.app.name, "Hello World");
+        let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains("paapeos-app-sdk = { path = \"/sdk\" }"),
+            "{cargo}"
+        );
+        assert!(matches!(new(&dir, None, None), Err(CliError::Usage(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_invalid_id_is_refused_before_anything_is_written() {
+        let dir = std::env::temp_dir().join(format!("paapeos-app-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(
+            new(&dir, Some("Not An Id!"), None),
+            Err(CliError::Usage(_))
+        ));
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn the_default_sdk_is_the_release_of_this_command() {
+        let dir = std::env::temp_dir().join(format!("paapeos-app-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        new(&dir, Some("git-sdk"), None).unwrap();
+        let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains(&format!("tag = \"v{}\"", env!("CARGO_PKG_VERSION"))),
+            "{cargo}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
