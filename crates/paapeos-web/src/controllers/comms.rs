@@ -35,6 +35,7 @@ pub(crate) fn status_of(kind: CommsRefusalKind) -> StatusCode {
         CommsRefusalKind::Forbidden => StatusCode::FORBIDDEN,
         CommsRefusalKind::State => StatusCode::CONFLICT,
         CommsRefusalKind::Unroutable => StatusCode::UNPROCESSABLE_ENTITY,
+        CommsRefusalKind::TooMany => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::BAD_REQUEST,
     }
 }

@@ -160,6 +160,9 @@ pub enum CommsRefusalKind {
     State,
     /// No routed channel can reach the recipient.
     Unroutable,
+    /// The caller asked for more comms actions than the limit allows in a
+    /// short time; nothing was tried.
+    TooMany,
     /// A kind this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,

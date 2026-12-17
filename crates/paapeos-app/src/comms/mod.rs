@@ -117,6 +117,11 @@ pub struct Comms {
     settings: CommsSettings,
     channels: BTreeMap<String, Arc<dyn Channel>>,
     wake: Notify,
+    /// Every operator action is audited, refusals included, so each
+    /// caller's attempts are limited as restarts are: a flood cannot fill
+    /// the audit log or the outbox.
+    throttle: crate::Throttle,
+    limit: crate::ActionLimit,
 }
 
 impl Comms {
@@ -151,6 +156,8 @@ impl Comms {
             settings,
             channels,
             wake: Notify::new(),
+            throttle: crate::Throttle::default(),
+            limit: crate::ActionLimit::default(),
         })
     }
 
@@ -343,13 +350,42 @@ impl Comms {
             })
     }
 
-    /// Refuses (and audits) a caller who may not act.
+    /// Refuses (and audits) a caller who may not act, or who asked for
+    /// more actions than the limit allows (only the first attempt over it
+    /// in a window is audited).
     async fn operator(
         &self,
         principal: &Principal,
         action: &str,
         target: &str,
     ) -> Result<(), CommsError> {
+        let too_many = |retry_after: Duration| {
+            refused(
+                CommsRefusalKind::TooMany,
+                format!(
+                    "too many comms actions in a short time: try again in {} s",
+                    retry_after.as_secs().max(1)
+                ),
+            )
+        };
+        match self
+            .throttle
+            .admit(&principal.name, self.limit, std::time::Instant::now())
+        {
+            crate::Admission::Allowed => {}
+            crate::Admission::FirstOver(retry_after) => {
+                let error = too_many(retry_after);
+                self.record(
+                    &principal.name,
+                    action,
+                    target,
+                    AuditOutcome::Refused(error.to_string()),
+                )
+                .await?;
+                return Err(error);
+            }
+            crate::Admission::Over(retry_after) => return Err(too_many(retry_after)),
+        }
         if principal.role.may_act() {
             return Ok(());
         }

@@ -174,7 +174,7 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 
 ### Communications
 
-`[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409) or `unroutable` (422). See [ADR 18](../adr/0018-communications.md).
+`[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409), `unroutable` (422) or `too_many` (429: each caller may send, test or retry 10 times a minute, refusals included; only the first attempt over the limit is audited). See [ADR 18](../adr/0018-communications.md).
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|

@@ -130,7 +130,7 @@ The constraints:
 | Mail loops and storms | SMTP, policy | Every mail says `Auto-Submitted: auto-generated` and `X-Auto-Response-Suppress: All`, so autoresponders stay silent (RFC 3834); paapeOS never reads mail, so a reply cannot trigger a message; the rate limit caps what one address gets, deduplication keys drop repeats (the event relay keys each message by its event and rule), and digests fold the rest. |
 | A forged webhook | webhook receiver | `X-Paapeos-Signature: v1=<hex>` is HMAC-SHA256 with a secret of at least 16 characters over `<timestamp>.<body>`, with `X-Paapeos-Timestamp`, so a receiver can check both the sender and the age. |
 | An app sending what it may not | event relay | An app's events become messages only while the app is enabled, granted `notify`, and declares the event `notify = "opt_in"`: the centre's rule, read when the relay reads the event. What an app wrote is cleaned of control characters and cut before it becomes a subject or a text. |
-| A viewer sending | API, MCP | Only an operator sends, tests or retries; a viewer's attempt is refused and audited. MCP tools that send need a bearer token, never a browser session. |
+| A viewer sending | API, MCP | Only an operator sends, tests or retries; a viewer's attempt is refused and audited. Every caller gets 10 of these a minute, refusals included, and only the first attempt over that is audited, so a flood fills neither the audit log nor the outbox. MCP tools that send need a bearer token, never a browser session. |
 
 ## Consequences
 

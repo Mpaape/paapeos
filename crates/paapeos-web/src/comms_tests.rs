@@ -484,3 +484,25 @@ async fn a_recipient_cannot_forge_a_line_of_the_audit_log() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_flood_of_sends_is_turned_away_and_not_recorded() {
+    let lab = lab(true);
+    let mut statuses = Vec::new();
+    for _ in 0..40 {
+        let (status, _) = call(&lab, "POST", "/api/v1/comms/send", Some(VIEWER), &message()).await;
+        statuses.push(status);
+    }
+    let burst = paapeos_app::ActionLimit::default().burst as usize;
+    assert!(statuses[..burst]
+        .iter()
+        .all(|status| *status == StatusCode::FORBIDDEN));
+    assert!(
+        statuses[burst..]
+            .iter()
+            .all(|status| *status == StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+    // The refusals within the limit and one note of the flood.
+    assert_eq!(lab.store.recent(100).await.unwrap().len(), burst + 1);
+}
