@@ -1,0 +1,275 @@
+//! Personal sections over HTTP (ADR 25), end to end: the real Firefly III
+//! adapter asks a fake server, and the routes, the page, the MCP tool and
+//! the context for agents answer as the section's audience says.
+
+use super::*;
+use axum::body::Body;
+use axum::http::Request;
+use axum::routing::get;
+use paapeos_app::Providers;
+use paapeos_core::ports::FinanceProvider;
+use paapeos_providers::firefly::Firefly;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+/// An amount and a name only the finance manager knows: neither may reach
+/// a page, a log or the context of someone the section does not admit.
+const AMOUNT: &str = "98765.43";
+const ACCOUNT: &str = "Account-Marker-7Q";
+
+/// A Firefly III server with one account.
+async fn firefly() -> String {
+    let app = axum::Router::new().route(
+        "/api/v1/accounts",
+        get(|| async {
+            axum::Json(json!({
+                "data": [{ "type": "accounts", "id": "1", "attributes": {
+                    "active": true, "name": ACCOUNT, "type": "asset",
+                    "account_role": "defaultAsset", "currency_code": "EUR",
+                    "currency_decimal_places": 2,
+                    "current_balance": format!("{AMOUNT}0000000000"),
+                    "include_net_worth": true
+                }}],
+                "meta": { "pagination": { "total": 1, "count": 1, "per_page": 100,
+                    "current_page": 1, "total_pages": 1 } }
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+/// A server in `mode` whose section `money` shows finance with `audience`
+/// (a TOML table, or nothing for the default).
+async fn lab(mode: &str, audience: &str) -> Router {
+    let raw = format!(
+        "mode = \"{mode}\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER)
+    );
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let money: paapeos_core::sections::SectionDeclaration = toml::from_str(&format!(
+        "id = \"money\"\nicon = \"wallet\"\norder = 35\nnames = {{ en = \"Money\", es = \"Dinero\", pt = \"Dinheiro\" }}\nshows = \"finance\"\n{audience}"
+    ))
+    .unwrap();
+    let sections = SectionCatalog::new(vec![money]).unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "paapeos-personal-{}-{}",
+        std::process::id(),
+        rand_suffix()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("token"), "pat").unwrap();
+    let provider: Arc<dyn FinanceProvider> = Arc::new(Firefly::new(
+        reqwest::Client::new(),
+        &firefly().await,
+        Some("Money"),
+        dir.join("token"),
+    ));
+    let store = Arc::new(paapeos_store::MemoryStore::default());
+    let service = Service::new(
+        Providers {
+            finance: vec![provider],
+            ..Providers::default()
+        },
+        Vec::new(),
+        Duration::from_secs(2),
+    )
+    .with_audit(store.clone());
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings).unwrap(),
+        i18n: I18n::load().unwrap(),
+        sections,
+        version: "test",
+    })
+}
+
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::SeqCst)
+}
+
+async fn get_text(router: &Router, path: &str, token: Option<&str>) -> (StatusCode, String) {
+    let mut request = Request::builder().uri(path);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).to_string())
+}
+
+async fn mcp_tool(router: &Router, token: Option<&str>, name: &str, arguments: Value) -> Value {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let body = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": arguments }
+    });
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+}
+
+/// Every way a reader could reach the section, as `token`: none of them
+/// may carry the amount or the account's name.
+async fn nothing_leaks(router: &Router, token: Option<&str>) {
+    for path in [
+        "/api/v1/sections/money/data",
+        "/api/v1/sections/money/screen",
+        "/api/v1/sections/money/apps",
+        "/sections/money",
+        "/api/v1/sections",
+        "/",
+        "/api/v1/context",
+        "/context.md?detail=full",
+        "/api/v1/audit",
+    ] {
+        let (_, text) = get_text(router, path, token).await;
+        assert!(
+            !text.contains(AMOUNT) && !text.contains("98,765") && !text.contains(ACCOUNT),
+            "{path} as {token:?} carries the data: {text}"
+        );
+    }
+    let answer = mcp_tool(router, token, "section_data", json!({ "section": "money" })).await;
+    let text = answer.to_string();
+    assert!(!text.contains(AMOUNT) && !text.contains(ACCOUNT), "{text}");
+}
+
+#[tokio::test]
+async fn by_default_a_sensitive_section_admits_nobody() {
+    let router = lab("token", "").await;
+    for token in [OPERATOR, VIEWER] {
+        let (status, body) = get_text(&router, "/api/v1/sections/money/data", Some(token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("private"), "{body}");
+        let (status, page) = get_text(&router, "/sections/money", Some(token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(page.contains("private"), "{page}");
+        // Nor is it in anyone's navigation or list of sections.
+        let (_, list) = get_text(&router, "/api/v1/sections", Some(token)).await;
+        assert!(!list.contains("\"money\""), "{list}");
+        let (_, overview) = get_text(&router, "/", Some(token)).await;
+        assert!(!overview.contains("/sections/money"));
+        nothing_leaks(&router, Some(token)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_people_it_names_see_it_and_nobody_else() {
+    let router = lab("token", "[audience]\npeople = [\"tv\"]\n").await;
+    let (status, body) = get_text(&router, "/api/v1/sections/money/data", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(data["shows"], "finance");
+    let finance = &data["sources"][0]["data"]["data"];
+    // Exact, as text: never a floating-point number.
+    assert_eq!(finance["totals"][0]["amount"], AMOUNT);
+    assert_eq!(finance["totals"][0]["currency"], "EUR");
+    let (status, screen) = get_text(&router, "/api/v1/sections/money/screen", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::OK);
+    let screen: Value = serde_json::from_str(&screen).unwrap();
+    assert_eq!(screen["blocks"][0]["type"], "hero", "the main thing first");
+    assert_eq!(screen["blocks"][0]["facts"][0]["value"], "98,765.43 EUR");
+    let (status, page) = get_text(&router, "/sections/money", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("98,765.43 EUR") && page.contains(ACCOUNT));
+    let (_, list) = get_text(&router, "/api/v1/sections", Some(VIEWER)).await;
+    assert!(
+        list.contains("\"money\"") && !list.contains("audience"),
+        "{list}"
+    );
+    // An agent acting for them is not, until the owner says so.
+    let answer = mcp_tool(
+        &router,
+        Some(VIEWER),
+        "section_data",
+        json!({ "section": "money" }),
+    )
+    .await;
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    assert!(!answer.to_string().contains(AMOUNT));
+    // The context for agents never carries it, even for them.
+    for path in ["/api/v1/context", "/context.md?detail=full"] {
+        let (_, text) = get_text(&router, path, Some(VIEWER)).await;
+        assert!(!text.contains(AMOUNT) && !text.contains(ACCOUNT), "{path}");
+    }
+    // Someone else sees nothing.
+    nothing_leaks(&router, Some(OPERATOR)).await;
+}
+
+#[tokio::test]
+async fn agents_read_it_only_when_the_owner_said_so_and_for_someone_admitted() {
+    let router = lab("token", "[audience]\npeople = [\"tv\"]\nagents = true\n").await;
+    let answer = mcp_tool(
+        &router,
+        Some(VIEWER),
+        "section_data",
+        json!({ "section": "money" }),
+    )
+    .await;
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    let data = &answer["result"]["structuredContent"];
+    assert_eq!(data["shows"], "finance");
+    assert!(
+        data["untrusted"].is_string(),
+        "texts of services are marked"
+    );
+    assert!(answer.to_string().contains(AMOUNT));
+    // Still never in the context document.
+    let (_, text) = get_text(&router, "/context.md?detail=full", Some(VIEWER)).await;
+    assert!(!text.contains(AMOUNT) && !text.contains(ACCOUNT));
+    nothing_leaks(&router, Some(OPERATOR)).await;
+}
+
+#[tokio::test]
+async fn an_open_server_never_shows_a_sensitive_section() {
+    let router = lab("open", "[audience]\nroles = [\"viewer\"]\nagents = true\n").await;
+    let (status, body) = get_text(&router, "/api/v1/sections/money/data", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (_, page) = get_text(&router, "/sections/money", None).await;
+    assert!(page.contains("Sign in"), "{page}");
+    nothing_leaks(&router, None).await;
+}
+
+#[tokio::test]
+async fn a_section_or_data_that_does_not_exist_is_not_found() {
+    let router = lab("token", "").await;
+    let (status, _) = get_text(&router, "/api/v1/sections/nope/data", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = get_text(&router, "/api/v1/sections/media/data", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = get_text(&router, "/api/v1/sections/nope/screen", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

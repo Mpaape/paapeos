@@ -164,6 +164,10 @@ fn marked(value: Value) -> Value {
     Value::Object(out)
 }
 
+/// The tool that reads a personal section (ADR 25), for the caller its
+/// audience admits as an agent.
+pub const SECTION_DATA_TOOL: &str = "section_data";
+
 /// The one tool that changes something in the lab's workloads.
 pub const RESTART_TOOL: &str = "restart_workload";
 
@@ -200,7 +204,7 @@ fn grants_schema() -> Value {
     })
 }
 
-pub const PERSON_TOOLS: [PersonTool; 10] = [
+pub const PERSON_TOOLS: [PersonTool; 11] = [
     PersonTool {
         name: "app_install",
         title: "Install an app",
@@ -332,6 +336,18 @@ pub const PERSON_TOOLS: [PersonTool; 10] = [
             "additionalProperties": false,
         }),
         changes: true,
+    },
+    PersonTool {
+        name: SECTION_DATA_TOOL,
+        title: "Personal section",
+        description: "What a personal section shows (finance...), as JSON, by the section's id from the sections tool. Only when its owner let agents read it (audience.agents) and the caller's token is one its audience admits; sensitive sections never without a token. Read-only.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "section": { "type": "string", "description": "The section's id" } },
+            "required": ["section"],
+            "additionalProperties": false,
+        }),
+        changes: false,
     },
 ];
 
@@ -477,6 +493,9 @@ async fn call_tool(
     if name == RESTART_TOOL {
         return restart(state, caller, params).await;
     }
+    if name == SECTION_DATA_TOOL {
+        return section_data(state, caller, params).await;
+    }
     if PERSON_TOOLS.iter().any(|tool| tool.name == name) {
         return person_tool(state, caller, name, params).await;
     }
@@ -516,7 +535,9 @@ async fn call_tool(
                 machines: Vec::new(),
             }),
         },
-        "sections" => Ok(json!({ "sections": state.sections.all() })),
+        "sections" => Ok(json!({
+            "sections": crate::controllers::apps::visible_sections(state, caller)
+        })),
         "installed_apps" => match service.installed_apps() {
             Some(apps) => match apps.list().await {
                 Ok(list) => serde_json::to_value(AppList {
@@ -772,6 +793,46 @@ async fn person_tool(
         Ok(data) => structured(&data, false),
         Err(error) => tool_error(&error.to_string()),
     })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SectionArgument {
+    section: String,
+}
+
+/// `section_data`: a personal section, read as an agent. The use case
+/// checks the section's audience, its `agents` switch included; a browser
+/// session does not count as a token here, as for every tool that needs
+/// someone.
+async fn section_data(
+    state: &AppState,
+    caller: &Caller,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    let argument: SectionArgument = arguments(SECTION_DATA_TOOL, params)?;
+    let Some(section) = state.sections.get(&argument.section) else {
+        return Ok(tool_error("no such section"));
+    };
+    let who = caller
+        .principal
+        .as_ref()
+        .filter(|_| caller.via == Via::Token && caller.is_person());
+    match state
+        .service
+        .section_data(
+            section,
+            who,
+            paapeos_core::personal::audience::Reader::Agent,
+        )
+        .await
+    {
+        Ok(data) => Ok(structured(
+            &marked(serde_json::to_value(data).unwrap_or_default()),
+            false,
+        )),
+        Err(refusal) => Ok(tool_error(&refusal.to_string())),
+    }
 }
 
 /// `restart_workload`: only with a bearer token (a browser session cannot

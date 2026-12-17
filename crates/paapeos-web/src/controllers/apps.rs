@@ -16,14 +16,14 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::apps::{AppError, Apps};
 use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
+use paapeos_app::personal::PersonalRefusal;
 use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
     NotificationList, Sections, Subscriptions, UpdateRequest,
 };
 use paapeos_core::events::EventPage;
-use paapeos_core::model::Module;
 use paapeos_core::model::Principal;
-use paapeos_core::presentation::ui::{Block, Screen, Tone};
+use paapeos_core::personal::audience::Reader;
 use paapeos_core::service::Capability;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -109,11 +109,29 @@ fn ok<T: serde::Serialize>(value: T) -> Response {
 
 // ---------------------------------------------------------------- sections
 
-/// `GET /api/v1/sections`.
-pub(crate) async fn sections(State(state): State<Shared>) -> Json<Sections> {
+/// `GET /api/v1/sections`: the sections the caller may see; a private
+/// one (ADR 25) is left out for a reader its audience does not admit.
+pub(crate) async fn sections(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Json<Sections> {
     Json(Sections {
-        sections: state.sections.all().to_vec(),
+        sections: visible_sections(&state, &caller),
     })
+}
+
+/// The sections `caller` may see, in order.
+pub(crate) fn visible_sections(
+    state: &crate::AppState,
+    caller: &Caller,
+) -> Vec<paapeos_core::sections::SectionDeclaration> {
+    state
+        .sections
+        .all()
+        .iter()
+        .filter(|section| section.admits(caller.principal.as_ref(), Reader::Person))
+        .cloned()
+        .collect()
 }
 
 /// `GET /api/v1/sections/{id}/apps`: the apps of a section, as blocks.
@@ -123,6 +141,14 @@ pub(crate) async fn section_apps(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Answer {
+    if let Some(section) = state.sections.get(&id) {
+        if !section.admits(caller.principal.as_ref(), Reader::Person) {
+            return Err(refusal(AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                PersonalRefusal::Private.to_string(),
+            )));
+        }
+    }
     let apps = apps(&state)?;
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
@@ -132,7 +158,8 @@ pub(crate) async fn section_apps(
         .map_err(failure)
 }
 
-/// `GET /sections/{id}`: the page of a section.
+/// `GET /sections/{id}`: the page of a section: what it shows first, when
+/// it shows personal data its audience lets the caller see, then its apps.
 pub(crate) async fn section_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -142,8 +169,9 @@ pub(crate) async fn section_page(
 ) -> Response {
     let module = state.sections.get(&id).and_then(|section| section.module);
     let cx = state.ctx(&headers, &caller, module);
-    let texts = state.texts(cx.lang, caller.principal.as_ref());
-    let Some(section) = state.sections.get(&id) else {
+    let Some((status, screen)) =
+        crate::controllers::personal::section_screen(&state, &caller, cx.lang, &id).await
+    else {
         return crate::controllers::pages::not_found(
             State(state.clone()),
             Some(Extension(caller)),
@@ -151,32 +179,6 @@ pub(crate) async fn section_page(
             uri,
         )
         .await;
-    };
-    let failed = |detail: Option<String>| Screen {
-        module: module.unwrap_or(Module::Apps),
-        title: section.names.get(cx.lang.code()).to_string(),
-        blocks: vec![Block::Notice {
-            title: String::new(),
-            tone: Tone::Failed,
-            text: texts.t("apps.section_failed"),
-            detail,
-            code: None,
-        }],
-    };
-    let (status, screen) = match state.service.installed_apps() {
-        Some(apps) => match apps.section_screen(&id, &texts).await {
-            Ok(screen) => (StatusCode::OK, screen),
-            // The section exists: what failed is reading the apps, which
-            // is not "no such page".
-            Err(AppError::Unavailable(error)) => {
-                (StatusCode::SERVICE_UNAVAILABLE, failed(Some(error)))
-            }
-            Err(AppError::Refused(refusal)) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                failed(Some(refusal.message)),
-            ),
-        },
-        None => (StatusCode::SERVICE_UNAVAILABLE, failed(None)),
     };
     let mut response = crate::page(render::screen(&cx, &screen));
     *response.status_mut() = status;

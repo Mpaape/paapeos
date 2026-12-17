@@ -597,6 +597,8 @@ mod pool_page_tests;
 mod apps_tests;
 #[cfg(test)]
 mod comms_tests;
+#[cfg(test)]
+mod personal_tests;
 
 #[cfg(test)]
 mod tests {

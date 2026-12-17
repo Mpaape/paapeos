@@ -140,7 +140,9 @@ only the `app` route, and the use case decides what the app may read (see
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/api/v1/sections` | api | read | Every section of the navigation, built-in and declared, in order |
-| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks |
+| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks; `403` for a private section the caller may not see |
+| `GET` | `/api/v1/sections/{id}/data` | api | read | What a personal section shows (`{"shows": "finance", "sources": [...]}`), amounts as exact decimal text; `403` for a reader its audience does not admit, `404` for a section that shows nothing personal ([ADR 25](../adr/0025-personal-modules.md)) |
+| `GET` | `/api/v1/sections/{id}/screen` | api | read | A section's screen as blocks, translated: what it shows first, then its apps; `403` with a screen that says only that it is private |
 | `GET` | `/api/v1/apps/installed` | api | read | Every installed app: its manifest, state, grants and health |
 | `POST` | `/api/v1/apps/installed` | api | act | Install an app (endpoint or manifest, grants); operators; audited; answers its secret once |
 | `GET` | `/api/v1/apps/installed/{id}` | api | read | One installed app and every manifest it was installed with |

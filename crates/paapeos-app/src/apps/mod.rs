@@ -1333,7 +1333,11 @@ impl Apps {
 
     /// A card per enabled app placed in `declaration`, then the blocks of
     /// every widget placed there; empty when no enabled app is.
-    async fn section_blocks(
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Unavailable`] when the store cannot be read.
+    pub async fn section_blocks(
         &self,
         declaration: &SectionDeclaration,
         tx: &Texts<'_>,

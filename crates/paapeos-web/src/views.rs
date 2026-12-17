@@ -59,6 +59,17 @@ impl Ctx<'_> {
         self.caller.csrf.as_deref()
     }
 
+    /// The sections of the navigation this reader may see: a private one
+    /// (ADR 25) is not listed to whom it does not admit.
+    fn visible_sections(&self) -> impl Iterator<Item = &SectionDeclaration> {
+        self.sections.all().iter().filter(|section| {
+            section.admits(
+                self.caller.principal.as_ref(),
+                paapeos_core::personal::audience::Reader::Person,
+            )
+        })
+    }
+
     /// Seconds between refreshes for this reader; 0 for none.
     fn refresh(&self) -> u64 {
         self.prefs.refresh_seconds(self.refresh_seconds)
@@ -234,7 +245,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
             nav class="rail" aria-label=(cx.t("nav.label")) {
                 (brand(cx))
                 ul class="nav-list" {
-                    @for section in cx.sections.all() { li { (section_link(cx, section)) } }
+                    @for section in cx.visible_sections() { li { (section_link(cx, section)) } }
                 }
                 div class="rail-foot" {
                     (preferences(cx, true))
@@ -278,7 +289,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
                         }
                         div class="sheet" {
                             ul class="sheet-grid" aria-label=(cx.t("nav.label")) {
-                                @for section in cx.sections.all() {
+                                @for section in cx.visible_sections() {
                                     @if !section.module.is_some_and(|module| PRIMARY.contains(&module)) {
                                         li { (section_link(cx, section)) }
                                     }

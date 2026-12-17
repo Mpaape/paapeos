@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, device, mcp, pages, personal, pool, session, sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -624,6 +624,20 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "The apps of a section and the widgets they place there, as blocks",
             || get(apps::section_apps),
+        ),
+        route(
+            "GET",
+            "/api/v1/sections/{id}/data",
+            Api,
+            "What a personal section shows (finance...), as typed JSON; 403 for a reader its audience does not admit; never logged",
+            || get(personal::data),
+        ),
+        route(
+            "GET",
+            "/api/v1/sections/{id}/screen",
+            Api,
+            "A section's screen as blocks, translated: what it shows first, then its apps; 403 with a screen that says it is private",
+            || get(personal::screen),
         ),
         route(
             "GET",
