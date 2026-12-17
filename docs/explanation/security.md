@@ -27,6 +27,7 @@ paapeOS is a control panel for one owner's lab. It is meant to be reached from a
 | API tokens | anyone who reads the configuration file | only hashes are stored; token files are read once |
 | The server's reach on the network, through installed apps | an app's author, a manifest, an operator's mistake | apps off by default; the server contacts an app only at a host in `[app_platform] allowed_hosts`, checked on every call; no redirect to another origin; bounded answers ([ADR 14](../adr/0014-app-protocol.md)) |
 | The front ends, through what an app sends | an app's author | blocks only, read as untrusted data: undeclared types, commands, forms, internal links and non-web addresses dropped, texts cut and cleaned |
+| The agent that reads the lab, through a text a service wrote (an alert, a repository, a task name) that gives it orders | whoever can write that text | the owner's rules and the live state are separate parts of the context, the second one fenced and escaped; MCP answers carry an `untrusted` key. A model can still be fooled: what it may do is limited by its token's role, and every action is audited |
 | An app's secret | anyone who reads the state file | made at install, shown once; it reaches only the route where the app reads back what it was granted |
 
 ### Open mode exposes everything it reads

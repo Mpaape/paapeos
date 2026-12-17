@@ -115,8 +115,8 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Inventory => inventory(&client, &mut ctx).await,
         Command::Adapters => adapters(&client, &mut ctx).await,
         Command::Routes => routes(&client, &mut ctx).await,
-        Command::Context => {
-            let document = client.context().await?;
+        Command::Context { full } => {
+            let document = client.context(*full).await?;
             if ctx.json {
                 ctx.json_value(&json!({ "context": document }))
             } else {
