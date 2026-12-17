@@ -28,6 +28,7 @@ pub mod events;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
+pub mod shell;
 pub mod sso;
 
 pub use paapeos_core::ports::Providers;
@@ -326,6 +327,7 @@ pub struct Service {
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
+    shell: Option<Arc<shell::Shell>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
 }
@@ -376,6 +378,7 @@ impl Service {
             apps: None,
             notifier: None,
             events: None,
+            shell: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -392,6 +395,20 @@ impl Service {
     #[must_use]
     pub fn installed_apps(&self) -> Option<&Arc<apps::Apps>> {
         self.apps.as_ref()
+    }
+
+    /// What each person keeps of the visual shell (ADR 27). Without it,
+    /// the shell draws the defaults and keeps nothing.
+    #[must_use]
+    pub fn with_shell(mut self, shell: Arc<shell::Shell>) -> Service {
+        self.shell = Some(shell);
+        self
+    }
+
+    /// The visual shell's preferences, when built.
+    #[must_use]
+    pub fn shell(&self) -> Option<&Arc<shell::Shell>> {
+        self.shell.as_ref()
     }
 
     /// The notification centre and the bus it reads (ADR 15). Built-in
