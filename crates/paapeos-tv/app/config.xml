@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The manifest of the web package a Samsung television installs.
+     `paapeos tv pack` fills in the package id, the version and the origins
+     the application may reach; nothing of a household is written here. -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://example.org/paapeos-tv" version="0.0.0" viewmodes="maximized">
+    <tizen:application id="PaapeOSTV0.paapeos" package="PaapeOSTV0" required_version="6.0"/>
+    <content src="index.html"/>
+    <name>paapeOS</name>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <tizen:profile name="tv-samsung"/>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.info"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>
