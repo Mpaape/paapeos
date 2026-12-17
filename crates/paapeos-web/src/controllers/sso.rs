@@ -132,6 +132,9 @@ pub(crate) async fn start(
         .await
     {
         Ok(started) => {
+            if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+                sso.replacing(&secrets.state, old);
+            }
             // A page and not a redirect: the form's submission ends here, on
             // this site, and the way to the provider is a new navigation,
             // which `form-action 'self'` does not cover.
@@ -266,8 +269,14 @@ pub(crate) async fn callback(
             .await
         }
     };
-    // As with a token: the session this browser had ends.
-    if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+    // As with a token: the session this browser had ends. The callback
+    // comes from the provider's site, so the `SameSite=Strict` session
+    // cookie does not come with it: the session was noted at the start.
+    let old = match (caller.via, &caller.session) {
+        (Via::Session, Some(old)) => Some(old.as_str()),
+        _ => signed_in.replaces.as_deref(),
+    };
+    if let Some(old) = old {
         state.auth.end_session(old).await;
     }
     // The session cookie is `SameSite=Strict`, and this answer is the end

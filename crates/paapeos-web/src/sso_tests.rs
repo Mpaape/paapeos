@@ -19,10 +19,10 @@ use paapeos_app::{ActionLimit, Providers};
 use paapeos_core::async_trait;
 use paapeos_core::config::AppPlatform;
 use paapeos_core::events::EventKind;
-use paapeos_core::model::AuditOutcome;
 use paapeos_core::identity::{
     Claims, CodeExchange, IdentityProvider, Jwk, JwkSet, ProviderMetadata, TokenResponse,
 };
+use paapeos_core::model::AuditOutcome;
 use paapeos_core::ports::{AuditLog, EventSink, ManualClock, ProviderError, ProviderResult};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
@@ -281,11 +281,21 @@ fn pair(set_cookie: &str) -> String {
 /// Presses the button with `next`; returns the provider's address and the
 /// state cookie.
 async fn start(server: &Router, next: &str) -> (String, String) {
+    start_in(server, next, None).await
+}
+
+/// Presses the button with `next` in a browser that has the session
+/// `cookie`, if any.
+async fn start_in(server: &Router, next: &str, cookie: Option<&str>) -> (String, String) {
+    let mut headers = vec![FORM, ("user-agent", PHONE)];
+    if let Some(cookie) = cookie {
+        headers.push(("cookie", cookie));
+    }
     let pressed = call(
         server,
         "POST",
         "/login/sso",
-        &[FORM, ("user-agent", PHONE)],
+        &headers,
         &format!("next={}&remember=on", encode(next)),
     )
     .await;
@@ -444,6 +454,39 @@ async fn a_member_signs_in_and_gets_the_same_session_a_token_gives() {
     )
     .await;
     assert_eq!(me.json()["name"], "owner");
+}
+
+#[tokio::test]
+async fn signing_in_again_with_the_provider_ends_the_session_the_browser_had() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let server = server(&store, &fake, true);
+    let first = sign_in(&server, &fake, json!(["lab-admins"])).await;
+    assert_eq!(whoami(&server, &first).await["name"], "alex");
+    // The button is pressed in the same browser, which sends its session
+    // cookie (same site); the provider's answer comes back without it
+    // (another site, `SameSite=Strict`).
+    let (url, state) = start_in(&server, "/", Some(&first)).await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "alex");
+    let back = come_back(&server, &fake, &url, &state, token).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    let second = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
+    assert_eq!(whoami(&server, &second).await["name"], "alex");
+    assert_ne!(
+        whoami(&server, &first).await["name"],
+        "alex",
+        "the old session is over"
+    );
+    let list = call(
+        &server,
+        "GET",
+        "/api/v1/sessions",
+        &[("cookie", &second)],
+        "",
+    )
+    .await;
+    let sessions = list.json()["sessions"]["data"].as_array().cloned().unwrap();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
 }
 
 #[tokio::test]

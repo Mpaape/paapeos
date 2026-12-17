@@ -215,6 +215,9 @@ pub struct SignedIn {
     pub next: String,
     /// Whether the person asked to stay signed in on this device.
     pub remember: bool,
+    /// The session the browser had when it started the sign-in, which the
+    /// new one replaces.
+    pub replaces: Option<String>,
 }
 
 /// Which sessions a back-channel logout ends.
@@ -302,6 +305,7 @@ struct Pending {
     next: String,
     remember: bool,
     place: String,
+    replaces: Option<String>,
     started_at: u64,
 }
 
@@ -524,6 +528,10 @@ impl Sso {
     /// browser at `place` (its address, as the front end tells it). Returns
     /// where to send the browser; the browser keeps `secrets.state`.
     ///
+    /// When the browser already has a session, [`Sso::replacing`] names it:
+    /// the answer comes back from another site, without the browser's
+    /// `SameSite=Strict` session cookie, so it is remembered here.
+    ///
     /// # Errors
     ///
     /// As [`Sso::metadata`].
@@ -590,10 +598,19 @@ impl Sso {
                 next,
                 remember,
                 place,
+                replaces: None,
                 started_at: now,
             },
         );
         Ok(Started { authorization_url })
+    }
+
+    /// Notes that the sign-in started with `state` replaces the session
+    /// `session` the browser had: it is ended once the new one is open.
+    pub fn replacing(&self, state: &str, session: &str) {
+        if let Some(pending) = lock(&self.pending).get_mut(&fingerprint(state)) {
+            pending.replaces = Some(session.to_string());
+        }
     }
 
     /// Completes the sign-in the provider's answer `callback` belongs to,
@@ -774,6 +791,7 @@ impl Sso {
             origin,
             next: pending.next.clone(),
             remember: pending.remember,
+            replaces: pending.replaces.clone(),
         })
     }
 
