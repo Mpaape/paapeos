@@ -156,6 +156,16 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/notifications/subscriptions` | api | act | The topics the caller subscribed to |
 | `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics); nothing by default |
 
+### Commands of screens
+
+A screen built for a caller who may act carries commands: a button in a table cell, or the submit of a form. Any front end that draws screens runs them here and draws the answer. See [build a client app](../how-to/build-a-client-app.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `POST` | `/api/v1/commands` | api | act | Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits |
+
+The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+
 ### Communications
 
 `[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409) or `unroutable` (422). See [ADR 18](../adr/0018-communications.md).
