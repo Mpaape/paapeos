@@ -301,11 +301,14 @@ impl ArtifactStore for DirArtifacts {
     }
 }
 
+/// A file in memory: task, generation, name.
+type MemoryKey = (u64, u32, String);
+
 /// Artifacts in memory, lost on restart: for a server without a state file,
 /// and for tests.
 #[derive(Debug, Default)]
 pub struct MemoryArtifacts {
-    files: Mutex<BTreeMap<(u64, u32, String), (Vec<u8>, Option<String>)>>,
+    files: Mutex<BTreeMap<MemoryKey, (Vec<u8>, Option<String>)>>,
 }
 
 #[paapeos_core::async_trait]
