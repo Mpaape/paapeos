@@ -66,3 +66,12 @@ Little information per screen, more one layer at a time:
 - **Real apps keep their logos** (the dashboard-icons collection,
   Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
   An icon name the shell does not know is drawn as a neutral shape.
+
+## On a phone
+
+The same page, drawn for a narrow screen: the bar keeps the time, the health
+indicator and the bell; the groups sit on pages of at most six, with dots to
+turn them; the dock holds search, the apps you pinned and All apps. A swipe
+up opens the drawer of All apps, a pull of the bar shows notifications, a
+pull of the wallpaper opens search, and the phone's back gesture closes
+whatever is on top, one step at a time.

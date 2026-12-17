@@ -78,23 +78,26 @@
 
   /* ---------- layers: one at a time; Esc, a click outside or back close it, focus returns ---------- */
   let LY = null;
-  function closeLayer(refocus = true) {
+  function closeLayer(refocus = true, fromHistory = false) {
     if (!LY) return;
-    const { el, opener } = LY;
+    const { el, opener, step } = LY;
     LY = null;
+    if (step && !fromHistory && SHELL.dropStep) SHELL.dropStep();
     el.remove();
     $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
     if (refocus && opener && opener.isConnected) opener.focus({ preventScroll: true });
   }
   function layer(cls, content, opener, opts = {}) {
-    closeLayer(false);
+    let reuse = false;
+    if (LY) { reuse = LY.step; LY.el.remove(); LY = null; $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
     const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') });
     const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
     box.append(content);
     veil.append(box);
     veil.addEventListener('pointerdown', e => { if (e.target === veil) { e.preventDefault(); closeLayer(); } });
     $('#layers').append(veil);
-    LY = { el: veil, box, opener };
+    LY = { el: veil, box, opener, step: reuse || !!SHELL.pushStep };
+    if (!reuse && SHELL.pushStep) SHELL.pushStep();
     if (opener && opener.hasAttribute('aria-expanded')) opener.setAttribute('aria-expanded', 'true');
     return box;
   }
@@ -463,10 +466,40 @@
     if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch($('#b-search')); }
     else if (e.key === '/' && !typing && !LY) { e.preventDefault(); openSearch($('#b-search')); }
   });
-  /* pull the wallpaper down on a phone: search */
-  let pull = null;
-  pages.addEventListener('touchstart', e => { pull = e.touches[0].clientY; }, { passive: true });
-  pages.addEventListener('touchend', e => { if (pull != null && e.changedTouches[0].clientY - pull > 90) openSearch($('[data-sys="search"]')); pull = null; }, { passive: true });
+  /* ---------- phone gestures: swipe up for All apps, pull the bar down for notifications,
+     pull the wallpaper down for search; the system's back closes what is on top ---------- */
+  function swipe(el, handlers) {
+    let start = null;
+    el.addEventListener('touchstart', e => { const t = e.touches[0]; start = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
+    el.addEventListener('touchend', e => {
+      if (!start || !phone()) { start = null; return; }
+      const t = e.changedTouches[0], dx = t.clientX - start.x, dy = t.clientY - start.y;
+      start = null;
+      if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+      if (dy < 0 && handlers.up) handlers.up(); else if (dy > 0 && handlers.down) handlers.down();
+    }, { passive: true });
+  }
+  swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
+  swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
+  swipe($('#bar'), { down: () => openBell($('#b-bell')) });
+  /* a sheet goes away when pulled down by its grip */
+  $('#layers').addEventListener('touchstart', e => {
+    const grab = e.target.closest('.grab');
+    if (!grab) return;
+    const y0 = e.touches[0].clientY;
+    const end = ev => { grab.removeEventListener('touchend', end); if (ev.changedTouches[0].clientY - y0 > 60) closeLayer(); };
+    grab.addEventListener('touchend', end, { passive: true });
+  }, { passive: true });
+  /* back: each layer, window or sheet opened is one step of the browser's history */
+  let depth = 0, own = 0;
+  SHELL.pushStep = () => { depth++; history.pushState({ shell: depth }, ''); };
+  SHELL.dropStep = () => { if (depth > 0) { depth--; own++; history.back(); } };
+  addEventListener('popstate', () => {
+    if (own > 0) { own--; return; }
+    if (depth > 0) depth--;
+    if (LY) { closeLayer(true, true); return; }
+    if (SHELL.back) SHELL.back();
+  });
 
   Object.assign(SHELL, { h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, fmt });
   fit();
