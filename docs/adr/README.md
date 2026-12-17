@@ -38,6 +38,7 @@ a new status.
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
 | [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
+| [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed |
 
 ## Writing a new record
 
