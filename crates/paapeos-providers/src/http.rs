@@ -209,6 +209,17 @@ pub(crate) async fn text_upto(
     provider: &str,
     max: usize,
 ) -> ProviderResult<(String, bool)> {
+    let (body, cut) = bytes_upto(request, provider, max).await?;
+    Ok((String::from_utf8_lossy(&body).into_owned(), cut))
+}
+
+/// Sends a request and reads at most `max` bytes of its body, and whether
+/// the body went on.
+pub(crate) async fn bytes_upto(
+    request: RequestBuilder,
+    provider: &str,
+    max: usize,
+) -> ProviderResult<(Vec<u8>, bool)> {
     let mut response = request.send().await.map_err(|error| {
         let message = format!("{provider}: {}", describe(&error));
         if error.is_timeout() {
@@ -239,7 +250,7 @@ pub(crate) async fn text_upto(
         }
         body.extend_from_slice(&chunk);
     }
-    Ok((String::from_utf8_lossy(&body).into_owned(), cut))
+    Ok((body, cut))
 }
 
 /// The error for an HTTP status that is not a success.

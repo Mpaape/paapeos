@@ -8,6 +8,7 @@
 use crate::alertmanager::Alertmanager;
 use crate::arr::{Arr, Flavour};
 use crate::dns::UdpDns;
+use crate::docker::Docker;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
 use crate::http::{self, HttpSettings};
@@ -154,6 +155,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &["ca_file", "discover_ingresses", "longhorn"],
         token: TokenUse::Optional,
         build: kubernetes,
+    },
+    Adapter {
+        name: "docker",
+        summary: "Containers of a Docker Engine, read-only, with why each is not running and its logs (Engine API over HTTP, such as a socket proxy)",
+        capabilities: &[Capability::Cluster],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Optional,
+        build: docker,
     },
     Adapter {
         name: "vaultwarden",
@@ -332,6 +342,19 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
         control: Some(kubernetes.clone()),
         diagnostics: Some(kubernetes),
         volumes,
+        ..Plug::default()
+    })
+}
+
+fn docker(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let docker = Arc::new(Docker::new(
+        cx.client.clone(),
+        url(entry),
+        entry.token_file.clone(),
+    ));
+    Ok(Plug {
+        cluster: Some(docker.clone()),
+        diagnostics: Some(docker),
         ..Plug::default()
     })
 }
@@ -711,6 +734,20 @@ mod tests {
         assert_eq!(providers.diagnostics.len(), 2);
         assert_eq!(providers.volumes.len(), 2);
         assert_eq!(providers.cluster[1].source, "k2");
+        // A cluster and a container engine side by side; only the cluster
+        // restarts.
+        let both = "[[services]]\nid = \"lab\"\nadapter = \"kubernetes\"\nurl = \"https://k\"\n\
+                    [[services]]\nid = \"nas\"\nadapter = \"docker\"\nurl = \"http://192.0.2.20:2375\"\n";
+        let (providers, services) = built(both).expect("two sources of workloads");
+        assert_eq!(providers.cluster.len(), 2);
+        assert_eq!(providers.diagnostics.len(), 2);
+        let restarting: Vec<&str> = providers
+            .control
+            .iter()
+            .map(|c| c.source.as_str())
+            .collect();
+        assert_eq!(restarting, ["lab"]);
+        assert_eq!(services[1].capabilities, vec![Capability::Cluster]);
         // The vault still describes one installation.
         let two_vaults = "[[services]]\nid = \"a\"\nadapter = \"vaultwarden\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"vaultwarden\"\nurl = \"http://b\"\n";
         let error = built(two_vaults).err().expect("refused");
