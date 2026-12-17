@@ -18,6 +18,7 @@
 
 #![allow(dead_code)]
 
+use paapeos_agent::facts::Load;
 use paapeos_agent::setup::{self, JoinOptions, RunOptions};
 use paapeos_agent::{AgentError, AgentPaths, State};
 use paapeos_client::{Client, ClientConfig, ClientError};
@@ -45,6 +46,11 @@ use tokio::task::JoinHandle;
 pub const OPERATOR_TOKEN: &str = "pe_test_operator_0123456789abcdef0123456789abcdef";
 /// A viewer's API token.
 pub const VIEWER_TOKEN: &str = "pe_test_viewer_0123456789abcdef0123456789abcdef";
+/// The free processor time every real agent of these tests announces: two
+/// processors, whatever else the computer is doing.
+pub const LAB_CPU_FREE_MILLIS: u64 = 2000;
+/// The free memory every real agent of these tests announces: 2 GiB.
+pub const LAB_MEMORY_FREE_BYTES: u64 = 2 << 30;
 /// The profile every task of these tests runs under.
 pub const PROFILE: &str = "e2e";
 /// The name of the ignored test that is the tasks' program.
@@ -818,6 +824,16 @@ impl RealAgent {
         let options = RunOptions {
             grace: Duration::from_secs(2),
             engines: Vec::new(),
+            // Every machine of these tests is the same computer, shared with
+            // every other test running at the time: what the others use is
+            // not this machine's load. Measured, a busy computer reads as a
+            // full machine, and the scheduler rightly holds a task until a
+            // test's time limit passes (A1 failed so on loaded machines).
+            // A test of placement by load scripts its samples instead.
+            load: Load::Fixed {
+                cpu_free_millis: LAB_CPU_FREE_MILLIS,
+                memory_free_bytes: LAB_MEMORY_FREE_BYTES,
+            },
             ..RunOptions::default()
         };
         let mut agent = setup::agent(&paths, &state, options)
@@ -1174,6 +1190,13 @@ impl Proxy {
                     let Ok((inbound, _)) = listener.accept().await else {
                         continue;
                     };
+                    // Checked and registered under the lock a cut takes, so
+                    // a cut either refuses this connection or aborts it: a
+                    // connection let through just as the cut came, and
+                    // registered after the cut had aborted the others,
+                    // would carry the agent's heartbeats through the
+                    // partition (a race a loaded machine makes likely).
+                    let mut open = connections.lock().unwrap();
                     if cut.load(Ordering::SeqCst) {
                         drop(inbound);
                         continue;
@@ -1186,7 +1209,7 @@ impl Proxy {
                         trapped.clone(),
                         connections.clone(),
                     ));
-                    connections.lock().unwrap().push(relay.abort_handle());
+                    open.push(relay.abort_handle());
                 }
             })
         };
@@ -1225,8 +1248,10 @@ impl Proxy {
 }
 
 fn cut_all(cut: &AtomicBool, connections: &Mutex<Vec<tokio::task::AbortHandle>>) {
+    // The flag is set under the lock the accepting loop registers under.
+    let mut open = connections.lock().unwrap();
     cut.store(true, Ordering::SeqCst);
-    for connection in connections.lock().unwrap().drain(..) {
+    for connection in open.drain(..) {
         connection.abort();
     }
 }

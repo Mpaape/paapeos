@@ -62,6 +62,8 @@ pub struct Agent {
     pub log_buffer_bytes: usize,
     /// Values kept out of every attempt's logs (the machine's credential).
     pub hidden: Vec<String>,
+    /// What it announces as free processor time and memory.
+    pub load: crate::facts::Load,
 }
 
 impl std::fmt::Debug for Agent {
@@ -303,7 +305,9 @@ impl Session {
     ) -> End {
         let max_tasks = agent.registration.allocatable().max_tasks.max(1);
         let session = Arc::new(Session {
-            sampler: Arc::new(Mutex::new(Sampler::new(agent.paths.work_dir()))),
+            sampler: Arc::new(Mutex::new(
+                Sampler::new(agent.paths.work_dir()).with_load(agent.load),
+            )),
             agent,
             machine: opened.machine,
             incarnation: opened.incarnation,
