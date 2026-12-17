@@ -68,6 +68,9 @@ pub enum Capability {
     Photos,
     /// An image generator: its models, jobs and results (ADR 29).
     Images,
+    /// Folders of files (ADR 36): each source is one person's or shared
+    /// with the people it names, never read by an app.
+    Files,
     /// A DNS filter (ad blocking): its state, local records and lists.
     DnsFilter,
     /// A way into the lab from outside (a mesh, a tunnel): its devices.
@@ -88,7 +91,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 23] = [
+    pub const ALL: [Capability; 24] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -107,6 +110,7 @@ impl Capability {
         Capability::Projects,
         Capability::Photos,
         Capability::Images,
+        Capability::Files,
         Capability::DnsFilter,
         Capability::Access,
         Capability::Firewall,
@@ -149,6 +153,7 @@ impl Capability {
             Capability::Projects => "projects",
             Capability::Photos => "photos",
             Capability::Images => "images",
+            Capability::Files => "files",
             Capability::DnsFilter => "dns_filter",
             Capability::Access => "access",
             Capability::Firewall => "firewall",
@@ -195,6 +200,8 @@ impl Capability {
             // The Studio's section shows it (ADR 29); its screen, as every
             // declared section's, is under the apps.
             Capability::Photos | Capability::Images => &[Module::Apps],
+            // The section `files` shows it (ADR 36).
+            Capability::Files => &[Module::Apps],
             Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
             Capability::Certificates | Capability::Routes => &[Module::Security],
             Capability::Unknown => &[],
@@ -221,6 +228,7 @@ impl Capability {
                 self,
                 Capability::Photos
                     | Capability::Images
+                    | Capability::Files
                     | Capability::Messages
                     | Capability::Unknown
             )

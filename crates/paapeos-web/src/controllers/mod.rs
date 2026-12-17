@@ -9,6 +9,7 @@ pub(crate) mod comms;
 pub(crate) mod contract;
 pub(crate) mod credentials;
 pub(crate) mod device;
+pub(crate) mod files;
 pub(crate) mod games;
 pub(crate) mod home;
 pub(crate) mod mcp;

@@ -349,9 +349,12 @@ impl ServiceEntry {
     /// };
     /// assert_eq!(entry.health_url().as_deref(), Some("http://hub.homelab.example/readyz"));
     /// ```
+    ///
+    /// `None` for an address that is not HTTP (`smb://`): whether it
+    /// answers is not known, which is not the same as down.
     #[must_use]
     pub fn health_url(&self) -> Option<String> {
-        let url = self.url.as_deref()?;
+        let url = self.url.as_deref().filter(|url| is_http_url(url))?;
         Some(match &self.health_path {
             Some(path) => format!("{}{path}", url.trim_end_matches('/')),
             None => url.to_string(),
@@ -664,8 +667,14 @@ impl Config {
             urls.push(("apps.url", app.url.as_str()));
         }
         for service in &self.services {
+            // A service's address may be of another scheme (a file share):
+            // the registry checks each adapter's own (ADR 36).
             if let Some(url) = &service.url {
-                urls.push(("services.url", url.as_str()));
+                if !is_url(url) {
+                    return Err(ConfigError::Invalid(format!(
+                        "services.url \"{url}\" is not an address (scheme://...)"
+                    )));
+                }
             }
             let valid_id = !service.id.is_empty()
                 && service
@@ -756,9 +765,45 @@ pub fn is_http_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
+/// Whether `url` starts with a scheme: lowercase letters, digits, `+`, `-`
+/// or `.` after a letter, then `://`.
+///
+/// ```
+/// use paapeos_core::config::is_url;
+///
+/// assert!(is_url("https://example.org"));
+/// assert!(is_url("smb://192.0.2.10/share"));
+/// assert!(!is_url("example.org") && !is_url("://x") && !is_url("1a://x"));
+/// ```
+#[must_use]
+pub fn is_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    !rest.is_empty()
+        && scheme
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_that_is_not_http_has_no_health_address() {
+        let entry = ServiceEntry {
+            id: "family".into(),
+            adapter: "smb".into(),
+            url: Some("smb://192.0.2.40/family".into()),
+            ..ServiceEntry::default()
+        };
+        assert_eq!(entry.health_url(), None);
+    }
 
     #[test]
     fn empty_file_is_a_valid_configuration() {

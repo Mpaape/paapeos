@@ -377,7 +377,7 @@ pub const CREDENTIAL_TOOLS: [(PersonTool, bool); 3] = [
                     "kind": { "type": "string", "enum": ["agent", "client", "machine", "app"] },
                     "role": { "type": "string", "enum": ["member", "viewer", "operator"], "default": "viewer" },
                     "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
-                    "reads": { "type": "array", "items": { "type": "string", "enum": ["messages", "photos", "study"] }, "description": "What the program may read of the caller's own things; nothing when absent" },
+                    "reads": { "type": "array", "items": { "type": "string", "enum": ["messages", "photos", "study", "files"] }, "description": "What the program may read of the caller's own things; nothing when absent" },
                     "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
                 },
                 "required": ["name", "kind"],

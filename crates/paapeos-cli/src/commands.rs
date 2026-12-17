@@ -220,6 +220,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::projects::run(&client, command.as_ref(), &mut ctx).await
         }
         Command::Study { command } => crate::study::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Files { command } => crate::files::run(&client, command.as_ref(), &mut ctx).await,
         Command::Updates { command } => {
             crate::updates::run(&client, command.as_ref(), &mut ctx).await
         }

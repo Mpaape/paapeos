@@ -3,9 +3,9 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
-    network, pages, personal, pool, projects, security, session, settings_pages, sso, study,
-    system, updates, workloads,
+    actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, mcp,
+    messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
+    study, system, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -273,6 +273,19 @@ pub fn target_path(target: &Target) -> Option<String> {
                 query_value(conversation)
             )
         }),
+        Target::Folder {
+            source,
+            path,
+            offset,
+        } => service_id(source).then(|| {
+            let mut url = format!("/files/{source}?path={}", query_value(path.as_str()));
+            if let Some(offset) = offset.filter(|offset| *offset > 0) {
+                url.push_str(&format!("&offset={offset}"));
+            }
+            url
+        }),
+        Target::File { source, path } => service_id(source)
+            .then(|| format!("/files/{source}?path={}", query_value(path.as_str()))),
         Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
         Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
         Target::StudyReview {
@@ -716,6 +729,15 @@ fn core_catalog() -> Vec<Route> {
             "One task of the pool: its attempts, how the scheduler saw each machine, its output",
             || get(pages::pool_task),
         ),
+        route(
+            "GET",
+            "/files/{source}",
+            Page,
+            "A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36)",
+            || get(pages::files_place),
+        )
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/messages/{inbox}/thread",
@@ -1568,6 +1590,60 @@ fn core_catalog() -> Vec<Route> {
             "One project, read alone",
             || get(projects::project),
         )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files",
+            Api,
+            "The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36)",
+            || get(files::roots),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/ui",
+            Api,
+            "The caller's roots of files as a screen of generic blocks, translated",
+            || get(files::roots_ui),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/search",
+            Api,
+            "Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time",
+            || get(files::search),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}",
+            Api,
+            "One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404",
+            || get(files::folder),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/item",
+            Api,
+            "One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen)",
+            || get(files::item),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/content",
+            Api,
+            "A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always)",
+            || get(files::content),
+        )
+        .with(Access::Act)
         .for_members(),
         route(
             "GET",

@@ -92,10 +92,14 @@ async fn serve(answer: Answer, rules: &[&str]) -> (String, Arc<Fake>) {
     (format!("http://{address}"), fake)
 }
 
+/// A file of its own for each call: tests run at once, and two that wrote
+/// the same file truncated it under each other's reads.
 fn password_file(name: &str, password: &str) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("paapeos-network-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
+    let path = dir.join(format!("{name}-{call}"));
     std::fs::write(&path, format!("{password}\n")).unwrap();
     path
 }

@@ -335,6 +335,15 @@ async fn household_place(
         paapeos_core::study::StudyRefusalKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
     };
+    if let Some(answer) = state.service.files_place_screen(tx, target).await {
+        return Some(match answer {
+            Ok(screen) => (StatusCode::OK, screen),
+            Err(refused) => (
+                crate::controllers::files::status_of(refused.kind),
+                refused_screen(tx.t("files.title"), refused.message),
+            ),
+        });
+    }
     Some(match target {
         Target::Conversation {
             inbox,
@@ -381,6 +390,39 @@ async fn household_place(
         }
         _ => return None,
     })
+}
+
+/// `?path=&offset=` of a place of files.
+#[derive(serde::Deserialize)]
+pub(crate) struct FilesQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+}
+
+/// `GET /files/{source}?path=`: a folder or a file of the caller's source
+/// (ADR 36).
+pub(crate) async fn files_place(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(source): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<FilesQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Ok(path) = paapeos_core::files::RelPath::parse(&query.path) else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    let target = match query.offset {
+        Some(offset) => Target::Folder {
+            source,
+            path,
+            offset: Some(offset),
+        },
+        None => Target::File { source, path },
+    };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// `?conversation=` of a conversation's page.

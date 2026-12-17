@@ -56,6 +56,8 @@ pub enum Place {
     Games,
     /// The reader's own study decks.
     Study,
+    /// The reader's own folders and the shared ones (ADR 36).
+    Files,
     /// Updates of the lab (ADR 34).
     Updates,
     /// The projects (ADR 37).
@@ -64,11 +66,12 @@ pub enum Place {
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 6] = [
+    pub const ALL: [Place; 7] = [
         Place::Home,
         Place::Messages,
         Place::Games,
         Place::Study,
+        Place::Files,
         Place::Updates,
         Place::Projects,
     ];
@@ -81,6 +84,7 @@ impl Place {
             Place::Messages => "messages",
             Place::Games => "games",
             Place::Study => "study",
+            Place::Files => "files",
             Place::Updates => "updates",
             Place::Projects => "projects",
         }
@@ -94,6 +98,7 @@ impl Place {
             Place::Messages => "messages.title",
             Place::Games => "games.title",
             Place::Study => "study.title",
+            Place::Files => "files.title",
             Place::Updates => "updates.title",
             Place::Projects => "projects.title",
         }
@@ -107,6 +112,7 @@ impl Place {
             Place::Messages => "api/v1/messages/ui",
             Place::Games => "api/v1/games/ui",
             Place::Study => "api/v1/study/ui",
+            Place::Files => "api/v1/files/ui",
             Place::Updates => "api/v1/updates/ui",
             Place::Projects => "api/v1/projects/ui",
         }

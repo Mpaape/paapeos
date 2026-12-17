@@ -243,6 +243,103 @@ jobs:
             target/release/paapeos-agent.exe
           if-no-files-found: error
 
+  samba:
+    name: SMB against a real Samba
+    # The smb source of files (ADR 36) against Samba in a container, with an
+    # account and a password made up for this run. Samba requires signing,
+    # offers encryption, maps a bad password to its guest account (which the
+    # adapter must refuse) and follows no link out of the share. The share
+    # maps the characters Windows forbids the way SMB clients do (catia).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SMB_DIR: /tmp/paapeos-smb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: samba
+      - name: Build the test first
+        run: cargo test --locked -p paapeos-providers --test smb_samba --no-run
+      - name: Start Samba in a container
+        run: |
+          mkdir -p "$SMB_DIR/root" "$SMB_DIR/big" "$SMB_DIR/people"
+          chmod 0777 "$SMB_DIR" "$SMB_DIR/root" "$SMB_DIR/big" "$SMB_DIR/people"
+          openssl rand -hex 24 > "$SMB_DIR/password"
+          cat > "$SMB_DIR/smb.conf" <<'CONF'
+          [global]
+            server role = standalone server
+            server min protocol = SMB2_02
+            server signing = mandatory
+            server smb encrypt = desired
+            map to guest = Bad User
+            wide links = no
+            unix extensions = no
+            load printers = no
+            disable spoolss = yes
+          [contract]
+            path = /tmp/paapeos-smb/root
+            read only = yes
+            guest ok = no
+            valid users = paapeos-test
+            vfs objects = catia
+            catia:mappings = 0x22:0xf020,0x2a:0xf021,0x3a:0xf022,0x3c:0xf023,0x3e:0xf024,0x3f:0xf025,0x5c:0xf026,0x7c:0xf027,0x09:0xf009,0x0a:0xf00a
+          [big]
+            path = /tmp/paapeos-smb/big
+            read only = yes
+            guest ok = no
+            valid users = paapeos-test
+          [people]
+            path = /tmp/paapeos-smb/people
+            read only = yes
+            guest ok = no
+            valid users = paapeos-test
+            follow symlinks = no
+          CONF
+          # A second smbd that speaks only SMB 2, on port 446, with state of
+          # its own: the adapter must refuse it before it signs in.
+          mkdir -p "$SMB_DIR/old"
+          sed -e 's/^\[global\]$/[global]\n  smb ports = 446\n  server max protocol = SMB2_10\n  pid directory = \/tmp\/paapeos-smb\/old\n  lock directory = \/tmp\/paapeos-smb\/old\n  state directory = \/tmp\/paapeos-smb\/old\n  cache directory = \/tmp\/paapeos-smb\/old\n  private dir = \/tmp\/paapeos-smb\/old\n  ncalrpc dir = \/tmp\/paapeos-smb\/old/' \
+            -e 's/server smb encrypt = desired/server smb encrypt = off/' \
+            "$SMB_DIR/smb.conf" > "$SMB_DIR/smb2.conf"
+          # Debian 12, pinned by digest.
+          docker run -d --name samba -p 127.0.0.1:4450:445 -p 127.0.0.1:4451:446 \
+            -v "$SMB_DIR:$SMB_DIR" \
+            debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
+            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends samba samba-vfs-modules >/dev/null \
+              && useradd -M -s /usr/sbin/nologin paapeos-test \
+              && pw=$(cat /tmp/paapeos-smb/password) && printf "%s\n%s\n" "$pw" "$pw" | smbpasswd -s -a paapeos-test \
+              && printf "%s\n%s\n" "$pw" "$pw" | smbpasswd -c /tmp/paapeos-smb/smb2.conf -s -a paapeos-test \
+              && smbd -D -s /tmp/paapeos-smb/smb2.conf \
+              && exec smbd -F --no-process-group --debug-stdout -s /tmp/paapeos-smb/smb.conf'
+          # Docker's port forwarding accepts a connection before smbd does:
+          # wait until smbd itself listens on 445 inside the container.
+          for i in $(seq 1 90); do
+            if docker exec samba sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\$4 == \"0A\" && \$2 ~ /:01BD\$/' | grep -q . && cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\$4 == \"0A\" && \$2 ~ /:01BE\$/' | grep -q ." 2>/dev/null; then
+              echo "Samba listens"; exit 0
+            fi
+            test "$(docker inspect -f '{{.State.Running}}' samba)" = true || break
+            sleep 2
+          done
+          docker logs samba
+          echo "::error::Samba did not start"
+          exit 1
+      - name: Test the smb adapter against it
+        env:
+          PAAPEOS_SMB_TEST_REQUIRED: "1"
+          PAAPEOS_SMB_TEST_DIR: /tmp/paapeos-smb
+          PAAPEOS_SMB_TEST_URL: smb://127.0.0.1:4450/contract
+          PAAPEOS_SMB_TEST_USER: paapeos-test
+          PAAPEOS_SMB_TEST_PASSWORD_FILE: /tmp/paapeos-smb/password
+          PAAPEOS_SMB_TEST_SMB2_URL: smb://127.0.0.1:4451/contract
+        run: cargo test --locked -p paapeos-providers --test smb_samba -- --nocapture
+      - name: Samba's log
+        if: failure()
+        run: docker logs samba
+
   android:
     name: client for Android
     # A phone app is built on paapeos-client and paapeos-core: check that
