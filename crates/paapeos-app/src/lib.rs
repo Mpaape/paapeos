@@ -329,6 +329,8 @@ pub struct Service {
     events: Option<Arc<dyn EventSink>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
+    /// The Studio's workflows, presets, engines and projects (ADR 29).
+    studio: studio::Studio,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -378,6 +380,7 @@ impl Service {
             notifier: None,
             events: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
+            studio: studio::Studio::default(),
         }
     }
 

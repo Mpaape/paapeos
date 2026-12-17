@@ -73,3 +73,55 @@ fn clocks_read_as_people_write_them() {
     assert_eq!(clock(65_000), "1:05");
     assert_eq!(clock(3_725_000), "1:02:05");
 }
+
+#[test]
+fn images_lead_with_what_is_being_made() {
+    use paapeos_core::studio::images::{GeneratorView, JobTag, WorkflowInfo};
+    with(|tx| {
+        let blocks = images_blocks(tx, &ImagesView::default());
+        assert!(
+            matches!(&blocks[0], Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. } if code.contains("comfyui"))
+        );
+        let job = |id: &str, state, position| ImageJob {
+            id: id.into(),
+            state,
+            position,
+            tag: Some(JobTag {
+                by: "alice".into(),
+                workflow: "portrait".into(),
+            }),
+            started_ms: None,
+            finished_ms: None,
+            images: 0,
+            error: None,
+        };
+        let view = ImagesView {
+            workflows: vec![WorkflowInfo {
+                id: "portrait".into(),
+                name: "Portrait".into(),
+                service: "comfy".into(),
+                takes: vec!["prompt".into()],
+            }],
+            generators: vec![GeneratorView {
+                service: "comfy".into(),
+                name: "ComfyUI".into(),
+                models: Section::Ready(Vec::new()),
+                jobs: Section::Ready(vec![
+                    job("a", JobState::Running, None),
+                    job("b", JobState::Queued, Some(1)),
+                ]),
+            }],
+        };
+        let blocks = images_blocks(tx, &view);
+        assert!(
+            matches!(&blocks[0], Block::Hero { headline, .. } if headline == "2 image jobs in progress.")
+        );
+        let Block::Table { rows, .. } = &blocks[1] else {
+            panic!("the jobs")
+        };
+        assert!(matches!(&rows[1][0], Cell::Status { label, .. } if label == "Waiting, #1"));
+        assert!(
+            matches!(&blocks[2], Block::Table { note: Some(note), .. } if note.contains("no content filter"))
+        );
+    });
+}
