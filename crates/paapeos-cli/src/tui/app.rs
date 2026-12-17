@@ -58,16 +58,19 @@ pub enum Place {
     Study,
     /// Updates of the lab (ADR 34).
     Updates,
+    /// The projects (ADR 37).
+    Projects,
 }
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 5] = [
+    pub const ALL: [Place; 6] = [
         Place::Home,
         Place::Messages,
         Place::Games,
         Place::Study,
         Place::Updates,
+        Place::Projects,
     ];
 
     /// Its slug, as `paapeos tui` takes it, and its command.
@@ -79,6 +82,7 @@ impl Place {
             Place::Games => "games",
             Place::Study => "study",
             Place::Updates => "updates",
+            Place::Projects => "projects",
         }
     }
 
@@ -91,6 +95,7 @@ impl Place {
             Place::Games => "games.title",
             Place::Study => "study.title",
             Place::Updates => "updates.title",
+            Place::Projects => "projects.title",
         }
     }
 
@@ -103,6 +108,7 @@ impl Place {
             Place::Games => "api/v1/games/ui",
             Place::Study => "api/v1/study/ui",
             Place::Updates => "api/v1/updates/ui",
+            Place::Projects => "api/v1/projects/ui",
         }
     }
 }

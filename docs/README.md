@@ -43,6 +43,7 @@ crate documentation.
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
+- [Follow your projects](how-to/follow-your-projects.md): roadmaps, tasks, pull requests and releases read from GitHub, Forgejo or Gitea, with what waits for you on top
 - [Keep the lab patched](how-to/keep-the-lab-patched.md): newer versions and vulnerabilities, fixed at night or once a month, put back when worse
 - [Set up the Studio](how-to/set-up-the-studio.md): each person's photos, image generation, video jobs and game builds on the machine pool
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
@@ -69,6 +70,7 @@ crate documentation.
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
+- [Projects](reference/projects.md): what is read from a code host, the rules that judge it, limits, caching and rate limits
 - [Updates](reference/updates.md): items, version rules, coverage, decisions, runs and what a restart does with them
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
 - [Compatibility](reference/compatibility.md): the public contract, what a release may change, versions and features, the schema

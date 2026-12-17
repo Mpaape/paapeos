@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Projects** ([ADR 37](docs/adr/0037-projects.md), [how to](docs/how-to/follow-your-projects.md), [reference](docs/reference/projects.md)): how the work on the repositories you name is going, read from the code host where it already lives and never stored; paapeOS keeps no tasks. The first screen is one sentence, what waits for you, and one line per project ("0.12: 3 of 8 done, 1 waiting for you"); opening a project shows its roadmap (milestones with what is done and left), what is in progress with the pull request or branch behind it, what is to do, the open pull requests with the state of their checks, and the newest releases. What waits for you is an open issue with the label `needs-decision` (`options.decision_label` names another).
+- Two adapters behind one neutral port (`paapeos_core::projects::ProjectSource`, capability `projects`): the new `github` (a public repository needs no token; `url` for GitHub Enterprise Server) and `forgejo`, which reads the projects of the repositories `options.repositories` names next to listing repositories. A token comes only from `token_file` and needs read access only.
+- What was not read is never shown as done: a list cut by its page limit, checks that could not be asked and a state that is not recognised are "not known", and a pull request passes only when every check was read and passed. A reading is kept for a few minutes (twenty on GitHub without a token), refreshed in a task of its own so a slow host never holds a page, asked again with `ETag`, and, when a host limits the rate, left alone until the time it gives while the last reading is shown as older.
+- `GET /api/v1/projects`, `/api/v1/projects/ui` and `/api/v1/projects/{service}/{owner}/{name}`; the pages `/projects` and `/projects/{service}/{owner}/{name}` (a new `Target::Project`); the MCP read tool `projects`; `paapeos projects [list|show]`; a Projects tab in the terminal interface; a declared section with id `projects`, which members read only when its audience and readers admit them. English, Spanish and Portuguese.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added

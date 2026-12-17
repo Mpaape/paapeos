@@ -407,6 +407,13 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
+### `paapeos projects [list|show]`
+
+How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [reference](projects.md)), read from the code hosts; nothing is changed there.
+
+- `paapeos projects` (or `list`): one sentence, what waits for you, then one line per project, such as `0.12: 3 of 8 done, 1 waiting for you`. `--json` prints `GET /api/v1/projects`.
+- `paapeos projects show <service/owner/name>`: one project in detail: what waits for you, its roadmap, what is in progress with the pull request or branch behind it, what is to do, its pull requests with the state of their checks, its releases, and what was not read. `--json` prints `GET /api/v1/projects/{service}/{owner}/{name}`.
+
 ### `paapeos study [new|add|cards|due|review|answer|delete-deck|delete-card]`
 
 Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), kept in paapeOS's database and scheduled with SM-2 (the algorithm is documented in `paapeos_core::study`). Nobody else's are ever shown. Needs your own token or `paapeos login`.
