@@ -20,6 +20,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
+use paapeos_core::network::{DnsFilter, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
@@ -71,6 +72,8 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// A DNS filter (ad blocking).
+    pub filter: Option<Arc<dyn DnsFilter>>,
 }
 
 impl Plug {
@@ -89,6 +92,7 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::DnsFilter, self.filter.is_some()),
         ];
         present
             .into_iter()
@@ -243,6 +247,24 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "adguard-home",
+        summary: "State, counts, local records and allow and block lists of an AdGuard Home DNS filter; DHCP leases",
+        capabilities: &[Capability::DnsFilter],
+        needs_url: true,
+        options: &["username"],
+        token: TokenUse::Optional,
+        build: adguard_home,
+    },
+    Adapter {
+        name: "pihole",
+        summary: "State, counts, local records and allow and block lists of a Pi-hole 6 DNS filter; DHCP leases",
+        capabilities: &[Capability::DnsFilter],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Optional,
+        build: pihole,
     },
     Adapter {
         name: "web",
@@ -487,6 +509,40 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn adguard_home(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    let login = match (username, entry.token_file.clone()) {
+        (Some(username), Some(password_file)) => Some(crate::network::adguard::Login {
+            username,
+            password_file,
+        }),
+        (None, None) => None,
+        (Some(_), None) => {
+            return Err("options.username needs a token_file with the password".into())
+        }
+        (None, Some(_)) => return Err("token_file (the password) needs options.username".into()),
+    };
+    Ok(Plug {
+        filter: Some(Arc::new(crate::network::adguard::AdGuardHome::new(
+            cx.client.clone(),
+            url(entry),
+            login,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn pihole(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        filter: Some(Arc::new(crate::network::pihole::PiHole::new(
+            cx.client.clone(),
+            url(entry),
+            entry.token_file.clone(),
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -601,8 +657,13 @@ pub fn build(
                 unknown.join(", ")
             )));
         }
-        let plug = (adapter.build)(entry, &cx).map_err(&fail)?;
+        let mut plug = (adapter.build)(entry, &cx).map_err(&fail)?;
         let capabilities = plug.capabilities();
+        if let Some(filter) = plug.filter.take() {
+            providers
+                .filters
+                .push(Source::new(entry.id.clone(), entry.display_name(), filter));
+        }
         plug_in(&mut providers, plug).map_err(&fail)?;
         built.push(ServiceInfo {
             name: entry.display_name().to_string(),
@@ -744,6 +805,22 @@ mod tests {
         assert!(built(no_key).err().unwrap().contains("token_file"));
         let half_login = "[[services]]\nid = \"q\"\nadapter = \"qbittorrent\"\nurl = \"http://q\"\ntoken_file = \"/run/p\"\n";
         assert!(built(half_login).err().unwrap().contains("username"));
+    }
+
+    #[test]
+    fn dns_filters_plug_into_the_network_module_side_by_side() {
+        let filters = "[[services]]\nid = \"dns\"\nadapter = \"adguard-home\"\nurl = \"http://192.0.2.53\"\ntoken_file = \"/run/p\"\n[services.options]\nusername = \"ana\"\n\
+                       [[services]]\nid = \"dns2\"\nname = \"Second DNS\"\nadapter = \"pihole\"\nurl = \"http://192.0.2.54\"\n";
+        let (providers, services) = built(filters).expect("builds");
+        assert_eq!(providers.filters.len(), 2, "several filters side by side");
+        assert_eq!(providers.filters[1].id, "dns2");
+        assert_eq!(providers.filters[1].name, "Second DNS");
+        assert_eq!(
+            services[0].modules,
+            vec![paapeos_core::model::Module::Network]
+        );
+        let half = "[[services]]\nid = \"d\"\nadapter = \"adguard-home\"\nurl = \"http://d\"\ntoken_file = \"/run/p\"\n";
+        assert!(built(half).err().unwrap().contains("username"));
     }
 
     #[test]

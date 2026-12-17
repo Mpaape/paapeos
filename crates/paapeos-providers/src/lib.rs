@@ -12,6 +12,7 @@ pub mod kubernetes;
 pub mod kubernetes_jobs;
 pub mod legacy;
 pub mod models;
+pub mod network;
 pub mod oidc;
 pub mod plex;
 pub mod probe;
