@@ -4,7 +4,7 @@
 //! their granter's for a program granted study; nobody else has any.
 
 use crate::Service;
-use paapeos_core::model::time;
+use paapeos_core::model::{time, AuditEvent, AuditOutcome};
 use paapeos_core::people::{Asker, Own};
 use paapeos_core::ports::ProviderError;
 use paapeos_core::study::{
@@ -15,6 +15,21 @@ use std::sync::Arc;
 
 fn refused(kind: StudyRefusalKind, message: impl Into<String>) -> StudyRefusal {
     StudyRefusal::new(kind, message)
+}
+
+/// The audit names of what changes a person's decks (ADR 32): what was
+/// made, answered or removed, by its number, never what a card says.
+pub mod actions {
+    /// A deck made.
+    pub const DECK_CREATE: &str = "study.deck.create";
+    /// A deck removed with its cards.
+    pub const DECK_DELETE: &str = "study.deck.delete";
+    /// A card added.
+    pub const CARD_ADD: &str = "study.card.add";
+    /// A card answered.
+    pub const CARD_REVIEW: &str = "study.card.review";
+    /// A card removed.
+    pub const CARD_DELETE: &str = "study.card.delete";
 }
 
 fn unavailable(error: &ProviderError) -> StudyRefusal {
@@ -28,6 +43,46 @@ impl Service {
     pub fn with_study(mut self, store: Arc<dyn StudyStore>) -> Service {
         self.study = Some(store);
         self
+    }
+
+    /// Runs `work` and records its outcome in the audit log, when there is
+    /// one, as `action` on `target` by who asks; a caller nobody knows
+    /// changes nothing and is not recorded.
+    async fn audited_study<T>(
+        &self,
+        asker: &Asker,
+        action: &str,
+        target: impl Fn(&T) -> String,
+        refused_target: String,
+        work: impl std::future::Future<Output = Result<T, StudyRefusal>>,
+    ) -> Result<T, StudyRefusal> {
+        let done = work.await;
+        let (Some(audit), Some(who)) = (&self.audit_log, asker.principal()) else {
+            return done;
+        };
+        let (outcome, what) = match &done {
+            Ok(value) => (AuditOutcome::Succeeded, target(value)),
+            Err(refusal) if refusal.kind == StudyRefusalKind::Anonymous => return done,
+            Err(refusal) => (
+                AuditOutcome::Refused(refusal.message.clone()),
+                refused_target,
+            ),
+        };
+        let event = AuditEvent {
+            at: time::rfc3339(time::now_unix()),
+            actor: who.name.clone(),
+            action: action.to_string(),
+            target: what,
+            outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
+        };
+        // The change is the person's own and stands; a log that cannot be
+        // written is said by the log's own health, not by undoing it.
+        let _ = audit.record(event).await;
+        done
     }
 
     /// The store, and the person whose decks `asker` reads.
@@ -94,6 +149,17 @@ impl Service {
     /// A [`StudyRefusal`]: anonymous, an invalid name, too many decks, or
     /// the store failed.
     pub async fn create_deck(&self, asker: &Asker, name: &str) -> Result<Deck, StudyRefusal> {
+        self.audited_study(
+            asker,
+            actions::DECK_CREATE,
+            |deck: &Deck| format!("deck {}", deck.id.0),
+            "a deck".to_string(),
+            self.make_deck(asker, name),
+        )
+        .await
+    }
+
+    async fn make_deck(&self, asker: &Asker, name: &str) -> Result<Deck, StudyRefusal> {
         let (store, owner) = self.studying(asker)?;
         let name = clean_text(name, NAME_MAX, "a deck's name")
             .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?;
@@ -116,6 +182,18 @@ impl Service {
     /// A [`StudyRefusal`]: anonymous, not the caller's deck, or the store
     /// failed.
     pub async fn delete_deck(&self, asker: &Asker, deck: DeckId) -> Result<(), StudyRefusal> {
+        let target = format!("deck {}", deck.0);
+        self.audited_study(
+            asker,
+            actions::DECK_DELETE,
+            |()| target.clone(),
+            target.clone(),
+            self.remove_deck(asker, deck),
+        )
+        .await
+    }
+
+    async fn remove_deck(&self, asker: &Asker, deck: DeckId) -> Result<(), StudyRefusal> {
         let (store, owner) = self.studying(asker)?;
         if store
             .delete_deck(owner, deck)
@@ -174,6 +252,23 @@ impl Service {
         front: &str,
         back: &str,
     ) -> Result<Card, StudyRefusal> {
+        self.audited_study(
+            asker,
+            actions::CARD_ADD,
+            |card: &Card| format!("card {} in deck {}", card.id.0, deck.0),
+            format!("deck {}", deck.0),
+            self.put_card(asker, deck, front, back),
+        )
+        .await
+    }
+
+    async fn put_card(
+        &self,
+        asker: &Asker,
+        deck: DeckId,
+        front: &str,
+        back: &str,
+    ) -> Result<Card, StudyRefusal> {
         let (front, back) = (
             clean_text(front, SIDE_MAX, "a card's front")
                 .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?,
@@ -206,6 +301,23 @@ impl Service {
         card: CardId,
         grade: Grade,
     ) -> Result<Card, StudyRefusal> {
+        let target = format!("card {}", card.0);
+        self.audited_study(
+            asker,
+            actions::CARD_REVIEW,
+            |_: &Card| target.clone(),
+            target.clone(),
+            self.answer_card(asker, card, grade),
+        )
+        .await
+    }
+
+    async fn answer_card(
+        &self,
+        asker: &Asker,
+        card: CardId,
+        grade: Grade,
+    ) -> Result<Card, StudyRefusal> {
         let (store, owner) = self.studying(asker)?;
         let not_found = || refused(StudyRefusalKind::NotFound, "you have no such card");
         let mut found = store
@@ -231,6 +343,18 @@ impl Service {
     ///
     /// As [`review_card`](Self::review_card).
     pub async fn delete_card(&self, asker: &Asker, card: CardId) -> Result<(), StudyRefusal> {
+        let target = format!("card {}", card.0);
+        self.audited_study(
+            asker,
+            actions::CARD_DELETE,
+            |()| target.clone(),
+            target.clone(),
+            self.remove_card(asker, card),
+        )
+        .await
+    }
+
+    async fn remove_card(&self, asker: &Asker, card: CardId) -> Result<(), StudyRefusal> {
         let (store, owner) = self.studying(asker)?;
         if store
             .delete_card(owner, card)
@@ -401,5 +525,49 @@ mod tests {
             reads: vec![Own::Study],
         }));
         assert_eq!(service.study(&granted).await.unwrap().decks[0].deck, deck);
+    }
+
+    #[tokio::test]
+    async fn what_changes_a_deck_is_audited_without_what_a_card_says() {
+        let store = Arc::new(MemoryStore::default());
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_secs(1))
+            .with_study(store.clone())
+            .with_audit(store.clone());
+        let ana = who("ana");
+        let deck = service.create_deck(&ana, "Secret plans").await.unwrap();
+        let card = service
+            .add_card(&ana, deck.id, "the hidden front", "the hidden back")
+            .await
+            .unwrap();
+        service
+            .review_card(&ana, card.id, Grade::Good)
+            .await
+            .unwrap();
+        // Someone else's attempt is recorded as refused.
+        assert!(service.delete_deck(&who("bo"), deck.id).await.is_err());
+        service.delete_deck(&ana, deck.id).await.unwrap();
+        let events = paapeos_core::ports::AuditLog::recent(&*store, 10)
+            .await
+            .unwrap();
+        let actions: Vec<(String, String)> = events
+            .iter()
+            .rev()
+            .map(|event| (event.action.clone(), event.outcome.slug().to_string()))
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                (actions::DECK_CREATE.to_string(), "succeeded".to_string()),
+                (actions::CARD_ADD.to_string(), "succeeded".to_string()),
+                (actions::CARD_REVIEW.to_string(), "succeeded".to_string()),
+                (actions::DECK_DELETE.to_string(), "refused".to_string()),
+                (actions::DECK_DELETE.to_string(), "succeeded".to_string()),
+            ]
+        );
+        let text = serde_json::to_string(&events).unwrap();
+        assert!(
+            !text.contains("hidden") && !text.contains("Secret"),
+            "{text}"
+        );
     }
 }
