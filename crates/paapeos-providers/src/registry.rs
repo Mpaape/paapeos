@@ -14,6 +14,7 @@ use crate::gatus::Gatus;
 use crate::http::{self, HttpSettings};
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
+use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
@@ -26,8 +27,8 @@ use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, FinanceProvider, FitnessProvider, MachineProvider, MediaProvider,
-    ModelProvider, Providers, ReadingProvider, RequestProvider, VaultProvider, VolumeProvider,
-    WantedProvider, WorkloadControl,
+    ModelProvider, NewsProvider, Providers, ReadingProvider, RequestProvider, VaultProvider,
+    VolumeProvider, WantedProvider, WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -81,6 +82,8 @@ pub struct Plug {
     pub fitness: Option<Arc<dyn FitnessProvider>>,
     /// Titles in progress and libraries of a reading server.
     pub reading: Option<Arc<dyn ReadingProvider>>,
+    /// What a feed reader has not read yet.
+    pub news: Option<Arc<dyn NewsProvider>>,
 }
 
 impl Plug {
@@ -102,6 +105,7 @@ impl Plug {
             (Capability::Finance, self.finance.is_some()),
             (Capability::Fitness, self.fitness.is_some()),
             (Capability::Reading, self.reading.is_some()),
+            (Capability::News, self.news.is_some()),
         ];
         present
             .into_iter()
@@ -283,6 +287,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: kavita,
+    },
+    Adapter {
+        name: "miniflux",
+        summary: "Unread entries and feeds of a Miniflux feed reader",
+        capabilities: &[Capability::News],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: miniflux,
     },
     Adapter {
         name: "web",
@@ -563,6 +576,18 @@ fn kavita(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn miniflux(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        news: Some(Arc::new(Miniflux::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -728,6 +753,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.finance.extend(plug.finance);
     providers.fitness.extend(plug.fitness);
     providers.reading.extend(plug.reading);
+    providers.news.extend(plug.news);
     Ok(())
 }
 
@@ -883,6 +909,15 @@ mod tests {
         let (providers, services) = built(raw).expect("builds");
         assert_eq!(providers.reading.len(), 1);
         assert_eq!(services[0].capabilities, vec![Capability::Reading]);
+        assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_feed_reader_feeds_no_module() {
+        let raw = "[[services]]\nid = \"news\"\nadapter = \"miniflux\"\nurl = \"http://192.0.2.43:8080\"\ntoken_file = \"/run/secrets/miniflux\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.news.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::News]);
         assert!(services[0].modules.is_empty());
     }
 }
