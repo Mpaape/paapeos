@@ -29,7 +29,7 @@ impl Rolling {
 
     /// Steps that also say how many replicas are updated and whether the
     /// new generation was observed.
-    fn rolling(steps: &[(u64, u64, u64, bool)]) -> Arc<Rolling> {
+    fn with_rollout(steps: &[(u64, u64, u64, bool)]) -> Arc<Rolling> {
         Arc::new(Rolling {
             steps: Mutex::new(
                 steps
@@ -256,7 +256,7 @@ async fn a_restart_runs_until_every_replica_is_ready_and_its_events_carry_the_op
 async fn old_replicas_still_ready_are_not_the_end_of_a_restart() {
     // Right after the cluster accepted it, every old replica is still ready,
     // none is updated and the new generation is not seen: not finished.
-    let stuck = lab(Some(Rolling::rolling(&[(2, 2, 0, false)])), 60);
+    let stuck = lab(Some(Rolling::with_rollout(&[(2, 2, 0, false)])), 60);
     let ops = person("ops", Role::Operator);
     let answer = ran(stuck
         .service
@@ -267,7 +267,7 @@ async fn old_replicas_still_ready_are_not_the_end_of_a_restart() {
     assert_eq!(done.state, OperationState::Failed, "{done:?}");
     // Updated one by one, then every replica updated and seen: finished.
     let rolling = lab(
-        Some(Rolling::rolling(&[
+        Some(Rolling::with_rollout(&[
             (2, 2, 0, false),
             (2, 2, 1, true),
             (1, 2, 2, true),
