@@ -12,3 +12,4 @@ pub(crate) mod pool;
 pub(crate) mod session;
 pub(crate) mod sso;
 pub(crate) mod system;
+pub(crate) mod workloads;

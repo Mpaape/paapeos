@@ -23,7 +23,7 @@ use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
-    VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
+    Sourced, VaultProvider, VolumeProvider, WantedProvider, WorkloadControl, WorkloadDiagnostics,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -55,6 +55,8 @@ pub struct Plug {
     pub cluster: Option<Arc<dyn ClusterProvider>>,
     /// What restarts workloads; comes with the cluster it belongs to.
     pub control: Option<Arc<dyn WorkloadControl>>,
+    /// What says why a workload is not running; comes with its source.
+    pub diagnostics: Option<Arc<dyn WorkloadDiagnostics>>,
     /// Replicated volumes.
     pub volumes: Option<Arc<dyn VolumeProvider>>,
     /// Models served or stored.
@@ -327,7 +329,8 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
         .then(|| kubernetes.clone() as Arc<dyn VolumeProvider>);
     Ok(Plug {
         cluster: Some(kubernetes.clone()),
-        control: Some(kubernetes),
+        control: Some(kubernetes.clone()),
+        diagnostics: Some(kubernetes),
         volumes,
         ..Plug::default()
     })
@@ -531,8 +534,7 @@ pub fn adapters() -> Vec<AdapterInfo> {
 /// A message that names the service (`services "id": ...`) when its adapter
 /// is unknown, a required `url` or `token_file` is missing, a `token_file`
 /// is given to an adapter that sends no token, an option is unknown or
-/// invalid, or a second service provides a capability that only one may
-/// provide.
+/// invalid, or a second service provides the vault, which only one may.
 ///
 /// # Examples
 ///
@@ -603,7 +605,7 @@ pub fn build(
         }
         let plug = (adapter.build)(entry, &cx).map_err(&fail)?;
         let capabilities = plug.capabilities();
-        plug_in(&mut providers, plug).map_err(&fail)?;
+        plug_in(&mut providers, &entry.id, plug).map_err(&fail)?;
         built.push(ServiceInfo {
             name: entry.display_name().to_string(),
             adapter: adapter.name.to_string(),
@@ -618,31 +620,26 @@ pub fn build(
     Ok((providers, built))
 }
 
-fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
-    fn one<T: ?Sized>(
-        slot: &mut Option<Arc<T>>,
-        value: Option<Arc<T>>,
-        capability: Capability,
-    ) -> Result<(), String> {
-        match (slot.is_some(), value) {
-            (_, None) => Ok(()),
-            (false, value) => {
-                *slot = value;
-                Ok(())
-            }
-            (true, Some(_)) => Err(format!(
-                "another service already provides {}; one at a time is supported for it",
-                capability.slug()
-            )),
-        }
+fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), String> {
+    fn sourced<T: ?Sized>(list: &mut Vec<Sourced<T>>, source: &str, value: Option<Arc<T>>) {
+        list.extend(value.map(|provider| Sourced::new(source, provider)));
     }
-    one(&mut providers.machines, plug.machines, Capability::Machines)?;
-    one(&mut providers.alerts, plug.alerts, Capability::Alerts)?;
-    one(&mut providers.checks, plug.checks, Capability::Checks)?;
-    one(&mut providers.cluster, plug.cluster, Capability::Cluster)?;
-    one(&mut providers.control, plug.control, Capability::Cluster)?;
-    one(&mut providers.volumes, plug.volumes, Capability::Volumes)?;
-    one(&mut providers.vault, plug.vault, Capability::Vault)?;
+    if plug.vault.is_some() && providers.vault.is_some() {
+        return Err(format!(
+            "another service already provides {}; one at a time is supported for it",
+            Capability::Vault.slug()
+        ));
+    }
+    if plug.vault.is_some() {
+        providers.vault = plug.vault;
+    }
+    sourced(&mut providers.machines, source, plug.machines);
+    sourced(&mut providers.alerts, source, plug.alerts);
+    sourced(&mut providers.checks, source, plug.checks);
+    sourced(&mut providers.cluster, source, plug.cluster);
+    sourced(&mut providers.control, source, plug.control);
+    sourced(&mut providers.diagnostics, source, plug.diagnostics);
+    sourced(&mut providers.volumes, source, plug.volumes);
     providers.models.extend(plug.models);
     providers.code.extend(plug.code);
     providers.media.extend(plug.media);
@@ -668,7 +665,8 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), ADAPTERS.len());
         assert!(Capability::Media.many());
-        assert!(!Capability::Machines.many());
+        assert!(Capability::Machines.many() && Capability::Cluster.many());
+        assert!(!Capability::Vault.many());
     }
 
     #[test]
@@ -677,7 +675,7 @@ mod tests {
                    [[services]]\nid = \"hub\"\nadapter = \"hf-hub\"\nurl = \"http://h:8080\"\nhealth_path = \"/readyz\"\n\
                    [[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"http://w\"\n";
         let (providers, services) = built(raw).expect("builds");
-        assert!(providers.machines.is_some());
+        assert_eq!(providers.machines.len(), 1);
         assert_eq!(providers.models.len(), 1);
         assert_eq!(services.len(), 3);
         assert_eq!(services[0].capabilities, vec![Capability::Machines]);
@@ -693,8 +691,29 @@ mod tests {
     fn two_services_of_a_kind_work_where_it_makes_sense() {
         let two_hubs = "[[services]]\nid = \"a\"\nadapter = \"hf-hub\"\n[services.options]\nauthor = \"someone\"\n[[services]]\nid = \"b\"\nadapter = \"hf-hub\"\nurl = \"http://h\"\n";
         assert_eq!(built(two_hubs).unwrap().0.models.len(), 2);
-        let two_metrics = "[[services]]\nid = \"a\"\nadapter = \"gatus\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"gatus\"\nurl = \"http://b\"\n";
-        let error = built(two_metrics).err().expect("refused");
+        // Several health-check tools, alert managers, metrics systems and
+        // clusters live together, each provider named by its service.
+        let two_checks = "[[services]]\nid = \"a\"\nadapter = \"gatus\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"gatus\"\nurl = \"http://b\"\n";
+        let (providers, _) = built(two_checks).expect("two health-check tools");
+        let sources: Vec<&str> = providers.checks.iter().map(|c| c.source.as_str()).collect();
+        assert_eq!(sources, ["a", "b"]);
+        let mixed = "[[services]]\nid = \"m1\"\nadapter = \"prometheus\"\nurl = \"http://p1\"\n\
+                     [[services]]\nid = \"m2\"\nadapter = \"prometheus\"\nurl = \"http://p2\"\n\
+                     [[services]]\nid = \"am1\"\nadapter = \"alertmanager\"\nurl = \"http://a1\"\n\
+                     [[services]]\nid = \"am2\"\nadapter = \"alertmanager\"\nurl = \"http://a2\"\n\
+                     [[services]]\nid = \"k1\"\nadapter = \"kubernetes\"\nurl = \"https://k1\"\n[services.options]\nlonghorn = true\n\
+                     [[services]]\nid = \"k2\"\nadapter = \"kubernetes\"\nurl = \"https://k2\"\n[services.options]\nlonghorn = true\n";
+        let (providers, _) = built(mixed).expect("two of every infrastructure kind");
+        assert_eq!(providers.machines.len(), 2);
+        assert_eq!(providers.alerts.len(), 2);
+        assert_eq!(providers.cluster.len(), 2);
+        assert_eq!(providers.control.len(), 2);
+        assert_eq!(providers.diagnostics.len(), 2);
+        assert_eq!(providers.volumes.len(), 2);
+        assert_eq!(providers.cluster[1].source, "k2");
+        // The vault still describes one installation.
+        let two_vaults = "[[services]]\nid = \"a\"\nadapter = \"vaultwarden\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"vaultwarden\"\nurl = \"http://b\"\n";
+        let error = built(two_vaults).err().expect("refused");
         assert!(error.contains("services \"b\""), "{error}");
     }
 

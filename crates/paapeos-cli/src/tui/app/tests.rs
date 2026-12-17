@@ -30,8 +30,9 @@ fn infra() -> Screen {
                     Cell::Command {
                         label: "Restart".into(),
                         command: Command::RestartWorkload {
-                            kind: WorkloadKind::Deployment,
-                            namespace: "web".into(),
+                            kind: WorkloadKind::Service,
+                            source: "cluster".into(),
+                            scope: "web".into(),
                             name: "site".into(),
                         },
                     },
@@ -156,11 +157,11 @@ fn enter_on_a_restart_row_asks_first_and_y_confirms() {
     app.update(key(KeyCode::Down));
     assert_eq!(
         app.equivalent_command(),
-        "paapeos restart web/deployment/site"
+        "paapeos restart cluster/web/service/site"
     );
     assert!(app.update(key(KeyCode::Enter)).is_empty());
     let dialog = app.dialog.clone().expect("a dialog");
-    assert_eq!(dialog.target(), "Deployment web/site");
+    assert_eq!(dialog.target(), "service cluster/web/site");
     assert_eq!(
         app.update(key(KeyCode::Char('y'))),
         vec![Effect::Restart(dialog)]
@@ -172,11 +173,8 @@ fn enter_on_a_restart_row_asks_first_and_y_confirms() {
 fn escape_cancels_a_restart_without_quitting() {
     let mut app = app();
     app.dialog = Some(Dialog {
-        kind: WorkloadKind::Deployment,
-        workload: WorkloadRef {
-            namespace: "web".into(),
-            name: "site".into(),
-        },
+        kind: WorkloadKind::Service,
+        workload: WorkloadRef::new("cluster", "web", "site"),
     });
     assert!(app.update(key(KeyCode::Esc)).is_empty());
     assert!(app.dialog.is_none());

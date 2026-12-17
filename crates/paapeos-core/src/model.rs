@@ -240,52 +240,9 @@ pub struct ClusterNode {
     pub version: String,
 }
 
-/// A long-running workload of the cluster.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Workload {
-    /// Its namespace.
-    pub namespace: String,
-    /// Its name.
-    pub name: String,
-    /// Its kind, such as `Deployment` or `StatefulSet`.
-    pub kind: String,
-    /// Replicas that are ready.
-    pub ready: u64,
-    /// Replicas that should be.
-    pub desired: u64,
-}
-
-impl Workload {
-    /// Up when every replica is ready, down when none is, degraded in
-    /// between, unknown when none is wanted.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use paapeos_core::model::{Health, Workload};
-    ///
-    /// let workload = Workload {
-    ///     namespace: "web".into(),
-    ///     name: "site".into(),
-    ///     kind: "Deployment".into(),
-    ///     ready: 1,
-    ///     desired: 2,
-    /// };
-    /// assert_eq!(workload.health(), Health::Degraded);
-    /// ```
-    #[must_use]
-    pub fn health(&self) -> Health {
-        if self.desired == 0 {
-            Health::Unknown
-        } else if self.ready >= self.desired {
-            Health::Up
-        } else if self.ready == 0 {
-            Health::Down
-        } else {
-            Health::Degraded
-        }
-    }
-}
+pub use crate::workload::{
+    Workload, WorkloadKind, WorkloadKindError, WorkloadRef, WorkloadRefError, WorkloadVerb,
+};
 
 /// A job the cluster runs on a schedule, such as a backup (a Kubernetes
 /// `CronJob`).
@@ -373,6 +330,17 @@ pub struct Jobs {
     /// Failed runs not followed by a success of the same scheduled job,
     /// newest first.
     pub failed: Vec<FailedJob>,
+}
+
+impl crate::section::Joinable for Jobs {
+    fn count(&self) -> usize {
+        self.scheduled.len() + self.failed.len()
+    }
+
+    fn absorb(&mut self, other: Jobs) {
+        self.scheduled.extend(other.scheduled);
+        self.failed.extend(other.failed);
+    }
 }
 
 /// A claim on storage made by a workload (a Kubernetes
@@ -949,94 +917,6 @@ pub struct DnsResolver {
     pub health: Health,
 }
 
-/// A workload of the cluster, named the way the cluster names it.
-///
-/// Written `namespace/name` in the configuration file and in tool arguments;
-/// [`FromStr`](std::str::FromStr) and [`Display`](std::fmt::Display) convert
-/// between the two forms.
-///
-/// # Examples
-///
-/// ```
-/// use paapeos_core::model::WorkloadRef;
-///
-/// let workload: WorkloadRef = "ai/assistant".parse().unwrap();
-/// assert_eq!(workload.namespace, "ai");
-/// assert_eq!(workload.to_string(), "ai/assistant");
-/// assert!("assistant".parse::<WorkloadRef>().is_err());
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct WorkloadRef {
-    /// The namespace the workload lives in.
-    pub namespace: String,
-    /// The workload's own name, unique in its namespace.
-    pub name: String,
-}
-
-/// The text is not `namespace/name`. Holds the text.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("\"{0}\" must be namespace/name")]
-pub struct WorkloadRefError(pub String);
-
-impl std::str::FromStr for WorkloadRef {
-    type Err = WorkloadRefError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text.split_once('/') {
-            Some((namespace, name))
-                if !namespace.is_empty() && !name.is_empty() && !name.contains('/') =>
-            {
-                Ok(WorkloadRef {
-                    namespace: namespace.to_string(),
-                    name: name.to_string(),
-                })
-            }
-            _ => Err(WorkloadRefError(text.to_string())),
-        }
-    }
-}
-
-impl WorkloadRef {
-    /// Whether `text` is a valid cluster object name: lowercase letters,
-    /// digits, `-` and `.`, starting and ending with a letter or digit, at
-    /// most 253 characters (an RFC 1123 subdomain). Names that are not are
-    /// refused before any request is built from them.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use paapeos_core::model::WorkloadRef;
-    ///
-    /// assert!(WorkloadRef::is_cluster_name("web-1"));
-    /// assert!(!WorkloadRef::is_cluster_name("../secrets"));
-    /// assert!(!WorkloadRef::is_cluster_name("Web"));
-    /// ```
-    #[must_use]
-    pub fn is_cluster_name(text: &str) -> bool {
-        let edge =
-            |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-        !text.is_empty()
-            && text.len() <= 253
-            && edge(text.chars().next())
-            && edge(text.chars().last())
-            && text
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
-    }
-
-    /// Whether both the namespace and the name are valid cluster names.
-    #[must_use]
-    pub fn is_valid(&self) -> bool {
-        WorkloadRef::is_cluster_name(&self.namespace) && WorkloadRef::is_cluster_name(&self.name)
-    }
-}
-
-impl std::fmt::Display for WorkloadRef {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.namespace, self.name)
-    }
-}
-
 /// One thing someone did, or tried to do, through paapeOS.
 ///
 /// Every action that changes something is recorded, whether it succeeded or
@@ -1125,78 +1005,6 @@ impl AuditOutcome {
             AuditOutcome::Requested => "requested",
             AuditOutcome::Unknown => "unknown",
         }
-    }
-}
-
-/// A kind of cluster workload that can be restarted.
-///
-/// Serialized with the cluster's own spelling (`Deployment`); parsed from it
-/// in any case.
-///
-/// # Examples
-///
-/// ```
-/// use paapeos_core::model::WorkloadKind;
-///
-/// assert_eq!("statefulset".parse::<WorkloadKind>(), Ok(WorkloadKind::StatefulSet));
-/// assert_eq!(WorkloadKind::DaemonSet.as_str(), "DaemonSet");
-/// assert!("Pod".parse::<WorkloadKind>().is_err());
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum WorkloadKind {
-    /// Stateless replicas.
-    Deployment,
-    /// Replicas with a stable identity and storage.
-    StatefulSet,
-    /// One replica on each node.
-    DaemonSet,
-    /// A kind this build does not know, sent by a newer server. It is never
-    /// parsed from text, is not in [`WorkloadKind::ALL`], and the restart use
-    /// case refuses it.
-    #[serde(other)]
-    Unknown,
-}
-
-impl WorkloadKind {
-    /// Every kind, in a stable order.
-    pub const ALL: [WorkloadKind; 3] = [
-        WorkloadKind::Deployment,
-        WorkloadKind::StatefulSet,
-        WorkloadKind::DaemonSet,
-    ];
-
-    /// The cluster's name for the kind.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WorkloadKind::Deployment => "Deployment",
-            WorkloadKind::StatefulSet => "StatefulSet",
-            WorkloadKind::DaemonSet => "DaemonSet",
-            WorkloadKind::Unknown => "Unknown",
-        }
-    }
-}
-
-/// The text is not a workload kind that can be restarted. Holds the text.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("\"{0}\" is not Deployment, StatefulSet or DaemonSet")]
-pub struct WorkloadKindError(pub String);
-
-impl std::str::FromStr for WorkloadKind {
-    type Err = WorkloadKindError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        WorkloadKind::ALL
-            .into_iter()
-            .find(|kind| kind.as_str().eq_ignore_ascii_case(text))
-            .ok_or_else(|| WorkloadKindError(text.to_string()))
-    }
-}
-
-impl std::fmt::Display for WorkloadKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
     }
 }
 
@@ -1603,11 +1411,13 @@ mod tests {
     #[test]
     fn workload_health_follows_ready_replicas() {
         let workload = |ready, desired| Workload {
-            namespace: "n".to_string(),
+            source: "cluster".to_string(),
+            scope: "n".to_string(),
             name: "w".to_string(),
-            kind: "Deployment".to_string(),
+            kind: WorkloadKind::Service,
             ready,
             desired,
+            verbs: Vec::new(),
         };
         assert_eq!(workload(2, 2).health(), Health::Up);
         assert_eq!(workload(1, 2).health(), Health::Degraded);

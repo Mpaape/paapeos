@@ -141,6 +141,11 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             }
         }
         Command::Restart { target, yes } => restart(&client, target, *yes, &mut ctx).await,
+        Command::Workload {
+            workload,
+            logs,
+            tail,
+        } => crate::workload::show(&client, workload, *logs, *tail, &mut ctx).await,
         Command::Call { tool, arguments } => {
             call(&client, tool.as_deref(), arguments.as_deref(), &mut ctx).await
         }

@@ -201,6 +201,47 @@ pub(crate) async fn capped_body(
     Ok(body)
 }
 
+/// Sends a request and reads at most `max` bytes of its body, cut on a
+/// character boundary; also says whether the body went on. For text that
+/// may be long, such as logs, where the newest part is still worth showing.
+pub(crate) async fn text_upto(
+    request: RequestBuilder,
+    provider: &str,
+    max: usize,
+) -> ProviderResult<(String, bool)> {
+    let mut response = request.send().await.map_err(|error| {
+        let message = format!("{provider}: {}", describe(&error));
+        if error.is_timeout() {
+            ProviderError::Timeout(message)
+        } else {
+            ProviderError::Unreachable(message)
+        }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(status_error(provider, status.as_u16()));
+    }
+    let mut body = Vec::new();
+    let mut cut = false;
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        let message = format!("{provider}: {}", describe(&error));
+        if error.is_timeout() {
+            ProviderError::Timeout(message)
+        } else {
+            ProviderError::Unreachable(message)
+        }
+    })? {
+        let room = max.saturating_sub(body.len());
+        if chunk.len() > room {
+            body.extend_from_slice(&chunk[..room]);
+            cut = true;
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((String::from_utf8_lossy(&body).into_owned(), cut))
+}
+
 /// The error for an HTTP status that is not a success.
 pub(crate) fn status_error(provider: &str, status: u16) -> ProviderError {
     let message = format!("{provider}: HTTP {status}");

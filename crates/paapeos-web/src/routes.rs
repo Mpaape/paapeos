@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system, workloads,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -213,6 +213,13 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/workloads/{source}/{scope}/{name}",
+            Page,
+            "One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=)",
+            || get(workloads::screen_page),
+        ),
+        route(
+            "GET",
             "/storage",
             Page,
             "Filesystems and replicated volumes",
@@ -408,7 +415,7 @@ pub fn catalog() -> Vec<Route> {
             "POST",
             "/actions/restart",
             Page,
-            "Restart button of the Infra page (namespace, kind, name, csrf); audited",
+            "Restart button of the Infra page (source, scope, kind, name, csrf); audited",
             || post(actions::form_restart),
         )
         .with(Access::Act),
@@ -502,8 +509,23 @@ pub fn catalog() -> Vec<Route> {
             "POST",
             "/api/v1/actions/restart",
             Api,
-            "Rolling restart of a workload ({namespace, kind, name}); operator only, audited",
+            "Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); operator only, in an allowed scope, audited",
             || post(actions::api_restart),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/workloads/{source}/{scope}/{name}",
+            Api,
+            "Why a workload is or is not running: instances with phase, reason, restarts and last end, and recent events; outside text",
+            || get(workloads::api_diagnose),
+        ),
+        route(
+            "GET",
+            "/api/v1/workloads/{source}/{scope}/{name}/logs",
+            Api,
+            "A workload's last lines (?tail=, at most 1000), bounded in bytes and time, secrets redacted; operator only, audited; outside text",
+            || get(workloads::api_logs),
         )
         .with(Access::Act),
         route(

@@ -176,11 +176,15 @@ The server's name and version, and this command's. `--json`: `/api/v1/version` w
 
 The liveness probe (`/healthz`), which needs no token. Use it to check the address and the certificate.
 
-### `paapeos restart <namespace>/<kind>/<name> [--yes]`
+### `paapeos restart <source>/<scope>/<kind>/<name> [--yes]`
 
-A rolling restart of a Deployment, StatefulSet or DaemonSet, the way `kubectl rollout restart` does it: every replica is replaced, one at a time. The kind is written in any case (`web/deployment/site`).
+A rolling restart of a workload: every instance is replaced, one at a time (for Kubernetes, what `kubectl rollout restart` does). `source` is the `[[services]]` id `paapeos infra` shows, `scope` its scope there (a Kubernetes namespace), `kind` a neutral kind (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`; the older `deployment`, `statefulset` and `daemonset` are still read): `cluster/web/service/site`. When one service can restart workloads, the source may be left out (`web/service/site`).
 
-It asks `[y/N]` first; `--yes` (`-y`) skips the question, and without a terminal the question cannot be asked, so `--yes` is required in scripts. It needs an operator token and a namespace the owner allowed (`[actions] restart_namespaces`); the server audits every attempt. A refused or failed restart prints the audit event and exits with code 6. `--json` prints `{"status": 200, "event": {...}}`.
+It asks `[y/N]` first; `--yes` (`-y`) skips the question, and without a terminal the question cannot be asked, so `--yes` is required in scripts. It needs an operator token and a scope the owner allowed for that source (`[actions.allowed_scopes]`); the server audits every attempt. A refused or failed restart prints the audit event and exits with code 6. `--json` prints `{"status": 200, "event": {...}}`.
+
+### `paapeos workload <source>/<scope>/<name> [--logs [--tail <n>]]`
+
+Why a workload is, or is not, running (ADR 24): its instances with their phase, readiness, restarts and reason (crash loop, out of memory, image, storage), what to do first, and its recent events. With `--logs`, also its last lines (`--tail`, 200 by default, at most 1000), which needs an operator token: the server bounds them in bytes and time, hides what looks like a secret and audits the read. Reasons, events and log lines are written by the workload and its source: control characters in them are shown escaped, never sent to the terminal. `--json` prints `{"diagnosis": {...}, "logs": {...} | null}`.
 
 ### `paapeos call [<tool> [<json>]]`
 
@@ -188,7 +192,7 @@ A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. With
 
 ```sh
 paapeos call infra --json
-paapeos call restart_workload '{"namespace":"web","kind":"Deployment","name":"site"}'
+paapeos call restart_workload '{"source":"cluster","scope":"web","kind":"service","name":"site"}'
 ```
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.

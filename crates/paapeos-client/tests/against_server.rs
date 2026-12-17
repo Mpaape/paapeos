@@ -6,9 +6,9 @@ use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll};
 use paapeos_core::async_trait;
 use paapeos_core::config::{Actions, Config};
 use paapeos_core::model::{
-    App, AuditOutcome, ClusterNode, Module, Workload, WorkloadKind, WorkloadRef,
+    App, AuditOutcome, ClusterNode, Module, Workload, WorkloadKind, WorkloadRef, WorkloadVerb,
 };
-use paapeos_core::ports::{ClusterProvider, ProviderResult, WorkloadControl};
+use paapeos_core::ports::{ClusterProvider, ProviderResult, Sourced, WorkloadControl};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::session::{DeviceRefusal, SessionKind};
 use paapeos_core::Section;
@@ -31,11 +31,17 @@ impl ClusterProvider for Cluster {
     }
     async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
         Ok(vec![Workload {
-            namespace: "web".into(),
+            source: "cluster".to_string(),
+            scope: "web".into(),
             name: "site".into(),
-            kind: "Deployment".into(),
+            kind: WorkloadKind::Service,
             ready: 1,
             desired: 1,
+            verbs: vec![
+                WorkloadVerb::Restart,
+                WorkloadVerb::Diagnose,
+                WorkloadVerb::Logs,
+            ],
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
@@ -63,14 +69,15 @@ async fn serve() -> String {
     );
     let settings: AuthSettings = toml::from_str(&raw).unwrap();
     let providers = Providers {
-        cluster: Some(Arc::new(Cluster)),
-        control: Some(Arc::new(Control)),
+        cluster: vec![Sourced::new("cluster", Arc::new(Cluster))],
+        control: vec![Sourced::new("cluster", Arc::new(Control))],
         ..Providers::default()
     };
     let store = Arc::new(MemoryStore::default());
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_actions(Actions {
             restart_namespaces: vec!["web".into()],
+            ..Actions::default()
         })
         .with_audit(store.clone());
     let app = router(AppState {
@@ -174,13 +181,10 @@ async fn errors_are_typed() {
 #[tokio::test]
 async fn a_restart_comes_back_as_its_audit_event() {
     let url = serve().await;
-    let target = WorkloadRef {
-        namespace: "web".into(),
-        name: "site".into(),
-    };
+    let target = WorkloadRef::new("cluster", "web", "site");
     let viewer = client(&url, Some(VIEWER));
     let refused = viewer
-        .restart(WorkloadKind::Deployment, &target)
+        .restart(WorkloadKind::Service, &target)
         .await
         .unwrap();
     assert_eq!(refused.status, 403);
@@ -188,7 +192,7 @@ async fn a_restart_comes_back_as_its_audit_event() {
 
     let operator = client(&url, Some(OPERATOR));
     let done = operator
-        .restart(WorkloadKind::Deployment, &target)
+        .restart(WorkloadKind::Service, &target)
         .await
         .unwrap();
     assert_eq!(done.status, 200);

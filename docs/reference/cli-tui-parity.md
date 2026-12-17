@@ -30,6 +30,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/code` | `paapeos code` | TUI | module **code** |
 | `GET` | `/agents` | `paapeos agents` | TUI | module **agents** |
 | `GET` | `/infra` | `paapeos infra` | TUI | module **infra** |
+| `GET` | `/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/network` | `paapeos dns` | TUI | module **network** |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
@@ -69,6 +70,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/audit` | `paapeos audit` | Gap | no screen yet; paapeos audit |
 | `GET` | `/api/v1/history/{service}` | `paapeos history` | Gap | no screen yet; paapeos history |
 | `POST` | `/api/v1/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
+| `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
+| `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/api/v1/overview` | `paapeos status` | TUI | module **overview** |
 | `GET` | `/api/v1/apps` | `paapeos apps` | TUI | module **apps** |
 | `GET` | `/api/v1/media` | `paapeos media` | TUI | module **media** |
@@ -139,6 +142,6 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 
 ## Terminal interface keys and their commands
 
-`y` in the terminal interface copies the command that shows what is highlighted: `paapeos <module>` for a module, `paapeos restart <namespace>/<kind>/<name>` on a row that can restart. The confirmation dialog of the interface and the `[y/N]` question of `paapeos restart` are the same step; `--yes` skips the question on the command line only.
+`y` in the terminal interface copies the command that shows what is highlighted: `paapeos <module>` for a module, `paapeos restart <source>/<scope>/<kind>/<name>` on a row that can restart. The confirmation dialog of the interface and the `[y/N]` question of `paapeos restart` are the same step; `--yes` skips the question on the command line only.
 
 In the Pool tab, `Enter` on a machine or a task opens it, and `Esc` or `Backspace` comes back; `y` copies `paapeos pool`, `paapeos pool show <id>` or `paapeos tasks show <id>`. The tab draws the pool from its JSON (`/api/v1/pool/machines`, `/api/v1/tasks`), so it shows every task's state, why it waits, its current attempt, when each machine was last heard from and what the scheduler thought of every machine.

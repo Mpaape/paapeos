@@ -26,11 +26,17 @@ use serde_json::json;
 /// The header a browser session sends its CSRF token in, for the JSON API.
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
 
-/// What to restart, as the JSON API and the MCP tool take it.
+/// What to restart, as the JSON API and the MCP tool take it:
+/// `{source, scope, kind, name}`. A client of one source at a time may
+/// leave out `source` and write `namespace` for `scope`; the kind is
+/// neutral (`service`) or the older name (`Deployment`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RestartRequest {
-    pub(crate) namespace: String,
+    #[serde(default)]
+    pub(crate) source: String,
+    #[serde(alias = "namespace")]
+    pub(crate) scope: String,
     pub(crate) kind: String,
     pub(crate) name: String,
 }
@@ -41,19 +47,16 @@ impl RestartRequest {
             .kind
             .parse::<WorkloadKind>()
             .map_err(|e| e.to_string())?;
-        Ok((
-            kind,
-            WorkloadRef {
-                namespace: self.namespace,
-                name: self.name,
-            },
-        ))
+        Ok((kind, WorkloadRef::new(self.source, self.scope, self.name)))
     }
 }
 
 #[derive(Deserialize)]
 pub(crate) struct RestartForm {
-    namespace: String,
+    #[serde(default)]
+    source: String,
+    #[serde(alias = "namespace")]
+    scope: String,
     kind: String,
     name: String,
     #[serde(default)]
@@ -102,7 +105,7 @@ pub(crate) async fn api_restart(
         Err(problem) => {
             return error(
                 StatusCode::BAD_REQUEST,
-                &format!("expected {{\"namespace\", \"kind\", \"name\"}}: {problem}"),
+                &format!("expected {{\"source\", \"scope\", \"kind\", \"name\"}}: {problem}"),
             )
         }
     };
@@ -161,7 +164,8 @@ pub(crate) async fn form_restart(
         );
     };
     let request = RestartRequest {
-        namespace: form.namespace,
+        source: form.source,
+        scope: form.scope,
         kind: form.kind,
         name: form.name,
     };
@@ -238,11 +242,12 @@ pub(crate) async fn run_command(
 ) -> Ran {
     if let Command::RestartWorkload {
         kind,
-        namespace,
+        source,
+        scope,
         name,
     } = command
     {
-        let workload = WorkloadRef { namespace, name };
+        let workload = WorkloadRef::new(source, scope, name);
         let (status, tone, key, detail) =
             match state.service.restart(principal, kind, workload).await {
                 Ok(event) => {

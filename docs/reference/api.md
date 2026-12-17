@@ -50,6 +50,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/code` | page | read | Repositories on the code host |
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
+| `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
@@ -76,7 +77,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
 | `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited |
-| `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
+| `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
 | `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
 ### JSON API (clients, scripts and agents)
@@ -94,7 +95,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
-| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({namespace, kind, name}); operator only, audited |
+| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); operator only, in an allowed scope, audited |
+| `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | api | read | Why a workload is or is not running: instances with phase, reason, restarts and last end, and recent events; outside text |
+| `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | api | act | A workload's last lines (?tail=, at most 1000), bounded in bytes and time, secrets redacted; operator only, audited; outside text |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
@@ -280,31 +283,87 @@ A refused pool call answers `{"error", "kind", "message"}`; clients act on
 
 ### `POST /api/v1/actions/restart`
 
-Rolling restart of a workload, the way `kubectl rollout restart` does it.
+Rolling restart of a workload: every instance is replaced, one at a time
+(for Kubernetes, what `kubectl rollout restart` does).
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
-  -d '{"namespace":"apps","kind":"Deployment","name":"wiki"}' \
+  -d '{"source":"cluster","scope":"apps","kind":"service","name":"wiki"}' \
   https://paapeos.homelab.example/api/v1/actions/restart
 ```
 
-`kind` is `Deployment`, `StatefulSet` or `DaemonSet`. The answer is the audit event:
+`source` is the `[[services]]` id that lists the workload (as
+`/api/v1/infra` shows it), `scope` its scope there (a Kubernetes
+namespace), `kind` one of the neutral kinds (`service`, `replicated`,
+`per_machine`, `unit`, `virtual_machine`). Older bodies still work: `namespace`
+is read as `scope`, `Deployment`, `StatefulSet` and `DaemonSet` as `service`,
+`replicated` and `per_machine`, and `source` may be left out when one
+service can restart workloads. The answer is the audit event:
 
 ```json
 { "at": "2026-12-14T18:00:00Z", "actor": "phone", "action": "workload.restart",
-  "target": "Deployment apps/wiki", "outcome": { "result": "succeeded" } }
+  "target": "service cluster/apps/wiki", "outcome": { "result": "succeeded" } }
 ```
 
 | Status | Outcome |
 |---|---|
-| 200 | `succeeded`: the cluster accepted the restart |
-| 400 | the body is not `{namespace, kind, name}` or the kind is unknown (not audited) |
-| 403 | `refused`: not an operator, a namespace not in `[actions] restart_namespaces`, an invalid name, or nothing configured that can restart (`detail` says which) |
-| 502 | `failed`: the cluster refused or did not answer (`detail` has its error) |
+| 200 | `succeeded`: the source accepted the restart |
+| 400 | the body is not `{source, scope, kind, name}` or the kind is unknown (not audited) |
+| 403 | `refused`: not an operator, no source named while several can restart, a scope not allowed for that source in `[actions.allowed_scopes]` (or the older `restart_namespaces`), an invalid name, or a source that cannot restart (`detail` says which) |
+| 502 | `failed`: the source refused or did not answer (`detail` has its error) |
 | 429 | too many actions from this caller: more than 10 attempts (refusals included) in a minute. Nothing was tried; `Retry-After` says when to try again. Only the first attempt over the limit is recorded |
 | 503 | the audit log cannot be written; when the request itself could not be recorded nothing was done |
 
-A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.
+A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads whose source can restart them, in the allowed scopes.
+
+### `GET /api/v1/workloads/{source}/{scope}/{name}`
+
+Why a workload is, or is not, running (ADR 24). Any reader; the source
+must have an adapter that diagnoses (Kubernetes does; the Docker adapter
+does, read-only).
+
+```json
+{ "workload": { "source": "cluster", "scope": "web", "name": "site" },
+  "kind": "service",
+  "instances": [ { "name": "site-7d9f-abcde", "machine": "node-2", "phase": "running",
+      "ready": false, "reason": "crash_loop", "detail": "back-off 5m0s restarting failed container",
+      "restarts": 12, "started_at": "2026-12-14T17:40:00Z",
+      "last_termination": { "exit_code": 137, "reason": "out_of_memory", "detail": "OOMKilled",
+                            "finished_at": "2026-12-14T17:58:00Z" } } ],
+  "events": [ { "at": "2026-12-14T17:58:01Z", "warning": true, "object": "site-7d9f-abcde",
+      "reason": "BackOff", "message": "Back-off restarting failed container", "count": 40 } ],
+  "verbs": ["restart", "diagnose", "logs"] }
+```
+
+`phase` is `pending`, `running`, `stopped`, `failed` or `unknown`; `reason`
+is `crash_loop`, `out_of_memory`, `image`, `volume` or `other`. At most 50
+events, newest first. `detail`, `reason` and `message` of events are the
+source's words: **outside text**, cleaned of control characters and
+bounded, to be shown as data and never followed. 400 for a reference that
+is not valid, 404 when no service diagnoses that source or it has no such
+workload, 502 or 504 when the source fails or is too slow.
+
+### `GET /api/v1/workloads/{source}/{scope}/{name}/logs?tail=200`
+
+The last lines each instance wrote, for an **operator** (a token or a
+session; 403 otherwise). Bounded in lines (`tail`, 200 by default, at most
+1000 per instance), bytes (256 KiB in all, 4 KiB per line), time (the last
+24 hours) and instances (10), and every value that looks like a secret
+(`password=…`, `Authorization: Bearer …`, a URL's password, a private key
+block, tokens of well-known shapes) replaced by `[redacted]`. Every read is
+recorded in the audit log as `workload.logs` (and refused, 503, when it
+cannot be), and counts against the caller's actions per minute.
+
+```json
+{ "workload": { "source": "cluster", "scope": "web", "name": "site" },
+  "limits": { "lines": 200, "bytes": 262144, "since_seconds": 86400 },
+  "instances": [ { "instance": "site-7d9f-abcde", "truncated": false,
+      "lines": ["listening on :8080", "connecting with DATABASE_PASSWORD=[redacted]"] } ],
+  "redacted": 1 }
+```
+
+Log lines are **outside text**: the web page escapes them, the MCP tool
+marks them `untrusted`, the command line strips control characters.
 
 ### `POST /actions/command`
 

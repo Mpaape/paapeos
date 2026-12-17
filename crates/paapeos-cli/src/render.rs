@@ -224,14 +224,12 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
             let action = match command {
                 Command::RestartWorkload {
                     kind,
-                    namespace,
+                    source,
+                    scope,
                     name,
                 } => Some(LineAction::Restart {
                     kind: *kind,
-                    workload: WorkloadRef {
-                        namespace: namespace.clone(),
-                        name: name.clone(),
-                    },
+                    workload: WorkloadRef::new(source, scope, name),
                 }),
                 _ => None,
             };
@@ -600,8 +598,9 @@ mod tests {
                             Cell::Command {
                                 label: "Restart".into(),
                                 command: Command::RestartWorkload {
-                                    kind: WorkloadKind::Deployment,
-                                    namespace: "web".into(),
+                                    kind: WorkloadKind::Service,
+                                    source: "cluster".into(),
+                                    scope: "web".into(),
                                     name: "site".into(),
                                 },
                             },
@@ -682,8 +681,8 @@ Vault
                 _ => None,
             })
             .unwrap();
-        assert_eq!(restart.0, WorkloadKind::Deployment);
-        assert_eq!(restart.1.to_string(), "web/site");
+        assert_eq!(restart.0, WorkloadKind::Service);
+        assert_eq!(restart.1.to_string(), "cluster/web/site");
         assert!(lines
             .iter()
             .any(|line| line.action == Some(LineAction::Open(Module::Storage))));

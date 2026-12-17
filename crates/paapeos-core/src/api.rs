@@ -16,7 +16,9 @@ use crate::model::{
     Health, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool,
     Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
 };
+use crate::section::SourceOutcome;
 use crate::service::ServiceStatus;
+use crate::workload::WorkloadSuggestion;
 use crate::Section;
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +50,9 @@ pub enum AttentionKind {
     Job,
     /// A storage pool that is not online, or a disk whose SMART check failed.
     Storage,
+    /// A workload whose instances are not running well; the item points
+    /// at what to do.
+    Workload,
     /// A kind this build does not know, sent by a newer server. The kernel
     /// never uses it.
     #[serde(other)]
@@ -67,6 +72,7 @@ impl AttentionKind {
             AttentionKind::Provider => "attention.provider",
             AttentionKind::Job => "attention.job",
             AttentionKind::Storage => "attention.storage",
+            AttentionKind::Workload => "attention.workload",
             AttentionKind::Other => "attention.other",
         }
     }
@@ -85,6 +91,9 @@ pub struct Attention {
     pub detail: String,
     /// The module where it can be looked at.
     pub module: Module,
+    /// For a workload: which one, why, and the suggested action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<WorkloadSuggestion>,
 }
 
 /// How many health checks pass, out of how many.
@@ -109,6 +118,10 @@ pub struct Overview {
     pub machines: Section<Vec<Machine>>,
     /// Every app with whether it answers.
     pub apps: Section<Vec<App>>,
+    /// How each source answered, when the parts above join several
+    /// services; one failing source does not hide the others (ADR 24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceOutcome>,
 }
 
 /// What every configured DNS server answers for every name that matters.
@@ -129,6 +142,10 @@ pub struct Network {
     pub load_balancers: Section<Vec<LoadBalancer>>,
     /// HTTP routes into the cluster.
     pub ingresses: Section<Vec<IngressRoute>>,
+    /// How each source answered, when the parts above join several
+    /// services; one failing source does not hide the others (ADR 24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceOutcome>,
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.
@@ -138,10 +155,14 @@ pub struct Infra {
     pub machines: Section<Vec<Machine>>,
     /// The cluster's nodes.
     pub nodes: Section<Vec<ClusterNode>>,
-    /// Deployments and stateful sets, with their replicas.
+    /// Every workload of every source, with its instances.
     pub workloads: Section<Vec<Workload>>,
     /// Scheduled jobs (backups, repairs) and failed runs.
     pub jobs: Section<Jobs>,
+    /// How each source answered, when the parts above join several
+    /// services; one failing source does not hide the others (ADR 24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceOutcome>,
 }
 
 /// The storage module: file systems, pools, disks, claims and volumes.
@@ -157,6 +178,10 @@ pub struct Storage {
     pub claims: Section<Vec<VolumeClaim>>,
     /// Replicated volumes, such as Longhorn's.
     pub volumes: Section<Vec<Volume>>,
+    /// How each source answered, when the parts above join several
+    /// services; one failing source does not hide the others (ADR 24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceOutcome>,
 }
 
 /// The monitoring module: firing alerts and health checks.
@@ -166,6 +191,10 @@ pub struct Monitoring {
     pub alerts: Section<Vec<Alert>>,
     /// Health checks, failing first.
     pub checks: Section<Vec<Check>>,
+    /// How each source answered, when the parts above join several
+    /// services; one failing source does not hide the others (ADR 24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceOutcome>,
 }
 
 /// One model server or hub, the models it lists and what it is fetching.

@@ -15,6 +15,7 @@ pub mod sections;
 pub mod service;
 pub mod session;
 pub mod strict;
+pub mod workload;
 
 pub use section::Section;
 

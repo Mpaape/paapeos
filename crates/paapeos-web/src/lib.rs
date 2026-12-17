@@ -597,6 +597,8 @@ mod pool_page_tests;
 mod apps_tests;
 #[cfg(test)]
 mod comms_tests;
+#[cfg(test)]
+mod workloads_tests;
 
 #[cfg(test)]
 mod tests {
@@ -719,7 +721,13 @@ mod tests {
     async fn mcp_lists_every_tool_and_each_one_answers() {
         let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#).await;
         let tools = json["result"]["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), mcp::TOOLS.len() + 1 + mcp::PERSON_TOOLS.len());
+        // The read tools, the restart, the workload diagnosis, the person tools.
+        assert_eq!(tools.len(), mcp::TOOLS.len() + 2 + mcp::PERSON_TOOLS.len());
+        let diagnose = tools
+            .iter()
+            .find(|tool| tool["name"] == mcp::WORKLOAD_TOOL)
+            .expect("the diagnosis tool is listed");
+        assert_eq!(diagnose["annotations"]["readOnlyHint"], true);
         let restart = tools
             .iter()
             .find(|tool| tool["name"] == mcp::RESTART_TOOL)
@@ -1123,7 +1131,7 @@ mod tests {
     #[tokio::test]
     async fn a_slow_page_says_it_is_loading_and_asks_again() {
         let providers = Providers {
-            machines: Some(Arc::new(Slow)),
+            machines: vec![paapeos_core::ports::Sourced::new("metrics", Arc::new(Slow))],
             ..Providers::default()
         };
         let app = router(AppState {

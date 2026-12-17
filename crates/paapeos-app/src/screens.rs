@@ -12,19 +12,20 @@ use crate::{
 use paapeos_core::model::{
     Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, IngressRoute, Jobs,
     LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal, Requests,
-    VolumeClaim, Wanted, Workload, WorkloadKind,
+    VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Tone,
 };
-use paapeos_core::section::Failure;
+use paapeos_core::section::{Failure, SourceOutcome};
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub mod pool;
+pub mod workload;
 
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
@@ -240,6 +241,19 @@ fn up_or_down(up: bool) -> Health {
 }
 
 fn attention_card(tx: &Texts, item: &Attention) -> Card {
+    if let Some(suggestion) = &item.suggestion {
+        return Card {
+            eyebrow: Some(tx.t(item.kind.text_key())),
+            title: item.title.clone(),
+            lines: vec![
+                tx.t(suggestion.reason.text_key()),
+                tx.t(suggestion.action.text_key()),
+            ],
+            status: Some(tx.status(item.severity)),
+            url: Some(suggestion.workload.page_path()),
+            ..Card::default()
+        };
+    }
     Card {
         eyebrow: Some(tx.t(item.kind.text_key())),
         title: if item.kind == AttentionKind::Provider {
@@ -349,6 +363,7 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
 ///     checks: Section::NotConfigured,
 ///     machines: Section::Ready(Vec::new()),
 ///     apps: Section::Ready(Vec::new()),
+///     sources: Vec::new(),
 /// };
 /// let screen = overview(&tx, &data);
 /// assert_eq!(screen.module, Module::Overview);
@@ -848,6 +863,7 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
     let mut blocks = blocks;
     blocks.extend(load_balancers_block(tx, &data.load_balancers));
     blocks.extend(ingresses_block(tx, &data.ingresses));
+    blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Network, blocks)
 }
 
@@ -973,13 +989,19 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
                 return tx.empty(title);
             }
             let actions = workloads.iter().any(restartable);
-            let mut columns = vec![
-                Column::text(tx.t("infra.name")),
-                Column::text(tx.t("infra.namespace")),
+            let several = workloads
+                .iter()
+                .any(|workload| workload.source != workloads[0].source);
+            let mut columns = vec![Column::text(tx.t("infra.name"))];
+            if several {
+                columns.push(Column::text(tx.t("infra.source")));
+            }
+            columns.extend([
+                Column::text(tx.t("infra.scope")),
                 Column::text(tx.t("infra.kind")),
                 Column::number(tx.t("infra.ready")),
                 Column::text(tx.t("infra.state")),
-            ];
+            ]);
             if actions {
                 columns.push(Column::text(tx.t("infra.actions")));
             }
@@ -990,13 +1012,19 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
                 rows: workloads
                     .iter()
                     .map(|workload| {
-                        let mut row = vec![
-                            Cell::text(workload.name.as_str()),
-                            Cell::text(workload.namespace.as_str()),
-                            Cell::text(workload.kind.as_str()),
+                        let page = workload
+                            .can(WorkloadVerb::Diagnose)
+                            .then(|| workload.reference().page_path());
+                        let mut row = vec![Cell::link(workload.name.as_str(), page.as_deref())];
+                        if several {
+                            row.push(Cell::text(workload.source.as_str()));
+                        }
+                        row.extend([
+                            Cell::text(workload.scope.as_str()),
+                            Cell::text(tx.t(workload.kind.text_key())),
                             Cell::text(format!("{}/{}", workload.ready, workload.desired)),
                             tx.status_cell(workload.health()),
-                        ];
+                        ]);
                         if actions {
                             row.push(restart_cell(tx, workload, restartable));
                         }
@@ -1008,6 +1036,7 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
     );
     let mut blocks = vec![machines_block(tx, &data.machines), nodes, workloads];
     blocks.extend(jobs_blocks(tx, &data.jobs));
+    blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Infra, blocks)
 }
 
@@ -1102,17 +1131,40 @@ fn jobs_blocks(tx: &Texts, data: &Section<Jobs>) -> Vec<Block> {
 }
 
 fn restart_cell(tx: &Texts, workload: &Workload, restartable: &dyn Fn(&Workload) -> bool) -> Cell {
-    match workload.kind.parse::<WorkloadKind>() {
-        Ok(kind) if restartable(workload) => Cell::Command {
+    if WorkloadKind::ALL.contains(&workload.kind) && restartable(workload) {
+        Cell::Command {
             label: tx.t("action.restart"),
             command: Command::RestartWorkload {
-                kind,
-                namespace: workload.namespace.clone(),
+                kind: workload.kind,
+                source: workload.source.clone(),
+                scope: workload.scope.clone(),
                 name: workload.name.clone(),
             },
-        },
-        _ => Cell::Empty,
+        }
+    } else {
+        Cell::Empty
     }
+}
+
+/// A notice for each source that failed while others of the same part
+/// answered: what failed altogether is said by the part itself (ADR 24).
+fn source_failures(tx: &Texts, sources: &[SourceOutcome]) -> Vec<Block> {
+    sources
+        .iter()
+        .filter_map(|outcome| {
+            let failure = outcome.section.failure()?;
+            let others = sources
+                .iter()
+                .any(|other| other.part == outcome.part && other.section.ready().is_some());
+            others.then(|| Block::Notice {
+                title: format!("{} · {}", outcome.source, outcome.part),
+                tone: Tone::Failed,
+                text: tx.t("state.failed"),
+                detail: None,
+                code: Some(failure.message.clone()),
+            })
+        })
+        .collect()
 }
 
 /// The storage screen: file systems, pools, disks, claims and volumes.
@@ -1204,6 +1256,7 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
     blocks.extend(disks_block(tx, &data.disks));
     blocks.extend(claims_block(tx, &data.claims));
     blocks.push(volumes);
+    blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Storage, blocks)
 }
 
@@ -1405,6 +1458,7 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
             }
         }
     }
+    blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Monitoring, blocks)
 }
 
@@ -1833,6 +1887,7 @@ mod tests {
                         checks: Section::<CheckSummary>::NotConfigured,
                         machines: Section::NotConfigured,
                         apps: Section::NotConfigured,
+                        sources: Vec::new(),
                     },
                 ),
                 apps(tx, &Section::NotConfigured),
@@ -1853,6 +1908,7 @@ mod tests {
                         dns: Section::<Dns>::NotConfigured,
                         load_balancers: Section::NotConfigured,
                         ingresses: Section::NotConfigured,
+                        sources: Vec::new(),
                     },
                 ),
                 infra(
@@ -1862,6 +1918,7 @@ mod tests {
                         nodes: Section::NotConfigured,
                         workloads: Section::NotConfigured,
                         jobs: Section::NotConfigured,
+                        sources: Vec::new(),
                     },
                     &|_| false,
                 ),
@@ -1873,6 +1930,7 @@ mod tests {
                         disks: Section::NotConfigured,
                         claims: Section::NotConfigured,
                         volumes: Section::NotConfigured,
+                        sources: Vec::new(),
                     },
                 ),
                 monitoring(
@@ -1880,6 +1938,7 @@ mod tests {
                     &Monitoring {
                         alerts: Section::NotConfigured,
                         checks: Section::NotConfigured,
+                        sources: Vec::new(),
                     },
                 ),
                 machine_learning(
@@ -1963,6 +2022,7 @@ mod tests {
                         }),
                         machines: Section::NotConfigured,
                         apps: Section::NotConfigured,
+                        sources: Vec::new(),
                     },
                 )
             });
@@ -2159,6 +2219,7 @@ mod tests {
                     disks: Section::Ready(Vec::new()),
                     claims: Section::Ready(vec![claim]),
                     volumes: Section::NotConfigured,
+                    sources: Vec::new(),
                 },
             )
         });
@@ -2198,6 +2259,7 @@ mod tests {
                     nodes: Section::NotConfigured,
                     workloads: Section::NotConfigured,
                     jobs: Section::Ready(jobs),
+                    sources: Vec::new(),
                 },
                 &|_| false,
             )
@@ -2224,6 +2286,7 @@ mod tests {
                         ports: vec!["53/UDP".to_string()],
                     }]),
                     ingresses: Section::Failed("kubernetes: HTTP 403".into()),
+                    sources: Vec::new(),
                 },
             )
         });

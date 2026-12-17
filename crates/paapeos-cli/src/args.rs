@@ -153,12 +153,27 @@ pub enum Command {
     Ping,
     /// Rolling restart of a workload. Asks first; operator token only; audited.
     Restart {
-        /// `namespace/kind/name`, such as `web/deployment/site`.
-        #[arg(value_parser = parse_target, value_name = "NS/KIND/NAME")]
+        /// `source/scope/kind/name`, such as `cluster/web/service/site`;
+        /// `scope/kind/name` when one source can restart workloads.
+        #[arg(value_parser = parse_target, value_name = "SOURCE/SCOPE/KIND/NAME")]
         target: Target,
         /// Do not ask for confirmation.
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+    /// Why a workload is, or is not, running: its instances, their reasons
+    /// and its recent events; with `--logs`, its last lines (operator token
+    /// only; audited). What the workload wrote is shown as data.
+    Workload {
+        /// `source/scope/name`, as `paapeos infra` lists it.
+        #[arg(value_parser = parse_workload, value_name = "SOURCE/SCOPE/NAME")]
+        workload: WorkloadRef,
+        /// Also read its last lines.
+        #[arg(long)]
+        logs: bool,
+        /// How many of the last lines (at most 1000; 200 by default).
+        #[arg(long, requires = "logs")]
+        tail: Option<usize>,
     },
     /// Call one MCP tool, for agents that cannot speak MCP. Without a tool,
     /// list the tools and what they take.
@@ -871,48 +886,65 @@ pub fn parse_tab(text: &str) -> Result<Tab, String> {
 pub struct Target {
     /// Its kind.
     pub kind: WorkloadKind,
-    /// Its namespace and name.
+    /// Its source, scope and name; the source is empty when the target did
+    /// not name one.
     pub workload: WorkloadRef,
 }
 
 impl std::fmt::Display for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.workload.source.is_empty() {
+            write!(f, "{}/", self.workload.source)?;
+        }
         write!(
             f,
             "{}/{}/{}",
-            self.workload.namespace,
-            self.kind.as_str().to_ascii_lowercase(),
+            self.workload.scope,
+            self.kind.as_str(),
             self.workload.name
         )
     }
 }
 
-/// Reads `namespace/kind/name`.
+/// Reads `source/scope/kind/name`, or `scope/kind/name` when one source
+/// can restart workloads. The kind is neutral (`service`) or the older
+/// name (`deployment`).
 ///
 /// # Errors
 ///
-/// A sentence for people when the text has not three parts or the kind is
-/// not a workload that can restart.
+/// A sentence for people when the text has not three or four parts, a part
+/// is empty, or the kind is not a workload kind.
 pub fn parse_target(text: &str) -> Result<Target, String> {
     let parts: Vec<&str> = text.split('/').collect();
-    let [namespace, kind, name] = parts.as_slice() else {
-        return Err(format!(
-            "{text:?}: expected namespace/kind/name, such as web/deployment/site"
-        ));
+    let (source, scope, kind, name) = match parts.as_slice() {
+        [scope, kind, name] => ("", *scope, *kind, *name),
+        [source, scope, kind, name] if !source.is_empty() => (*source, *scope, *kind, *name),
+        _ => {
+            return Err(format!(
+                "{text:?}: expected source/scope/kind/name, such as cluster/web/service/site"
+            ))
+        }
     };
-    if namespace.is_empty() || name.is_empty() {
-        return Err(format!(
-            "{text:?}: the namespace and the name cannot be empty"
-        ));
+    if scope.is_empty() || name.is_empty() {
+        return Err(format!("{text:?}: the scope and the name cannot be empty"));
     }
     let kind = kind.parse::<WorkloadKind>().map_err(|e| e.to_string())?;
     Ok(Target {
         kind,
-        workload: WorkloadRef {
-            namespace: (*namespace).to_string(),
-            name: (*name).to_string(),
-        },
+        workload: WorkloadRef::new(source, scope, name),
     })
+}
+
+/// Reads `source/scope/name`.
+///
+/// # Errors
+///
+/// A sentence for people when the text is not three valid parts.
+pub fn parse_workload(text: &str) -> Result<WorkloadRef, String> {
+    text.parse::<WorkloadRef>()
+        .ok()
+        .filter(WorkloadRef::is_valid)
+        .ok_or_else(|| format!("{text:?}: expected source/scope/name, such as cluster/web/site"))
 }
 
 /// Reads a module's slug.
@@ -1003,8 +1035,18 @@ mod tests {
             panic!("not restart");
         };
         assert!(yes);
-        assert_eq!(target.kind, WorkloadKind::Deployment);
-        assert_eq!(target.to_string(), "web/deployment/site");
+        assert_eq!(target.kind, WorkloadKind::Service);
+        assert_eq!(target.to_string(), "web/service/site");
+        let named = parse_target("lab/web/per_machine/agent").unwrap();
+        assert_eq!(named.workload, WorkloadRef::new("lab", "web", "agent"));
+        assert_eq!(named.to_string(), "lab/web/per_machine/agent");
+        assert!(parse_target("/web/service/site").is_err());
+        assert_eq!(
+            parse_workload("lab/web/site").unwrap(),
+            WorkloadRef::new("lab", "web", "site")
+        );
+        assert!(parse_workload("lab/../site").is_err());
+        assert!(parse_workload("web/site").is_err());
         assert!(parse_target("web/site").is_err());
         assert!(parse_target("web/pod/site").is_err());
         assert!(parse_target("/deployment/site").is_err());

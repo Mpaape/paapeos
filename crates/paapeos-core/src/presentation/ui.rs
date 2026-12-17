@@ -278,12 +278,17 @@ pub enum Cell {
 #[serde(tag = "action", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Command {
-    /// Restart a cluster workload, one replica at a time.
+    /// Restart a workload, one instance at a time.
     RestartWorkload {
         /// Its kind.
         kind: WorkloadKind,
-        /// Its namespace.
-        namespace: String,
+        /// The service that reports it; empty from an older server, which
+        /// had one source.
+        #[serde(default)]
+        source: String,
+        /// Its scope (`namespace` from an older server).
+        #[serde(alias = "namespace")]
+        scope: String,
         /// Its name.
         name: String,
     },
@@ -692,8 +697,9 @@ mod tests {
                         Cell::Command {
                             label: "Restart".to_string(),
                             command: Command::RestartWorkload {
-                                kind: WorkloadKind::Deployment,
-                                namespace: "web".to_string(),
+                                kind: WorkloadKind::Service,
+                                source: "cluster".to_string(),
+                                scope: "web".to_string(),
                                 name: "site".to_string(),
                             },
                         },
@@ -944,7 +950,17 @@ mod tests {
         let command = &json["blocks"][1]["rows"][0][7];
         assert_eq!(command["type"], "command");
         assert_eq!(command["command"]["action"], "restart_workload");
-        assert_eq!(command["command"]["kind"], "Deployment");
+        assert_eq!(command["command"]["kind"], "service");
+        assert_eq!(command["command"]["source"], "cluster");
+        assert_eq!(command["command"]["scope"], "web");
+        // A command from an older server, with its namespace, still reads.
+        let older: Command = serde_json::from_value(serde_json::json!({
+            "action": "restart_workload", "kind": "Deployment", "namespace": "web", "name": "site"
+        }))
+        .unwrap();
+        assert!(
+            matches!(older, Command::RestartWorkload { kind: WorkloadKind::Service, ref scope, .. } if scope == "web")
+        );
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");
