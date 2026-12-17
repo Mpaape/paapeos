@@ -135,12 +135,20 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             let path = format!("api/v1/ui/{}", module.slug());
             module_view(&client, *module, &path, &mut ctx).await
         }
-        Command::Topology => {
+        Command::Topology { view } => {
+            let query = view
+                .as_ref()
+                .map(|v| format!("?view={v}"))
+                .unwrap_or_default();
             if ctx.json {
-                let graph = client.get_json("api/v1/infra/topology").await?;
+                let graph = client
+                    .get_json(&format!("api/v1/infra/topology{query}"))
+                    .await?;
                 return ctx.json_value(&graph);
             }
-            let screen = client.get("api/v1/ui/infra/topology").await?;
+            let screen = client
+                .get(&format!("api/v1/ui/infra/topology{query}"))
+                .await?;
             ctx.lines(&render::screen(&screen))
         }
         Command::Inventory => inventory(&client, &mut ctx).await,

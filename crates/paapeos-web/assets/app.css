@@ -412,6 +412,8 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   .nav-link[aria-current="page"] { outline: 2px solid CanvasText; }
 }
 
+.map-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-4) 0; }
+.map-tabs .chip[aria-current] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .topology .map-bar { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; color: var(--soft); overflow-wrap: anywhere; }
 .topology .map-bar strong { color: var(--ink); }
 .topology .map-bar .button { margin-inline-start: auto; }

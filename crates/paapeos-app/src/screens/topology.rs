@@ -41,6 +41,8 @@ pub fn screen(tx: &Texts, map: &Topology) -> Screen {
                     "topology.to",
                     "topology.port",
                     "topology.label",
+                    "topology.layer",
+                    "infra.source",
                 ]),
                 rows: map
                     .links
@@ -53,7 +55,19 @@ pub fn screen(tx: &Texts, map: &Topology) -> Screen {
                             Cell::optional(l.from_port.as_deref()),
                             Cell::text(&l.to),
                             Cell::optional(l.to_port.as_deref()),
-                            Cell::optional(l.label.as_deref()),
+                            if l.source.is_some() {
+                                Cell::text(
+                                    tx.known("topology.edge", l.label.as_deref().unwrap_or("")),
+                                )
+                            } else {
+                                Cell::optional(l.label.as_deref())
+                            },
+                            Cell::text(tx.known("topology.view", l.layer.slug())),
+                            Cell::text(
+                                l.source
+                                    .clone()
+                                    .unwrap_or_else(|| tx.t("topology.declared")),
+                            ),
                         ]
                     })
                     .collect(),
@@ -68,6 +82,7 @@ pub fn screen(tx: &Texts, map: &Topology) -> Screen {
                 "cli.col.role",
                 "topology.runs",
                 "infra.state",
+                "infra.source",
             ]),
             rows: map
                 .devices
@@ -76,11 +91,18 @@ pub fn screen(tx: &Texts, map: &Topology) -> Screen {
                     vec![
                         Cell::text(&d.name),
                         Cell::optional(d.address.as_deref()),
-                        Cell::optional(d.role.as_deref()),
+                        Cell::text(
+                            d.role
+                                .clone()
+                                .unwrap_or_else(|| tx.known("topology.kind", &d.kind)),
+                        ),
                         Cell::Tags {
                             tags: d.runs.clone(),
                         },
                         tx.status_cell(d.health),
+                        Cell::Tags {
+                            tags: d.sources.iter().cloned().collect(),
+                        },
                     ]
                 })
                 .collect(),

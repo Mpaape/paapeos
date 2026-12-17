@@ -65,21 +65,38 @@ pub(crate) async fn api_services(State(state): State<Shared>) -> Json<Vec<Servic
     Json(state.service.services().await)
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Projection {
+    view: Option<paapeos_core::topology::Layer>,
+}
+
+impl Projection {
+    async fn load(self, state: &Shared) -> paapeos_core::topology::Topology {
+        let mut map = state.service.topology(&state.config).await;
+        if let Some(layer) = self.view {
+            map.select(layer);
+        }
+        map
+    }
+}
+
 /// The observed and declared infrastructure graph.
 pub(crate) async fn topology(
     State(state): State<Shared>,
+    Query(filter): Query<Projection>,
 ) -> Json<paapeos_core::topology::Topology> {
-    Json(state.service.topology(&state.config).await)
+    Json(filter.load(&state).await)
 }
 
 pub(crate) async fn topology_screen(
+    Query(filter): Query<Projection>,
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Json<paapeos_core::presentation::ui::Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
     let tx = state.texts(lang, caller.principal.as_ref());
-    let map = state.service.topology(&state.config).await;
+    let map = filter.load(&state).await;
     Json(paapeos_app::screens::topology::screen(&tx, &map))
 }
 

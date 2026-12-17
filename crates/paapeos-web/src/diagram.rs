@@ -5,7 +5,7 @@ use crate::{percent_encode, views::Ctx};
 use maud::{html, Markup};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::TextKey;
-use paapeos_core::topology::{Device, Link, Topology};
+use paapeos_core::topology::{Device, Layer, Link, Topology};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const STEP: usize = 262;
@@ -139,9 +139,16 @@ fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
         Health::Down => "#ff8d87",
         Health::Unknown => "#aabbcf",
     };
-    let role = d.role.as_deref().unwrap_or_default();
+    let role = d
+        .role
+        .as_deref()
+        .unwrap_or_else(|| cx.i18n.known(cx.lang, "topology.kind", &d.kind));
     let addr = d.address.as_deref().unwrap_or_default();
-    let runs = d.runs.join(" · ");
+    let runs = if d.runs.is_empty() {
+        d.sources.iter().cloned().collect::<Vec<_>>().join(" · ")
+    } else {
+        d.runs.join(" · ")
+    };
     let status = cx.t(d.health.text_key());
     html! {
         g transform=(format!("translate({} {})", p.x - 119, p.y)) {
@@ -153,7 +160,7 @@ fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
                 rect y="11" width="19" height="7" rx="2" {}
                 path d="M4 3.5h3 M4 14.5h3" {}
             }
-            text x="44" y="28" font-size="16" font-weight="700" fill="#f5faff" { (short(&d.name, 19)) }
+            text x="44" y="28" font-size="16" font-weight="700" fill="#f5faff" { (short(&d.caption, 19)) }
             text x="15" y="52" font-size="13" fill="#d1e1ef" { (short(&[role,addr].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "), 29)) }
             text x="15" y="73" font-size="12" fill="#a4b9ce" { (short(&runs, 31)) }
             circle cx="19" cy="96" r="4" fill=(colour) {}
@@ -162,7 +169,14 @@ fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
     }
 }
 
-fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> (Markup, Markup) {
+fn wire(
+    cx: &Ctx,
+    link: &Link,
+    index: usize,
+    mut a: Point,
+    mut b: Point,
+    lane: usize,
+) -> (Markup, Markup) {
     let colours = ["#52d6c6", "#88b5ff", "#ffa980", "#c1a0ff", "#f6d365"];
     let colour = colours[index % colours.len()];
     let mut ports = [
@@ -194,6 +208,11 @@ fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> (
         )
     };
     let label = link.label.as_deref().unwrap_or("");
+    let label = if link.source.is_some() {
+        cx.i18n.known(cx.lang, "topology.edge", label)
+    } else {
+        label
+    };
     let detail = if ports == ["", ""] {
         label.to_owned()
     } else {
@@ -209,7 +228,7 @@ fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> (
     let line = html! { path d=(path) stroke=(colour) stroke-width="2.5" fill="none" {} };
     let badge = html! {
         g {
-            title { (link.from) " " (link.from_port.as_deref().unwrap_or("")) " — " (label) " — " (link.to) " " (link.to_port.as_deref().unwrap_or("")) }
+            title { (link.source.as_deref().unwrap_or_else(||cx.t("topology.declared"))) " · " (link.from) " " (link.from_port.as_deref().unwrap_or("")) " — " (label) " — " (link.to) " " (link.to_port.as_deref().unwrap_or("")) }
             rect x=(x-half) y=(y-11) width=(half*2) height="22" rx="8" fill="#0c1c2b" stroke=(colour) {}
             text x=(x) y=(y+4) font-family="monospace" font-size="12" fill=(colour) text-anchor="middle" { (caption.trim_end()) }
         }
@@ -218,7 +237,13 @@ fn wire(link: &Link, index: usize, mut a: Point, mut b: Point, lane: usize) -> (
 }
 
 /// A standalone download contains no links back to the installation.
-pub(crate) fn draw(cx: &Ctx, map: &Topology, focus: Option<&str>, standalone: bool) -> Markup {
+pub(crate) fn draw(
+    cx: &Ctx,
+    map: &Topology,
+    focus: Option<&str>,
+    view: Option<Layer>,
+    standalone: bool,
+) -> Markup {
     let Layout {
         points,
         width,
@@ -227,6 +252,9 @@ pub(crate) fn draw(cx: &Ctx, map: &Topology, focus: Option<&str>, standalone: bo
         lateral,
     } = layout(map, focus);
     // Draw every cable first so another cable can never obscure a label.
+    let query = view
+        .map(|v| format!("&view={}", v.slug()))
+        .unwrap_or_default();
     let mut lanes = BTreeMap::<_, usize>::new();
     let (lines, badges): (Vec<_>, Vec<_>) = map
         .links
@@ -245,7 +273,7 @@ pub(crate) fn draw(cx: &Ctx, map: &Topology, focus: Option<&str>, standalone: bo
             let lane = lanes
                 .entry(key)
                 .or_insert_with(|| if a.y == b.y { lateral[&a.y] } else { 0 });
-            let parts = wire(link, i, a, b, *lane);
+            let parts = wire(cx, link, i, a, b, *lane);
             *lane += 1;
             parts
         })
@@ -270,7 +298,7 @@ pub(crate) fn draw(cx: &Ctx, map: &Topology, focus: Option<&str>, standalone: bo
                 @if standalone {
                     (content)
                 } @else {
-                    a href=(format!("/infra/topology?node={}",percent_encode(&d.name))) { (content) }
+                    a href=(format!("/infra/topology?node={}{query}",percent_encode(&d.name))) { (content) }
                 }
             }
         }

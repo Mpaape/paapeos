@@ -8,11 +8,13 @@ use axum::Extension;
 use maud::html;
 use paapeos_app::screens::topology;
 use paapeos_core::model::Module;
+use paapeos_core::topology::Layer;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub(crate) struct Options {
     node: Option<String>,
+    view: Option<Layer>,
     #[serde(default)]
     svg: bool,
 }
@@ -26,6 +28,25 @@ pub(crate) async fn show(
     let cx = state.ctx(&headers, &caller, Some(Module::Infra));
     let tx = state.texts(cx.lang, caller.principal.as_ref());
     let mut map = state.service.topology(&state.config).await;
+    let view = options.view;
+    let tabs: Vec<_> = Layer::ALL
+        .into_iter()
+        .map(|layer| {
+            let count = map
+                .devices
+                .iter()
+                .filter(|d| d.layers.contains(&layer))
+                .count();
+            (layer, count)
+        })
+        .collect();
+    if let Some(layer) = view {
+        map.select(layer);
+    }
+    let reset = view.map_or_else(
+        || "/infra/topology".to_owned(),
+        |l| format!("?view={}", l.slug()),
+    );
     let focus = options.node.as_deref();
     if focus.is_some_and(|name| !map.focus(name)) {
         return (StatusCode::NOT_FOUND, cx.t("topology.missing").to_owned()).into_response();
@@ -43,13 +64,15 @@ pub(crate) async fn show(
                 ),
                 (header::CACHE_CONTROL, "no-store"),
             ],
-            diagram::draw(&cx, &map, focus, true).into_string(),
+            diagram::draw(&cx, &map, focus, view, true).into_string(),
         )
             .into_response();
     }
     let screen = topology::screen(&tx, &map);
     let download = format!(
-        "?svg=true{}",
+        "?svg=true{}{}",
+        view.map(|v| format!("&view={}", v.slug()))
+            .unwrap_or_default(),
         focus
             .map(|n| format!("&node={}", percent_encode(n)))
             .unwrap_or_default()
@@ -57,11 +80,19 @@ pub(crate) async fn show(
     let body = html! {
         a class="chip" href="/infra" { "← " (cx.t("nav.infra")) }
         (views::page_head(&screen.title, Some(Module::Infra)))
+        nav class="map-tabs" aria-label=(cx.t("topology.layer")) {
+            a class="chip" href="/infra/topology" aria-current=[view.is_none().then_some("page")] { (cx.t("topology.everything")) }
+            @for (layer,count) in tabs {
+                a class="chip" href=(format!("?view={}",layer.slug())) aria-current=[(view==Some(layer)).then_some("page")] {
+                    (cx.i18n.known(cx.lang, "topology.view", layer.slug())) " " (count)
+                }
+            }
+        }
         @if !map.devices.is_empty() {
             section class="topology" {
                 div class="map-bar" {
                     @if let Some(name) = focus {
-                        a class="chip" href="/infra/topology" { (cx.t("topology.all")) }
+                        a class="chip" href=(reset) { (cx.t("topology.all")) }
                         strong { (name) }
                     }
                     span { (cx.t("topology.devices")) " " strong { (map.devices.len()) } }
@@ -72,7 +103,7 @@ pub(crate) async fn show(
                 input id="map-fit" type="checkbox";
                 label for="map-fit" { (cx.t("topology.fit")) }
                 div class="map-viewport" role="region" tabindex="0" aria-label=(screen.title) {
-                    (diagram::draw(&cx, &map, focus, false))
+                    (diagram::draw(&cx, &map, focus, view, false))
                 }
             }
         }

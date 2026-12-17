@@ -64,7 +64,7 @@ pub const TOOLS: [Tool; 28] = [
         "Infrastructure",
         "Machines with CPU, memory and disk; cluster nodes; workloads with ready and desired replicas.",
     ),
-    tool("topology", "Lab topology", "Infrastructure devices, observed health, hosted services and declared connections with ports."),
+    tool("topology", "Lab topology", "Infrastructure graph across physical, logical, compute, applications and storage views. Each edge has a layer. A missing source means a declared link."),
     tool(
         "storage",
         "Storage",

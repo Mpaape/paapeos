@@ -119,8 +119,12 @@ pub enum Command {
     Services,
     /// Machines and devices as the owner declared them.
     Inventory,
-    /// Devices, their health and the declared connections between ports.
-    Topology,
+    /// Discovered resources and declared or observed connections.
+    Topology {
+        /// Select a single layer of the lab graph.
+        #[arg(long, value_parser = ["physical", "logical", "compute", "applications", "storage"])]
+        view: Option<String>,
+    },
     /// Kinds of service the server can talk to, with their options.
     Adapters,
     /// The Markdown document for agents: rules, then the live state.
