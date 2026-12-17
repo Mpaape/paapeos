@@ -53,6 +53,12 @@ Not promises; the order the work makes sense in. What has shipped is in
   the house's authority checked and trusted from each device, and every
   service's declared reach compared with what publishes it; applying a
   reach to a cluster, off by default (Unreleased).
+- **The household reaches its own things**: members open their own
+  messages, photos and decks, and the house and the games the owner shows
+  them; programs read a person's things only with that person's grant
+  ([ADR 31](adr/0031-household-people.md)). **Buttons** on the home,
+  messages and study screens, and **the outbox screen** with a retention
+  setting ([ADR 32](adr/0032-outbox-and-section-buttons.md)).
 
 ## Next
 
@@ -61,8 +67,7 @@ Not promises; the order the work makes sense in. What has shipped is in
    servers.
 2. **Settings in the interface.** Services, network and DNS, certificates,
    people and the interface are in place ([ADR 30](adr/0030-settings.md));
-   next: a screen for the outbox of messages, buttons where a section still
-   asks for a command, and communications routes changed from a screen.
+   next: communications routes changed from a screen.
 3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
@@ -73,8 +78,10 @@ Not promises; the order the work makes sense in. What has shipped is in
 5. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-6. **The household.** Members reaching their own photos, messages and
-   decks.
+6. **The household, further.** A member giving their own agent their own
+   things (only operators issue credentials today), a grant chosen when a
+   program is approved from another device, and the terminal interface
+   opening a conversation and a deck.
 7. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
 8. **Update notice.** An opt-in check for a newer release. Off by default:

@@ -337,6 +337,7 @@ impl Running {
             grace: Duration::from_millis(500),
             log_buffer_bytes: 1 << 20,
             hidden: vec![CREDENTIAL.into()],
+            load: crate::facts::Load::Measured,
         });
         let (stop, shutdown) = watch::channel(false);
         let agent = tokio::spawn(agent.run(shutdown));

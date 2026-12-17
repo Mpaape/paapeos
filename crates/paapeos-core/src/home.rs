@@ -411,9 +411,38 @@ pub struct HomeSettings {
     /// [sensitive](Device::is_sensitive) device: only its exact id does.
     #[serde(default)]
     pub allow: Vec<String>,
+    /// People who are not operators and may still switch what `allow`
+    /// names (ADR 31): each by the name they sign in with. Never a device
+    /// that opens or guards the house, which stays an operator's.
+    #[serde(default)]
+    pub people: Vec<String>,
 }
 
 impl HomeSettings {
+    /// Whether `asker` may act on a device that `allow` names, `sensitive`
+    /// when it opens or guards the house: an operator may; a person
+    /// `people` names may, signed in as themselves, on what is not
+    /// sensitive.
+    ///
+    /// ```
+    /// use paapeos_core::home::HomeSettings;
+    /// use paapeos_core::model::{Principal, Role};
+    /// use paapeos_core::people::Asker;
+    ///
+    /// let settings = HomeSettings { people: vec!["ana".into()], ..HomeSettings::default() };
+    /// let ana = Asker::person(Principal { name: "ana".into(), role: Role::Member });
+    /// assert!(settings.may_act(&ana, false));
+    /// assert!(!settings.may_act(&ana, true));
+    /// ```
+    #[must_use]
+    pub fn may_act(&self, asker: &crate::people::Asker, sensitive: bool) -> bool {
+        let Some(principal) = asker.principal() else {
+            return false;
+        };
+        principal.role.may_act()
+            || (!sensitive && asker.is_person() && self.people.contains(&principal.name))
+    }
+
     /// Whether the device `id` may be acted on; `sensitive` when it opens
     /// or guards the house.
     #[must_use]
@@ -447,6 +476,18 @@ impl HomeSettings {
                 return Err(format!(
                     "[home] allow: \"{}\" is neither a device id (light.kitchen) nor a domain (light.*)",
                     entry.escape_default()
+                ));
+            }
+        }
+        for name in &self.people {
+            let named = crate::credentials::valid_name(name)
+                || name
+                    .strip_prefix("sso-")
+                    .is_some_and(crate::credentials::valid_name);
+            if !named {
+                return Err(format!(
+                    "[home] people: \"{}\" is not the name of a person",
+                    name.escape_default()
                 ));
             }
         }
@@ -507,6 +548,7 @@ mod tests {
     fn a_pattern_never_reaches_what_opens_the_house() {
         let settings = HomeSettings {
             allow: vec!["cover.*".into(), "lock.*".into(), "light.*".into()],
+            people: Vec::new(),
         };
         assert!(settings.allows("cover.living_blind", false));
         assert!(!settings.allows("cover.garage", true));
@@ -521,12 +563,23 @@ mod tests {
         let bad = |entry: &str| {
             HomeSettings {
                 allow: vec![entry.into()],
+                people: Vec::new(),
             }
             .validate()
             .is_err()
         };
         assert!(bad("*"));
         assert!(bad("light"));
+        let person = |name: &str| {
+            HomeSettings {
+                allow: Vec::new(),
+                people: vec![name.into()],
+            }
+            .validate()
+            .is_ok()
+        };
+        assert!(person("ana") && person("sso-1a2b3c"));
+        assert!(!person("ana/phone") && !person("") && !person("sso-"));
         assert!(bad("Light.Kitchen"));
         assert!(bad("light.kitchen.x"));
         assert!(!bad("light.*"));

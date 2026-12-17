@@ -14,6 +14,7 @@ pub mod identity;
 pub mod messages;
 pub mod model;
 pub mod network;
+pub mod people;
 pub mod personal;
 pub mod pool;
 pub mod ports;

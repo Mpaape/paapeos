@@ -1,8 +1,10 @@
 //! A person's messages (ADR 26): their inboxes, one conversation, marking
 //! read and replying.
 //!
-//! An inbox is shown only to the person it names, whatever their role: an
-//! operator does not read another person's messages. Nothing a message
+//! An inbox is shown only to the person it names, whatever their role (a
+//! member as much as an operator, ADR 31): an operator does not read
+//! another person's messages, and a program reads them only when its
+//! credential was granted them by that person. Nothing a message
 //! says is kept, cached, published or audited: a reply or a mark is audited
 //! as `messages.reply` or `messages.read`, with the inbox's id and the
 //! outcome, and no room, sender or text. Encrypted conversations are said
@@ -13,7 +15,8 @@ use paapeos_core::messages::{
     clean_reply, is_conversation_id, InboxEntry, InboxProvider, MessagesRefusal,
     MessagesRefusalKind, MessagesView, ReadRequest, Replied, ReplyRequest, Thread,
 };
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::people::{Asker, Own};
 use paapeos_core::ports::ProviderError;
 use paapeos_core::section::Failure;
 use paapeos_core::Section;
@@ -24,12 +27,6 @@ use std::time::Instant;
 pub const REPLY_ACTION: &str = "messages.reply";
 /// The audit name of marking a conversation read.
 pub const READ_ACTION: &str = "messages.read";
-
-/// Whether `caller` is a person who may have an inbox: someone with a
-/// name, signed in as a viewer or an operator (never a machine).
-fn person(caller: Option<&Principal>) -> Option<&Principal> {
-    caller.filter(|caller| matches!(caller.role, Role::Viewer | Role::Operator))
-}
 
 fn refused(kind: MessagesRefusalKind, message: impl Into<String>) -> MessagesRefusal {
     MessagesRefusal::new(kind, message)
@@ -48,33 +45,34 @@ fn failed(error: &ProviderError) -> MessagesRefusal {
 }
 
 impl Service {
-    /// The inboxes that belong to `caller`, in configuration order.
-    fn own_inboxes(&self, caller: Option<&Principal>) -> Vec<Arc<dyn InboxProvider>> {
-        let Some(caller) = person(caller) else {
+    /// The inboxes of the person whose messages `asker` reads, in
+    /// configuration order; none for anyone else (ADR 31).
+    fn own_inboxes(&self, asker: &Asker) -> Vec<Arc<dyn InboxProvider>> {
+        let Some(person) = asker.owner(Own::Messages) else {
             return Vec::new();
         };
         self.providers
             .inboxes
             .iter()
-            .filter(|inbox| inbox.person() == caller.name)
+            .filter(|inbox| inbox.person() == person)
             .cloned()
             .collect()
     }
 
-    /// The inbox `id` of `caller`.
+    /// The inbox `id` `asker` reads, with who acts on it.
     fn own_inbox<'a>(
         &self,
-        caller: Option<&'a Principal>,
+        asker: &'a Asker,
         id: &str,
     ) -> Result<(Arc<dyn InboxProvider>, &'a Principal), MessagesRefusal> {
-        let Some(who) = person(caller) else {
+        let (Some(who), Some(_)) = (asker.principal(), asker.owner(Own::Messages)) else {
             return Err(refused(
                 MessagesRefusalKind::Anonymous,
                 "sign in to read your messages",
             ));
         };
         // Whether the inbox exists for someone else is not said.
-        self.own_inboxes(caller)
+        self.own_inboxes(asker)
             .into_iter()
             .find(|inbox| inbox.id() == id)
             .map(|inbox| (inbox, who))
@@ -86,9 +84,9 @@ impl Service {
             })
     }
 
-    /// `caller`'s own inboxes, read now; nobody else's.
-    pub async fn messages(&self, caller: Option<&Principal>) -> MessagesView {
-        let inboxes = self.own_inboxes(caller);
+    /// The inboxes `asker` reads, read now; nobody else's.
+    pub async fn messages(&self, asker: &Asker) -> MessagesView {
+        let inboxes = self.own_inboxes(asker);
         let reads = inboxes.iter().map(|inbox| async move {
             let read = match tokio::time::timeout(self.limit, inbox.inbox()).await {
                 Ok(Ok(inbox)) => Section::Ready(inbox),
@@ -105,12 +103,12 @@ impl Service {
             }
         });
         MessagesView {
-            person: person(caller).map(|caller| caller.name.clone()),
+            person: asker.owner(Own::Messages).map(str::to_string),
             inboxes: futures::future::join_all(reads).await,
         }
     }
 
-    /// One conversation of `caller`'s inbox `inbox`.
+    /// One conversation of the inbox `inbox` that `asker` reads.
     ///
     /// # Errors
     ///
@@ -118,11 +116,11 @@ impl Service {
     /// conversation id, or the server failed.
     pub async fn thread(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         inbox: &str,
         conversation: &str,
     ) -> Result<Thread, MessagesRefusal> {
-        let (provider, _) = self.own_inbox(caller, inbox)?;
+        let (provider, _) = self.own_inbox(asker, inbox)?;
         if !is_conversation_id(conversation) {
             return Err(refused(
                 MessagesRefusalKind::Invalid,
@@ -215,11 +213,11 @@ impl Service {
     /// server failed.
     pub async fn reply(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         inbox: &str,
         request: &ReplyRequest,
     ) -> Result<Replied, MessagesRefusal> {
-        let (provider, caller) = self.own_inbox(caller, inbox)?;
+        let (provider, caller) = self.own_inbox(asker, inbox)?;
         self.admit_messages(caller, REPLY_ACTION, inbox).await?;
         let refuse = |kind, reason: &str| {
             let reason = reason.to_string();
@@ -290,11 +288,11 @@ impl Service {
     /// conversation can be marked read.
     pub async fn mark_read(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         inbox: &str,
         request: &ReadRequest,
     ) -> Result<(), MessagesRefusal> {
-        let (provider, caller) = self.own_inbox(caller, inbox)?;
+        let (provider, caller) = self.own_inbox(asker, inbox)?;
         self.admit_messages(caller, READ_ACTION, inbox).await?;
         if !is_conversation_id(&request.conversation)
             || request
@@ -345,12 +343,33 @@ impl Service {
     }
 }
 
+impl Service {
+    /// One conversation of `inbox` for the asker of `tx`, as a place with
+    /// its buttons (ADR 32).
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::thread`].
+    pub async fn conversation_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        inbox: &str,
+        conversation: &str,
+    ) -> Result<paapeos_core::presentation::ui::Screen, MessagesRefusal> {
+        let thread = self.thread(tx.asker, inbox, conversation).await?;
+        Ok(crate::screens::messages::conversation(tx, inbox, &thread))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Providers;
     use async_trait::async_trait;
+    use paapeos_core::credentials::ActorKind;
     use paapeos_core::messages::{Conversation, Inbox, Message, MessageKind};
+    use paapeos_core::model::Role;
+    use paapeos_core::people::OwnGrant;
     use paapeos_core::ports::{AuditLog, ProviderResult};
     use paapeos_store::MemoryStore;
     use std::sync::Mutex;
@@ -442,29 +461,29 @@ mod tests {
         )
     }
 
-    fn who(name: &str, role: Role) -> Principal {
-        Principal {
+    fn who(name: &str, role: Role) -> Asker {
+        Asker::person(Principal {
             name: name.into(),
             role,
-        }
+        })
     }
 
     #[tokio::test]
     async fn only_the_person_reads_their_inbox_not_even_an_operator() {
         let (service, _inbox, _store) = service();
         let ana = who("ana", Role::Viewer);
-        let mine = service.messages(Some(&ana)).await;
+        let mine = service.messages(&ana).await;
         assert_eq!(mine.person.as_deref(), Some("ana"));
         assert_eq!(mine.inboxes.len(), 1);
         for other in [
-            Some(who("root", Role::Operator)),
-            Some(who("ana", Role::Machine)),
-            None,
+            who("root", Role::Operator),
+            who("ana", Role::Machine),
+            Asker::nobody(),
         ] {
-            let view = service.messages(other.as_ref()).await;
+            let view = service.messages(&other).await;
             assert!(view.inboxes.is_empty(), "{other:?}");
             let refused = service
-                .thread(other.as_ref(), "ana-matrix", "!family:example.org")
+                .thread(&other, "ana-matrix", "!family:example.org")
                 .await
                 .unwrap_err();
             assert!(
@@ -479,7 +498,7 @@ mod tests {
         let root = who("root", Role::Operator);
         let refused = service
             .reply(
-                Some(&root),
+                &root,
                 "ana-matrix",
                 &ReplyRequest {
                     conversation: "!family:example.org".into(),
@@ -497,7 +516,7 @@ mod tests {
         let ana = who("ana", Role::Viewer);
         let replied = service
             .reply(
-                Some(&ana),
+                &ana,
                 "ana-matrix",
                 &ReplyRequest {
                     conversation: "!family:example.org".into(),
@@ -527,7 +546,7 @@ mod tests {
         let ana = who("ana", Role::Viewer);
         let refused = service
             .reply(
-                Some(&ana),
+                &ana,
                 "ana-matrix",
                 &ReplyRequest {
                     conversation: "!secret:example.org".into(),
@@ -540,7 +559,7 @@ mod tests {
         assert!(inbox.sent.lock().unwrap().is_empty());
         service
             .mark_read(
-                Some(&ana),
+                &ana,
                 "ana-matrix",
                 &ReadRequest {
                     conversation: "!secret:example.org".into(),
@@ -553,5 +572,52 @@ mod tests {
             inbox.read.lock().unwrap().as_slice(),
             [("!secret:example.org".to_string(), "$last".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn a_member_reads_their_own_inbox_and_a_program_only_what_it_was_granted() {
+        let (service, _inbox, _store) = service();
+        let member = who("ana", Role::Member);
+        assert_eq!(service.messages(&member).await.inboxes.len(), 1);
+        let principal = Principal {
+            name: "ana".into(),
+            role: Role::Viewer,
+        };
+        // A program with ana's very name but no grant reads nothing.
+        let agent = Asker::program(principal.clone(), ActorKind::Agent, None);
+        assert!(service.messages(&agent).await.inboxes.is_empty());
+        let refused = service
+            .thread(&agent, "ana-matrix", "!family:example.org")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind, MessagesRefusalKind::Anonymous);
+        // Granted study, it still reads no messages.
+        let study = Asker::program(
+            Principal {
+                name: "helper".into(),
+                role: Role::Viewer,
+            },
+            ActorKind::Agent,
+            Some(OwnGrant {
+                person: "ana".into(),
+                reads: vec![Own::Study],
+            }),
+        );
+        assert!(service.messages(&study).await.inboxes.is_empty());
+        // Granted ana's messages by ana, it reads hers, as itself.
+        let granted = Asker::program(
+            Principal {
+                name: "helper".into(),
+                role: Role::Viewer,
+            },
+            ActorKind::Agent,
+            Some(OwnGrant {
+                person: "ana".into(),
+                reads: vec![Own::Messages],
+            }),
+        );
+        let view = service.messages(&granted).await;
+        assert_eq!(view.inboxes.len(), 1);
+        assert_eq!(view.person.as_deref(), Some("ana"));
     }
 }

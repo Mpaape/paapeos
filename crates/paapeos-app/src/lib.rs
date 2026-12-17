@@ -33,6 +33,7 @@ pub mod domains;
 pub mod events;
 pub mod games;
 pub mod home;
+pub mod household;
 pub mod messages;
 pub mod network;
 pub mod people;
@@ -359,6 +360,9 @@ pub struct Service {
     study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
     /// The Studio's workflows, presets, engines and projects (ADR 29).
     studio: studio::Studio,
+    /// The sections, built-in and declared: who among the household sees
+    /// the home and the games (ADR 31).
+    sections: paapeos_core::sections::SectionCatalog,
     /// Settings changed from paapeOS (ADR 30).
     settings: Option<Arc<settings::Settings>>,
     /// The people who sign in, their sessions and credentials.
@@ -367,8 +371,6 @@ pub struct Service {
     interface: paapeos_core::settings::Interface,
     /// Reads the certificates the settings screens watch.
     certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
-    /// The sections as laid out, for the settings' Interface part.
-    section_catalog: Option<paapeos_core::sections::SectionCatalog>,
     /// The Security module (ADR 33).
     security: security::SecurityPart,
 }
@@ -495,20 +497,13 @@ impl Service {
             home: home::HomePart::default(),
             study: None,
             studio: studio::Studio::default(),
+            sections: paapeos_core::sections::SectionCatalog::default(),
             settings: None,
             people: None,
             interface: paapeos_core::settings::Interface::default(),
             certificates: None,
-            section_catalog: None,
             security: security::SecurityPart::default(),
         }
-    }
-
-    /// The sections as laid out (`[interface]`), for the settings' screens.
-    #[must_use]
-    pub fn with_sections(mut self, catalog: paapeos_core::sections::SectionCatalog) -> Service {
-        self.section_catalog = Some(catalog);
-        self
     }
 
     /// Reads the certificates the settings screens watch.
@@ -703,7 +698,7 @@ impl Service {
             Capability::Wanted => json(serde_json::to_value(self.media().await.wanted)),
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
             // What the house is like, without the actions of any person.
-            Capability::Home => json(serde_json::to_value(self.home(None).await.home)),
+            Capability::Home => json(serde_json::to_value(self.home_state().await)),
             Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
             // An inbox is its person's, never an app's (ADR 26).
             Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
@@ -2650,6 +2645,7 @@ mod tests {
                 site: "Lab",
                 adapters: &[],
                 caller,
+                asker: &paapeos_core::people::NOBODY,
             };
             let screen = service.screen(Module::Infra, &tx).await;
             let json = serde_json::to_value(&screen).unwrap();
@@ -3019,6 +3015,7 @@ mod tests {
             site: "Lab",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         };
         for module in Module::ALL {
             let screen = service.screen(module, &tx).await;

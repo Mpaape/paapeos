@@ -14,7 +14,7 @@ use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
 use paapeos_core::settings::SettingsPart;
-use serde_json::{json, Map, Value};
+use serde_json::json;
 
 /// Where the authority is downloaded, as the web serves it.
 pub const CERTIFICATE_PATH: &str = "/trust/house.crt";
@@ -300,16 +300,6 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
     }
 }
 
-fn call(id: &str, arguments: Value) -> Command {
-    Command::Call {
-        action: id.to_string(),
-        arguments: match arguments {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        },
-    }
-}
-
 /// One service: what is declared and observed, each finding with its
 /// correction, the routes that lead to it, and, for an operator, the forms
 /// that change its reach.
@@ -447,7 +437,14 @@ pub fn service(tx: &Texts<'_>, view: &View, id: &str, may_act: bool) -> Option<S
         blocks.push(Block::Form {
             title: tx.t("security.declare"),
             note: Some(tx.t("security.declare_note")),
-            command: call(EXPOSURE_DECLARE, json!({ "service": id, "confirm": true })),
+            command: Command::call(EXPOSURE_DECLARE, json!({ "service": id, "confirm": true }))
+                .confirmed(
+                    tx.t("security.declare_confirm")
+                        .replace("{service}", &s.service.name),
+                )
+                .then(Target::SecurityService {
+                    service: id.to_string(),
+                }),
             fields: vec![
                 Field {
                     value: s.declared.slug().to_string(),
@@ -487,10 +484,26 @@ pub fn service(tx: &Texts<'_>, view: &View, id: &str, may_act: bool) -> Option<S
                 title: tx.t("security.apply"),
                 note: Some(tx.t("security.apply_note")),
                 columns: vec![Column::text(String::new())],
-                rows: vec![vec![Cell::Command {
-                    label: tx.t("security.apply_show"),
-                    command: call(EXPOSURE_APPLY, json!({ "service": id })),
-                }]],
+                rows: vec![
+                    vec![Cell::Command {
+                        label: tx.t("security.apply_show"),
+                        command: Command::call(EXPOSURE_APPLY, json!({ "service": id })),
+                    }],
+                    vec![Cell::Command {
+                        label: tx.t("security.apply_write"),
+                        command: Command::call(
+                            EXPOSURE_APPLY,
+                            json!({ "service": id, "confirm": true }),
+                        )
+                        .confirmed(
+                            tx.t("security.apply_confirm")
+                                .replace("{service}", &s.service.name),
+                        )
+                        .then(Target::SecurityService {
+                            service: id.to_string(),
+                        }),
+                    }],
+                ],
             });
         } else {
             blocks.push(Block::Notice {
@@ -895,6 +908,7 @@ mod tests {
             site: "lab",
             adapters: &[],
             caller,
+            asker: &paapeos_core::people::NOBODY,
         })
     }
 

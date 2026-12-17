@@ -178,7 +178,7 @@ something is no action of the catalog.
 | `people_revoke_credential` | Revoke a credential | `id`. Never the last way an operator has in. Operators. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
-| `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reason`. Answers the token once. Operators; audited. |
+| `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reads` (what it may read of the caller's own things, ADR 31), `reason`. Answers the token once. Operators; audited. |
 | `credential_revoke` | Revoke a credential | `DELETE /api/v1/credentials/{id}`: `id`, `reason`. Operators; audited. |
 
 Every tool that changes something takes `reason`, which is written in the

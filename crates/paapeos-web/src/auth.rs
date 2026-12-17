@@ -45,6 +45,7 @@ use paapeos_core::credentials::{
     split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
 };
 use paapeos_core::model::{time, AuditEvent, Principal, Role};
+use paapeos_core::people::{Asker, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
@@ -249,6 +250,9 @@ pub struct Caller {
     /// What kind of caller it is, when known: a person, or the kind of
     /// program its credential was issued for (ADR 22).
     pub kind: Option<ActorKind>,
+    /// What an issued credential was granted of its issuer's own things
+    /// (ADR 31).
+    pub grant: Option<OwnGrant>,
 }
 
 impl Caller {
@@ -263,6 +267,7 @@ impl Caller {
             mode,
             machine: None,
             kind: None,
+            grant: None,
         }
     }
 
@@ -292,6 +297,17 @@ impl Caller {
         self.principal
             .as_ref()
             .is_some_and(|principal| principal.role.for_people())
+    }
+
+    /// Who asks, for the use cases that decide whose own things a caller
+    /// reads (ADR 31). A caller of no known kind is never a person.
+    #[must_use]
+    pub fn asker(&self) -> Asker {
+        Asker {
+            principal: self.principal.clone(),
+            kind: self.kind,
+            grant: self.grant.clone(),
+        }
     }
 
     /// Whether `sent` is this session's CSRF token.
@@ -670,7 +686,7 @@ impl Auth {
         &self,
         token: &str,
         now: u64,
-    ) -> Result<Option<(Principal, ActorKind)>, String> {
+    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, String> {
         let (Some(credentials), Some((id, secret))) = (&self.credentials, split_token(token))
         else {
             return Ok(None);
@@ -695,6 +711,7 @@ impl Auth {
     pub(crate) async fn issue_credential(
         &self,
         by: &Principal,
+        by_person: bool,
         request: NewCredential,
     ) -> Result<IssuedCredential, CredentialError> {
         let credentials = self.credentials_use_case()?;
@@ -705,6 +722,7 @@ impl Auth {
             request,
             id,
             secret: SecretDigest(digest(&secret)),
+            by_person,
         };
         let record = credentials
             .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
@@ -1843,6 +1861,7 @@ mod tests {
             mode: AuthMode::Token,
             machine: None,
             kind: None,
+            grant: None,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

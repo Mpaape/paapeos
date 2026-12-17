@@ -10,6 +10,7 @@ fn with<T>(f: impl FnOnce(&Texts) -> T) -> T {
         site: "lab",
         adapters: &[],
         caller: None,
+        asker: &paapeos_core::people::NOBODY,
     };
     f(&tx)
 }

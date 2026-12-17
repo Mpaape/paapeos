@@ -3,7 +3,9 @@
 //! id is `messages` the caller's own messages, one whose id is `games` the
 //! game libraries, one whose id is `study` the caller's study decks. The id is
 //! the convention; the owner declares the section, with its names, icon
-//! and place, in `[[sections]]` as any other.
+//! and place, in `[[sections]]` as any other. Each is built for the asker
+//! of `tx` (ADR 31): their own messages and decks, and the home and games
+//! only when they are shown to them.
 
 use crate::screens::Texts;
 use crate::Service;
@@ -17,12 +19,18 @@ impl Service {
     /// `tx.caller`: nothing for a section that is not one of [`LEADS`].
     pub async fn section_lead(&self, section: &str, tx: &Texts<'_>) -> Vec<Block> {
         match section {
-            "home" => crate::screens::home::home_blocks(tx, &self.home(tx.caller).await),
+            "home" => match self.home(tx.asker).await {
+                Some(home) => crate::screens::home::home_blocks(tx, &home),
+                None => Vec::new(),
+            },
             "messages" => {
-                crate::screens::messages::messages_blocks(tx, &self.messages(tx.caller).await)
+                crate::screens::messages::messages_blocks(tx, &self.messages(tx.asker).await)
             }
-            "games" => crate::screens::games::games_blocks(tx, &self.game_libraries().await),
-            "study" => crate::screens::study::study_blocks(tx, &self.study(tx.caller).await),
+            "games" => match self.game_libraries_for(tx.asker).await {
+                Some(games) => crate::screens::games::games_blocks(tx, &games),
+                None => Vec::new(),
+            },
+            "study" => crate::screens::study::study_blocks(tx, &self.study(tx.asker).await),
             _ => Vec::new(),
         }
     }

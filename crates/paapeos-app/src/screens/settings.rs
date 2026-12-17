@@ -67,10 +67,13 @@ fn call(id: &str, version: u64, extra: Value) -> Command {
     if let Value::Object(more) = extra {
         arguments.extend(more);
     }
-    Command::Call {
-        action: id.to_string(),
-        arguments,
-    }
+    Command::call(id, Value::Object(arguments))
+}
+
+/// `command`, asking first: what ends somebody's access or takes something
+/// away is never one press (ADR 32).
+fn asking(tx: &Texts<'_>, key: &str, name: &str, command: Command) -> Command {
+    command.confirmed(tx.t(key).replace("{name}", name))
 }
 
 fn button(label: String, command: Command) -> Cell {
@@ -525,10 +528,15 @@ pub fn service(
         let mut acts = vec![if row.health.is_some() {
             button(
                 tx.t("settings.disable"),
-                call(
-                    SETTINGS_DISABLE,
-                    version,
-                    json!({ "id": entry.id, "disabled": true }),
+                asking(
+                    tx,
+                    "settings.ask_disable",
+                    &entry.id,
+                    call(
+                        SETTINGS_DISABLE,
+                        version,
+                        json!({ "id": entry.id, "disabled": true }),
+                    ),
                 ),
             )
         } else {
@@ -550,7 +558,12 @@ pub fn service(
         if !in_file {
             acts.push(button(
                 tx.t("settings.remove"),
-                call(SETTINGS_REMOVE, version, json!({ "id": entry.id })),
+                asking(
+                    tx,
+                    "settings.ask_remove",
+                    &entry.id,
+                    call(SETTINGS_REMOVE, version, json!({ "id": entry.id })),
+                ),
             ));
         }
         blocks.push(Block::Table {
@@ -909,10 +922,12 @@ pub fn people(
                     if may {
                         row.push(button(
                             tx.t("settings.end_session"),
-                            Command::Call {
-                                action: PEOPLE_END_SESSION.into(),
-                                arguments: Map::from_iter([("id".to_string(), json!(session.id))]),
-                            },
+                            asking(
+                                tx,
+                                "settings.ask_end_session",
+                                &session.principal.name,
+                                Command::call(PEOPLE_END_SESSION, json!({ "id": session.id })),
+                            ),
                         ));
                     }
                     row
@@ -946,13 +961,12 @@ pub fn people(
                             Cell::optional(credential.expires_at.map(time::rfc3339).as_deref()),
                             button(
                                 tx.t("settings.revoke"),
-                                Command::Call {
-                                    action: PEOPLE_REVOKE.into(),
-                                    arguments: Map::from_iter([(
-                                        "id".to_string(),
-                                        json!(credential.id),
-                                    )]),
-                                },
+                                asking(
+                                    tx,
+                                    "settings.ask_revoke",
+                                    &credential.name,
+                                    Command::call(PEOPLE_REVOKE, json!({ "id": credential.id })),
+                                ),
                             ),
                         ]
                     })
@@ -1179,10 +1193,15 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
                         } else {
                             button(
                                 tx.t("settings.restore"),
-                                call(
-                                    SETTINGS_RESTORE,
-                                    basis.current.version,
-                                    json!({ "to": version.version }),
+                                asking(
+                                    tx,
+                                    "settings.ask_restore",
+                                    &version.version.to_string(),
+                                    call(
+                                        SETTINGS_RESTORE,
+                                        basis.current.version,
+                                        json!({ "to": version.version }),
+                                    ),
                                 ),
                             )
                         });
@@ -1214,6 +1233,7 @@ mod tests {
             site: "Lab",
             adapters: &[],
             caller: Some(&caller),
+            asker: &paapeos_core::people::NOBODY,
         })
     }
 
@@ -1295,7 +1315,10 @@ mod tests {
         assert_eq!(value("options.ca_file").as_deref(), Some(""));
         assert_eq!(value("options.library").as_deref(), Some("Films"));
         assert_eq!(value("url").as_deref(), Some("http://192.0.2.20:32400"));
-        let Command::Call { action, arguments } = command else {
+        let Command::Call {
+            action, arguments, ..
+        } = command
+        else {
             panic!("{command:?}");
         };
         assert_eq!(action, SETTINGS_SERVICE);

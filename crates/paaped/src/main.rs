@@ -673,10 +673,32 @@ fn comms_channels(
     Ok(channels)
 }
 
+/// How often the outbox is pruned.
+const PRUNE_PERIOD: Duration = Duration::from_secs(3600);
+
 /// The comms worker's loop: a pass whenever a message was written, and at
 /// least every [`COMMS_PERIOD`] for retries and held deliveries.
 async fn deliver_messages(comms: Arc<Comms>) {
+    let mut pruned: Option<std::time::Instant> = None;
     loop {
+        // What settled long ago leaves the outbox, at most hourly
+        // ([comms] outbox_days); a full batch is followed by another.
+        if pruned.is_none_or(|at| at.elapsed() >= PRUNE_PERIOD) {
+            match comms.prune().await {
+                Ok(removed) => {
+                    if removed > 0 {
+                        tracing::info!(removed, "old messages left the outbox");
+                    }
+                    if removed < paapeos_app::comms::PRUNE_BATCH {
+                        pruned = Some(std::time::Instant::now());
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the outbox could not be pruned");
+                    pruned = Some(std::time::Instant::now());
+                }
+            }
+        }
         match comms.tick().await {
             Ok(report) if report != paapeos_app::comms::TickReport::default() => {
                 tracing::debug!(?report, "the comms worker's pass");

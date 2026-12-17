@@ -45,7 +45,18 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
-audience is `member`. A test walks the whole catalog as a member
+audience is `member`. The household's routes are open to members too
+([ADR 31](../adr/0031-household-people.md)): the home and the games
+(`/api/v1/home`, `/api/v1/games` and their screens, `404` unless the
+declared section `home` or `games` admits them; `POST /api/v1/home/actions`
+for the people `[home] people` names), their own messages, study decks and
+photos (`/api/v1/messages...`, `/api/v1/study...`,
+`/api/v1/studio/photos...`), the places of a conversation and a deck
+(`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
+`.../review`), and the routes that press a screen's buttons
+(`POST /actions/command`, `POST /api/v1/actions/{id}`,
+`GET /api/v1/operations/{id}`). Whose things each shows is decided in its
+use case: a person's own, never anyone else's. A test walks the whole catalog as a member
 (`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
 reaches only the `machine` routes, about that machine (see
 [Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
@@ -87,6 +98,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
+| `GET` | `/messages/{inbox}/thread` | page | act | One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32) |
+| `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, remove it (ADR 32) |
+| `GET` | `/study/decks/{deck}/review` | page | act | Review a deck one card at a time (?card= shows its answer and the grades) |
+| `GET` | `/outbox` | page | read | The outbox of communications (?state=): each delivery's state and why it failed; subjects and sending again for operators (ADR 32) |
 | `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
@@ -129,7 +144,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
 | `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators) |
-| `POST` | `/api/v1/credentials` | api | act | Issue a credential (name, kind, role up to the caller's, expires_in_days): the token is answered once; audited |
+| `POST` | `/api/v1/credentials` | api | act | Issue a credential (name, kind, role up to the caller's, expires_in_days, reads): the token is answered once; audited |
 | `DELETE` | `/api/v1/credentials/{id}` | api | act | Revoke a credential: its next request is refused; audited |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
 | `GET` | `/api/v1/actions` | api | read | The action catalog: every action this server offers now (native, and those granted to apps), with its parameters, role, confirmation, whether it is destructive and can be dry run |
@@ -253,6 +268,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
 | `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
+| `GET` | `/api/v1/comms/outbox/ui` | api | read | The outbox as a screen of generic blocks (?state=), translated; subjects and sending again for operators |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
 | `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
@@ -270,7 +286,7 @@ refusal `403`; a server that failed `502`; too many attempts `429` with
 |---|---|---|---|---|
 | `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
 | `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
-| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited |
 
 ### Games
 
@@ -715,7 +731,8 @@ kept, and it is checked at every request.
 ### `POST /api/v1/credentials`
 
 ```json
-{ "name": "hermes", "kind": "agent", "role": "viewer", "expires_in_days": 90 }
+{ "name": "hermes", "kind": "agent", "role": "viewer", "expires_in_days": 90,
+  "reads": ["study"] }
 ```
 
 `name`: 1 to 64 letters, digits, `-`, `_`, `.`, not starting with `sso-`,
@@ -723,14 +740,18 @@ and not the name of a token of the configuration nor of another
 credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 `member`, `viewer` (when absent) or `operator`, at most the caller's own: a
 role is never raised by issuing a credential (403). `expires_in_days`: 1 to
-3650; never when absent. Only an operator issues (403 otherwise). Answers
-`201`:
+3650; never when absent. `reads`: what the program may read of the
+issuer's own things, `messages`, `photos` and `study` (ADR 31); nothing when
+absent. Only a person signed in as themselves grants it (403 for a program
+issuing for another), never for a machine's credential (400), and always
+the issuer's own: the grant reads for `owner`. Only an operator issues
+(403 otherwise). Answers `201`:
 
 ```json
 { "token": "paapeos_cred_5d1c…_9f0a…",
   "credential": { "id": "5d1c…", "name": "hermes", "kind": "agent", "role": "viewer",
                   "owner": "phone", "created_at": "2026-12-17T10:00:00Z",
-                  "expires_at": "2027-03-17T10:00:00Z" } }
+                  "expires_at": "2027-03-17T10:00:00Z", "reads": ["study"] } }
 ```
 
 Audited as `credential.create`, `requested` then the result. A browser

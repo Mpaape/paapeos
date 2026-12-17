@@ -2,7 +2,7 @@
 //! caller see none of them.
 
 use super::*;
-use paapeos_core::model::Role;
+use paapeos_core::model::{Principal, Role};
 use paapeos_core::ports::{ProviderResult, Providers};
 use paapeos_core::studio::photos::{Album, MediaKind, Photo, PhotoCounts, PhotoLibrary, Thumbnail};
 use std::sync::Arc;
@@ -65,18 +65,18 @@ fn service() -> Service {
     Service::new(providers, Vec::new(), Duration::from_secs(2))
 }
 
-fn who(name: &str, role: Role) -> Principal {
-    Principal {
+fn who(name: &str, role: Role) -> Asker {
+    Asker::person(Principal {
         name: name.into(),
         role,
-    }
+    })
 }
 
 #[tokio::test]
 async fn each_person_sees_only_their_own_library() {
     let service = service();
     let alice = who("alice", Role::Viewer);
-    let view = service.photos(Some(&alice)).await;
+    let view = service.photos(&alice).await;
     assert!(view.configured);
     assert_eq!(view.libraries.len(), 1);
     assert_eq!(view.libraries[0].service, "photos-alice");
@@ -88,21 +88,27 @@ async fn each_person_sees_only_their_own_library() {
 async fn an_operator_a_machine_and_nobody_see_no_one_elses() {
     let service = service();
     for caller in [
-        Some(who("root", Role::Operator)),
-        Some(who("alice", Role::Machine)),
-        None,
+        who("root", Role::Operator),
+        who("alice", Role::Machine),
+        Asker::nobody(),
+        // A program named like her, with no grant of hers.
+        Asker::program(
+            Principal {
+                name: "alice".into(),
+                role: Role::Viewer,
+            },
+            paapeos_core::credentials::ActorKind::Agent,
+            None,
+        ),
     ] {
-        let view = service.photos(caller.as_ref()).await;
+        let view = service.photos(&caller).await;
         assert!(view.libraries.is_empty(), "{caller:?}");
         assert!(view.configured);
-        let found = service
-            .photo_search(caller.as_ref(), "alice")
-            .await
-            .unwrap();
+        let found = service.photo_search(&caller, "alice").await.unwrap();
         assert!(found.libraries.is_empty());
         assert_eq!(
             service
-                .photo_thumbnail(caller.as_ref(), "photos-alice", "alice-1")
+                .photo_thumbnail(&caller, "photos-alice", "alice-1")
                 .await,
             Err(PhotoError::NotFound)
         );
@@ -114,26 +120,33 @@ async fn a_thumbnail_needs_the_persons_library_and_item() {
     let service = service();
     let alice = who("alice", Role::Operator);
     assert!(service
-        .photo_thumbnail(Some(&alice), "photos-alice", "alice-1")
+        .photo_thumbnail(&alice, "photos-alice", "alice-1")
         .await
         .is_ok());
     // Bob's library reads as one that does not exist.
     assert_eq!(
-        service
-            .photo_thumbnail(Some(&alice), "photos-bob", "bob-1")
-            .await,
+        service.photo_thumbnail(&alice, "photos-bob", "bob-1").await,
         Err(PhotoError::NotFound)
     );
     assert_eq!(
         service
-            .photo_thumbnail(Some(&alice), "photos-alice", "../x")
+            .photo_thumbnail(&alice, "photos-alice", "../x")
             .await,
         Err(PhotoError::NotFound)
     );
     assert!(matches!(
-        service.photo_search(Some(&alice), "  ").await,
+        service.photo_search(&alice, "  ").await,
         Err(PhotoError::Invalid(_))
     ));
-    let found = service.photo_search(Some(&alice), "alice").await.unwrap();
+    let found = service.photo_search(&alice, "alice").await.unwrap();
     assert!(matches!(&found.libraries[0].found, paapeos_core::Section::Ready(p) if p.len() == 1));
+}
+
+#[tokio::test]
+async fn a_member_sees_their_own_library() {
+    let service = service();
+    let bob = who("bob", Role::Member);
+    let view = service.photos(&bob).await;
+    assert_eq!(view.libraries.len(), 1);
+    assert_eq!(view.libraries[0].service, "photos-bob");
 }

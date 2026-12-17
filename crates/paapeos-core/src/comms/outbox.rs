@@ -101,6 +101,18 @@ impl DeliveryState {
         matches!(self, DeliveryState::Pending | DeliveryState::Batched)
     }
 
+    /// Whether it has settled: delivered, merged into a digest, or dead.
+    /// Only a message whose every delivery has settled leaves the outbox
+    /// (`[comms] outbox_days`); one still on its way, or uncertain and
+    /// waiting for an operator, never does.
+    #[must_use]
+    pub fn is_settled(self) -> bool {
+        matches!(
+            self,
+            DeliveryState::Delivered | DeliveryState::Merged | DeliveryState::Dead
+        )
+    }
+
     /// Whether an operator may send it again.
     #[must_use]
     pub fn may_retry(self) -> bool {

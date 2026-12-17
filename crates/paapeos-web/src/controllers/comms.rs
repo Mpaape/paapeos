@@ -23,6 +23,33 @@ use paapeos_core::comms::{DeliveryId, Message};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+/// `?state=` of the outbox's screen.
+#[derive(serde::Deserialize)]
+pub(crate) struct ScreenParams {
+    #[serde(default)]
+    state: Option<String>,
+}
+
+/// `GET /api/v1/comms/outbox/ui?state=`: the outbox as a screen (ADR 32).
+pub(crate) async fn outbox_ui(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(params): Query<ScreenParams>,
+) -> Response {
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    let asker = caller.asker();
+    let tx = state.texts_as(lang, &asker);
+    match state
+        .service
+        .outbox_screen(&tx, params.state.as_deref())
+        .await
+    {
+        Ok(screen) => Json(screen).into_response(),
+        Err(error) => failure(error),
+    }
+}
+
 /// How many deliveries a page holds when the caller does not say.
 const OUTBOX_PAGE: usize = 100;
 

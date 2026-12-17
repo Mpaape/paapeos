@@ -63,7 +63,8 @@ pub(crate) async fn screen_page(
     Query(query): Query<PageQuery>,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Infra));
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     let workload = WorkloadRef::new(source, scope, name);
     let diagnosis = state.service.diagnose(&workload).await;
     let operator = caller

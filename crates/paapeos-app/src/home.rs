@@ -1,7 +1,9 @@
 //! The smart home's use cases (ADR 26): read the home, and act on one
 //! device.
 //!
-//! Acting follows the restart's rules: only an operator, only a device
+//! Acting follows the restart's rules: only an operator (or a person
+//! `[home] people` names, on what does not open the house, ADR 31), only a
+//! device
 //! `[home] allow` names (a pattern never names one that opens the house),
 //! a confirmation for every action on what opens the house, every attempt
 //! audited (`requested` before the server is asked, then the outcome), and
@@ -12,7 +14,8 @@ use paapeos_core::home::{
     is_device_id, ActionKind, Device, HomeActionRequest, HomeAnswer, HomeCommand, HomeSettings,
     HomeState, HomeView,
 };
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome};
+use paapeos_core::people::Asker;
 use paapeos_core::Section;
 use std::time::Instant;
 
@@ -45,11 +48,13 @@ impl Service {
         self
     }
 
-    /// The actions `caller` may ask for on `device` now: none for a viewer,
-    /// without an audit log or for a device `[home]` does not allow.
+    /// The actions `asker` may ask for on `device` now: none for a viewer
+    /// (but a person `[home] people` names, on what does not open the
+    /// house), without an audit log or for a device `[home]` does not allow.
     #[must_use]
-    pub fn home_actions(&self, caller: Option<&Principal>, device: &Device) -> Vec<ActionKind> {
-        let may = caller.is_some_and(|caller| caller.role.may_act())
+    pub fn home_actions(&self, asker: &Asker, device: &Device) -> Vec<ActionKind> {
+        let may = self.home.settings.may_act(asker, device.is_sensitive())
+            && self.household_shows(asker, crate::household::HOME)
             && self.audit_log.is_some()
             && self.home.settings.allows(&device.id, device.is_sensitive());
         if may {
@@ -59,7 +64,7 @@ impl Service {
         }
     }
 
-    async fn home_state(&self) -> Section<HomeState> {
+    pub(crate) async fn home_state(&self) -> Section<HomeState> {
         let provider = self.providers.home.clone();
         self.home
             .cache
@@ -73,18 +78,23 @@ impl Service {
             .await
     }
 
-    /// The home, with the actions `caller` may ask for on each device.
-    pub async fn home(&self, caller: Option<&Principal>) -> HomeView {
+    /// The home, with the actions `asker` may ask for on each device;
+    /// `None` when the home is not shown to them (ADR 31), and nothing is
+    /// read then.
+    pub async fn home(&self, asker: &Asker) -> Option<HomeView> {
+        if !self.household_shows(asker, crate::household::HOME) {
+            return None;
+        }
         let mut home = self.home_state().await;
         if let Section::Ready(state) = &mut home {
             for device in &mut state.devices {
-                device.actions = self.home_actions(caller, device);
+                device.actions = self.home_actions(asker, device);
             }
         }
-        HomeView {
+        Some(HomeView {
             name: self.providers.home.as_ref().map(|provider| provider.name()),
             home,
-        }
+        })
     }
 
     /// Carries out `request` for `actor`. A refusal is not an error: it
@@ -98,9 +108,15 @@ impl Service {
     /// cannot be written (if the `requested` one cannot, nothing was done).
     pub async fn home_act(
         &self,
-        actor: &Principal,
+        asker: &Asker,
         request: &HomeActionRequest,
     ) -> Result<HomeAnswer, ActionError> {
+        let anonymous = paapeos_core::model::Principal {
+            name: "anonymous".to_string(),
+            role: paapeos_core::model::Role::Unknown,
+        };
+        // Nobody in particular is refused below, by role, and audited.
+        let actor = asker.principal().unwrap_or(&anonymous);
         let Some(audit) = &self.audit_log else {
             return Err(ActionError::NotAudited(
                 "no audit log is configured, so no action is carried out".to_string(),
@@ -152,8 +168,15 @@ impl Service {
             }
             Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
         }
-        if !actor.role.may_act() {
-            return refuse("only an operator may act on the home".to_string(), false).await;
+        let named = self.home.settings.people.contains(&actor.name) && asker.is_person();
+        if !actor.role.may_act() && !(named && self.household_shows(asker, crate::household::HOME))
+        {
+            return refuse(
+                "only an operator, or a person [home] people names, may act on the home"
+                    .to_string(),
+                false,
+            )
+            .await;
         }
         let command: HomeCommand = match request.command() {
             Ok(command) => command,
@@ -185,6 +208,16 @@ impl Service {
             return refuse("the home has no such device".to_string(), false).await;
         };
         let sensitive = device.is_sensitive();
+        if !self.home.settings.may_act(asker, sensitive) {
+            return refuse(
+                format!(
+                    "{} opens or guards the house: only an operator may act on it",
+                    device.id
+                ),
+                false,
+            )
+            .await;
+        }
         if !self.home.settings.allows(&device.id, sensitive) {
             let reason = if sensitive {
                 format!(
@@ -256,7 +289,7 @@ mod tests {
     use crate::Providers;
     use async_trait::async_trait;
     use paapeos_core::home::{DeviceKind, DeviceState, HomeProvider};
-    use paapeos_core::model::Role;
+    use paapeos_core::model::{Principal, Role};
     use paapeos_core::ports::{AuditLog, ProviderResult};
     use paapeos_store::MemoryStore;
     use std::sync::{Arc, Mutex};
@@ -322,15 +355,16 @@ mod tests {
             .with_audit(store.clone())
             .with_home(HomeSettings {
                 allow: allow.iter().map(|s| (*s).to_string()).collect(),
+                people: vec!["ana".to_string()],
             });
         (service, home, store)
     }
 
-    fn operator() -> Principal {
-        Principal {
+    fn operator() -> Asker {
+        Asker::person(Principal {
             name: "phone".into(),
             role: Role::Operator,
-        }
+        })
     }
 
     fn request(
@@ -385,7 +419,7 @@ mod tests {
         assert!(home.acted.lock().unwrap().is_empty());
         assert_eq!(store.recent(10).await.unwrap().len(), 2);
         // And the screen offers nothing on them.
-        let view = service.home(Some(&operator())).await;
+        let view = service.home(&operator()).await.unwrap();
         let Section::Ready(state) = view.home else {
             panic!("ready")
         };
@@ -419,10 +453,10 @@ mod tests {
     #[tokio::test]
     async fn viewers_unlisted_devices_and_wrong_actions_are_refused() {
         let (service, home, store) = service(&["light.hall", "scene.*"]);
-        let viewer = Principal {
+        let viewer = Asker::person(Principal {
             name: "tv".into(),
             role: Role::Viewer,
-        };
+        });
         for (who, request) in [
             (&viewer, request("light.hall", ActionKind::On, None, false)),
             (
@@ -447,7 +481,7 @@ mod tests {
         }
         assert!(home.acted.lock().unwrap().is_empty());
         assert_eq!(store.recent(10).await.unwrap().len(), 5);
-        let viewed = service.home(Some(&viewer)).await;
+        let viewed = service.home(&viewer).await.unwrap();
         let Section::Ready(state) = viewed.home else {
             panic!("ready")
         };
@@ -517,5 +551,88 @@ mod tests {
         let events = store.recent(10).await.unwrap();
         assert_eq!(events.len(), 3, "the refusal, the request and its outcome");
         assert!(events.iter().all(|event| event.operation.is_some()));
+    }
+
+    #[tokio::test]
+    async fn a_member_named_in_home_people_switches_lights_never_the_locks() {
+        let (service, home, _store) = service(&["light.*", "lock.front"]);
+        let declared: paapeos_core::sections::SectionDeclaration = toml::from_str(
+            "id = \"home\"\nicon = \"home\"\norder = 30\naudience = \"member\"\nnames = { en = \"Home\", es = \"Casa\", pt = \"Casa\" }\n",
+        )
+        .unwrap();
+        let without = service;
+        let ana = Asker::person(Principal {
+            name: "ana".into(),
+            role: Role::Member,
+        });
+        // The home section is not declared for members: no home at all.
+        assert!(without.home(&ana).await.is_none());
+        let refused = without
+            .home_act(&ana, &request("light.hall", ActionKind::On, None, false))
+            .await
+            .unwrap();
+        assert!(matches!(refused.event.outcome, AuditOutcome::Refused(_)));
+        let service = without
+            .with_sections(paapeos_core::sections::SectionCatalog::new(vec![declared]).unwrap());
+        let view = service.home(&ana).await.unwrap();
+        let Section::Ready(state) = view.home else {
+            panic!("ready")
+        };
+        let actions = |id: &str| {
+            state
+                .devices
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap()
+                .actions
+                .clone()
+        };
+        assert!(!actions("light.hall").is_empty());
+        assert!(actions("lock.front").is_empty());
+        let done = service
+            .home_act(&ana, &request("light.hall", ActionKind::On, None, false))
+            .await
+            .unwrap();
+        assert_eq!(done.event.outcome, AuditOutcome::Succeeded);
+        assert_eq!(done.event.actor, "ana");
+        for confirm in [false, true] {
+            let lock = service
+                .home_act(&ana, &request("lock.front", ActionKind::Off, None, confirm))
+                .await
+                .unwrap();
+            assert!(
+                matches!(&lock.event.outcome, AuditOutcome::Refused(reason) if reason.contains("only an operator")),
+                "{lock:?}"
+            );
+        }
+        // Another member, not named, sees the home and acts on nothing.
+        let bo = Asker::person(Principal {
+            name: "bo".into(),
+            role: Role::Member,
+        });
+        assert!(service.home(&bo).await.is_some());
+        let refused = service
+            .home_act(&bo, &request("light.hall", ActionKind::On, None, false))
+            .await
+            .unwrap();
+        assert!(matches!(refused.event.outcome, AuditOutcome::Refused(_)));
+        // A program with ana's name acts on nothing.
+        let program = Asker::program(
+            Principal {
+                name: "ana".into(),
+                role: Role::Member,
+            },
+            paapeos_core::credentials::ActorKind::Agent,
+            None,
+        );
+        let refused = service
+            .home_act(
+                &program,
+                &request("light.hall", ActionKind::On, None, false),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(refused.event.outcome, AuditOutcome::Refused(_)));
+        assert_eq!(home.acted.lock().unwrap().len(), 1);
     }
 }

@@ -18,13 +18,13 @@ The machine pool's routes for operators and viewers map to `paapeos pool` and `p
 
 Who may reach each service maps to `paapeos security` (show, declare, apply), and the house's authority on this machine to `paapeos trust` (status, install, remove); the Security tab shows what to look at. The network services map to `paapeos net`: a DNS filter in detail, its query log (only when the server allows it), a way in from outside with its devices, a firewall (read only), and every action, each asked first. The Network tab shows every filter's state, every way in and every firewall.
 
-The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
+The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
 
 The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands.
 
 Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
-The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; acting on a device is `paapeos home act`, which asks first for what opens the house ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; a device's button acts from the tab (Enter, and a yes for what opens the house), and `paapeos home act` does the rest (dimming, temperatures) ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
 Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. Each declared section the server lets the reader see is a tab after the modules': what it shows first (a personal section's data, [ADR 25](../adr/0025-personal-modules.md)), then its apps; a private one is not listed. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
@@ -57,7 +57,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/pool/enrol` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
-| `GET` | `/settings` | `paapeos settings show` | TUI | tab **settings**: every part, one after the other; Enter on a button asks, then runs it |
+| `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/study/decks/{deck}` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/study/decks/{deck}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `GET` | `/settings` | `paapeos settings show` | TUI | tab **settings**: every part, one after the other; Enter runs a button, asking first when it removes something or ends an access |
 | `GET` | `/settings/{part}` | `paapeos settings open` | TUI | tab **settings** |
 | `GET` | `/settings/{part}/{item}` | `paapeos settings open` | TUI | tab **settings**; forms with `paapeos settings service`, `network` and `interface` |
 | `GET` | `/pool/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
@@ -153,14 +157,15 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/network/access/{id}` | `paapeos net access` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/network/filters/{id}/queries` | `paapeos net queries` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `POST` | `/api/v1/network/actions` | `paapeos net pause` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
-| `GET` | `/api/v1/comms/channels` | `paapeos comms channels` | Gap | no screen yet; paapeos comms, which asks first before it sends |
-| `GET` | `/api/v1/comms/outbox` | `paapeos comms outbox` | Gap | no screen yet; paapeos comms, which asks first before it sends |
-| `POST` | `/api/v1/comms/send` | `paapeos comms send` | Gap | no screen yet; paapeos comms, which asks first before it sends |
-| `POST` | `/api/v1/comms/test` | `paapeos comms test` | Gap | no screen yet; paapeos comms, which asks first before it sends |
-| `POST` | `/api/v1/comms/outbox/{id}/retry` | `paapeos comms retry` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `GET` | `/api/v1/comms/channels` | `paapeos comms channels` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `GET` | `/api/v1/comms/outbox/ui` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `GET` | `/api/v1/comms/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `POST` | `/api/v1/comms/send` | `paapeos comms send` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `POST` | `/api/v1/comms/test` | `paapeos comms test` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `POST` | `/api/v1/comms/outbox/{id}/retry` | `paapeos comms retry` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
 | `GET` | `/api/v1/home` | `paapeos home` | TUI | tab **home** |
 | `GET` | `/api/v1/home/ui` | `paapeos home` | TUI | tab **home** |
-| `POST` | `/api/v1/home/actions` | `paapeos home act` | Gap | the interface only reads the home; paapeos home act acts, and asks first for what opens the house |
+| `POST` | `/api/v1/home/actions` | `paapeos home act` | TUI | tab **home**: one button per device, Enter presses it, and what opens the house asks first |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |

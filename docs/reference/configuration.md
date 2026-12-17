@@ -150,6 +150,11 @@ Which smart-home devices may be acted on ([ADR 26](../adr/0026-smart-home-action
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `allow` | list of strings | `[]` | Device ids (`light.kitchen`) or whole domains (`light.*`) an operator may act on. A lock, an alarm, a door, a gate, a garage door or a window (a cover that is not a blind) is reached only by its exact id, never by a domain, and every action on it must be confirmed. Anything else is refused when the file loads. |
+| `people` | list of strings | `[]` | People who are not operators and may still switch what `allow` names, each by the name they sign in with ([ADR 31](../adr/0031-household-people.md)); a member also needs the `home` section to be shown to them. Never a lock, an alarm or a door: those stay an operator's. |
+
+A member sees the home only when `[[sections]]` declares a section with id
+`home` whose `audience` is `member` and whose readers, if it names any,
+admit them; the same for `games`. Readers named there narrow viewers too.
 
 ## `[state]`
 
@@ -273,7 +278,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 | `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
 | `audience` | string | no | Who sees it ([ADR 22](../adr/0022-credentials-and-audience.md)): `"member"`, `"viewer"` (when absent, as every built-in section) or `"operator"`. Who does not see a section sees none of the apps placed in it. A section for the household says `"member"`. |
 | `shows` | string | no | A personal capability whose data the section shows first ([ADR 25](../adr/0025-personal-modules.md)): `finance`, `fitness`, `reading`, `news`. At most one section shows each. |
-| `readers` | table | no | Only with `shows`: who, among the section's `audience`, may read what it shows. When present it replaces the default whole. |
+| `readers` | table | no | Only with `shows`, or on the household's shared sections `home` and `games` ([ADR 31](../adr/0031-household-people.md)): who, among the section's `audience`, may read what it shows. When present it replaces the default whole. |
 | `readers.people` | list of strings | `[]` | Names of people who may read it: an API token's or a credential's `name`, or the name a person signs in with. At most 64. |
 | `readers.roles` | list of strings | `[]` | `member`, `viewer` or `operator`: holders of that role or a higher one may read it. |
 | `readers.agents` | boolean | `false` | Whether an agent may read it over MCP (`section_data`), with the token of someone it admits. The context for agents never carries it. |
@@ -298,6 +303,7 @@ The communications layer ([ADR 18](../adr/0018-communications.md), [reference](c
 |---|---|---|---|
 | `enabled` | boolean | `false` | Whether paapeOS sends messages at all. |
 | `dedup_seconds` | integer | `86400` | A message with the same recipient and `dedup_key` as one written this many seconds ago or less is not written again. |
+| `outbox_days` | integer | `30` | Days the outbox keeps a message once every delivery of it has settled (delivered, merged into a digest, or dead), counted from its last change; `0` keeps everything, at most `3650`. A message with a delivery still pending, batched, sending or uncertain is never removed. Pruned hourly ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). |
 
 ### `[comms.channels.<name>]`
 
@@ -479,6 +485,14 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 The capabilities `machines`, `alerts`, `checks`, `cluster`, `volumes` and
 `vault` take one service each; `models`, `code`, `media`, `downloads`,
 `wanted` and `requests` take any number.
+
+An account that belongs to one person (an inbox: `matrix`; a photo
+library: `immich`) names that person in `options.person`: the name they
+sign in to paapeOS with. That is the only link between a person and an
+account of the product behind a section ([ADR 31](../adr/0031-household-people.md));
+nothing is matched by a user name or an e-mail address the product knows.
+A person with no account linked is told the section is not set up for
+them, and is never shown somebody else's.
 
 ## `[[apps]]`
 
