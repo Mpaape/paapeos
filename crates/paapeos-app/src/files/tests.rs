@@ -364,7 +364,7 @@ async fn reads_are_limited_and_a_file_that_changes_is_not_served_whole() {
     let service = service();
     let ana = who("ana", Role::Member);
     let mut open = Vec::new();
-    for _ in 0..READS_MAX {
+    for _ in 0..READS_PER_PERSON {
         open.push(
             service
                 .file_open(&ana, "ana-files", "docs/notes.txt")
@@ -423,4 +423,83 @@ async fn pages_are_bounded() {
         .unwrap();
     assert_eq!(second.listing.entries.len(), 100);
     assert_eq!(second.next(), None);
+}
+
+#[tokio::test]
+async fn one_person_holds_a_few_places_and_the_server_a_few_more() {
+    let service = service();
+    let ana = who("ana", Role::Member);
+    let bruno = who("bruno", Role::Member);
+    let mut held = Vec::new();
+    for _ in 0..READS_PER_PERSON {
+        held.push(
+            service
+                .file_open(&ana, "ana-files", "docs/notes.txt")
+                .await
+                .unwrap(),
+        );
+    }
+    // Ana's downloads that nobody takes do not stop Bruno.
+    let more = service.file_open(&ana, "ana-files", "docs/notes.txt").await;
+    assert_eq!(more.unwrap_err().kind, FilesRefusalKind::TooMany);
+    let search = service.file_search(&ana, "notes").await;
+    assert_eq!(
+        search.unwrap_err().kind,
+        FilesRefusalKind::TooMany,
+        "a search takes a place"
+    );
+    assert!(service
+        .file_open(&bruno, "family", "recipes/notes on bread.txt")
+        .await
+        .is_ok());
+    assert!(service.file_search(&bruno, "bread").await.is_ok());
+
+    // The server's own limit holds for many people.
+    let people: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
+    let shared = service_with(vec![source(
+        "family",
+        Holder::Shared(people.clone()),
+        Memory::with(&[("a.txt", b"a")]),
+    )]);
+    let mut opened = Vec::new();
+    let mut refused = 0;
+    for person in &people {
+        match shared
+            .file_open(&who(person, Role::Member), "family", "a.txt")
+            .await
+        {
+            Ok(file) => opened.push(file),
+            Err(_) => refused += 1,
+        }
+    }
+    assert_eq!(opened.len(), READS_MAX);
+    assert_eq!(refused, people.len() - READS_MAX);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_nobody_takes_gives_its_place_up() {
+    let service = service();
+    let ana = who("ana", Role::Member);
+    let mut held = Vec::new();
+    for _ in 0..READS_PER_PERSON {
+        held.push(
+            service
+                .file_open(&ana, "ana-files", "docs/notes.txt")
+                .await
+                .unwrap(),
+        );
+    }
+    assert!(service
+        .file_open(&ana, "ana-files", "docs/notes.txt")
+        .await
+        .is_err());
+    tokio::time::sleep(Duration::from_secs(READ_IDLE_SECONDS * 2)).await;
+    // Their places are free again, and the stale reads say so.
+    let fresh = service
+        .file_open(&ana, "ana-files", "docs/notes.txt")
+        .await
+        .unwrap();
+    assert_eq!(fresh.chunk(0, 5).await.unwrap(), b"hello");
+    let stale = held[0].chunk(0, 5).await;
+    assert_eq!(stale.unwrap_err().kind, FilesRefusalKind::Failed);
 }

@@ -16,7 +16,8 @@ use crate::Service;
 use paapeos_core::files::{
     self, sniff, Content, FileRoot, FileSearch, FileSource, FilesRefusal, FilesRefusalKind,
     FilesView, Folder, Found, Item, RelPath, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
-    SEARCH_DEPTH, SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT, SNIFF_LEN,
+    READS_PER_PERSON, READ_IDLE_SECONDS, SEARCH_DEPTH, SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT,
+    SNIFF_LEN,
 };
 use paapeos_core::people::{Asker, Own};
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -26,13 +27,113 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// The permits to read content, shared by every request of a server.
+/// The places to read content and to search, shared by every request of a
+/// server: [`READS_MAX`] in all, [`READS_PER_PERSON`] for one person.
 #[derive(Debug, Clone)]
-pub struct Reads(Arc<Semaphore>);
+pub struct Reads {
+    all: Arc<Semaphore>,
+    people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+}
 
 impl Default for Reads {
     fn default() -> Reads {
-        Reads(Arc::new(Semaphore::new(READS_MAX)))
+        Reads {
+            all: Arc::new(Semaphore::new(READS_MAX)),
+            people: Arc::default(),
+        }
+    }
+}
+
+/// One place to read, given back when dropped.
+#[derive(Debug)]
+pub struct ReadPlace {
+    _all: OwnedSemaphorePermit,
+    people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+    person: String,
+}
+
+impl Drop for ReadPlace {
+    fn drop(&mut self) {
+        if let Ok(mut people) = self.people.lock() {
+            if let Some(count) = people.get_mut(&self.person) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    people.remove(&self.person);
+                }
+            }
+        }
+    }
+}
+
+impl Reads {
+    /// A place for `person`, or `TooMany` when the server's are taken or
+    /// that person holds [`READS_PER_PERSON`] already.
+    fn take(&self, person: &str) -> Result<ReadPlace, FilesRefusal> {
+        let too_many = || {
+            FilesRefusal::new(
+                FilesRefusalKind::TooMany,
+                "too many files are being read now; try again in a moment",
+            )
+        };
+        let mut people = self.people.lock().map_err(|_| too_many())?;
+        let held = people.get(person).copied().unwrap_or(0);
+        if held >= READS_PER_PERSON {
+            return Err(too_many());
+        }
+        let all = self
+            .all
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| too_many())?;
+        people.insert(person.to_string(), held + 1);
+        Ok(ReadPlace {
+            _all: all,
+            people: self.people.clone(),
+            person: person.to_string(),
+        })
+    }
+}
+
+/// A read's place, and when it was last used: a watch gives the place back
+/// once the read goes [`READ_IDLE_SECONDS`] without a piece asked for.
+#[derive(Debug)]
+struct Held {
+    place: std::sync::Mutex<Option<ReadPlace>>,
+    last: std::sync::Mutex<tokio::time::Instant>,
+}
+
+impl Held {
+    /// Holds `place`, and starts the watch, which ends with the read.
+    fn new(place: ReadPlace) -> Arc<Held> {
+        let held = Arc::new(Held {
+            place: std::sync::Mutex::new(Some(place)),
+            last: std::sync::Mutex::new(tokio::time::Instant::now()),
+        });
+        let watched = Arc::downgrade(&held);
+        let idle = Duration::from_secs(READ_IDLE_SECONDS);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(idle / 4).await;
+                let Some(held) = watched.upgrade() else {
+                    return;
+                };
+                let last = *held.last.lock().unwrap_or_else(|e| e.into_inner());
+                if last.elapsed() >= idle {
+                    held.place.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    return;
+                }
+            }
+        });
+        held
+    }
+
+    /// Marks a piece asked for; `false` once the place was given up.
+    fn touch(&self) -> bool {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = tokio::time::Instant::now();
+        self.place
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 }
 
@@ -72,7 +173,7 @@ pub struct OpenFile {
     pub size: u64,
     source: FileSource,
     limit: Duration,
-    _permit: OwnedSemaphorePermit,
+    held: Arc<Held>,
 }
 
 impl std::fmt::Debug for OpenFile {
@@ -95,6 +196,12 @@ impl OpenFile {
     /// as if it were whole); `NotFound` when it is gone or now leads out of
     /// its root.
     pub async fn chunk(&self, offset: u64, length: usize) -> Result<Vec<u8>, FilesRefusal> {
+        if !self.held.touch() {
+            return Err(FilesRefusal::new(
+                FilesRefusalKind::Failed,
+                "the read stopped: nothing was asked of it for too long",
+            ));
+        }
         let chunk = timed(
             self.limit,
             self.source
@@ -114,6 +221,14 @@ impl OpenFile {
 }
 
 impl Service {
+    /// A place to read for the caller's person.
+    fn read_place(&self, asker: &Asker) -> Result<ReadPlace, FilesRefusal> {
+        let person = asker
+            .owner(Own::Files)
+            .ok_or_else(FilesRefusal::not_found)?;
+        self.file_reads.take(person)
+    }
+
     /// The sources the caller reads: theirs first, then the shared ones.
     fn file_sources(&self, asker: &Asker) -> Vec<&FileSource> {
         let Some(person) = asker.owner(Own::Files) else {
@@ -251,12 +366,7 @@ impl Service {
     ) -> Result<OpenFile, FilesRefusal> {
         let source = self.file_source(asker, service)?;
         let path = path_of(path)?;
-        let permit = self.file_reads.0.clone().try_acquire_owned().map_err(|_| {
-            FilesRefusal::new(
-                FilesRefusalKind::TooMany,
-                "too many files are being read now; try again in a moment",
-            )
-        })?;
+        let place = self.read_place(asker)?;
         let item = self.item_of(&source, &path).await?;
         let Some(size) = item.entry.size.filter(|_| !item.entry.is_folder()) else {
             return Err(FilesRefusal::not_found());
@@ -266,7 +376,7 @@ impl Service {
             size,
             source,
             limit: self.limit,
-            _permit: permit,
+            held: Held::new(place),
         })
     }
 
@@ -337,6 +447,12 @@ impl Service {
     ) -> Result<FileSearch, FilesRefusal> {
         let query =
             files::query(query).map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why))?;
+        // A search reads folders for as long as it walks: it takes a place
+        // as a download does. Nobody's files, no place.
+        let _place = match asker.owner(Own::Files) {
+            Some(_) => Some(self.read_place(asker)?),
+            None => None,
+        };
         let needle = query.to_lowercase();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(SEARCH_SECONDS);
         let mut found = Vec::new();

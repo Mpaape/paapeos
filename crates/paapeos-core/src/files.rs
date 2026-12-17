@@ -37,8 +37,13 @@ pub const PAGE_DEFAULT: usize = 100;
 pub const LIST_MAX: usize = 10_000;
 /// The largest piece of a file one read returns, in bytes.
 pub const CHUNK_MAX: usize = 256 * 1024;
-/// The most files a server reads at the same time.
+/// The most files a server reads at the same time, searches included.
 pub const READS_MAX: usize = 8;
+/// The most of those one person holds at a time.
+pub const READS_PER_PERSON: usize = 3;
+/// How long a read may go without a piece asked for before it gives its
+/// place up, in seconds: a download nobody takes any more.
+pub const READ_IDLE_SECONDS: u64 = 60;
 /// How deep a search goes below a root.
 pub const SEARCH_DEPTH: usize = 8;
 /// The most entries a search looks at, over every root.
