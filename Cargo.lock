@@ -1750,6 +1750,7 @@ dependencies = [
  "toml",
  "url",
  "webpki-roots",
+ "x509-parser",
 ]
 
 [[package]]
