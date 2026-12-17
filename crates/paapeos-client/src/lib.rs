@@ -5,6 +5,7 @@ mod commands;
 mod comms;
 mod error;
 mod pool;
+mod studio;
 mod types;
 
 pub use commands::{Opened, Ran};
@@ -306,6 +307,40 @@ impl Client {
             })
         } else {
             Err(ClientError::from_status(status.as_u16(), path, &text))
+        }
+    }
+
+    /// `GET` a path and return its body as bytes, with its media type.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`] for a status that is not a success.
+    pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>), ClientError> {
+        let response = self
+            .http
+            .get(self.url(path)?)
+            .send()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        if status.is_success() {
+            Ok((content_type, body.to_vec()))
+        } else {
+            Err(ClientError::from_status(
+                status.as_u16(),
+                path,
+                &String::from_utf8_lossy(&body),
+            ))
         }
     }
 

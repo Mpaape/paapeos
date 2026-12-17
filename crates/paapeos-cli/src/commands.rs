@@ -162,6 +162,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Studio { command } => {
+            crate::studio::run(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Notifications { command } => {
             crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
         }

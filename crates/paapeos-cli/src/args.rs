@@ -256,6 +256,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
+    /// The Studio: your photos, images, videos and game builds (ADR 29).
+    /// Alone, what each part holds.
+    Studio {
+        /// Which part; nothing for the Studio's summary.
+        #[command(subcommand)]
+        command: Option<StudioCommand>,
+    },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
         /// What to do; nothing to list them.
@@ -572,6 +579,28 @@ pub struct GrantArgs {
     /// of an app served over HTTP is read by the server).
     #[arg(long = "grant-all")]
     pub all: bool,
+}
+
+/// What `paapeos studio` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum StudioCommand {
+    /// Your own photo libraries: how many, the newest, the albums. Only
+    /// yours: nobody else's photos are ever shown, operators included.
+    Photos {
+        /// Search your photos instead.
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
+    },
+    /// Save the thumbnail of one of your own photos to a file.
+    Thumbnail {
+        /// The library's service id, as `paapeos studio photos --json` names it.
+        service: String,
+        /// The photo's id.
+        id: String,
+        /// Where to write the image.
+        #[arg(long, short = 'o', value_name = "FILE")]
+        out: PathBuf,
+    },
 }
 
 /// What `paapeos comms` does.

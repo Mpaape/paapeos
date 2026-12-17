@@ -60,6 +60,12 @@ const APP_SECRET: &str = "called by an installed app, with its own secret";
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
+/// Why a search is a command only.
+const STUDIO_SEARCH: &str = "the tab shows the Studio; paapeos studio photos --search";
+/// Why an image is a command only.
+const STUDIO_IMAGE: &str =
+    "a terminal draws no images; paapeos studio thumbnail writes it to a file";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -507,6 +513,21 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/pool/attempts/report",
         "--",
         Tui::Gap(AGENT),
+    ),
+    entry("GET", "/api/v1/studio/ui", "studio", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/photos", "studio photos", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/photos/ui", "studio photos", Tui::Module("studio")),
+    entry(
+        "GET",
+        "/api/v1/studio/photos/search",
+        "studio photos",
+        Tui::Gap(STUDIO_SEARCH),
+    ),
+    entry(
+        "GET",
+        "/api/v1/studio/photos/{service}/{id}/thumbnail",
+        "studio thumbnail",
+        Tui::Gap(STUDIO_IMAGE),
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
     entry("GET", "/healthz", "ping", Tui::Header),

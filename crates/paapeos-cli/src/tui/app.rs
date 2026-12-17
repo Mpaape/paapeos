@@ -33,6 +33,8 @@ pub enum Tab {
     Module(Module),
     /// The machine pool: machines, their load, and tasks.
     Pool,
+    /// The Studio (ADR 29): the caller's photos, images, videos and builds.
+    Studio,
 }
 
 impl Tab {
@@ -44,6 +46,7 @@ impl Tab {
         if !tabs.contains(&Tab::Pool) {
             tabs.push(Tab::Pool);
         }
+        tabs.push(Tab::Studio);
         tabs
     }
 
@@ -64,6 +67,8 @@ impl Tab {
     pub fn from_slug(slug: &str) -> Option<Tab> {
         if slug == POOL {
             Some(Tab::Pool)
+        } else if slug == STUDIO {
+            Some(Tab::Studio)
         } else {
             Module::from_slug(slug).map(Tab::of)
         }
@@ -75,6 +80,7 @@ impl Tab {
         match self {
             Tab::Module(module) => module.slug(),
             Tab::Pool => POOL,
+            Tab::Studio => STUDIO,
         }
     }
 
@@ -84,6 +90,7 @@ impl Tab {
         match self {
             Tab::Module(module) => format!("nav.{}", module.slug()),
             Tab::Pool => "tui.pool".into(),
+            Tab::Studio => "studio.title".into(),
         }
     }
 
@@ -93,12 +100,15 @@ impl Tab {
         match self {
             Tab::Module(module) => View::Module(module),
             Tab::Pool => View::Pool,
+            Tab::Studio => View::Studio,
         }
     }
 }
 
 /// The slug of the pool's tab.
 const POOL: &str = "pool";
+/// The slug of the Studio's tab.
+const STUDIO: &str = "studio";
 
 /// What the panel shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,6 +117,8 @@ pub enum View {
     Module(Module),
     /// The pool: machines and the newest tasks.
     Pool,
+    /// The Studio's screen.
+    Studio,
     /// One task, its attempts, why, and the end of its output.
     Task(TaskId),
     /// One machine of the pool.
@@ -120,6 +132,7 @@ impl View {
         match self {
             View::Module(module) => format!("paapeos {}", module_command(module)),
             View::Pool => "paapeos pool".into(),
+            View::Studio => "paapeos studio".into(),
             View::Task(id) => format!("paapeos tasks show {id}"),
             View::Machine(id) => format!("paapeos pool show {id}"),
         }
@@ -191,6 +204,8 @@ pub enum Msg {
     Screen(Module, Result<Screen, String>),
     /// The pool's machines and tasks arrived, or failed.
     Pool(Result<PoolData, String>),
+    /// The Studio's screen arrived, or failed.
+    Studio(Result<Screen, String>),
     /// A task arrived, or failed.
     Task(TaskId, Result<Box<TaskData>, String>),
     /// A machine arrived, with when it was read (seconds since 1970, by
@@ -484,6 +499,12 @@ impl App {
                 let result =
                     result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
                 self.loaded(View::Module(module), result);
+                Vec::new()
+            }
+            Msg::Studio(result) => {
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Studio, result);
                 Vec::new()
             }
             Msg::Pool(result) => {

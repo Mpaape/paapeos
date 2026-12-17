@@ -111,6 +111,7 @@ async fn load(client: &Client, view: View) -> Msg {
             module,
             client.screen(module).await.map_err(|e| e.to_string()),
         ),
+        View::Studio => Msg::Studio(client.studio_screen().await.map_err(|e| e.to_string())),
         View::Pool => Msg::Pool(
             crate::pool::load_pool(client, app::POOL_TASKS)
                 .await
