@@ -364,3 +364,20 @@ machine_labels = { trust = "builds" }
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]
 # notes_file = "/etc/paapeos/context.md"
+
+# The household (ADR 26): a declared section whose id is home shows the
+# smart home before its apps. Nothing in the house may be acted on unless
+# [home] allow names it; a lock, an alarm, a door, a gate, a garage door or a
+# window only by its exact id, and every action on it asks to be confirmed.
+# [[services]]
+# id = "house"
+# adapter = "home-assistant"
+# url = "http://192.0.2.30:8123"
+# token_file = "/run/secrets/paapeos/home-assistant"   # a long-lived access token
+# [home]
+# allow = ["light.*", "scene.*", "climate.living_room"]
+# [[sections]]
+# id = "home"
+# icon = "home"
+# order = 15
+# names = { en = "Home", es = "Casa", pt = "Casa" }

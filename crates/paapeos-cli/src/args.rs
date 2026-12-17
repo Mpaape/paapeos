@@ -585,12 +585,12 @@ pub struct GrantArgs {
 #[derive(Debug, Clone, Subcommand)]
 pub enum HomeCommand {
     /// Act on one device: on, off, dim (a value from 1 to 100),
-    /// set_temperature (a value) or run_scene. What opens the house asks for
+    /// `set_temperature` (a value) or `run_scene`. What opens the house asks for
     /// a confirmation first.
     Act {
         /// The device's id, such as `light.kitchen`.
         device: String,
-        /// on, off, dim, set_temperature or run_scene.
+        /// `on`, `off`, `dim`, `set_temperature` or `run_scene`.
         action: String,
         /// The brightness or the temperature.
         value: Option<f64>,

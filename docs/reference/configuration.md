@@ -125,6 +125,14 @@ provider](../tutorials/sign-in-with-an-identity-provider.md).
 
 See [allow the restart action](../how-to/allow-restart.md).
 
+## `[home]`
+
+Which smart-home devices may be acted on ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). Without it the home is read-only.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `allow` | list of strings | `[]` | Device ids (`light.kitchen`) or whole domains (`light.*`) an operator may act on. A lock, an alarm, a door, a gate, a garage door or a window (a cover that is not a blind) is reached only by its exact id, never by a domain, and every action on it must be confirmed. Anything else is refused when the file loads. |
+
 ## `[state]`
 
 | Key | Type | Default | Meaning |
@@ -244,6 +252,8 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 | `names` | table | yes | `{ en = "...", es = "...", pt = "..." }`, each 1 to 60 characters. |
 | `icon` | string | yes | A name of the interface's icon set (`apps`, `media`, `code`...); an unknown name is drawn as a neutral shape. |
 | `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
+
+A declared section whose id is `home` shows the smart home before the apps placed in it ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
 ## `[events]`
 
