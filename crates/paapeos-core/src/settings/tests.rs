@@ -39,10 +39,12 @@ fn an_empty_overlay_leaves_the_file_as_it_is() {
 
 #[test]
 fn the_overlay_wins_for_the_keys_it_sets_and_the_file_for_the_rest() {
-    let mut overlay = Overlay::default();
-    overlay.default_lang = Some("pt".into());
-    overlay.shell = Some(true);
-    overlay.names = Some(vec!["git.example.org".into()]);
+    let overlay = Overlay {
+        default_lang: Some("pt".into()),
+        shell: Some(true),
+        names: Some(vec!["git.example.org".into()]),
+        ..Overlay::default()
+    };
     let merged = view(&merge(&file(), &overlay).unwrap());
     assert_eq!(merged["server.default_lang"], "\"pt\"");
     assert_eq!(merged["server.shell"], "true");
@@ -108,25 +110,34 @@ fn disabling_a_service_nobody_defines_is_refused() {
             disabled: true,
         },
     );
-    assert!(merge(&file(), &overlay).unwrap_err().contains("services.ghost"));
+    assert!(merge(&file(), &overlay)
+        .unwrap_err()
+        .contains("services.ghost"));
 }
 
 #[test]
 fn back_to_the_file_removes_the_key_only() {
-    let mut overlay = Overlay::default();
-    overlay.default_lang = Some("pt".into());
-    overlay.theme = Some("dark".into());
+    let overlay = Overlay {
+        default_lang: Some("pt".into()),
+        theme: Some("dark".into()),
+        ..Overlay::default()
+    };
     let back = overlay.without("server.default_lang");
     assert_eq!(back.default_lang, None);
     assert_eq!(back.theme.as_deref(), Some("dark"));
-    assert_eq!(view(&merge(&file(), &back).unwrap())["server.default_lang"], "\"es\"");
+    assert_eq!(
+        view(&merge(&file(), &back).unwrap())["server.default_lang"],
+        "\"es\""
+    );
     assert!(back.without("interface.theme").is_empty());
 }
 
 #[test]
 fn changes_name_each_key_with_its_old_and_new_value() {
-    let mut overlay = Overlay::default();
-    overlay.default_lang = Some("pt".into());
+    let mut overlay = Overlay {
+        default_lang: Some("pt".into()),
+        ..Overlay::default()
+    };
     overlay.sections.insert(
         "media".into(),
         SectionLayout {
@@ -221,16 +232,20 @@ fn moving_a_service_with_a_credential_needs_the_credential_given_again() {
     // A *_file option counts as a credential too.
     let mut cluster = entry("cluster", "kubernetes", "https://192.0.2.30:6443");
     cluster.token_file = Some("/etc/paapeos/k8s.token".into());
-    cluster
-        .options
-        .insert("ca_file".into(), toml::Value::String("/etc/paapeos/ca.pem".into()));
+    cluster.options.insert(
+        "ca_file".into(),
+        toml::Value::String("/etc/paapeos/ca.pem".into()),
+    );
     let moved = ServiceRequest {
         id: "cluster".into(),
         url: Some("https://192.0.2.31:6443".into()),
         token_file: Some("/etc/paapeos/k8s.token".into()),
         ..ServiceRequest::default()
     };
-    assert_eq!(moved.entry(Some(&cluster)).unwrap_err().field, "options.ca_file");
+    assert_eq!(
+        moved.entry(Some(&cluster)).unwrap_err().field,
+        "options.ca_file"
+    );
 }
 
 #[test]

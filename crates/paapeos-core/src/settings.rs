@@ -633,7 +633,10 @@ impl ServiceRequest {
                 Some(path) => Some(PathBuf::from(path.trim())),
                 None => current.and_then(|c| c.token_file.clone()),
             },
-            runs_on: given(self.runs_on.as_ref(), current.and_then(|c| c.runs_on.as_ref())),
+            runs_on: given(
+                self.runs_on.as_ref(),
+                current.and_then(|c| c.runs_on.as_ref()),
+            ),
             category: given(
                 self.category.as_ref(),
                 current.and_then(|c| c.category.as_ref()),
