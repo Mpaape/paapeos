@@ -607,7 +607,9 @@ async fn a_program_signs_in_when_a_signed_in_phone_approves_it() {
     assert_eq!(collected.status, StatusCode::OK, "{}", collected.body);
     let credential = collected.json();
     assert_eq!(credential["token_type"], "Bearer");
-    assert_eq!(credential["name"], "phone");
+    // An actor of its own, under its approver (ADR 22).
+    let name = credential["name"].as_str().unwrap();
+    assert!(name.starts_with("phone/program-"), "{name}");
     assert_eq!(credential["role"], "operator");
     assert_eq!(credential["expires_in"], 30 * DAY);
     let token = credential["access_token"].as_str().unwrap().to_string();
