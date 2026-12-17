@@ -45,6 +45,7 @@ pub mod shell;
 pub mod sso;
 pub mod studio;
 pub mod study;
+mod topology;
 pub mod workloads;
 
 pub use paapeos_core::ports::Providers;
