@@ -305,7 +305,7 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
 
-### `paapeos net [filter|queries|pause|resume|add-record|remove-record|allow|block|unlist]`
+### `paapeos net [filter|queries|pause|resume|add-record|remove-record|allow|block|unlist|access|enrol|revoke]`
 
 The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SOURCE` and `ID` are a service's id from `[[services]]`. Reading needs a viewer's token (or none in open mode); every action needs an operator's, asks first (`--yes` skips the question), is audited and limited like a restart.
 
@@ -314,6 +314,9 @@ The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SO
 - `paapeos net pause <source> <minutes>` and `paapeos net resume <source>`: stop blocking for 1 to 1440 minutes (it comes back by itself), or block again now.
 - `paapeos net add-record <source> <name> <address>` and `paapeos net remove-record <source> <name> <address>`: a name the filter answers with an address of the lab.
 - `paapeos net allow <source> <name>`, `paapeos net block <source> <name>` and `paapeos net unlist <source> <name>`: a name never blocked, always blocked, or back to what the lists say.
+- `paapeos net access <id>`: a way in from outside: whether it can work from outside (and why not: a private address, carrier-grade NAT...) and its devices with their peer ids.
+- `paapeos net enrol <source> <device>`: lets a new device in. Refused unless the server has `[network] remote_access = true`. Prints the device's configuration (a WireGuard file, or a `tailscale up` command with a single-use key) once; paapeOS keeps no copy, so save it or scan it then. The web page shows the same as a QR code.
+- `paapeos net revoke <source> <peer>`: takes a device out. Always allowed.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 

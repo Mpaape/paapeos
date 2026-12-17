@@ -210,6 +210,28 @@ url = "https://vault.example.internal"
 # url = "http://192.0.2.54"
 # token_file = "/etc/paapeos/pihole-app-password"
 
+# Ways into the lab from outside, side by side: their devices, who is
+# online, and why one cannot work from outside (a private address, CGNAT).
+# Letting a new device in needs [network] remote_access = true (off by
+# default); its key is shown once and never kept.
+# [[services]]
+# id = "mesh"
+# adapter = "headscale"                       # Headscale 0.29, /api/v1
+# url = "http://192.0.2.60:8080"
+# token_file = "/etc/paapeos/headscale-api-key"
+# [services.options]
+# user = "family"
+# public_url = "https://vpn.example.org"
+#
+# [[services]]
+# id = "tunnel"
+# adapter = "wg-easy"                         # wg-easy 15
+# url = "http://192.0.2.61:51821"
+# token_file = "/etc/paapeos/wg-easy-password"
+# [services.options]
+# username = "admin"
+# endpoint = "vpn.example.org:51820"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
@@ -251,6 +273,9 @@ check_app_hosts = true
 # What each device asks a DNS filter for shows what people browse: off by
 # default; even on, it is for operators only and never reaches agents.
 query_log = false
+# Letting a device in through a way in from outside makes the lab reachable
+# by that device from anywhere: off by default. Taking one out always works.
+remote_access = false
 
 [[network.resolvers]]
 name = "Main DNS"

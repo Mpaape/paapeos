@@ -24,6 +24,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
 | `pihole` | dns_filter | required | optional, the password or an application password | – |
+| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
+| `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -199,6 +201,31 @@ A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/ap
 | Changes | `POST /api/dns/blocking` `{blocking, timer}`, `PUT` and `DELETE /api/config/dns/hosts/{IP NAME}`, `POST /api/domains/{allow\|deny}/exact` and `DELETE /api/domains/{allow\|deny}/exact/{name}` |
 | `token_file` | The web password, or better an application password (Settings → Web interface / API). Changing records and lists with an application password needs `webserver.api.app_sudo = true` on the Pi-hole |
 | Query log | `GET /api/queries?length=N`, only through the opt-in query route |
+
+## headscale
+
+A mesh way in served by Headscale, the coordination server for Tailscale clients ([ADR 28](../adr/0028-network-services.md)). Written from `gen/openapiv2/headscale/v1/headscale.swagger.json` at **v0.29.8** and headscale.net/stable/ref/api. It speaks `/api/v1`, which Headscale freezes in 0.30 and plans to remove in 0.33 (replaced by `/api/headscale/v0`).
+
+| | |
+|---|---|
+| `token_file` | An API key (`headscale apikeys create`), sent as `Authorization: Bearer` |
+| Reads | `GET /api/v1/node`: name (`givenName`), user, addresses, `online`, `lastSeen`; a node whose `expiry` has passed cannot come in (the year 1 means never) |
+| Enrol | `GET /api/v1/user?name=` for the id of `options.user`, then `POST /api/v1/preauthkey` `{user, reusable: false, ephemeral: false, expiration: one hour}`. The answer is the command `tailscale up --login-server <public_url> --authkey <key> --hostname <device>`, shown once |
+| Revoke | `DELETE /api/v1/node/{id}` |
+| `user` | The Headscale user new devices belong to; without it, enrolling is refused |
+| `public_url` | The address devices use (`https://vpn.example.org`); `url` when absent. The probe resolves it and says when it is a private address, behind carrier-grade NAT or not routable |
+
+## wg-easy
+
+A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet stable nor documented; this adapter was written from its server's routes at **v15.5.0** (`src/server/api/client`) and wg-easy.github.io/wg-easy/latest/advanced/api. wg-easy 14's API is not supported.
+
+| | |
+|---|---|
+| `username` | A user of the web interface; `token_file` holds its password, sent as HTTP Basic. A user with two-factor sign-in cannot use the API |
+| Reads | `GET /api/client`: name, addresses, `enabled`, `latestHandshakeAt` (connected when the last handshake is under three minutes old) |
+| Enrol | `POST /api/client` `{name, expiresAt: null}`, then `GET /api/client/{id}/configuration`: the WireGuard file with the device's private key, shown once as text and QR code. When the file cannot be read, the new client is deleted again |
+| Revoke | `DELETE /api/client/{id}` |
+| `endpoint` | `host:port` devices dial (the server's WireGuard port); the host of `url` when absent |
 
 ## web
 
