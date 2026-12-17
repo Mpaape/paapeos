@@ -14,10 +14,13 @@
 //!   ...) are audited: a refusal once, then `requested` and the result.
 
 mod apply;
+mod lab;
 mod notify;
 mod scan;
 #[cfg(test)]
 mod tests;
+
+pub use lab::{ProvidersLab, ServerInventory};
 
 use crate::comms::Comms;
 use crate::{ActionLimit, Admission, Throttle};

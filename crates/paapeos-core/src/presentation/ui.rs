@@ -583,6 +583,12 @@ pub enum Target {
         /// The service id.
         source: String,
     },
+    /// One item of updates in detail: what changes, which advisories it
+    /// fixes, its history and what can be done (ADR 32).
+    UpdatesItem {
+        /// The item, `kind:source/scope/name[/part]`.
+        item: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

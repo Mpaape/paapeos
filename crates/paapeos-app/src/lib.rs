@@ -357,6 +357,8 @@ pub struct Service {
     study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
     /// The Studio's workflows, presets, engines and projects (ADR 29).
     studio: studio::Studio,
+    /// Updates: what is old or vulnerable, and fixing it (ADR 32).
+    updates: Option<Arc<updates::Updates>>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -481,6 +483,7 @@ impl Service {
             home: home::HomePart::default(),
             study: None,
             studio: studio::Studio::default(),
+            updates: None,
         }
     }
 
@@ -645,6 +648,29 @@ impl Service {
     pub fn with_comms(mut self, comms: Arc<comms::Comms>) -> Service {
         self.comms = Some(comms);
         self
+    }
+
+    /// Updates (ADR 32), when `[updates]` is on.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Arc<updates::Updates>) -> Service {
+        self.updates = Some(updates);
+        self
+    }
+
+    /// Updates, when they are on.
+    #[must_use]
+    pub fn updates(&self) -> Option<&Arc<updates::Updates>> {
+        self.updates.as_ref()
+    }
+
+    /// What tells whether the lab is ready for an update: firing critical
+    /// alerts and workloads of the item's scope that are not rolled out.
+    #[must_use]
+    pub fn lab_health(&self) -> Arc<dyn updates::LabHealth> {
+        Arc::new(updates::ProvidersLab::new(
+            self.providers.clone(),
+            self.limit,
+        ))
     }
 
     /// The communications layer, when it is on.
