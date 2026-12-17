@@ -79,7 +79,12 @@ pub fn register(
         account_name: Some(account.into()),
         account_password: None,
     };
-    let access = ServiceAccess::CHANGE_CONFIG | ServiceAccess::QUERY_STATUS;
+    // START: Windows asks for it to set an action that restarts the service.
+    // DELETE: to take back a new registration that could not be finished.
+    let access = ServiceAccess::CHANGE_CONFIG
+        | ServiceAccess::QUERY_STATUS
+        | ServiceAccess::START
+        | ServiceAccess::DELETE;
     let service = if exists {
         let service = manager
             .open_service(name, access)
@@ -93,6 +98,19 @@ pub fn register(
             .create_service(&info, access)
             .map_err(|error| format!("cannot register the service {name}: {}", said(&error)))?
     };
+    let described = describe(&service, name, display);
+    if described.is_err() && !exists {
+        let _ = service.delete();
+    }
+    described
+}
+
+/// The service's description, and that a crash restarts it.
+fn describe(
+    service: &windows_service::service::Service,
+    name: &str,
+    display: &str,
+) -> Result<(), String> {
     service
         .set_description(display)
         .map_err(|error| format!("cannot describe the service {name}: {}", said(&error)))?;
