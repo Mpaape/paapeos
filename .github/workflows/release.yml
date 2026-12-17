@@ -164,6 +164,48 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  debian:
+    name: Debian packages
+    # The binaries of the two jobs above, packed and not built again. The
+    # amd64 ones run here to write the manual pages of both architectures.
+    needs: [meta, server, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: in
+          merge-multiple: true
+      - name: Pack
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%%:*} target=${pair##*:}-unknown-linux-musl
+            mkdir -p "bin/$arch"
+            install -m 755 "in/paaped-$arch" "bin/$arch/paaped"
+            for name in paapeos paapeos-agent; do
+              tar -xzOf "in/$name-$VERSION-$target.tar.gz" "$name-$VERSION-$target/$name" > "bin/$arch/$name"
+              chmod 755 "bin/$arch/$name"
+            done
+          done
+          for arch in amd64 arm64; do
+            packaging/debian/build.sh "$VERSION" "$arch" "bin/$arch" bin/amd64 debs
+          done
+      - name: Install on Debian and Ubuntu
+        run: packaging/debian/test.sh debs amd64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-debian
+          path: debs/*.deb
+          if-no-files-found: error
+
   image:
     name: container image
     needs: [meta, server]
@@ -239,7 +281,7 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [meta, server, cli, image]
+    needs: [meta, server, cli, debian, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the release
@@ -258,7 +300,7 @@ jobs:
       - name: Checksums
         run: |
           cp config.example.toml dist/
-          cd dist && sha256sum paaped-* paapeos-* config.example.toml > SHA256SUMS
+          cd dist && sha256sum paaped-* paapeos-* *.deb config.example.toml > SHA256SUMS
           cat SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the checksums (keyless)
@@ -290,6 +332,7 @@ jobs:
             dist/paapeos-*.tar.gz
             dist/paapeos-*.zip
             dist/paapeos-image-*.tar
+            dist/*.deb
             dist/config.example.toml
             dist/SHA256SUMS
             dist/SHA256SUMS.sigstore.json

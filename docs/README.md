@@ -33,6 +33,7 @@ crate documentation.
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
+- [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent
 - [Run with systemd](how-to/run-with-systemd.md)
 - [Install without a registry](how-to/install-offline.md)
 - [Update paapeOS](how-to/update.md)

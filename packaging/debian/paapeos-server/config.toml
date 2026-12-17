@@ -1,0 +1,19 @@
+# paapeOS, as the Debian package installs it: it answers only on this machine
+# and shows nothing until you declare your services.
+# Every key, with examples: /usr/share/doc/paapeos-server/config.example.toml
+# After a change:
+#   paaped --check && sudo systemctl restart paapeos
+
+[server]
+listen = "127.0.0.1:8080"
+
+# Before listening on the network ("0.0.0.0:8080"), turn on sign-in: set
+# mode = "token" and paste here the entry that this command prints:
+#   paaped token new --name me --role operator
+[auth]
+mode = "open"
+
+# The audit log, the health history and the signed-in browsers, kept over
+# restarts. The service makes this directory, readable only by itself.
+[state]
+path = "/var/lib/paapeos/state.redb"
