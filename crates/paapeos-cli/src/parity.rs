@@ -57,6 +57,9 @@ const NOTIFICATIONS: &str = "a person's own list, with the command";
 /// Why a route has no command: only an installed app calls it.
 const APP_SECRET: &str = "called by an installed app, with its own secret";
 
+/// Why the communications layer is a command only.
+const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -393,6 +396,33 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/notifications/subscriptions",
         "notifications subscribe",
         Tui::Gap(NOTIFICATIONS),
+    ),
+    entry(
+        "POST",
+        "/api/v1/ui/open",
+        "open",
+        Tui::Gap("the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/commands",
+        "command",
+        Tui::Gap("the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/comms/channels",
+        "comms channels",
+        Tui::Gap(COMMS),
+    ),
+    entry("GET", "/api/v1/comms/outbox", "comms outbox", Tui::Gap(COMMS)),
+    entry("POST", "/api/v1/comms/send", "comms send", Tui::Gap(COMMS)),
+    entry("POST", "/api/v1/comms/test", "comms test", Tui::Gap(COMMS)),
+    entry(
+        "POST",
+        "/api/v1/comms/outbox/{id}/retry",
+        "comms retry",
+        Tui::Gap(COMMS),
     ),
     entry(
         "POST",

@@ -292,6 +292,25 @@ impl std::fmt::Display for SubscriptionError {
 
 impl std::error::Error for SubscriptionError {}
 
+/// Whether an app's event may notify anyone now: the app is enabled,
+/// granted `notify`, and declares the event `notify = "opt_in"`. The
+/// notification centre and the communications layer both ask this.
+///
+/// # Errors
+///
+/// When the app store cannot be read.
+pub async fn app_may_notify(apps: &dyn AppStore, app: &AppId, event: &str) -> ProviderResult<bool> {
+    Ok(apps.app(app).await?.is_some_and(|record| {
+        record.app.enabled()
+            && record.app.grants.notify
+            && record
+                .app
+                .manifest
+                .event(event)
+                .is_some_and(|declared| declared.notify == NotifyMode::OptIn)
+    }))
+}
+
 /// The notification centre: what each person subscribed to, their
 /// notifications, and the subscriber that delivers them.
 pub struct Notifier {
@@ -321,18 +340,10 @@ impl Notifier {
 
     /// Whether an app's event may become a notification now.
     async fn may_notify(&self, app: &AppId, event: &str) -> ProviderResult<bool> {
-        let Some(apps) = &self.apps else {
-            return Ok(false);
-        };
-        Ok(apps.app(app).await?.is_some_and(|record| {
-            record.app.enabled()
-                && record.app.grants.notify
-                && record
-                    .app
-                    .manifest
-                    .event(event)
-                    .is_some_and(|declared| declared.notify == NotifyMode::OptIn)
-        }))
+        match &self.apps {
+            Some(apps) => app_may_notify(apps.as_ref(), app, event).await,
+            None => Ok(false),
+        }
     }
 
     /// Who receives `event`: everyone subscribed to its topic, when its

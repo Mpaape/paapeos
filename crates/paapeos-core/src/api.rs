@@ -21,6 +21,8 @@ use crate::Section;
 use serde::{Deserialize, Serialize};
 
 pub mod apps;
+pub mod commands;
+pub mod comms;
 pub mod pool;
 
 /// What kind of problem an [`Attention`] item is about.

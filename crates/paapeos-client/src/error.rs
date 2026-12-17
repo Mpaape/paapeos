@@ -64,6 +64,15 @@ pub enum ClientError {
         /// The server's refusal.
         refusal: AppRefusal,
     },
+    /// A call about the communications layer was refused, with a word a
+    /// client can act on.
+    #[error("refused ({:?}): {}", refusal.kind, refusal.message)]
+    CommsRefused {
+        /// The HTTP status code.
+        status: u16,
+        /// The server's refusal.
+        refusal: paapeos_core::api::comms::CommsRefusal,
+    },
     /// The MCP endpoint answered with a JSON-RPC error.
     #[error("MCP error {code}: {message}")]
     Mcp {
@@ -89,7 +98,9 @@ impl ClientError {
             ClientError::NotFound(_) => "not_found",
             ClientError::Status { .. } => "status",
             ClientError::Decode { .. } => "decode",
-            ClientError::Refused { .. } | ClientError::AppRefused { .. } => "refused",
+            ClientError::Refused { .. }
+            | ClientError::AppRefused { .. }
+            | ClientError::CommsRefused { .. } => "refused",
             ClientError::Mcp { .. } => "mcp",
         }
     }
@@ -108,6 +119,13 @@ impl ClientError {
     /// (`{"kind": ..., "message": ...}`) gives [`ClientError::Refused`]
     /// whatever the status, because its kind says more than the status.
     pub(crate) fn from_status(status: u16, path: &str, body: &str) -> ClientError {
+        if path.contains("/comms/") {
+            if let Ok(refusal) =
+                serde_json::from_str::<paapeos_core::api::comms::CommsRefusal>(body)
+            {
+                return ClientError::CommsRefused { status, refusal };
+            }
+        }
         let about_apps = ["/apps/", "/apps?", "/sections", "/events", "/notifications"]
             .iter()
             .any(|part| path.contains(part));

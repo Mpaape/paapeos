@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod comms;
 mod memory;
 mod platform;
 mod pool;
@@ -12,8 +13,8 @@ pub use settings::StateSettings;
 
 use paapeos_core::model::Health;
 use paapeos_core::ports::{
-    AppStore, AuditLog, EventLog, HealthHistory, NotificationStore, PoolStore, ProviderError,
-    ProviderResult, SessionStore, StateStore,
+    AppStore, AuditLog, EventLog, HealthHistory, NotificationStore, OutboxStore, PoolStore,
+    ProviderError, ProviderResult, SessionStore, StateStore,
 };
 use std::sync::Arc;
 
@@ -38,6 +39,9 @@ pub struct Stores {
     pub events: Arc<dyn EventLog>,
     /// Subscriptions and notifications of each person.
     pub notifications: Arc<dyn NotificationStore>,
+    /// The outbox of the communications layer (ADR 18). Its tables exist
+    /// whether or not `[comms]` is enabled.
+    pub outbox: Arc<dyn OutboxStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
@@ -52,6 +56,7 @@ impl Stores {
             + AppStore
             + EventLog
             + NotificationStore
+            + OutboxStore
             + 'static,
     >(
         store: T,
@@ -66,7 +71,8 @@ impl Stores {
             pool: store.clone(),
             apps: store.clone(),
             events: store.clone(),
-            notifications: store,
+            notifications: store.clone(),
+            outbox: store,
             persistent,
         }
     }

@@ -159,6 +159,31 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/notifications/subscriptions` | api | act | The topics the caller subscribed to |
 | `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics); nothing by default |
 
+### Places and commands of screens
+
+A card or a cell may lead to a place (`{"kind": "task", "task": 7}`, `{"kind": "task_form"}`, `{"kind": "module", "module": "pool"}`...): a front end sends it back as it got it to `POST /api/v1/ui/open` and draws the screen that comes back, with its status (a form a viewer may not use is `403`, a task that does not exist `404`, both with a screen; a place this server does not know is `404` with `{"error"}`).
+
+A screen built for a caller who may act carries commands: a button in a table cell, or the submit of a form. Any front end that draws screens runs them here and draws the answer. See [build a client app](../how-to/build-a-client-app.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `POST` | `/api/v1/ui/open` | api | read | The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end |
+| `POST` | `/api/v1/commands` | api | act | Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits |
+
+The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+
+### Communications
+
+`[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409), `unroutable` (422) or `too_many` (429: each caller may send, test or retry 10 times a minute, refusals included; only the first attempt over the limit is audited). See [ADR 18](../adr/0018-communications.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
+| `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
+| `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
+| `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
+| `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |

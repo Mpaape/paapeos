@@ -2,7 +2,9 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{actions, api, apps, device, mcp, pages, pool, session, sso, system};
+use crate::controllers::{
+    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+};
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
@@ -751,6 +753,59 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Replace the topics the caller subscribed to (topics); nothing by default",
             || put(apps::subscribe),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/ui/open",
+            Api,
+            "The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end",
+            || post(api::api_open),
+        ),
+        route(
+            "POST",
+            "/api/v1/commands",
+            Api,
+            "Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits",
+            || post(actions::api_command),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/comms/channels",
+            Api,
+            "The channels of the communications layer: adapter, target (never a secret), and what their attempts did",
+            || get(comms::channels),
+        ),
+        route(
+            "GET",
+            "/api/v1/comms/outbox",
+            Api,
+            "The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators",
+            || get(comms::outbox),
+        ),
+        route(
+            "POST",
+            "/api/v1/comms/send",
+            Api,
+            "Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited",
+            || post(comms::send),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/comms/test",
+            Api,
+            "Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited",
+            || post(comms::test),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/comms/outbox/{id}/retry",
+            Api,
+            "Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited",
+            || post(comms::retry),
         )
         .with(Access::Act),
         route(

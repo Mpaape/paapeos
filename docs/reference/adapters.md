@@ -177,3 +177,15 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 ## web
 
 Any service with an address. It is on the map and its address is checked; nothing is read from it. The check counts 2xx, 3xx, 401 and 403 as up (the service answers, maybe with a login page), 404, 410 and 421 as degraded (something answers, but not the service), and 5xx or no answer as down.
+
+## Channels of the communications layer
+
+Not services: the channels of `[comms.channels]` ([ADR 18](../adr/0018-communications.md)), in `paapeos_providers::comms`. Their options are in [configuration](configuration.md#commschannelsname), what each sends in [communications](comms.md).
+
+| Adapter | Sends | Reports |
+|---|---|---|
+| `smtp` | E-mail through an SMTP server, with `STARTTLS` or implicit TLS, `AUTH PLAIN` or `LOGIN` | The server's reply, typed: `auth`, `recipient_rejected`, `throttled`, `rejected`, `tls`, `protocol`... |
+| `push` | A JSON `POST` to an ntfy-style push server | The HTTP status, typed |
+| `webhook` | A JSON `POST` signed with HMAC-SHA256 | The HTTP status, typed |
+| `centre` | A notification in the recipient's notification centre | Delivered, in the same transaction |
+

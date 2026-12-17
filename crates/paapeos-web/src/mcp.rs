@@ -9,6 +9,7 @@ use crate::context::Detail;
 use crate::controllers::actions::RestartRequest;
 use crate::{routes, AppState};
 use paapeos_core::api::apps::{AppList, InstallRequest, MarkRead, NotificationList, UpdateRequest};
+use paapeos_core::api::comms::{ChannelList, OutboxList, TestRequest};
 use paapeos_core::api::pool::{MachineList, TaskList};
 use paapeos_core::model::AuditOutcome;
 use serde_json::{json, Value};
@@ -32,7 +33,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 21] = [
+pub const TOOLS: [Tool; 23] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -134,6 +135,16 @@ pub const TOOLS: [Tool; 21] = [
         "Tasks",
         "Tasks of the machine pool, newest first (at most 100): state, machine, why one waits. Sensitive values are never shown. {\"enabled\": false} when the pool is off.",
     ),
+    tool(
+        "comms_channels",
+        "Communication channels",
+        "The channels paapeOS sends messages through (e-mail, push, webhook, the notification centre): adapter, target and what their attempts did. Never a secret; what far ends said is marked untrusted. {\"enabled\": false} when [comms] is off.",
+    ),
+    tool(
+        "comms_outbox",
+        "Outbox",
+        "The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. {\"enabled\": false} when [comms] is off.",
+    ),
 ];
 
 /// What every answer that carries text from outside paapeOS says first: that
@@ -189,7 +200,7 @@ fn grants_schema() -> Value {
     })
 }
 
-pub const PERSON_TOOLS: [PersonTool; 7] = [
+pub const PERSON_TOOLS: [PersonTool; 10] = [
     PersonTool {
         name: "app_install",
         title: "Install an app",
@@ -262,6 +273,62 @@ pub const PERSON_TOOLS: [PersonTool; 7] = [
         schema: || json!({
             "type": "object",
             "properties": { "id": { "type": "integer", "minimum": 1 } },
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "comms_send",
+        title: "Send a message",
+        description: "Send a message through the communications layer; the owner's routes choose the channels by kind and priority. Use it only when the owner asked. Operators only; audited.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "kind": { "type": "string", "enum": ["alert", "notice", "transactional", "digest"] },
+                "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+                "recipient": {
+                    "type": "object",
+                    "description": "{\"user\": name} or {\"address\": e-mail address}",
+                    "properties": { "user": { "type": "string" }, "address": { "type": "string" } },
+                    "additionalProperties": false,
+                },
+                "subject": { "type": "string", "maxLength": 200 },
+                "text": { "type": "string" },
+                "html": { "type": "string" },
+                "dedup_key": { "type": "string" },
+            },
+            "required": ["kind", "recipient", "subject", "text"],
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "comms_test",
+        title: "Send a test message",
+        description: "Send a test message through one channel, to a recipient or to the caller. Operators only; audited.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "channel": { "type": "string" },
+                "recipient": {
+                    "type": "object",
+                    "properties": { "user": { "type": "string" }, "address": { "type": "string" } },
+                    "additionalProperties": false,
+                },
+            },
+            "required": ["channel"],
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "comms_retry",
+        title: "Send a delivery again",
+        description: "Send again a delivery that is dead or uncertain; an uncertain one may then arrive twice. Operators only; audited.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "id": { "type": "integer", "minimum": 1 } },
+            "required": ["id"],
             "additionalProperties": false,
         }),
         changes: true,
@@ -485,6 +552,30 @@ async fn call_tool(
                 next: None,
             }),
         },
+        "comms_channels" => match service.comms() {
+            Some(comms) => match comms.channels().await {
+                Ok(list) => serde_json::to_value(list),
+                Err(error) => return Ok(tool_error(&error.to_string())),
+            },
+            None => serde_json::to_value(ChannelList {
+                enabled: false,
+                channels: Vec::new(),
+            }),
+        },
+        "comms_outbox" => match service.comms() {
+            Some(comms) => {
+                let reader = caller.principal.as_ref().filter(|_| caller.is_person());
+                match comms.outbox(reader, None, None, 50).await {
+                    Ok(list) => serde_json::to_value(list),
+                    Err(error) => return Ok(tool_error(&error.to_string())),
+                }
+            }
+            None => serde_json::to_value(OutboxList {
+                enabled: false,
+                entries: Vec::new(),
+                next: None,
+            }),
+        },
         _ => return Err((-32602, format!("Unknown tool: {name}"))),
     };
     let data = data.map_err(|error| (-32603, format!("Could not encode the answer: {error}")))?;
@@ -549,6 +640,12 @@ struct UpdateArguments {
     grants: Option<paapeos_core::apps::Grants>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryArgument {
+    id: u64,
+}
+
 #[derive(serde::Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct UnreadArgument {
@@ -574,6 +671,39 @@ async fn person_tool(
         ));
     };
     let service = &state.service;
+    if name.starts_with("comms_") {
+        let Some(comms) = service.comms() else {
+            return Ok(tool_error("the communications layer is off on this server"));
+        };
+        let result = match name {
+            "comms_send" => {
+                let message: paapeos_core::comms::Message = arguments(name, params)?;
+                comms
+                    .send(principal, message)
+                    .await
+                    .map(|sent| serde_json::to_value(sent).unwrap_or_default())
+            }
+            "comms_test" => {
+                let request: TestRequest = arguments(name, params)?;
+                comms
+                    .test(principal, &request.channel, request.recipient)
+                    .await
+                    .map(|sent| serde_json::to_value(sent).unwrap_or_default())
+            }
+            _ => {
+                let id: DeliveryArgument = arguments(name, params)?;
+                comms
+                    .retry(principal, paapeos_core::comms::DeliveryId(id.id))
+                    .await
+                    .map(|delivery| serde_json::to_value(delivery).unwrap_or_default())
+            }
+        };
+        return Ok(match result {
+            // A delivery carries what its far end answered.
+            Ok(data) => structured(&marked(data), false),
+            Err(error) => tool_error(&error.to_string()),
+        });
+    }
     if name.starts_with("notifications") {
         let Some(notifier) = service.notifier() else {
             return Ok(tool_error(

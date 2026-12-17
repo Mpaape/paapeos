@@ -5,14 +5,16 @@ mod settings;
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand};
 use paapeos_app::apps::{Apps, AppsSettings};
-use paapeos_app::events::{publishing_pool, Bus, Notifier};
+use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
+use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::pool::{Pool, RunnerOptions};
 use paapeos_app::sso::Sso;
 use paapeos_app::ActionLimit;
 use paapeos_app::Service;
+use paapeos_core::comms::CommsSettings;
 use paapeos_core::config::{AppEntry, Config};
 use paapeos_core::model::{time, Role};
-use paapeos_core::ports::SystemClock;
+use paapeos_core::ports::{Channel, SystemClock};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::sections::SectionCatalog;
 use paapeos_providers::app_protocol::HttpAppClient;
@@ -22,6 +24,7 @@ use paapeos_providers::{legacy, registry};
 use paapeos_web::auth::{self, Auth, AuthMode};
 use paapeos_web::AppState;
 use settings::Settings;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -170,6 +173,13 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
+    // Every channel but the notification centre is built now, so a missing
+    // secret file or a refused target stops `--check` and the start.
+    let comms_channels = if config.comms.enabled {
+        Some(comms_channels(&config.comms, &http).map_err(anyhow::Error::msg)?)
+    } else {
+        None
+    };
     if cli.check {
         println!("{}: configuration is valid", cli.config.display());
         return Ok(());
@@ -273,6 +283,56 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(apps_tick(apps.clone()));
     }
     service = service.with_apps(apps);
+    if let Some(mut channels) = comms_channels {
+        if !stores.persistent {
+            tracing::warn!(
+                "[comms] is on but [state] has no path: messages waiting in the outbox are lost on restart"
+            );
+        }
+        for (name, entry) in &config.comms.channels {
+            if entry.adapter == "centre" {
+                let centre: Arc<dyn Channel> = Arc::new(CentreChannel::new(
+                    stores.outbox.clone(),
+                    NOTIFICATIONS_KEPT,
+                ));
+                channels.insert(name.clone(), centre);
+            }
+        }
+        let comms = Arc::new(
+            Comms::new(
+                stores.outbox.clone(),
+                stores.audit.clone(),
+                Arc::new(SystemClock),
+                config.comms.clone(),
+                channels,
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
+        let found = comms
+            .recover()
+            .await
+            .map_err(|error| anyhow::anyhow!("[comms]: {error}"))?;
+        if found > 0 {
+            tracing::warn!(
+                found,
+                "[comms]: deliveries were being handed over when the server stopped; those that may have gone are uncertain and wait for an operator"
+            );
+        }
+        tracing::info!(
+            channels = config.comms.channels.len(),
+            routes = config.comms.routes.len(),
+            "the communications layer is on"
+        );
+        tokio::spawn(deliver_messages(comms.clone()));
+        let relay = Arc::new(EventRelay::new(
+            comms.clone(),
+            bus.clone(),
+            stores.state.clone(),
+            Some(stores.apps.clone()),
+        ));
+        tokio::spawn(relay.run(Duration::from_secs(5)));
+        service = service.with_comms(comms);
+    }
     if config.pool.enabled {
         if !stores.persistent {
             tracing::warn!(
@@ -375,6 +435,50 @@ async fn sample_health(service: Arc<Service>, every: Duration) {
 /// How many publishes the event bus lets wait on the log at once.
 const BUS_PLACES: usize = 64;
 
+/// How often the comms worker looks for due deliveries when nothing woke
+/// it.
+const COMMS_PERIOD: Duration = Duration::from_secs(5);
+
+/// Builds every channel of `[comms.channels]` an adapter of
+/// `paapeos-providers` serves; the notification centre is added once the
+/// store is open.
+fn comms_channels(
+    comms: &CommsSettings,
+    http: &paapeos_providers::http::HttpSettings,
+) -> Result<BTreeMap<String, Arc<dyn Channel>>, String> {
+    let mut channels = BTreeMap::new();
+    for (name, entry) in &comms.channels {
+        if entry.adapter == "centre" {
+            if !entry.options.is_empty() {
+                return Err(format!(
+                    "[comms.channels.{name}]: the centre adapter takes no options"
+                ));
+            }
+        } else {
+            channels.insert(
+                name.clone(),
+                paapeos_providers::comms::build(name, entry, http)?,
+            );
+        }
+    }
+    Ok(channels)
+}
+
+/// The comms worker's loop: a pass whenever a message was written, and at
+/// least every [`COMMS_PERIOD`] for retries and held deliveries.
+async fn deliver_messages(comms: Arc<Comms>) {
+    loop {
+        match comms.tick().await {
+            Ok(report) if report != paapeos_app::comms::TickReport::default() => {
+                tracing::debug!(?report, "the comms worker's pass");
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "the comms worker's pass failed"),
+        }
+        comms.idle(COMMS_PERIOD).await;
+    }
+}
+
 /// The apps' loop: health checks and their events, as each app declares.
 async fn apps_tick(apps: Arc<Apps>) {
     let mut ticker = tokio::time::interval(Duration::from_secs(15));
@@ -467,5 +571,44 @@ mod tests {
         assert!(samples_health(true, &config));
         config.app_platform.enabled = true;
         assert!(samples_health(false, &config));
+    }
+
+    #[test]
+    fn comms_channels_are_built_and_checked_before_the_start() {
+        let http = paapeos_providers::http::HttpSettings::default();
+        let parse = |raw: &str| -> CommsSettings { toml::from_str(raw).unwrap() };
+        let built = comms_channels(
+            &parse(
+                "enabled = true\n[channels.mail]\nadapter = \"smtp\"\nhost = \"mail.example.com\"\nfrom = \"lab@example.com\"\n[channels.inbox]\nadapter = \"centre\"\n",
+            ),
+            &http,
+        )
+        .unwrap();
+        assert!(built.contains_key("mail"));
+        assert!(
+            !built.contains_key("inbox"),
+            "the centre is added once the store is open"
+        );
+        let missing = comms_channels(
+            &parse(
+                "[channels.hook]\nadapter = \"webhook\"\nurl = \"https://hooks.example.com/x\"\nsecret_file = \"/nonexistent/paapeos/secret\"\n",
+            ),
+            &http,
+        )
+        .err()
+        .unwrap();
+        assert!(missing.contains("secret_file"), "{missing}");
+        let private = comms_channels(
+            &parse("[channels.hook]\nadapter = \"push\"\nurl = \"https://10.0.0.10/\"\n"),
+            &http,
+        )
+        .err()
+        .unwrap();
+        assert!(private.contains("private"), "{private}");
+        assert!(comms_channels(
+            &parse("[channels.inbox]\nadapter = \"centre\"\nkeep = 5\n"),
+            &http
+        )
+        .is_err());
     }
 }
