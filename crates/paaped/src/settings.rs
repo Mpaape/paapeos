@@ -188,7 +188,8 @@ mod tests {
         let settings = Settings::from_toml(raw).unwrap();
         assert_eq!(settings.auth.tokens.len(), 1);
         assert_eq!(settings.state.history_days, 3);
-        assert!(settings.config.actions.may_restart_in("apps"));
+        assert!(settings.config.actions.may_restart_in("cluster", "apps"));
+        assert_eq!(settings.config.actions.deprecations().len(), 1);
         let defaults = Settings::from_toml("").unwrap();
         assert_eq!(defaults.auth.mode, paapeos_web::auth::AuthMode::Open);
         assert_eq!(defaults.state.path, None);
