@@ -51,6 +51,9 @@ pub struct SecurityPart {
     issuers_cache: Cached<Arc<Certificates>>,
     /// One declaration at a time: they are read, appended and written.
     declare_lock: tokio::sync::Mutex<()>,
+    /// One change of a reach at a time, until it is checked or undone:
+    /// what an undo needs is kept under one key.
+    apply_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for SecurityPart {
@@ -65,6 +68,7 @@ impl Default for SecurityPart {
             cache: Cached::new(VIEW_TTL),
             issuers_cache: Cached::new(VIEW_TTL),
             declare_lock: tokio::sync::Mutex::new(()),
+            apply_lock: Arc::default(),
         }
     }
 }
@@ -590,6 +594,39 @@ impl Service {
                     .await?)
             }
         };
+        // Taken before the change is computed, so it is computed over what
+        // the one before left.
+        let mut one_at_a_time = None;
+        if request.confirm {
+            let problem = match self.security.apply_lock.clone().try_lock_owned() {
+                Err(_) => Some("another change is still being checked"),
+                Ok(guard) => {
+                    one_at_a_time = Some(guard);
+                    (!self.put_back_pending().await)
+                        .then_some("an earlier change could not be put back yet")
+                }
+            };
+            if let Some(problem) = problem {
+                let error = refused(problem, "service");
+                return Err(self
+                    .refuse(actor, APPLY_ACTION, &target_text, error)
+                    .await?);
+            }
+        }
+        self.apply_checked(actor, request, enforcer, target_text, one_at_a_time)
+            .await
+    }
+
+    /// [`Service::apply_reach`] once the caller may apply, with the apply
+    /// lock held when something is to be written.
+    async fn apply_checked(
+        &self,
+        actor: &Principal,
+        request: &ApplyRequest,
+        enforcer: Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>,
+        target_text: String,
+        one_at_a_time: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) -> Result<ApplyAnswer, ExposureError> {
         self.security.cache.clear();
         let view = self.security().await;
         let Some(service) = view.reach.service(&request.service) else {
@@ -706,6 +743,7 @@ impl Service {
         )
         .await?;
         let run = Run {
+            _one_at_a_time: one_at_a_time,
             enforcer,
             prober,
             audit,
@@ -739,19 +777,27 @@ impl Service {
     /// Puts back a change an earlier run wrote and did not finish checking
     /// (the server stopped in between). Called once at start.
     pub async fn recover_reach(&self) {
-        let (Some(store), Some(enforcer), Some(audit)) = (
-            &self.security.store,
-            self.providers.enforcers.first(),
-            &self.audit_log,
-        ) else {
-            return;
+        let _one_at_a_time = self.security.apply_lock.lock().await;
+        self.put_back_pending().await;
+    }
+
+    /// Puts back the change kept as not settled, if there is one. Whether
+    /// nothing is left to put back. Called with the apply lock held.
+    async fn put_back_pending(&self) -> bool {
+        let Some(store) = &self.security.store else {
+            return true;
         };
-        let Ok(Some(bytes)) = store.get(PENDING_KEY).await else {
-            return;
+        let bytes = match store.get(PENDING_KEY).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        let (Some(enforcer), Some(audit)) = (self.providers.enforcers.first(), &self.audit_log)
+        else {
+            return false;
         };
         let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
-            let _ = store.delete(PENDING_KEY).await;
-            return;
+            return store.delete(PENDING_KEY).await.is_ok();
         };
         let outcome =
             match tokio::time::timeout(self.limit, enforcer.port.undo(&pending.plan)).await {
@@ -767,9 +813,7 @@ impl Service {
         let _ = audit
             .record(Self::event(&actor, UNDO_ACTION, &pending.target, outcome))
             .await;
-        if restored {
-            let _ = store.delete(PENDING_KEY).await;
-        }
+        restored && store.delete(PENDING_KEY).await.is_ok()
     }
 
     fn check_apply(
@@ -831,6 +875,8 @@ struct Pending {
 
 /// One apply, carried out in a task of its own.
 struct Run {
+    /// Held until the change settles, even when the caller gave up.
+    _one_at_a_time: Option<tokio::sync::OwnedMutexGuard<()>>,
     enforcer: Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>,
     prober: Arc<dyn paapeos_core::exposure::reach::PageProber>,
     audit: Arc<dyn paapeos_core::ports::AuditLog>,
@@ -911,12 +957,16 @@ impl Run {
             }
         }
         let written = tokio::time::timeout(self.limit, self.enforcer.apply(&self.plan)).await;
+        // Whether the change stands or was put back: one that is neither
+        // stays kept, to be put back at the next start or the next apply.
+        let mut settled = true;
         let outcome = if let Some(detail) = match written {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(error.to_string()),
             Err(_) => Some("timed out".to_string()),
         } {
             let restored = self.undo(&mut events).await;
+            settled = restored;
             self.record(
                 AuditOutcome::Failed(format!("{detail}; put back: {restored}")),
                 APPLY_ACTION,
@@ -926,6 +976,7 @@ impl Run {
             ApplyOutcome::Failed { detail }
         } else if let Some(check) = self.first_broken().await {
             let restored = self.undo(&mut events).await;
+            settled = restored;
             self.record(
                 AuditOutcome::Failed(format!("{check} stopped answering, so it was undone")),
                 APPLY_ACTION,
@@ -938,13 +989,6 @@ impl Run {
                 .await;
             ApplyOutcome::Applied
         };
-        let settled = !matches!(
-            outcome,
-            ApplyOutcome::Undone {
-                restored: false,
-                ..
-            }
-        );
         if let (Some(store), true) = (&self.store, settled) {
             let _ = store.delete(PENDING_KEY).await;
         }
