@@ -4,6 +4,7 @@ pub mod api;
 pub mod apps;
 pub mod comms;
 pub mod config;
+pub mod credentials;
 pub mod events;
 pub mod identity;
 pub mod model;

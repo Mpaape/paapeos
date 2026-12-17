@@ -316,6 +316,22 @@ enum State {
     Denied,
 }
 
+/// Who an approved device acts as: the approver for a browser, and for a
+/// program `<approver>/<name>`, its name given at the approval or made up
+/// from its request.
+fn program_name(approver: &str, pending: &Pending, name: Option<&str>) -> String {
+    if pending.kind != SessionKind::Device {
+        return approver.to_string();
+    }
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => format!("{approver}/{name}"),
+        None => format!(
+            "{approver}/program-{}",
+            &pending.id[..8.min(pending.id.len())]
+        ),
+    }
+}
+
 /// One request, as kept: digests, never a code.
 #[derive(Debug, Clone)]
 struct Pending {
@@ -582,6 +598,36 @@ impl DeviceLogins {
         decision: Decision,
         now: u64,
     ) -> Result<(), DeviceError> {
+        self.decide_named(by, code, decision, None, now).await
+    }
+
+    /// As [`DeviceLogins::decide`], giving an approved program `name`: it
+    /// then acts as `<approver>/<name>`, an actor of its own, so two
+    /// programs approved by the same person are told apart in the audit
+    /// log (ADR 22). Without a name, a program is called
+    /// `<approver>/program-<8 hexadecimal digits of its request>`. A browser
+    /// is the approver themselves and takes no name.
+    ///
+    /// # Errors
+    ///
+    /// As [`DeviceLogins::decide`], and [`DeviceError::NotAllowed`] for a
+    /// name that is not valid
+    /// ([`paapeos_core::credentials::valid_name`]).
+    pub async fn decide_named(
+        &self,
+        by: &Approver,
+        code: &str,
+        decision: Decision,
+        name: Option<&str>,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            if !paapeos_core::credentials::valid_name(name) {
+                return Err(DeviceError::NotAllowed(format!(
+                    "\"{name}\" is not a valid name for a program: 1 to 64 letters, digits, - _ ."
+                )));
+            }
+        }
         if !by.principal.role.for_people() {
             return Err(DeviceError::NotAllowed(format!(
                 "a {} may not approve or deny a device",
@@ -618,7 +664,7 @@ impl DeviceLogins {
                 ),
                 State::Approved(Box::new(Grant {
                     principal: Principal {
-                        name: by.principal.name.clone(),
+                        name: program_name(&by.principal.name, pending, name),
                         role,
                     },
                     origin: by.origin.clone(),
@@ -972,7 +1018,8 @@ mod tests {
         else {
             panic!("approved");
         };
-        assert_eq!(grant.principal.name, "phone");
+        // A program acts as an actor of its own, under its approver.
+        assert_eq!(grant.principal.name, "phone/program-r");
         assert_eq!(grant.principal.role, Role::Operator);
         assert_eq!(grant.origin, "token:0011");
         assert_eq!(grant.kind, SessionKind::Device);

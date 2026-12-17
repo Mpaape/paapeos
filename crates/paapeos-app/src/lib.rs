@@ -23,6 +23,7 @@ use tokio::sync::Mutex;
 
 pub mod apps;
 pub mod comms;
+pub mod credentials;
 pub mod device_login;
 pub mod events;
 pub mod pool;
