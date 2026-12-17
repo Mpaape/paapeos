@@ -4,14 +4,9 @@ use paapeos_core::model::AuditEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `GET /api/v1/version`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Version {
-    /// Always `paapeos`.
-    pub name: String,
-    /// The server's version.
-    pub version: String,
-}
+/// `GET /api/v1/version`: the server's version, the contract's major
+/// version, the oldest client it serves in full and its features (ADR 21).
+pub use paapeos_core::contract::ApiVersion as Version;
 
 /// `GET /api/v1/whoami`: who the server thinks the caller is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -196,10 +196,6 @@ pub(crate) async fn api_history(
     }
 }
 
-pub(crate) async fn api_version(State(state): State<Shared>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "name": "paapeos", "version": state.version }))
-}
-
 /// How much of the context document to answer with.
 #[derive(Deserialize)]
 pub(crate) struct ContextQuery {

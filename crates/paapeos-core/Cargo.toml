@@ -17,6 +17,8 @@ async-trait.workspace = true
 serde.workspace = true
 sha2.workspace = true
 serde_ignored.workspace = true
+# JSON Schema of the public JSON types, derived from them (ADR 21).
+schemars.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true

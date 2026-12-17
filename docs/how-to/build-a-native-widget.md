@@ -69,13 +69,22 @@ The feeds go on the **Media** screen. A module of its own would also change
 commands and the icons. See [A module of its own](#a-module-of-its-own) at the
 end.
 
-The code change, as one patch against the `v0.9` branch (commit `6a9a6be`;
-there is no `v0.9` tag yet), is in
-[`examples/widgets/rss-reader/rss-reader.patch`](../../examples/widgets/rss-reader/rss-reader.patch).
-It covers steps 2 to 12; the documentation and changelog edits of step 15 are
-not in the patch. Every code snippet of steps 2 to 12 comes from it. With
-the patch applied, `cargo fmt --all -- --check`, `cargo clippy -D warnings`
-and `cargo test --workspace` pass.
+The new files of this guide are code that `cargo test` compiles and tests
+in CI, so the guide cannot fall behind the core: the adapter of step 5 and
+the fixtures of step 6 are
+[`examples/widgets/rss-reader`](../../examples/widgets/rss-reader), and the
+types of step 2 and the port of step 4 are its
+[`kernel`](../../examples/widgets/rss-reader/kernel/src/lib.rs), the core
+with those additions. Each snippet marked `<!-- compiled: ... -->` in the
+source of this page is checked, word for word, against those files
+(`examples/widgets/rss-reader/tests/how_to.rs`), and the adapter is tested
+against a reader that answers with the fixtures. The edits to the kernel's
+own lists (steps 3 and 7 to 12) only exist in a build that carries the new
+capability: they are one patch against the `v0.9` branch (commit `6a9a6be`),
+[`examples/widgets/rss-reader/rss-reader.patch`](../../examples/widgets/rss-reader/rss-reader.patch),
+which is not compiled. With the patch applied to that branch,
+`cargo fmt --all -- --check`, `cargo clippy -D warnings` and
+`cargo test --workspace` pass.
 
 Snippets show the code as `rustfmt` leaves it, but a line you add by hand
 inside an existing list (a `use` list, for example) may not be. Step 14 runs
@@ -116,6 +125,7 @@ adapter joins the two.
 
 In `crates/paapeos-core/src/model.rs`, after `Requests`:
 
+<!-- compiled: examples/widgets/rss-reader/kernel/src/lib.rs -->
 ```rust
 /// One feed of an RSS reader and how many of its entries are unread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +235,7 @@ use crate::model::{
 
 Then add the trait after `RequestProvider`:
 
+<!-- compiled: examples/widgets/rss-reader/kernel/src/lib.rs -->
 ```rust
 /// An RSS reader: how many entries of each feed are unread.
 #[async_trait]
@@ -258,6 +269,7 @@ the error into a failed section, so the screen says what went wrong.
 
 Create `crates/paapeos-providers/src/rss_reader.rs`:
 
+<!-- compiled: examples/widgets/rss-reader/src/rss_reader.rs -->
 ```rust
 //! Unread entries of an RSS reader that speaks the Miniflux API v1, with an
 //! API token sent as `X-Auth-Token`.
@@ -466,6 +478,7 @@ pub mod seerr;
 Fixtures are answers of the real API, cut down and anonymised. Create
 `crates/paapeos-providers/tests/fixtures/rss-reader/counters.json`:
 
+<!-- compiled: examples/widgets/rss-reader/tests/fixtures/rss-reader/counters.json -->
 ```json
 {
   "reads": { "1": 40, "2": 3, "3": 18 },
@@ -475,6 +488,7 @@ Fixtures are answers of the real API, cut down and anonymised. Create
 
 And `crates/paapeos-providers/tests/fixtures/rss-reader/feeds.json`:
 
+<!-- compiled: examples/widgets/rss-reader/tests/fixtures/rss-reader/feeds.json -->
 ```json
 [
   {

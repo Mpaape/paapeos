@@ -81,7 +81,7 @@ pub fn is_slug(text: &str) -> bool {
 
 /// The id of a section, such as `media` or `finance`. Always a
 /// [slug](is_slug).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct SectionId(String);
 
@@ -121,7 +121,7 @@ impl<'de> Deserialize<'de> for SectionId {
 
 /// The name of an icon from the front end's own set, such as `media`. A
 /// [slug](is_slug).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct IconName(String);
 
@@ -158,7 +158,7 @@ pub const NAME_MAX: usize = 60;
 
 /// A name in the three languages paapeOS speaks. Every one is required, so
 /// no reader sees a section named in a language they did not choose.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Names {
     /// English.
     pub en: String,
@@ -244,7 +244,7 @@ pub fn check_text(text: &str, min: usize, max: usize) -> Result<(), SectionRule>
 /// by [`Config::from_table`](crate::config::Config::from_table); a client
 /// reading the API ignores it, so a newer server's optional key does not
 /// break it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SectionDeclaration {
     /// Its id: in addresses (`/sections/{id}`), in the API and in app
     /// manifests (`app.section`).

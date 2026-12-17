@@ -1,0 +1,15 @@
+[package]
+name = "paapeos-docs"
+description = "The reference pages of paapeOS, compiled into its binaries."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+# The pages are read from docs/reference at build time.
+build = "build.rs"
+
+[lints]
+workspace = true

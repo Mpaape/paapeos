@@ -64,6 +64,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/context.md` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/api/v1/routes` | `paapeos routes` | Gap | a reference, not a state |
 | `GET` | `/api/v1/version` | `paapeos version` | TUI | header |
+| `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
+| `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
+| `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |

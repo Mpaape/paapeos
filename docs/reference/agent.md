@@ -79,6 +79,63 @@ the same directory.
 Prints what this machine would announce, as JSON: processors, memory, disk,
 GPUs, system, runners and the limits each enforces. It sends nothing.
 
+### `install`
+
+Installs this agent as a service of the system it runs on, joins the pool
+and starts it, as root or administrator ([how to](../how-to/enroll-a-machine.md#3-install-it-as-a-service-join-and-start-it),
+[ADR 20](../adr/0020-binaries-install-themselves-as-services.md)). It
+prints its plan, then each step as it runs; if a step fails it undoes
+what this run did and says what it could not undo. Running it again
+upgrades the agent and restarts it.
+
+| Option | Variable | Meaning |
+|---|---|---|
+| `--url` | | The server's address. Needed to join; an agent that joined needs neither it nor a token to upgrade. |
+| `--token` | `PAAPEOS_ENROLMENT_TOKEN` | The enrolment token. Prefer the variable. It is handed to the join through its environment only: never an argument, a unit or a file, and never printed. Given again on an agent that joined, it joins again. |
+| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu` | | As for `join`. `--ca` must be readable by the agent's account. |
+| `--dry-run` | | Print the plan and change nothing (also without root). |
+
+What it does, per system (`--dir` is not used: the directory is the
+system's):
+
+| System | Service | Account | Directory | Binary |
+|---|---|---|---|---|
+| Linux, systemd (`/run/systemd/system` exists) | `/etc/systemd/system/paapeos-agent.service` | `paapeos-agent` | `/var/lib/paapeos-agent` | `/usr/local/bin/paapeos-agent` |
+| Linux, OpenRC (it runs) | `/etc/init.d/paapeos-agent` | `paapeos-agent` | `/var/lib/paapeos-agent` | `/usr/local/bin/paapeos-agent` |
+| macOS | `/Library/LaunchDaemons/paapeos-agent.plist` | `_paapeos-agent`, hidden, id from 200 | `/Library/Application Support/paapeos-agent` | `/usr/local/bin/paapeos-agent` |
+| Windows | the service `paapeos-agent`, automatic | `NT SERVICE\paapeos-agent` (virtual) | `C:\ProgramData\paapeos-agent` | `C:\Program Files\paapeOS\paapeos-agent.exe` |
+
+The account has no login and no password; on Linux it is made with
+`useradd`, or `adduser` (BusyBox's or the Debian script) where that is all
+there is, on macOS with `dscl`. The directory has mode `0700` and belongs
+to the account; on Windows its access list holds only the account, SYSTEM
+and the administrators, and what is made in it inherits that. The binary is
+written beside its place and renamed over it. The units are those of
+[`deploy/agent`](../../deploy/agent/README.md).
+
+It refuses, before changing anything (exit code 4), when it does not run as
+root or administrator; on Linux with neither systemd nor OpenRC (it says
+what to start at boot by hand); when a package of the system already
+installs `paapeos-agent.service`; when a directory it would write in can be
+written by a user other than root (or the one who ran `sudo`); and when the
+machine has not joined and no `--url` and token are given.
+
+### `uninstall`
+
+Stops and removes the service and its binary, as root or administrator.
+The directory (with the machine's credential) and the account stay, for a
+later `install`; `--purge` deletes them too, only those of this agent, after
+printing the plan. The machine stays in the pool until an operator removes
+it (`paapeos pool remove`). `--dry-run` prints the plan. On Windows a
+binary that is the program running `uninstall` cannot be deleted; it says
+so.
+
+### `service`
+
+Hidden: what the Windows service control manager runs. A stop request
+gives what runs its grace period, as SIGTERM does on Unix. The log is
+`agent.log` in its directory, from the last start.
+
 ### `man`
 
 `paapeos-agent man <dir>` writes the agent's manual pages into a directory.
@@ -88,8 +145,9 @@ GPUs, system, runners and the limits each enforces. It sends nothing.
 | Code | Meaning |
 |---|---|
 | `0` | It stopped as asked. |
-| `1` | An error; the message says which. |
+| `1` | An error; the message says which. For `install` and `uninstall`: a step failed; what that run did was undone, and the message says what was left. |
 | `3` | The server refuses the machine's credential: it was removed, or joined again from elsewhere. Restarting does not help; a new enrolment does. A service manager should not restart it on this code. |
+| `4` | `install` or `uninstall` refused before changing anything (see [`install`](#install)). |
 | `130` | A second signal stopped it at once. |
 
 ## Files

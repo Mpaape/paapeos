@@ -172,6 +172,15 @@ pub enum Command {
     Routes,
     /// The server's name and version.
     Version,
+    /// The JSON Schema of the public JSON types (screens, events,
+    /// sections, the error envelope), from the server.
+    Schema,
+    /// The reference pages, compiled into this program; no server needed.
+    /// Without a page, list them.
+    Docs {
+        /// The page, such as `compatibility` or `app-manifest`.
+        slug: Option<String>,
+    },
     /// Whether the server is alive (its liveness probe, no token needed).
     Ping,
     /// Rolling restart of a workload. Asks first; operator token only; audited.
@@ -538,6 +547,38 @@ pub enum PoolCommand {
 /// What `paapeos app` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum AppCommand {
+    /// Start a new app in a directory: its manifest, a Cargo project on
+    /// the app SDK, a screen. No server needed.
+    New {
+        /// The directory to create; it must not exist or be empty.
+        dir: PathBuf,
+        /// The app's id [default: the directory's name].
+        #[arg(long, value_name = "ID")]
+        id: Option<String>,
+        /// Use the SDK at this path instead of the release of this command
+        /// from git.
+        #[arg(long, value_name = "PATH")]
+        sdk_path: Option<PathBuf>,
+    },
+    /// Check an app's manifest without a server: a directory with
+    /// `paapeos-app.toml`, or the file.
+    Validate {
+        /// The app's directory or its manifest file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Ask a running app every route of the protocol and read each answer
+    /// as paapeOS would. No action is carried out. No server needed.
+    Check {
+        /// The app's address, such as `http://127.0.0.1:8080`.
+        url: String,
+        /// A file with the app's secret [default: `PAAPEOS_APP_SECRET`].
+        #[arg(long, value_name = "FILE")]
+        secret_file: Option<PathBuf>,
+        /// Seconds each call may take.
+        #[arg(long, default_value_t = 10, value_name = "SECONDS")]
+        timeout: u64,
+    },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]
     List,

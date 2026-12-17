@@ -390,6 +390,69 @@ impl Client {
         self.get("api/v1/version").await
     }
 
+    /// `GET /api/v1/version`, checked against this client: the server must
+    /// speak the same major version of the contract, and serve a client of
+    /// this version in full (ADR 21). An older server that announces
+    /// neither is taken as compatible.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Incompatible`] when it does not; any other
+    /// [`ClientError`] from asking.
+    pub async fn compatibility(&self) -> Result<Version, ClientError> {
+        let server = self.version().await?;
+        check_compatible(&server, env!("CARGO_PKG_VERSION"))?;
+        Ok(server)
+    }
+
+    /// [`Client::compatibility`], and the server announces `feature` (one
+    /// of [`paapeos_core::contract::feature`]). Clients decide by feature,
+    /// not by version number.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Incompatible`] when the server is not compatible or
+    /// lacks the feature; any other [`ClientError`] from asking.
+    pub async fn require(&self, feature: &str) -> Result<Version, ClientError> {
+        let server = self.compatibility().await?;
+        if server.has(feature) {
+            Ok(server)
+        } else {
+            Err(ClientError::Incompatible {
+                reason: format!(
+                    "the server (paapeos {}) does not offer `{feature}`; upgrade the server",
+                    server.version
+                ),
+                server: server.version,
+            })
+        }
+    }
+
+    /// `GET /api/v1/schema`: the JSON Schema of the public types, after
+    /// checking the server offers it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Incompatible`] for a server without the schema; any
+    /// other [`ClientError`].
+    pub async fn schema(&self) -> Result<Value, ClientError> {
+        self.require(paapeos_core::contract::feature::SCHEMA)
+            .await?;
+        self.get_json("api/v1/schema").await
+    }
+
+    /// `GET /api/v1/docs/{slug}`: one reference page of the server, as
+    /// Markdown.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] for a page it does not have; any other
+    /// [`ClientError`].
+    pub async fn doc(&self, slug: &str) -> Result<String, ClientError> {
+        let path = format!("api/v1/docs/{}", apps::encode(slug));
+        self.text(Method::GET, &path, None).await
+    }
+
     /// `GET /api/v1/whoami`.
     ///
     /// # Errors
@@ -945,6 +1008,44 @@ fn describe(error: &reqwest::Error, path: &str) -> ClientError {
     } else {
         ClientError::Unreachable(format!("{path}: request failed"))
     }
+}
+
+/// Whether a client at `client_version` can work with `server`: the same
+/// major version of the contract, and not older than the server's
+/// `min_client`.
+///
+/// # Errors
+///
+/// [`ClientError::Incompatible`], with the reason, when it cannot.
+pub fn check_compatible(server: &Version, client_version: &str) -> Result<(), ClientError> {
+    use paapeos_core::apps::Version as Semver;
+    let incompatible = |reason: String| ClientError::Incompatible {
+        server: server.version.clone(),
+        reason,
+    };
+    if server.api != paapeos_core::contract::API {
+        return Err(incompatible(format!(
+            "the server speaks API v{} and this client v{}; use a client of the same major version",
+            server.api,
+            paapeos_core::contract::API
+        )));
+    }
+    if let Some(min_client) = &server.min_client {
+        let (Ok(needed), Ok(own)) = (
+            min_client.parse::<Semver>(),
+            client_version.parse::<Semver>(),
+        ) else {
+            return Err(incompatible(format!(
+                "the server asks for clients from {min_client}, which this client cannot compare with {client_version}"
+            )));
+        };
+        if own < needed {
+            return Err(incompatible(format!(
+                "the server serves clients from {min_client} and this one is {client_version}; upgrade the client"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

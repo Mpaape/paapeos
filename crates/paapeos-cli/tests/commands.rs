@@ -277,6 +277,13 @@ async fn module_commands_draw_screens_and_json_is_the_api_answer() {
         .unwrap();
     assert!(infra.contains("web"), "{infra}");
 
+    // The schema is the server's, checked by feature first (ADR 21).
+    let schema = run(&[&base[..], &["schema"]].concat(), &config)
+        .await
+        .unwrap();
+    let schema: Value = serde_json::from_str(&schema).unwrap();
+    assert!(schema["$defs"]["Block"].is_object(), "{schema}");
+
     let json = run(&[&base[..], &["infra", "--json"]].concat(), &config)
         .await
         .unwrap();
@@ -819,4 +826,27 @@ async fn agents_new_issues_a_credential_that_works_until_it_is_revoked() {
     .await
     .unwrap_err();
     assert_ne!(refused.exit_code(), 0);
+}
+
+#[tokio::test]
+async fn docs_reads_the_reference_compiled_in_without_a_server() {
+    let run_docs = |args: &[&str]| {
+        let cli = Cli::try_parse_from(std::iter::once("paapeos").chain(args.iter().copied()))
+            .expect("arguments parse");
+        async move {
+            let mut out = Vec::new();
+            paapeos_cli::commands::run(&cli, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        }
+    };
+    let list = run_docs(&["docs"]).await.unwrap();
+    assert!(
+        list.lines().any(|line| line.starts_with("compatibility ")),
+        "{list}"
+    );
+    let page = run_docs(&["docs", "compatibility"]).await.unwrap();
+    assert_eq!(page, paapeos_docs::page("compatibility").unwrap().text);
+    let missing = run_docs(&["docs", "nothing-here"]).await.unwrap_err();
+    assert_eq!(missing.exit_code(), 2);
 }

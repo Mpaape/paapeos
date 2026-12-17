@@ -184,6 +184,14 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
 
+### `paapeos schema`
+
+The JSON Schema (draft 2020-12) of the public JSON types: screens and their blocks, events, sections, the error envelope. Always JSON. The server must announce the `schema` feature; an older one is reported as incompatible (exit code 1, `--json` kind `incompatible`) instead of answering 404. See [compatibility](compatibility.md).
+
+### `paapeos docs [<page>]`
+
+The reference pages, compiled into this program: no server, no token. Without a page, their slugs and titles; with one, its Markdown, such as `paapeos docs compatibility`. A server serves the same pages at `/api/v1/docs/{slug}` and as MCP resources. Exit code 2 for a page that does not exist. `--json`: `{"pages": [{"slug", "title"}]}`, or `{"slug", "title", "text"}`.
+
 ### `paapeos ping`
 
 The liveness probe (`/healthz`), which needs no token. Use it to check the address and the certificate.
@@ -285,6 +293,14 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 - `paapeos app search <query>`: asks every app that offers search; the apps that could not answer are listed after the results.
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
+
+### `paapeos app [new|validate|check]`
+
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+
+- `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
+- `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
+- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 
 ### `paapeos sections [<id>]`
 

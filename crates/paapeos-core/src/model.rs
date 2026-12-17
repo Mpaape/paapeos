@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 /// assert_eq!(Health::Up.worst(Health::Degraded), Health::Degraded);
 /// assert_eq!(Health::Down.slug(), "down");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
     /// Working as expected.
@@ -84,7 +84,7 @@ impl Health {
 /// assert_eq!(Module::Ml.slug(), "ml");
 /// assert_eq!(Module::from_slug("nope"), None);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Module {
     /// Overall health and what needs attention.
@@ -1239,7 +1239,7 @@ impl AuditFilter {
 }
 
 /// How an audited action ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(tag = "result", content = "detail", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AuditOutcome {
@@ -1325,7 +1325,7 @@ impl AuditOutcome {
 /// assert_eq!(WorkloadKind::DaemonSet.as_str(), "DaemonSet");
 /// assert!("Pod".parse::<WorkloadKind>().is_err());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[non_exhaustive]
 pub enum WorkloadKind {
     /// Stateless replicas.
@@ -1530,7 +1530,9 @@ pub struct Principal {
 /// let newer: Audience = serde_json::from_str("\"admin\"").unwrap();
 /// assert_eq!(newer, Audience::Operator);
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     /// Everyone signed in, a member of the household too.
