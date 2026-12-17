@@ -2,13 +2,18 @@
 //! what needs a person (a lock that jammed, an alarm that went off, a
 //! device the server lost, a low battery), then every device by area.
 //!
-//! The screen only shows; actions are asked for through the API, the
-//! command line and MCP, which check and audit them.
+//! A device the caller may act on has one button that does the obvious
+//! thing (turn on what is off, lock what is unlocked, run a scene); what
+//! opens or guards the house asks first (ADR 32). The button runs the
+//! catalog's `home_act`, which checks and audits it like the API, the
+//! command line and MCP do; dimming and temperatures stay there.
 
 use super::Texts;
 use paapeos_core::home::{ActionKind, Device, DeviceKind, DeviceState, HomeView};
 use paapeos_core::model::{Health, Module};
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Column, Fact, Screen, Status};
+use paapeos_core::presentation::ui::{
+    Block, Card, CardStyle, Cell, Column, Command, Fact, Screen, Status,
+};
 use paapeos_core::Section;
 
 /// What to add to the configuration for a home.
@@ -45,7 +50,62 @@ fn state_text(tx: &Texts, device: &Device) -> String {
     tx.t(&format!("home.state.{}", device.state.slug()))
 }
 
+/// The one action a button does on `device`: the opposite of its state, or
+/// running a scene; `None` when the caller may do none of it.
+#[must_use]
+pub fn toggle(device: &Device) -> Option<ActionKind> {
+    let wanted = match device.state {
+        _ if device.kind == DeviceKind::Scene => ActionKind::RunScene,
+        DeviceState::On | DeviceState::Open | DeviceState::Armed | DeviceState::Triggered => {
+            ActionKind::Off
+        }
+        DeviceState::Locked => ActionKind::Off,
+        _ => ActionKind::On,
+    };
+    device.actions.contains(&wanted).then_some(wanted)
+}
+
+/// What the button says for `action` on a device of `kind`: lock and unlock
+/// a lock, arm and disarm an alarm, open and close a cover, run a scene,
+/// turn anything else on or off.
+fn button_key(kind: DeviceKind, action: ActionKind) -> &'static str {
+    match (kind, action) {
+        (_, ActionKind::RunScene) => "home.button.run",
+        (DeviceKind::Lock, ActionKind::On) => "home.button.lock",
+        (DeviceKind::Lock, _) => "home.button.unlock",
+        (DeviceKind::Alarm, ActionKind::On) => "home.button.arm",
+        (DeviceKind::Alarm, _) => "home.button.disarm",
+        (DeviceKind::Blind | DeviceKind::Opening, ActionKind::On) => "home.button.open",
+        (DeviceKind::Blind | DeviceKind::Opening, _) => "home.button.close",
+        (_, ActionKind::On) => "home.button.on",
+        _ => "home.button.off",
+    }
+}
+
+/// The button of `device`, asking first when it opens or guards the house
+/// (and then sending the confirmation the use case needs).
+fn button(tx: &Texts, device: &Device, action: ActionKind) -> Cell {
+    let label = tx.t(button_key(device.kind, action));
+    let sensitive = device.is_sensitive();
+    let mut arguments = serde_json::json!({ "device": device.id, "action": action.slug() });
+    if sensitive {
+        arguments["confirm"] = serde_json::Value::Bool(true);
+    }
+    let mut command = Command::call("home_act", arguments);
+    if sensitive {
+        command = command.confirmed(
+            tx.t("home.confirm")
+                .replace("{action}", &label)
+                .replace("{device}", &device.name),
+        );
+    }
+    Cell::Command { label, command }
+}
+
 fn actions_text(tx: &Texts, device: &Device) -> Cell {
+    if let Some(action) = toggle(device) {
+        return button(tx, device, action);
+    }
     if device.actions.is_empty() {
         return if device.is_sensitive() {
             Cell::text(tx.t("home.read_only_sensitive"))
@@ -234,6 +294,7 @@ mod tests {
             site: "lab",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         }
     }
 
@@ -295,5 +356,70 @@ mod tests {
         assert!(
             matches!(&blocks[0], Block::Notice { code: Some(code), .. } if code.contains("home-assistant"))
         );
+    }
+
+    #[test]
+    fn a_button_does_the_obvious_thing_and_asks_before_opening_the_house() {
+        let i18n = I18n::load().unwrap();
+        let tx = texts(&i18n);
+        let with = |mut device: Device| {
+            device.actions = device.kind.fitting().to_vec();
+            device
+        };
+        let light = with(device(
+            "light.hall",
+            DeviceKind::Light,
+            DeviceState::On,
+            None,
+        ));
+        let lock = with(device(
+            "lock.front",
+            DeviceKind::Lock,
+            DeviceState::Locked,
+            None,
+        ));
+        let scene = with(device(
+            "scene.movie",
+            DeviceKind::Scene,
+            DeviceState::Idle,
+            None,
+        ));
+        assert_eq!(toggle(&light), Some(ActionKind::Off));
+        assert_eq!(toggle(&lock), Some(ActionKind::Off));
+        assert_eq!(toggle(&scene), Some(ActionKind::RunScene));
+        // Nothing the caller may do: no button.
+        let mut plain = light.clone();
+        plain.actions.clear();
+        assert_eq!(toggle(&plain), None);
+
+        let Cell::Command { label, command } = actions_text(&tx, &light) else {
+            panic!("a button")
+        };
+        assert_eq!(label, "Turn off");
+        let Command::Call {
+            action,
+            arguments,
+            confirm,
+            ..
+        } = command
+        else {
+            panic!("a call")
+        };
+        assert_eq!(action, "home_act");
+        assert_eq!(arguments["action"], "off");
+        assert!(confirm.is_none() && arguments.get("confirm").is_none());
+
+        let Cell::Command { label, command } = actions_text(&tx, &lock) else {
+            panic!("a button")
+        };
+        assert_eq!(label, "Unlock");
+        let Command::Call {
+            arguments, confirm, ..
+        } = command
+        else {
+            panic!("a call")
+        };
+        assert_eq!(arguments["confirm"], true);
+        assert!(confirm.unwrap().contains("lock.front"));
     }
 }

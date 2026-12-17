@@ -1,4 +1,4 @@
-# 31. One lab graph with sourced relationships and five views
+# 33. One lab graph with sourced relationships and five views
 
 Date: 2026-12-17. Status: proposed.
 

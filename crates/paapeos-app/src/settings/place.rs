@@ -205,21 +205,16 @@ impl Service {
     }
 
     fn section_rows(&self, tx: &Texts<'_>) -> Vec<SectionRow> {
-        self.section_catalog
-            .as_ref()
-            .map(|catalog| {
-                catalog
-                    .all()
-                    .iter()
-                    .map(|section| SectionRow {
-                        id: section.id.as_str().to_string(),
-                        name: section.names.get(tx.lang.code()).to_string(),
-                        order: section.order,
-                        hidden: catalog.is_hidden(section.id.as_str()),
-                    })
-                    .collect()
+        self.sections
+            .all()
+            .iter()
+            .map(|section| SectionRow {
+                id: section.id.as_str().to_string(),
+                name: section.names.get(tx.lang.code()).to_string(),
+                order: section.order,
+                hidden: self.sections.is_hidden(section.id.as_str()),
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     async fn certificates_place(&self, tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {

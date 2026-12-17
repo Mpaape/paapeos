@@ -867,6 +867,11 @@ impl OutboxStore for RedbStore {
         self.pool(move |tables| outbox::stats(tables, &channel))
             .await
     }
+
+    async fn prune(&self, before: u64, limit: usize) -> ProviderResult<usize> {
+        self.pool_write(move |tables| outbox::prune(tables, before, limit))
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -899,6 +904,13 @@ mod tests {
                 let _ = std::fs::remove_dir_all(dir);
             }
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn prunes_only_what_settled_long_ago() {
+        let file = TempFile::new("outbox-prune");
+        let store = RedbStore::open(&file.0).unwrap();
+        crate::comms::contract::prune(&store).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

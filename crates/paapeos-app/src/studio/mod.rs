@@ -71,7 +71,7 @@ impl std::error::Error for StudioError {}
 
 use crate::screens::Texts;
 use crate::Service;
-use paapeos_core::model::Principal;
+use paapeos_core::people::Asker;
 use paapeos_core::presentation::ui::{Block, Screen};
 
 impl Service {
@@ -82,8 +82,19 @@ impl Service {
         self
     }
 
-    /// Everything the Studio's screens are drawn from, for `reader`.
-    async fn studio_view(&self, reader: Option<&Principal>) -> crate::screens::studio::StudioView {
+    /// Everything the Studio's screens are drawn from, for `reader`. A
+    /// member of the household sees only their own photos (ADR 31): the
+    /// generator, video jobs and builds are the lab's.
+    async fn studio_view(&self, reader: &Asker) -> crate::screens::studio::StudioView {
+        let member = reader
+            .principal()
+            .is_some_and(|principal| !principal.role.may_read());
+        if member {
+            return crate::screens::studio::StudioView {
+                photos: self.photos(reader).await,
+                ..Default::default()
+            };
+        }
         let (photos, images, videos, games) = tokio::join!(
             self.photos(reader),
             self.images(),
@@ -102,7 +113,7 @@ impl Service {
     /// for the parts that are theirs alone): one hero, then a card per
     /// part. A declared section whose id is
     /// [`SECTION`](paapeos_core::studio::SECTION) shows them before its apps.
-    pub async fn studio_blocks(&self, tx: &Texts<'_>, reader: Option<&Principal>) -> Vec<Block> {
+    pub async fn studio_blocks(&self, tx: &Texts<'_>, reader: &Asker) -> Vec<Block> {
         crate::screens::studio::studio_blocks(tx, &self.studio_view(reader).await)
     }
 
@@ -110,7 +121,7 @@ impl Service {
     pub async fn studio_part_screen(
         &self,
         tx: &Texts<'_>,
-        reader: Option<&Principal>,
+        reader: &Asker,
         part: paapeos_core::studio::StudioPart,
     ) -> Screen {
         use paapeos_core::studio::StudioPart;
@@ -126,7 +137,7 @@ impl Service {
     }
 
     /// The Studio as a screen (`GET /api/v1/studio/ui`).
-    pub async fn studio_screen(&self, tx: &Texts<'_>, reader: Option<&Principal>) -> Screen {
+    pub async fn studio_screen(&self, tx: &Texts<'_>, reader: &Asker) -> Screen {
         crate::screens::studio::screen(tx.t("studio.title"), self.studio_blocks(tx, reader).await)
     }
 }

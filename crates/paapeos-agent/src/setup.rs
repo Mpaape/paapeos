@@ -114,6 +114,9 @@ pub struct RunOptions {
     pub bundles: Option<PathBuf>,
     /// The most output of one attempt kept waiting for the server.
     pub log_buffer_bytes: usize,
+    /// What the agent announces as free: measured, unless the machine
+    /// shares its host with others that must not count as its load.
+    pub load: crate::facts::Load,
 }
 
 impl Default for RunOptions {
@@ -125,6 +128,7 @@ impl Default for RunOptions {
             engines: vec![EngineKind::Podman, EngineKind::Docker],
             bundles: None,
             log_buffer_bytes: crate::logs::PENDING_DEFAULT_BYTES,
+            load: crate::facts::Load::Measured,
         }
     }
 }
@@ -326,6 +330,7 @@ pub async fn agent(
         grace: options.grace,
         log_buffer_bytes: options.log_buffer_bytes,
         hidden: vec![state.credential.clone()],
+        load: options.load,
     })
 }
 

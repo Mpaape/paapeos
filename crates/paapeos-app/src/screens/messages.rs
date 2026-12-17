@@ -7,7 +7,9 @@
 use super::Texts;
 use paapeos_core::messages::{Conversation, Message, MessageKind, MessagesView, Thread};
 use paapeos_core::model::{Health, Module};
-use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen, Tone};
+use paapeos_core::presentation::ui::{
+    Block, Cell, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+};
 use paapeos_core::Section;
 
 /// What to add to the configuration for an inbox; `person` is the name of
@@ -69,7 +71,18 @@ pub fn messages_blocks(tx: &Texts, view: &MessagesView) -> Vec<Block> {
         }];
     };
     if view.inboxes.is_empty() {
-        return vec![tx.not_configured(title, messages_hint(person))];
+        // Whoever runs the lab sees what to add; anyone else, that their
+        // inbox is not linked yet (ADR 31): never somebody else's.
+        if tx.caller.is_none_or(|caller| caller.role.may_act()) {
+            return vec![tx.not_configured(title, messages_hint(person))];
+        }
+        return vec![Block::Notice {
+            title,
+            tone: Tone::Empty,
+            text: tx.t("messages.none_yours"),
+            detail: Some(tx.t("messages.none_yours_hint")),
+            code: None,
+        }];
     }
     let ready: Vec<&Conversation> = view
         .inboxes
@@ -120,7 +133,13 @@ pub fn messages_blocks(tx: &Texts, view: &MessagesView) -> Vec<Block> {
                     .iter()
                     .map(|conversation| {
                         vec![
-                            Cell::text(conversation.name.clone()),
+                            Cell::Open {
+                                text: conversation.name.clone(),
+                                target: Target::Conversation {
+                                    inbox: entry.id.clone(),
+                                    conversation: conversation.id.clone(),
+                                },
+                            },
                             Cell::text(conversation.unread.to_string()),
                             preview(tx, conversation),
                             Cell::code(conversation.id.clone()),
@@ -143,6 +162,59 @@ pub fn messages(tx: &Texts, view: &MessagesView) -> Screen {
         title: tx.t("messages.title"),
         blocks: messages_blocks(tx, view),
     }
+}
+
+/// One conversation of the inbox `inbox` as a place (ADR 32): its newest
+/// messages, a button that marks it read when something is unread, and a
+/// reply, unless it is encrypted (paapeOS does not write into a room its
+/// members expect to be encrypted).
+#[must_use]
+pub fn conversation(tx: &Texts, inbox: &str, held: &Thread) -> Screen {
+    let mut screen = thread(tx, held);
+    let id = &held.conversation.id;
+    let here = Target::Conversation {
+        inbox: inbox.to_string(),
+        conversation: id.clone(),
+    };
+    if held.conversation.unread > 0 {
+        screen.blocks.push(Block::Table {
+            title: String::new(),
+            note: None,
+            columns: vec![
+                Column::number(tx.t("messages.col.unread")),
+                Column::text(String::new()),
+            ],
+            rows: vec![vec![
+                Cell::text(held.conversation.unread.to_string()),
+                Cell::Command {
+                    label: tx.t("messages.mark_read"),
+                    command: Command::call(
+                        "messages_read",
+                        serde_json::json!({ "inbox": inbox, "conversation": id }),
+                    )
+                    .then(here.clone()),
+                },
+            ]],
+        });
+    }
+    if !held.conversation.encrypted {
+        screen.blocks.push(Block::Form {
+            title: tx.t("messages.reply"),
+            note: Some(tx.t("messages.reply_note")),
+            command: Command::call(
+                "messages_reply",
+                serde_json::json!({ "inbox": inbox, "conversation": id }),
+            )
+            .then(here),
+            fields: vec![Field {
+                required: true,
+                ..Field::new("text", tx.t("messages.field.text"), FieldKind::Lines)
+            }],
+            submit: tx.t("messages.send"),
+            error: None,
+        });
+    }
+    screen
 }
 
 /// One conversation as a screen: its newest messages, oldest first, or
@@ -206,6 +278,7 @@ mod tests {
             site: "lab",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         }
     }
 
@@ -230,6 +303,30 @@ mod tests {
         );
         assert!(
             matches!(&unconfigured[0], Block::Notice { code: Some(code), .. } if code.contains("person = \"ana\""))
+        );
+    }
+
+    #[test]
+    fn a_member_without_an_inbox_is_told_it_is_not_set_up_never_how() {
+        let i18n = I18n::load().unwrap();
+        let kid = paapeos_core::model::Principal {
+            name: "kid".into(),
+            role: paapeos_core::model::Role::Member,
+        };
+        let tx = Texts {
+            caller: Some(&kid),
+            ..texts(&i18n)
+        };
+        let blocks = messages_blocks(
+            &tx,
+            &MessagesView {
+                person: Some("kid".into()),
+                inboxes: Vec::new(),
+            },
+        );
+        assert!(
+            matches!(&blocks[0], Block::Notice { code: None, tone: Tone::Empty, text, .. } if text.contains("not set up for you")),
+            "{blocks:?}"
         );
     }
 

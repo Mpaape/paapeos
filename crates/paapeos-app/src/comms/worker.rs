@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The most deliveries one pass takes.
 const BATCH: usize = 100;
+/// The most messages one prune removes.
+pub const PRUNE_BATCH: usize = 1000;
 
 /// What one pass of the worker did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,6 +101,24 @@ impl Comms {
             }
         }
         Ok(found.len())
+    }
+
+    /// Removes from the outbox the messages that settled more than
+    /// `[comms] outbox_days` ago, at most [`PRUNE_BATCH`] in one call;
+    /// nothing when it keeps everything. A message with a delivery still on
+    /// its way or uncertain is never removed. Returns how many went.
+    ///
+    /// # Errors
+    ///
+    /// [`CommsError::Unavailable`] when the outbox cannot be used.
+    pub async fn prune(&self) -> Result<usize, CommsError> {
+        let Some(before) = self.settings.prune_before(self.clock.now_unix()) else {
+            return Ok(0);
+        };
+        self.store
+            .prune(before, PRUNE_BATCH)
+            .await
+            .map_err(unavailable)
     }
 
     /// One pass: writes the digests that are due, then hands each due

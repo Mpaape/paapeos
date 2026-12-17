@@ -11,6 +11,7 @@
 //! These types do no I/O and name no transport.
 
 use crate::model::{time, Principal, Role};
+use crate::people::{Own, OwnGrant};
 use crate::session::SecretDigest;
 use serde::{Deserialize, Serialize};
 
@@ -164,6 +165,10 @@ pub struct CredentialRecord {
     pub expires_at: Option<u64>,
     /// The digest of the token's secret.
     pub secret: SecretDigest,
+    /// What it reads of its issuer's own things (ADR 31); nothing when
+    /// empty, which is every credential issued before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<Own>,
 }
 
 impl CredentialRecord {
@@ -182,6 +187,15 @@ impl CredentialRecord {
         }
     }
 
+    /// What it was granted of its issuer's own things, if anything.
+    #[must_use]
+    pub fn grant(&self) -> Option<OwnGrant> {
+        (!self.reads.is_empty()).then(|| OwnGrant {
+            person: self.owner.clone(),
+            reads: self.reads.clone(),
+        })
+    }
+
     /// The credential as lists show it: never the digest.
     #[must_use]
     pub fn info(&self) -> CredentialInfo {
@@ -193,6 +207,7 @@ impl CredentialRecord {
             owner: self.owner.clone(),
             created_at: time::rfc3339(self.created_at),
             expires_at: self.expires_at.map(time::rfc3339),
+            reads: self.reads.clone(),
         }
     }
 }
@@ -217,6 +232,9 @@ pub struct CredentialInfo {
     /// never.
     #[serde(default)]
     pub expires_at: Option<String>,
+    /// What it reads of its issuer's own things (ADR 31).
+    #[serde(default)]
+    pub reads: Vec<Own>,
 }
 
 /// What `POST /api/v1/credentials` takes.
@@ -233,6 +251,11 @@ pub struct NewCredential {
     /// How many days it works; forever when absent.
     #[serde(default)]
     pub expires_in_days: Option<u64>,
+    /// What it may read of the issuer's own things: `messages`, `photos`,
+    /// `study` (ADR 31). Nothing when absent: a program reads no one's own
+    /// things unless it is granted them here, explicitly.
+    #[serde(default)]
+    pub reads: Vec<Own>,
 }
 
 fn viewer() -> Role {
@@ -294,6 +317,7 @@ mod tests {
             created_at: 0,
             expires_at: Some(10),
             secret: SecretDigest([7; 32]),
+            reads: Vec::new(),
         };
         let shown = serde_json::to_string(&record.info()).unwrap();
         assert!(!shown.contains(&SecretDigest([7; 32]).to_hex()));

@@ -69,16 +69,18 @@ pub async fn call(
     name: &str,
     params: Option<&Value>,
 ) -> Result<Value, (i64, String)> {
-    let Some(person) = caller
+    if caller
         .principal
         .as_ref()
         .filter(|_| caller.via == Via::Token && caller.is_person())
-    else {
+        .is_none()
+    {
         return Ok(tool_error(
             "Not signed in: send a person's API token as Authorization: Bearer.",
         ));
     };
-    let reader = Some(person);
+    let asker = caller.asker();
+    let reader = &asker;
     let service = &state.service;
     let data = match name {
         "messages" => Ok(json!(service.messages(reader).await)),

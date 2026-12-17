@@ -1819,4 +1819,14 @@ pub trait OutboxStore: Send + Sync {
     ///
     /// When the store cannot be read.
     async fn channel_stats(&self, channel: &str) -> ProviderResult<crate::comms::ChannelStats>;
+
+    /// Removes, oldest first, at most `limit` messages whose every delivery
+    /// has settled ([`DeliveryState::is_settled`](crate::comms::DeliveryState::is_settled))
+    /// and last changed before `before`, with their deliveries; what is on
+    /// its way or uncertain stays. Returns how many messages it removed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be used.
+    async fn prune(&self, before: u64, limit: usize) -> ProviderResult<usize>;
 }

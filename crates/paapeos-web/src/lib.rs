@@ -109,6 +109,21 @@ impl AppState {
             site: &self.server.title,
             adapters: &self.adapters,
             caller,
+            asker: &paapeos_core::people::NOBODY,
+        }
+    }
+
+    /// As [`texts`](Self::texts), for a screen that may show what belongs
+    /// to one person (ADR 31): built for `asker`, whose principal is the
+    /// caller.
+    pub(crate) fn texts_as<'a>(
+        &'a self,
+        lang: Lang,
+        asker: &'a paapeos_core::people::Asker,
+    ) -> Texts<'a> {
+        Texts {
+            asker,
+            ..self.texts(lang, asker.principal())
         }
     }
 
@@ -311,6 +326,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         let device = token.starts_with(auth::DEVICE_CREDENTIAL_PREFIX);
         let issued = token.starts_with(paapeos_core::credentials::CREDENTIAL_PREFIX);
         let mut kind = Some(ActorKind::Person);
+        let mut grant = None;
         if device {
             session = state.auth.resume_credential(&token, arrived).await;
             // A program a person approved from another device.
@@ -320,8 +336,9 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
             // A credential of the internal database, checked at every
             // request: a revoked one is refused at once (ADR 22).
             match state.auth.verify_credential(&token, arrived).await {
-                Ok(Some((principal, of))) => {
+                Ok(Some((principal, of, granted))) => {
                     kind = Some(of);
+                    grant = granted;
                     Some(principal)
                 }
                 Ok(None) => None,
@@ -367,6 +384,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 mode,
                 machine: None,
                 kind,
+                grant,
             }
         } else {
             // A device credential or an issued one is never a machine's.
@@ -397,6 +415,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 mode,
                 machine: Some(machine.id),
                 kind: Some(ActorKind::Machine),
+                grant: None,
             }
         }
     } else {
@@ -412,6 +431,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 mode,
                 machine: None,
                 kind: Some(ActorKind::Person),
+                grant: None,
             },
             None => Caller::nobody(mode),
         }
@@ -727,6 +747,8 @@ mod machine_session_tests;
 
 #[cfg(test)]
 mod audience_tests;
+#[cfg(test)]
+mod buttons_tests;
 #[cfg(test)]
 mod sso_tests;
 

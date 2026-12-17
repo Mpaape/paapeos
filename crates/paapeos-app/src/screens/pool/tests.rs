@@ -43,6 +43,7 @@ fn with<R>(lang: Lang, caller: Option<&Principal>, run: impl FnOnce(&Texts) -> R
         site: "Home lab",
         adapters: &[],
         caller,
+        asker: &paapeos_core::people::NOBODY,
     })
 }
 

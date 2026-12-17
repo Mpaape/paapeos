@@ -153,6 +153,27 @@ pub struct Sampler {
     disks: Disks,
     work_dir: PathBuf,
     seq: u64,
+    load: Load,
+}
+
+/// What the agent announces as the machine's free processor time and
+/// memory in its samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Load {
+    /// Measured on the machine at each sample: what every other program
+    /// leaves free. What `paapeos-agent` always does.
+    #[default]
+    Measured,
+    /// Always the same: for machines that share one host and must not see
+    /// each other's load as their own, such as the agents of the end-to-end
+    /// tests, which run beside every other test on one computer. Scratch
+    /// disk and what each attempt uses are still measured.
+    Fixed {
+        /// Free processor time, in thousandths of a processor.
+        cpu_free_millis: u64,
+        /// Free memory, in bytes.
+        memory_free_bytes: u64,
+    },
 }
 
 impl std::fmt::Debug for Sampler {
@@ -182,7 +203,15 @@ impl Sampler {
             disks: Disks::new_with_refreshed_list(),
             work_dir,
             seq,
+            load: Load::Measured,
         }
+    }
+
+    /// The same sampler, announcing `load`.
+    #[must_use]
+    pub fn with_load(mut self, load: Load) -> Sampler {
+        self.load = load;
+        self
     }
 
     /// A new sample: free processor time, memory and scratch space, and
@@ -237,12 +266,19 @@ impl Sampler {
             .collect();
         interfaces.sort_by(|a, b| (&a.name, a.address).cmp(&(&b.name, b.address)));
         interfaces.truncate(InterfaceAddress::LIMIT);
+        let (cpu_free_millis, memory_free_bytes) = match self.load {
+            Load::Measured => (cpu_free_millis, self.system.available_memory()),
+            Load::Fixed {
+                cpu_free_millis,
+                memory_free_bytes,
+            } => (cpu_free_millis, memory_free_bytes),
+        };
         Sample {
             interfaces,
             seq: self.seq,
             received_unix: 0,
             cpu_free_millis,
-            memory_free_bytes: self.system.available_memory(),
+            memory_free_bytes,
             disk_free_bytes: disk_space(&self.disks, &self.work_dir).1,
             usage,
         }

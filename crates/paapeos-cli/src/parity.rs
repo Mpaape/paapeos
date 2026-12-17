@@ -69,10 +69,7 @@ const ACTIONS: &str = "the interface runs the restart with its own dialog; any a
 const WORKLOAD: &str = "no screen of its own yet; paapeos workload, with --logs for an operator";
 
 /// Why the communications layer is a command only.
-const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
-
-/// Why acting on the home is a command only.
-const HOME_ACT: &str = "the interface only reads the home; paapeos home act acts, and asks first for what opens the house";
+const COMMS: &str = "the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends";
 
 /// Why one conversation is a command only.
 const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
@@ -139,6 +136,10 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
+    entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Gap(MESSAGES)),
+    entry("GET", "/study/decks/{deck}", "study cards", Tui::Gap(STUDY)),
+    entry("GET", "/study/decks/{deck}/review", "study review", Tui::Gap(STUDY)),
+    entry("GET", "/outbox", "comms outbox", Tui::Gap(COMMS)),
     entry("GET", "/settings", "settings show", Tui::Module("settings")),
     entry("GET", "/settings/{part}", "settings open", Tui::Module("settings")),
     entry("GET", "/settings/{part}/{item}", "settings open", Tui::Module("settings")),
@@ -590,6 +591,7 @@ pub const ROUTES: &[Entry] = &[
         "comms channels",
         Tui::Gap(COMMS),
     ),
+    entry("GET", "/api/v1/comms/outbox/ui", "comms outbox", Tui::Gap(COMMS)),
     entry("GET", "/api/v1/comms/outbox", "comms outbox", Tui::Gap(COMMS)),
     entry("POST", "/api/v1/comms/send", "comms send", Tui::Gap(COMMS)),
     entry("POST", "/api/v1/comms/test", "comms test", Tui::Gap(COMMS)),
@@ -601,7 +603,7 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/api/v1/home", "home", Tui::Module("home")),
     entry("GET", "/api/v1/home/ui", "home", Tui::Module("home")),
-    entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
+    entry("POST", "/api/v1/home/actions", "home act", Tui::Module("home")),
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
     entry("GET", "/api/v1/study", "study", Tui::Module("study")),

@@ -251,6 +251,25 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::NetworkFirewall { source } => {
             service_id(source).then(|| format!("/network/firewalls/{source}"))
         }
+        Target::Conversation {
+            inbox,
+            conversation,
+        } => service_id(inbox).then(|| {
+            format!(
+                "/messages/{inbox}/thread?conversation={}",
+                query_value(conversation)
+            )
+        }),
+        Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
+        Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
+        Target::StudyReview {
+            deck,
+            card: Some(card),
+        } => Some(format!("/study/decks/{deck}/review?card={card}")),
+        Target::Outbox { state: None } => Some("/outbox".to_string()),
+        Target::Outbox { state: Some(state) } => {
+            Some(format!("/outbox?state={}", query_value(state)))
+        }
         Target::Settings { part, item } => {
             let slug = paapeos_core::settings::SettingsPart::ALL
                 .contains(part)
@@ -262,6 +281,27 @@ pub fn target_path(target: &Target) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// `text` as a value of a query string: every byte but the unreserved
+/// ones of RFC 3986 percent-encoded.
+///
+/// ```
+/// use paapeos_web::routes::query_value;
+///
+/// assert_eq!(query_value("!family:example.org"), "%21family%3Aexample.org");
+/// ```
+#[must_use]
+pub fn query_value(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Whether `item` can be an item of the settings: a service's id, or
@@ -315,28 +355,32 @@ fn studio_catalog() -> Vec<Route> {
             Api,
             "The caller's own photo libraries: counts, the newest items, albums (never another person's)",
             || get(studio::photos),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/studio/photos/ui",
             Api,
             "The caller's own photos as a screen of generic blocks, translated",
             || get(studio::photos_ui),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/studio/photos/search",
             Api,
             "Search the caller's own photos (q=...; view=ui for a screen)",
             || get(studio::photo_search),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/studio/photos/{service}/{id}/thumbnail",
             Api,
             "A small image of one of the caller's own photos, through the server",
             || get(studio::photo_thumbnail),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/studio/images",
@@ -600,6 +644,40 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/messages/{inbox}/thread",
+            Page,
+            "One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32)",
+            || get(pages::conversation),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/study/decks/{deck}",
+            Page,
+            "One of the caller's study decks: what is due, add a card, remove it (ADR 32)",
+            || get(pages::study_deck),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/study/decks/{deck}/review",
+            Page,
+            "Review a deck one card at a time (?card= shows its answer and the grades)",
+            || get(pages::study_review),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/outbox",
+            Page,
+            "The outbox of communications (?state=): each delivery's state and why it failed; subjects and sending again for operators (ADR 32)",
+            || get(pages::outbox),
+        ),
+        route(
+            "GET",
             "/sections/{id}",
             Page,
             "A section: the apps installed in it and the widgets they place there",
@@ -770,7 +848,8 @@ fn core_catalog() -> Vec<Route> {
             "Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits",
             || post(actions::form_command),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/context",
@@ -938,7 +1017,8 @@ fn core_catalog() -> Vec<Route> {
             "Run an action of the catalog ({arguments, dry_run?}; Idempotency-Key runs it once): answers its operation, or what a dry run would do; refusals are the error envelope",
             || post(catalog::call),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/operations/{id}",
@@ -946,7 +1026,8 @@ fn core_catalog() -> Vec<Route> {
             "Where an operation of the caller stands (requested, running, succeeded, failed, refused, uncertain)",
             || get(catalog::operation),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/workloads/{source}/{scope}/{name}",
@@ -1305,6 +1386,13 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/api/v1/comms/outbox/ui",
+            Api,
+            "The outbox as a screen of generic blocks (?state=), translated; subjects and sending again for operators",
+            || get(comms::outbox_ui),
+        ),
+        route(
+            "GET",
             "/api/v1/comms/outbox",
             Api,
             "The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators",
@@ -1340,36 +1428,41 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26)",
             || get(home::home),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/home/ui",
             Api,
             "The smart home as a screen of generic blocks, translated",
             || get(home::home_ui),
-        ),
+        )
+        .for_members(),
         route(
             "POST",
             "/api/v1/home/actions",
             Api,
-            "Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited",
+            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited",
             || post(home::act),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/games",
             Api,
             "The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26)",
             || get(games::games),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/games/ui",
             Api,
             "The game libraries as a screen of generic blocks, translated",
             || get(games::games_ui),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/messages",
@@ -1377,7 +1470,8 @@ fn core_catalog() -> Vec<Route> {
             "The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26)",
             || get(messages::list),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/messages/ui",
@@ -1385,7 +1479,8 @@ fn core_catalog() -> Vec<Route> {
             "The caller's own messages as a screen of generic blocks, translated",
             || get(messages::list_ui),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/messages/{inbox}/thread",
@@ -1393,7 +1488,8 @@ fn core_catalog() -> Vec<Route> {
             "One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one",
             || get(messages::thread),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/messages/{inbox}/thread/ui",
@@ -1401,7 +1497,8 @@ fn core_catalog() -> Vec<Route> {
             "One conversation of the caller's inbox (?conversation=) as a screen",
             || get(messages::thread_ui),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/api/v1/messages/{inbox}/read",
@@ -1409,7 +1506,8 @@ fn core_catalog() -> Vec<Route> {
             "Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content",
             || post(messages::read),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/api/v1/messages/{inbox}/reply",
@@ -1417,7 +1515,8 @@ fn core_catalog() -> Vec<Route> {
             "Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content",
             || post(messages::reply),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/study",
@@ -1425,7 +1524,8 @@ fn core_catalog() -> Vec<Route> {
             "The caller's own study decks: cards, how many are due and new, the next review (ADR 26)",
             || get(study::study),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/study/ui",
@@ -1433,7 +1533,8 @@ fn core_catalog() -> Vec<Route> {
             "The caller's study decks as a screen of generic blocks, translated",
             || get(study::study_ui),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/api/v1/study/decks",
@@ -1441,7 +1542,8 @@ fn core_catalog() -> Vec<Route> {
             "Make a study deck ({name}) for the caller",
             || post(study::create_deck),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "DELETE",
             "/api/v1/study/decks/{id}",
@@ -1449,7 +1551,8 @@ fn core_catalog() -> Vec<Route> {
             "Remove one of the caller's decks and its cards",
             || delete(study::delete_deck),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/study/decks/{id}/cards",
@@ -1457,7 +1560,8 @@ fn core_catalog() -> Vec<Route> {
             "Every card of one of the caller's decks, with its schedule",
             || get(study::cards),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/api/v1/study/decks/{id}/cards",
@@ -1465,7 +1569,8 @@ fn core_catalog() -> Vec<Route> {
             "Add a card ({front, back}) to one of the caller's decks",
             || post(study::add_card),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/study/decks/{id}/due",
@@ -1473,7 +1578,8 @@ fn core_catalog() -> Vec<Route> {
             "The cards of one of the caller's decks due now, longest overdue first, at most 50",
             || get(study::due),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/study/decks/{id}/due/ui",
@@ -1481,7 +1587,8 @@ fn core_catalog() -> Vec<Route> {
             "The due cards of one of the caller's decks as a screen, fronts only",
             || get(study::due_ui),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/api/v1/study/cards/{id}/review",
@@ -1489,7 +1596,8 @@ fn core_catalog() -> Vec<Route> {
             "Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back",
             || post(study::review),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "DELETE",
             "/api/v1/study/cards/{id}",
@@ -1497,7 +1605,8 @@ fn core_catalog() -> Vec<Route> {
             "Remove one of the caller's cards",
             || delete(study::delete_card),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/network/filters/{id}",

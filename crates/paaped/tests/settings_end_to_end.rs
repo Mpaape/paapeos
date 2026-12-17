@@ -208,6 +208,7 @@ async fn a_save_on_an_older_version_is_refused_and_viewers_and_agents_are_refuse
     // An agent's credential, even an operator's, reads but does not change.
     let issued = operator
         .issue_credential(&NewCredential {
+            reads: Vec::new(),
             name: "helper".into(),
             kind: ActorKind::Agent,
             role: Role::Operator,
@@ -301,6 +302,7 @@ async fn the_last_way_an_operator_has_in_is_not_revoked() {
     let issued = lab
         .operator
         .issue_credential(&NewCredential {
+            reads: Vec::new(),
             name: "phone".into(),
             kind: ActorKind::Client,
             role: Role::Operator,

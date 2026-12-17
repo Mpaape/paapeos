@@ -1255,6 +1255,7 @@ async fn agents(
             kind,
             role,
             expires_in_days,
+            reads,
             reason,
         } => {
             let client = client.clone().with_reason(reason.as_deref().unwrap_or(""));
@@ -1263,6 +1264,7 @@ async fn agents(
                 kind: *kind,
                 role: *role,
                 expires_in_days: *expires_in_days,
+                reads: reads.clone(),
             };
             let issued = client.issue_credential(&request).await?;
             if ctx.json {

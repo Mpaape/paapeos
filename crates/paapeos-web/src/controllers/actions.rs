@@ -21,6 +21,7 @@ use paapeos_core::api::pool::DrainRequest;
 use paapeos_core::model::{
     time, AuditEvent, AuditOutcome, Module, Principal, WorkloadKind, WorkloadRef,
 };
+use paapeos_core::people::Asker;
 use paapeos_core::presentation::forms::{self, Values};
 use paapeos_core::presentation::ui::{Block, Command, Screen, Target, Tone};
 use serde::Deserialize;
@@ -93,7 +94,7 @@ pub(crate) enum Restarted {
 /// event with the operation's id and follows the restart.
 pub(crate) async fn restart_through_catalog(
     state: &Shared,
-    principal: &Principal,
+    asker: &Asker,
     kind: WorkloadKind,
     workload: WorkloadRef,
 ) -> Restarted {
@@ -113,7 +114,7 @@ pub(crate) async fn restart_through_catalog(
     };
     match state
         .service
-        .call(principal, RESTART, request, None, "en")
+        .call(asker, RESTART, request, None, "en")
         .await
     {
         Ok(Called::Ran(answer)) => match event_of(Some(&answer.operation)) {
@@ -147,9 +148,9 @@ pub(crate) async fn api_restart(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(principal) = caller.principal.clone() else {
+    if caller.principal.is_none() {
         return error(StatusCode::UNAUTHORIZED, "sign in with an API token");
-    };
+    }
     if caller.via == Via::Session {
         let sent = headers
             .get(CSRF_HEADER)
@@ -175,7 +176,7 @@ pub(crate) async fn api_restart(
         Ok(parts) => parts,
         Err(problem) => return error(StatusCode::BAD_REQUEST, &problem),
     };
-    match restart_through_catalog(&state, &principal, kind, workload).await {
+    match restart_through_catalog(&state, &caller.asker(), kind, workload).await {
         Restarted::Event(event) => (status_of(&event.outcome), Json(event)).into_response(),
         Restarted::TooMany(retry_after) => {
             let mut response = error(
@@ -200,7 +201,8 @@ pub(crate) async fn form_restart(
     Form(form): Form<RestartForm>,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Infra));
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     let notice = |status: StatusCode, tone: Tone, text: String, detail: Option<String>| {
         let screen = Screen {
             module: Module::Infra,
@@ -217,14 +219,14 @@ pub(crate) async fn form_restart(
     };
     let session_ok =
         caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
-    let Some(principal) = caller.principal.clone().filter(|_| session_ok) else {
+    if caller.principal.is_none() || !session_ok {
         return notice(
             StatusCode::FORBIDDEN,
             Tone::Failed,
             tx.t("action.expired"),
             None,
         );
-    };
+    }
     let request = RestartRequest {
         source: form.source,
         scope: form.scope,
@@ -242,7 +244,7 @@ pub(crate) async fn form_restart(
             )
         }
     };
-    restart(&state, &cx, &tx, &principal, kind, workload).await
+    restart(&state, &cx, &tx, kind, workload).await
 }
 
 /// Restarts a workload for a browser session, and says how it ended.
@@ -250,7 +252,6 @@ async fn restart(
     state: &Shared,
     cx: &crate::views::Ctx<'_>,
     tx: &Texts<'_>,
-    principal: &Principal,
     kind: WorkloadKind,
     workload: WorkloadRef,
 ) -> Response {
@@ -258,18 +259,18 @@ async fn restart(
         let screen = notice(tx, Module::Infra, tone, key, detail);
         (status, page(render::still_screen(cx, &screen))).into_response()
     };
-    let (status, tone, key, detail) = restart_notice(state, principal, kind, workload).await;
+    let (status, tone, key, detail) = restart_notice(state, tx.asker, kind, workload).await;
     answer(status, tone, key, detail)
 }
 
 /// How a restart through the catalog ended, as a notice.
 async fn restart_notice(
     state: &Shared,
-    principal: &Principal,
+    asker: &Asker,
     kind: WorkloadKind,
     workload: WorkloadRef,
 ) -> (StatusCode, Tone, &'static str, Option<String>) {
-    match restart_through_catalog(state, principal, kind, workload).await {
+    match restart_through_catalog(state, asker, kind, workload).await {
         Restarted::Event(event) => {
             let (tone, key, reason) = describe(&event);
             let detail = match reason {
@@ -314,7 +315,7 @@ pub(crate) async fn run_command(
     server: Option<String>,
 ) -> Ran {
     if let Some((kind, workload)) = command.restart_target() {
-        let (status, tone, key, detail) = restart_notice(state, principal, kind, workload).await;
+        let (status, tone, key, detail) = restart_notice(state, tx.asker, kind, workload).await;
         return Ran::Screen(status, notice(tx, Module::Infra, tone, key, detail));
     }
     match command {
@@ -336,8 +337,19 @@ pub(crate) async fn run_command(
         }
         _ => {}
     }
-    if let Command::Call { action, arguments } = command {
-        return call_from_screen(state, tx, principal, &action, arguments, values).await;
+    if let Command::Call {
+        action,
+        arguments,
+        then,
+        ..
+    } = command
+    {
+        let ran = call_from_screen(state, tx, &action, arguments, values).await;
+        return match (ran, then) {
+            // Done: where the screen said to go next.
+            (Ran::Screen(status, _), Some(then)) if status == StatusCode::OK => Ran::Done(*then),
+            (ran, _) => ran,
+        };
     }
     if matches!(command, Command::Unknown) {
         return Ran::Screen(
@@ -499,7 +511,6 @@ async fn network(
 async fn call_from_screen(
     state: &Shared,
     tx: &Texts<'_>,
-    principal: &Principal,
     action: &str,
     arguments: serde_json::Map<String, serde_json::Value>,
     values: Values,
@@ -559,7 +570,7 @@ async fn call_from_screen(
     let module = Module::Overview;
     match state
         .service
-        .call(principal, action, request, None, tx.lang.code())
+        .call(tx.asker, action, request, None, tx.lang.code())
         .await
     {
         Ok(Called::Ran(answer)) => {
@@ -627,7 +638,8 @@ pub(crate) async fn form_command(
         }
     }
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     let answer = |status: StatusCode, screen: Screen| {
         let cx = state.ctx(&headers, &caller, Some(screen.module));
         (status, page(render::still_screen(&cx, &screen))).into_response()
@@ -687,7 +699,8 @@ pub(crate) async fn api_command(
         }
     };
     let cx = state.ctx(&headers, &caller, None);
-    let tx = state.texts(cx.lang, Some(&principal));
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     let ran = run_command(
         &state,
         &tx,

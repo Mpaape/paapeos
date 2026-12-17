@@ -502,6 +502,7 @@ pub(crate) async fn shell_page(
         csrf: caller.csrf.as_deref(),
         kept,
         pool: state.pool().is_some(),
+        outbox: lab && state.service.comms().is_some(),
         prefs: prefs.to_value(),
         services,
         sections: &state.sections,

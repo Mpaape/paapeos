@@ -254,7 +254,7 @@
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
     if (id === 'settings') { location.href = '/shell#settings'; return; }
     if (id === 'services') { location.href = '/services'; return; }
-    if (id.startsWith('place:')) { location.href = id === 'place:task_form' ? '/pool/tasks/new' : '/pool/enrol'; return; }
+    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox' }[id] || '/pool/enrol'; return; }
   }
 
   /* ---------- preferences: kept on the server, per person ---------- */
@@ -647,6 +647,7 @@
   /* ---------- commands: asked first, with the consequence written ---------- */
   function ask(cmd, label, subject) {
     const A = T.ask || {};
+    if (cmd.action === 'call' && cmd.confirm) return { q: cmd.confirm, hint: T.call_hint || '', yes: T.call_yes || T.confirm, danger: true };
     const pick = { restart_workload: 'restart_workload', cancel_task: 'cancel_task', retry_task: 'retry_task' }[cmd.action] || (cmd.action === 'drain_machine' ? (cmd.drain ? 'drain' : 'resume') : null);
     const target = cmd.action === 'restart_workload' ? `${cmd.namespace}/${cmd.name}` : subject || (cmd.machine != null ? '#' + cmd.machine : '');
     if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
@@ -656,6 +657,8 @@
     if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
     const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
     b.addEventListener('click', () => {
+      // A call of the catalog without a question is sent at once (ADR 32).
+      if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
       const a = ask(cmd, label, subject);
       const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
       const no = h('button', { class: 'btn', type: 'button' }, T.cancel);

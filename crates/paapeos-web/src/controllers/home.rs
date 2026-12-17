@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::screens::home::home as home_screen;
 use paapeos_app::ActionError;
-use paapeos_core::home::{HomeActionRequest, HomeView};
+use paapeos_core::home::HomeActionRequest;
 use paapeos_core::model::AuditOutcome;
 use serde_json::json;
 
@@ -19,12 +19,25 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-/// `GET /api/v1/home`: the home, with what the caller may do on each device.
+/// Who is not shown the home: as for a section they do not see (ADR 22,
+/// 31), nothing says what it holds.
+fn not_shown() -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        "there is no home here for you: ask whoever runs paapeOS to open the home section to you",
+    )
+}
+
+/// `GET /api/v1/home`: the home, with what the caller may do on each
+/// device; `404` for a member the home section does not admit.
 pub(crate) async fn home(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
-) -> Json<HomeView> {
-    Json(state.service.home(caller.principal.as_ref()).await)
+) -> Response {
+    match state.service.home(&caller.asker()).await {
+        Some(view) => Json(view).into_response(),
+        None => not_shown(),
+    }
 }
 
 /// `GET /api/v1/home/ui`: the home as a screen of blocks.
@@ -34,9 +47,12 @@ pub(crate) async fn home_ui(
     headers: HeaderMap,
 ) -> Response {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
-    let view = state.service.home(caller.principal.as_ref()).await;
-    Json(home_screen(&texts, &view)).into_response()
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    match state.service.home(&asker).await {
+        Some(view) => Json(home_screen(&texts, &view)).into_response(),
+        None => not_shown(),
+    }
 }
 
 /// `POST /api/v1/home/actions`: an action on one device, for a person's
@@ -47,10 +63,9 @@ pub(crate) async fn act(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: HomeActionRequest = match serde_json::from_slice(&body) {
         Ok(request) => request,
         Err(problem) => {
@@ -62,7 +77,7 @@ pub(crate) async fn act(
             )
         }
     };
-    match state.service.home_act(&principal, &request).await {
+    match state.service.home_act(&caller.asker(), &request).await {
         Ok(answer) => {
             let status = match &answer.event.outcome {
                 AuditOutcome::Succeeded => StatusCode::OK,

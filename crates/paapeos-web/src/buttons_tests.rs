@@ -1,0 +1,346 @@
+//! The buttons of the household's screens (ADR 32), pressed as a browser
+//! and the shell press them: a session, its CSRF token, the classic form
+//! route and `POST /api/v1/commands`, through the action catalog. A study
+//! deck is made, filled, reviewed one card at a time and removed; nothing
+//! is done without the session's token, and another member's button does
+//! nothing to someone else's deck.
+
+use super::*;
+use axum::body::Body;
+use axum::http::Request;
+use paapeos_app::Providers;
+use paapeos_core::presentation::ui::{Command, Target};
+use paapeos_store::MemoryStore;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const ANA: &str = "paapeos_member-ana-0123456789abcdef";
+const BO: &str = "paapeos_member-bo-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+
+fn lab() -> (Router, Arc<MemoryStore>) {
+    let raw = format!(
+        "mode = \"token\"\n\
+         [[tokens]]\nname = \"ana\"\nrole = \"member\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"bo\"\nrole = \"member\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(ANA),
+        auth::hash_token(BO),
+        auth::hash_token(VIEWER),
+    );
+    let settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_study(store.clone());
+    let router = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&settings).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            false,
+        ),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    });
+    (router, store)
+}
+
+struct Answer {
+    status: StatusCode,
+    location: String,
+    body: String,
+}
+
+async fn call(
+    router: &Router,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        location,
+        body: String::from_utf8_lossy(&bytes).to_string(),
+    }
+}
+
+/// A browser session of `token`: its cookie and its CSRF token.
+async fn session(router: &Router, token: &str) -> (String, String) {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(FORM.0, FORM.1)
+                .body(Body::from(format!("token={token}&next=%2F")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with(&format!("{}=", auth::SESSION_COOKIE)))
+        .map(|value| value.split(';').next().unwrap().to_string())
+        .expect("a session cookie");
+    let page = call(router, "GET", "/sessions", &[("cookie", &cookie)], "").await;
+    let start = page
+        .body
+        .find("name=\"csrf\" value=\"")
+        .expect("a form with a CSRF token")
+        + "name=\"csrf\" value=\"".len();
+    (cookie, page.body[start..start + 64].to_string())
+}
+
+/// What a form of the page sends: the command, its CSRF token, its fields.
+fn form(command: &Command, csrf: &str, fields: &[(&str, &str)]) -> String {
+    let mut body = format!(
+        "csrf={csrf}&command={}",
+        crate::routes::query_value(&serde_json::to_string(command).unwrap())
+    );
+    for (name, value) in fields {
+        body.push_str(&format!("&{name}={}", crate::routes::query_value(value)));
+    }
+    body
+}
+
+async fn decks(router: &Router, token: &str) -> Value {
+    let answer = call(
+        router,
+        "GET",
+        "/api/v1/study",
+        &[("authorization", &format!("Bearer {token}"))],
+        "",
+    )
+    .await;
+    serde_json::from_str(&answer.body).unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
+    let (router, _store) = lab();
+    let (cookie, csrf) = session(&router, ANA).await;
+    let with = [FORM, ("cookie", cookie.as_str())];
+
+    // Without the session's token, nothing is made.
+    let make = Command::call("study_new_deck", json!({}));
+    let forged = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &with,
+        &form(&make, "forged", &[("name", "Birds")]),
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert_eq!(decks(&router, ANA).await["decks"], json!([]));
+
+    // The deck list's form makes one.
+    let made = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &with,
+        &form(&make, &csrf, &[("name", "Birds")]),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let deck = decks(&router, ANA).await["decks"][0]["deck"]["id"]
+        .as_u64()
+        .expect("a deck");
+
+    // The deck's page offers a card to add; adding it goes back there.
+    let page = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}"),
+        &[("cookie", cookie.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Add a card"), "{}", page.body);
+    let add = Command::call("study_add", json!({ "deck": deck })).then(Target::StudyDeck { deck });
+    let added = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &with,
+        &form(&add, &csrf, &[("front", "robin"), ("back", "a small bird")]),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    assert_eq!(added.location, format!("/study/decks/{deck}"));
+
+    // A review: the front first, never the answer, then the answer and
+    // the grades, then the next card.
+    let front = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}/review"),
+        &[("cookie", cookie.as_str())],
+        "",
+    )
+    .await;
+    assert!(
+        front.body.contains("robin") && !front.body.contains("a small bird"),
+        "{}",
+        front.body
+    );
+    assert!(front
+        .body
+        .contains(&format!("/study/decks/{deck}/review?card=")));
+    let card = decks(&router, ANA).await;
+    assert_eq!(card["decks"][0]["due"], 1);
+    let answer = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}/review?card=1"),
+        &[("cookie", cookie.as_str())],
+        "",
+    )
+    .await;
+    assert!(
+        answer.body.contains("a small bird") && answer.body.contains("Easy"),
+        "{}",
+        answer.body
+    );
+    // The shell presses a grade through the API, with the token in a header.
+    let grade = Command::call("study_review", json!({ "card": 1, "grade": "easy" }))
+        .then(Target::StudyReview { deck, card: None });
+    let pressed = call(
+        &router,
+        "POST",
+        "/api/v1/commands",
+        &[
+            ("cookie", cookie.as_str()),
+            ("x-csrf-token", csrf.as_str()),
+            ("content-type", "application/json"),
+            ("origin", "http://localhost"),
+            ("host", "localhost"),
+        ],
+        &json!({ "command": grade }).to_string(),
+    )
+    .await;
+    assert_eq!(pressed.status, StatusCode::OK, "{}", pressed.body);
+    let pressed: Value = serde_json::from_str(&pressed.body).unwrap();
+    assert_eq!(pressed["outcome"], "done");
+    assert_eq!(pressed["target"]["kind"], "study_review");
+    assert_eq!(decks(&router, ANA).await["decks"][0]["due"], 0);
+
+    // Removing asks first: the page carries the question.
+    let page = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}"),
+        &[("cookie", cookie.as_str())],
+        "",
+    )
+    .await;
+    assert!(page.body.contains("cannot be undone"), "{}", page.body);
+
+    // bo's button on ana's deck does nothing to it.
+    let (bo_cookie, bo_csrf) = session(&router, BO).await;
+    let remove = Command::call("study_delete_deck", json!({ "deck": deck })).confirmed("Remove?");
+    let refused = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &[FORM, ("cookie", bo_cookie.as_str())],
+        &form(&remove, &bo_csrf, &[]),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.body);
+    let theirs = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}"),
+        &[("cookie", bo_cookie.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
+    assert!(!theirs.body.contains("robin") && !theirs.body.contains("Birds"));
+    assert_eq!(
+        decks(&router, ANA).await["decks"].as_array().unwrap().len(),
+        1
+    );
+
+    // ana removes it.
+    let removed = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &with,
+        &form(&remove, &csrf, &[]),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(decks(&router, ANA).await["decks"], json!([]));
+}
+
+#[tokio::test]
+async fn the_outbox_is_a_page_for_readers_of_the_lab_only() {
+    let (router, _store) = lab();
+    let viewer = call(
+        &router,
+        "GET",
+        "/outbox",
+        &[("authorization", &format!("Bearer {VIEWER}"))],
+        "",
+    )
+    .await;
+    assert_eq!(viewer.status, StatusCode::OK);
+    assert!(viewer.body.contains("[comms]"), "says how to turn it on");
+    let screen = call(
+        &router,
+        "GET",
+        "/api/v1/comms/outbox/ui?state=dead",
+        &[("authorization", &format!("Bearer {VIEWER}"))],
+        "",
+    )
+    .await;
+    assert_eq!(screen.status, StatusCode::OK, "{}", screen.body);
+    for path in ["/outbox", "/api/v1/comms/outbox/ui"] {
+        let member = call(
+            &router,
+            "GET",
+            path,
+            &[("authorization", &format!("Bearer {ANA}"))],
+            "",
+        )
+        .await;
+        assert_eq!(member.status, StatusCode::FORBIDDEN, "{path}");
+    }
+}

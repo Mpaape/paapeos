@@ -107,6 +107,16 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
                 danger: !matches!(act, NetworkAction::ResumeFiltering { .. }),
             }
         }
+        Command::Call {
+            confirm: Some(question),
+            ..
+        } => Confirm {
+            question: question.clone(),
+            hint: cx.t("action.confirm_call_hint"),
+            yes: cx.t("action.confirm_call_yes"),
+            icon: "play",
+            danger: true,
+        },
         _ => return None,
     };
     Some(confirm)
@@ -146,6 +156,20 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> M
                             button type="submit" class="button danger" { (cx.t("action.confirm_yes")) }
                         }
                     }
+                }
+            }
+        }
+        // A call of the catalog with no question: the button sends it.
+        Command::Call { confirm: None, .. } => {
+            let Ok(json) = serde_json::to_string(command) else {
+                return html! { (label) };
+            };
+            let accessible = subject.map(|subject| format!("{label} {subject}"));
+            html! {
+                form method="post" action=(COMMAND_PATH) class="inline" {
+                    input type="hidden" name="csrf" value=(csrf);
+                    input type="hidden" name="command" value=(json);
+                    button type="submit" class="button small" aria-label=[accessible] { (label) }
                 }
             }
         }
