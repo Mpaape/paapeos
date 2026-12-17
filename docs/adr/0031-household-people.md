@@ -119,8 +119,8 @@ Three questions had no written answer:
   its person would sit in two places that can disagree. Kept as the
   service's option, where its credential already is.
 - **Programs read as their person by default.** Rejected: an agent is not
-  the person, and premise 6 of the roadmap's household step asks for an
-  explicit grant.
+  the person, and a person's own things reach a program only when that
+  person said so.
 - **Decide in the front ends** (filter what a page or the shell shows).
   Rejected: what the API answers is what leaks (ADR 22).
 
