@@ -13,6 +13,7 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
 futures.workspace = true
 getrandom.workspace = true
 paapeos-core.workspace = true
@@ -31,7 +32,6 @@ rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15
 # Signing keys for the fake identity provider in the tests.
 p256 = { version = "0.14", default-features = false, features = ["getrandom"] }
 rsa = { version = "0.10", default-features = false, features = ["getrandom"] }
-async-trait.workspace = true
 paapeos-store.workspace = true
 toml.workspace = true
 serde_json.workspace = true

@@ -1,0 +1,382 @@
+//! The native actions of the catalog, and the apps' granted ones.
+
+use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
+use paapeos_core::apps::{InstalledApp, ParamKind};
+use paapeos_core::model::Role;
+use serde_json::json;
+
+/// Restart a workload.
+pub const RESTART: &str = "restart_workload";
+/// Create a token for a machine to join the pool.
+pub const POOL_ENROL: &str = "pool_enrol";
+/// Submit a task to the pool.
+pub const POOL_SUBMIT: &str = "pool_submit";
+/// Cancel a task.
+pub const POOL_CANCEL: &str = "pool_cancel";
+/// Run again a task whose last attempt is uncertain.
+pub const POOL_RETRY: &str = "pool_retry";
+/// Drain a machine, or let it take work again.
+pub const POOL_DRAIN: &str = "pool_drain";
+/// Install an app.
+pub const APP_INSTALL: &str = "app_install";
+/// Update an app.
+pub const APP_UPDATE: &str = "app_update";
+/// Remove an app.
+pub const APP_REMOVE: &str = "app_remove";
+/// Enable an app.
+pub const APP_ENABLE: &str = "app_enable";
+/// Disable an app.
+pub const APP_DISABLE: &str = "app_disable";
+/// Send a message.
+pub const COMMS_SEND: &str = "comms_send";
+/// Send a test message.
+pub const COMMS_TEST: &str = "comms_test";
+/// Send a delivery again.
+pub const COMMS_RETRY: &str = "comms_retry";
+/// Mark the caller's notifications read.
+pub const NOTIFICATIONS_READ: &str = "notifications_read";
+
+fn text(name: &str, max: u32, description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::String, description);
+    param.max_length = Some(max);
+    param
+}
+
+fn number(name: &str, description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::Integer, description);
+    param.minimum = Some(1);
+    param
+}
+
+fn choice(name: &str, choices: &[&str], description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::Choice, description);
+    param.choices = choices.iter().map(|c| (*c).to_string()).collect();
+    param
+}
+
+fn object(name: &str, schema: serde_json::Value, description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::Object, description);
+    param.schema = Some(schema);
+    param
+}
+
+fn grants() -> ActionParam {
+    object(
+        "grants",
+        json!({
+            "type": "object",
+            "properties": {
+                "reads": { "type": "array", "items": { "type": "string" } },
+                "actions": { "type": "array", "items": { "type": "string" } },
+                "notify": { "type": "boolean" },
+            },
+            "additionalProperties": false,
+        }),
+        "What the operator grants: nothing when absent",
+    )
+    .optional()
+}
+
+fn recipient() -> ActionParam {
+    object(
+        "recipient",
+        json!({
+            "type": "object",
+            "properties": { "user": { "type": "string" }, "address": { "type": "string" } },
+            "additionalProperties": false,
+        }),
+        "{\"user\": name} or {\"address\": e-mail address}",
+    )
+}
+
+struct Native {
+    id: &'static str,
+    title: &'static str,
+    description: &'static str,
+    role: Role,
+    confirm: Option<&'static str>,
+    destructive: bool,
+    dry_run: bool,
+    follows: bool,
+    params: Vec<ActionParam>,
+}
+
+impl Native {
+    fn operator(id: &'static str, title: &'static str, description: &'static str) -> Native {
+        Native {
+            id,
+            title,
+            description,
+            role: Role::Operator,
+            confirm: None,
+            destructive: false,
+            dry_run: false,
+            follows: false,
+            params: Vec::new(),
+        }
+    }
+
+    fn spec(self) -> ActionSpec {
+        ActionSpec {
+            id: self.id.to_string(),
+            title: self.title.to_string(),
+            description: self.description.to_string(),
+            params: self.params,
+            role: self.role,
+            confirm: self.confirm.map(str::to_string),
+            destructive: self.destructive,
+            dry_run: self.dry_run,
+            follows: self.follows,
+            source: ActionSource::Native,
+        }
+    }
+}
+
+/// Every native action, in a stable order.
+#[must_use]
+pub fn native() -> Vec<ActionSpec> {
+    let id = || text("id", 32, "The app's id");
+    vec![
+        Native {
+            confirm: Some("Restart {kind} {namespace}/{name}? Every replica is replaced, one at a time."),
+            destructive: true,
+            dry_run: true,
+            follows: true,
+            params: vec![
+                text("namespace", 63, "The workload's namespace"),
+                choice("kind", &["Deployment", "StatefulSet", "DaemonSet"], "The workload's kind"),
+                text("name", 253, "The workload's name"),
+            ],
+            ..Native::operator(
+                RESTART,
+                "Restart a workload",
+                "Rolling restart of a cluster workload: every replica is replaced, one at a time. Only namespaces the owner allowed; audited. The operation succeeds once every replica is ready again.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("ttl_seconds", "How long the token can be used").optional(),
+                text("note", 128, "What the token is for").optional(),
+                number("machine", "Join again as this machine").optional(),
+            ],
+            ..Native::operator(
+                POOL_ENROL,
+                "Create an enrolment token",
+                "A single-use token for a machine to join the pool; answered once. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                text("name", 64, "The task's name"),
+                text("kind", 64, "What kind of work it is"),
+                text("profile", 64, "The [pool.profiles] entry it runs under"),
+                object("spec", json!({ "type": "object" }), "What it runs: a command or an image, as POST /api/v1/tasks takes it"),
+                object("inputs", json!({ "type": "array" }), "What it needs before it runs").optional(),
+                object("requirements", json!({ "type": "object" }), "What it needs from the machine").optional(),
+                choice("retry", &["never", "idempotent"], "Whether it may run again on its own").optional(),
+                number("max_attempts", "How many attempts may start").optional(),
+                choice("priority", &["interactive", "normal", "batch"], "How soon it should run").optional(),
+            ],
+            ..Native::operator(
+                POOL_SUBMIT,
+                "Submit a task",
+                "Submit a task to the machine pool; the scheduler chooses the machine. dry_run answers the machine it would choose now and why, storing nothing. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Cancel task {task}?"),
+            params: vec![number("task", "The task")],
+            ..Native::operator(
+                POOL_CANCEL,
+                "Cancel a task",
+                "Cancel a task. One that runs stops when its machine confirms. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Run task {task} again? Its last attempt may have run, so it may run twice."),
+            params: vec![number("task", "The task")],
+            ..Native::operator(
+                POOL_RETRY,
+                "Retry a task",
+                "Run again a task whose last attempt's outcome is not known; it may then have run twice. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("machine", "The machine"),
+                ActionParam::new("drain", ParamKind::Boolean, "true to drain it, false to let it take work again"),
+            ],
+            ..Native::operator(
+                POOL_DRAIN,
+                "Drain a machine",
+                "Drain a machine of the pool (it finishes what it runs and takes nothing new), or let it take work again. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("endpoint", 512, "The address of an http app").optional(),
+                text("manifest", 65_536, "The manifest of a link or native app, as TOML").optional(),
+                grants(),
+                text("service", 64, "For a native app: the [[services]] id it talks to").optional(),
+                ActionParam::new("disabled", ParamKind::Boolean, "Install it disabled").optional(),
+            ],
+            ..Native::operator(
+                APP_INSTALL,
+                "Install an app",
+                "Install an app: an http app from its address (endpoint), a link or native app from its manifest (TOML). Grants nothing that is not in grants. Audited. Answers the app's secret once.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                id(),
+                text("manifest", 65_536, "The newer manifest, as TOML").optional(),
+                grants(),
+            ],
+            ..Native::operator(
+                APP_UPDATE,
+                "Update an app",
+                "Update an app to a newer manifest (read again from an http app; given as TOML for the others), or change its grants. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove the app {id} and its manifests?"),
+            params: vec![id()],
+            ..Native::operator(APP_REMOVE, "Remove an app", "Remove an installed app and its manifests. Audited.")
+        }
+        .spec(),
+        Native {
+            params: vec![id()],
+            ..Native::operator(APP_ENABLE, "Enable an app", "Enable an installed app. Audited.")
+        }
+        .spec(),
+        Native {
+            params: vec![id()],
+            ..Native::operator(
+                APP_DISABLE,
+                "Disable an app",
+                "Disable an installed app: kept, but never contacted nor shown. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                choice("kind", &["alert", "notice", "transactional", "digest"], "The kind of message"),
+                choice("priority", &["low", "normal", "high", "urgent"], "How urgent").optional(),
+                recipient(),
+                text("subject", 200, "The subject"),
+                text("text", 65_536, "The text"),
+                text("html", 262_144, "The same as HTML").optional(),
+                text("dedup_key", 128, "Sends once per key").optional(),
+            ],
+            ..Native::operator(
+                COMMS_SEND,
+                "Send a message",
+                "Send a message through the communications layer; the owner's routes choose the channels by kind and priority. Use it only when the owner asked. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("channel", 64, "The channel"),
+                ActionParam {
+                    required: false,
+                    ..recipient()
+                },
+            ],
+            ..Native::operator(
+                COMMS_TEST,
+                "Send a test message",
+                "Send a test message through one channel, to a recipient or to the caller. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Send delivery {id} again? An uncertain one may then arrive twice."),
+            params: vec![number("id", "The delivery")],
+            ..Native::operator(
+                COMMS_RETRY,
+                "Send a delivery again",
+                "Send again a delivery that is dead or uncertain; an uncertain one may then arrive twice. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            role: Role::Viewer,
+            params: vec![number("id", "One notification; every one when absent").optional()],
+            ..Native::operator(
+                NOTIFICATIONS_READ,
+                "Mark notifications read",
+                "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
+            )
+        }
+        .spec(),
+    ]
+}
+
+/// The catalog id of the action `action` of the app `app`.
+#[must_use]
+pub fn app_action_id(app: &str, action: &str) -> String {
+    format!("app.{app}.{action}")
+}
+
+/// The actions an operator granted to `app`, while it is enabled. Its
+/// texts are the app's own: untrusted.
+#[must_use]
+pub fn app_actions(app: &InstalledApp) -> Vec<ActionSpec> {
+    if app.state != paapeos_core::apps::AppState::Enabled {
+        return Vec::new();
+    }
+    let id = app.id().as_str();
+    app.manifest
+        .actions
+        .iter()
+        .filter(|action| app.grants.may_run(action.id.as_str()))
+        .map(|action| ActionSpec {
+            id: app_action_id(id, action.id.as_str()),
+            title: action.label.clone(),
+            description: format!(
+                "An action of the app {id}, granted by an operator. Audited as app.{id}.{}.",
+                action.audit.verb
+            ),
+            params: action
+                .params
+                .iter()
+                .map(|param| ActionParam {
+                    name: param.name.as_str().to_string(),
+                    kind: param.kind,
+                    description: param.label.clone().unwrap_or_default(),
+                    required: param.required,
+                    max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
+                    minimum: param.minimum,
+                    maximum: param.maximum,
+                    choices: param
+                        .choices
+                        .iter()
+                        .map(|c| c.as_str().to_string())
+                        .collect(),
+                    schema: None,
+                })
+                .collect(),
+            role: Role::Operator,
+            confirm: Some(action.confirm.clone()),
+            destructive: action.danger,
+            dry_run: false,
+            follows: false,
+            source: ActionSource::App {
+                app: id.to_string(),
+            },
+        })
+        .collect()
+}

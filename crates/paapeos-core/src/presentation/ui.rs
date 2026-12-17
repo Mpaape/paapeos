@@ -330,6 +330,25 @@ pub enum Command {
     Unknown,
 }
 
+impl Command {
+    /// The id of the action of the catalog this command runs (ADR 23):
+    /// every command is one, so a test checks that each has a spec.
+    /// `None` for one this build does not know.
+    #[must_use]
+    pub fn action_id(&self) -> Option<&str> {
+        match self {
+            Command::RestartWorkload { .. } => Some("restart_workload"),
+            Command::CreateEnrolment => Some("pool_enrol"),
+            Command::SubmitTask => Some("pool_submit"),
+            Command::CancelTask { .. } => Some("pool_cancel"),
+            Command::RetryTask { .. } => Some("pool_retry"),
+            Command::DrainMachine { .. } => Some("pool_drain"),
+            Command::Call { action, .. } => Some(action),
+            Command::Unknown => None,
+        }
+    }
+}
+
 impl Cell {
     /// A [`Cell::Text`].
     #[must_use]

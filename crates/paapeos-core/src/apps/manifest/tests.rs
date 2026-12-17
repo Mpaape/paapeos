@@ -678,3 +678,15 @@ fn a_newer_server_s_manifest_still_reads_in_a_client() {
     let error = Manifest::from_json(&serde_json::to_vec(&value).unwrap()).unwrap_err();
     assert_eq!(error.rule, ManifestRule::UnknownKey);
 }
+
+#[test]
+fn an_app_cannot_declare_a_structured_parameter() {
+    // `object` is for the native actions of the catalog only (ADR 23): an
+    // app's parameter is one of the four kinds a form can draw.
+    let text = edit(
+        HTTP,
+        "type = \"string\"\nlabel = \"Bill\"",
+        "type = \"object\"\nlabel = \"Bill\"",
+    );
+    assert_eq!(refused(&text).field, "actions[0].params[0].type");
+}

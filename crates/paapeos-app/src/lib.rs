@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
+pub mod actions;
 pub mod apps;
 pub mod comms;
 pub mod device_login;
@@ -274,6 +275,10 @@ impl Throttle {
 /// The audit name of a rolling restart.
 pub const RESTART_ACTION: &str = "workload.restart";
 
+/// The audit name of a restart seen through: every replica ready again,
+/// or not in time (ADR 23).
+pub const RESTART_READY_ACTION: &str = "workload.restart.ready";
+
 /// Longest target text written to the audit log.
 const TARGET_LIMIT: usize = 300;
 
@@ -323,6 +328,8 @@ pub struct Service {
     comms: Option<Arc<comms::Comms>>,
     action_limit: ActionLimit,
     throttle: Throttle,
+    operations: Arc<actions::Operations>,
+    follow: actions::Follow,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
@@ -373,6 +380,8 @@ impl Service {
             comms: None,
             action_limit: ActionLimit::default(),
             throttle: Throttle::default(),
+            operations: Arc::default(),
+            follow: actions::Follow::default(),
             apps: None,
             notifier: None,
             events: None,
@@ -553,7 +562,8 @@ impl Service {
 
     /// Where actions are recorded. Without it, every action is refused.
     pub fn with_audit(mut self, audit: Arc<dyn AuditLog>) -> Service {
-        self.audit_log = Some(audit);
+        // Events written while an operation of the catalog runs carry its id.
+        self.audit_log = Some(actions::tagged(audit));
         self
     }
 
@@ -576,6 +586,64 @@ impl Service {
             && self.providers.control.is_some()
             && self.audit_log.is_some()
             && self.actions.may_restart_in(namespace)
+    }
+
+    /// Why `actor` may not restart `workload` now, if they may not: the
+    /// checks [`Service::restart`] makes before anything changes, in its
+    /// order, with the kind of error and what is missing.
+    pub fn restart_refusal(
+        &self,
+        actor: &Principal,
+        kind: WorkloadKind,
+        workload: &WorkloadRef,
+    ) -> Option<paapeos_core::api::actions::ErrorBody> {
+        use paapeos_core::api::actions::{ErrorBody, ErrorKind};
+        if !actor.role.may_act() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    "only an operator may restart workloads",
+                )
+                .needs("role operator"),
+            )
+        } else if !WorkloadKind::ALL.contains(&kind) {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    format!("{kind} is not a kind of workload that can be restarted"),
+                )
+                .needs("kind"),
+            )
+        } else if !workload.is_valid() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Invalid,
+                    "the namespace or the name is not a valid cluster name",
+                )
+                .needs("namespace"),
+            )
+        } else if !self.actions.may_restart_in(&workload.namespace) {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    format!(
+                        "restarting workloads of namespace \"{}\" is not allowed: add it to [actions] restart_namespaces",
+                        workload.namespace
+                    ),
+                )
+                .needs("[actions] restart_namespaces"),
+            )
+        } else if self.providers.control.is_none() {
+            Some(
+                ErrorBody::new(
+                    ErrorKind::NotConfigured,
+                    "no configured service can restart workloads",
+                )
+                .needs("a service that can restart workloads"),
+            )
+        } else {
+            None
+        }
     }
 
     /// Restarts a workload for `actor`, one replica at a time.
@@ -645,24 +713,9 @@ impl Service {
             }
             Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
         }
-        let refusal = if !actor.role.may_act() {
-            Some("only an operator may restart workloads".to_string())
-        } else if !WorkloadKind::ALL.contains(&kind) {
-            Some(format!(
-                "{kind} is not a kind of workload that can be restarted"
-            ))
-        } else if !workload.is_valid() {
-            Some("the namespace or the name is not a valid cluster name".to_string())
-        } else if !self.actions.may_restart_in(&workload.namespace) {
-            Some(format!(
-                "restarting workloads of namespace \"{}\" is not allowed: add it to [actions] restart_namespaces",
-                workload.namespace
-            ))
-        } else if self.providers.control.is_none() {
-            Some("no configured service can restart workloads".to_string())
-        } else {
-            None
-        };
+        let refusal = self
+            .restart_refusal(actor, kind, &workload)
+            .map(|refusal| refusal.message);
         let control = match (refusal, &self.providers.control) {
             (None, Some(control)) => control,
             (refusal, _) => {

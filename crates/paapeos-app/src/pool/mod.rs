@@ -115,6 +115,18 @@ pub mod actions {
 /// The actor the audit log names for what the scheduler decides alone.
 pub const SCHEDULER: &str = "scheduler";
 
+/// What [`Pool::dry_run_submit`] found: the machine the scheduler would
+/// choose now, or why the task would wait.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SubmitPlan {
+    /// The machine, when the task would be placed now.
+    pub machine: Option<paapeos_core::pool::MachineId>,
+    /// Why, in a sentence.
+    pub reason: String,
+    /// What the scheduler thought of every machine.
+    pub verdicts: Vec<paapeos_core::pool::Verdict>,
+}
+
 /// Why a call of the pool did not do what it asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolError {
