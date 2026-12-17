@@ -128,6 +128,12 @@ How each DNS server resolves every name that matters, load balancer addresses an
 
 The service map: every registered service, its adapter, what it feeds and whether it answers. `--json`: `/api/v1/services`.
 
+### `paapeos topology`
+
+Shows the connection table with both ports and the device table with role,
+address, services and health. `--json` prints `/api/v1/infra/topology`.
+The interactive diagram and SVG download are on `/infra/topology`.
+
 ### `paapeos inventory`
 
 The machines and devices as the owner declared them in `[[inventory]]`: address, role, system and what runs there. `--json`: `/api/v1/inventory`.

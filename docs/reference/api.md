@@ -351,6 +351,18 @@ of data in it is a [section](#sections). `/api/v1/ui/{module}` takes the
 module's slug: `overview`, `apps`, `media`, `code`, `agents`, `infra`,
 `storage`, `network`, `monitoring`, `ml`, `vault` or `services`.
 
+## Infrastructure topology
+
+`GET /api/v1/infra/topology` returns `devices` (name, address, role, runs,
+health), `links` (from, from_port, to, to_port, label) and `sources` (machine
+and node outcomes). See [inventory wiring](configuration.md#topologylinks).
+`GET /api/v1/ui/infra/topology` returns the corresponding translated screen.
+Both follow the same access rules as Infra.
+
+The page `/infra/topology` accepts `?node=<encoded name>` to focus on a
+device and its neighbours. An unknown name returns 404. Set `svg=true`
+to download that view as SVG. An empty map returns 204 for the download.
+
 ## Authentication
 
 Clients send an API token:

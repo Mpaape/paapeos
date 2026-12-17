@@ -306,6 +306,17 @@ category = "media"
 # runs = ["file shares", "backups"]
 # notes = "The disks are a mirror."
 
+# Infrastructure > Lab topology. Uncomment storage-1 above and this block,
+# or see examples/topology.toml for a complete local example.
+# [[inventory]]
+# name = "switch"
+# [[topology.links]]
+# from = "switch"
+# from_port = "SFP1"
+# to = "storage-1"
+# to_port = "eth0"
+# label = "10 GbE · VLAN 20"
+
 # Long-running AI agents: an assistant, a coding agent, a memory server.
 # Each one is up when its workload is ready and, when given, its URL answers.
 [[agents]]

@@ -35,6 +35,7 @@ comments, and a test parses it, so it always matches this page.
 | [`[[services]]`](#services) | `paapeos-core`, `paapeos-providers` | The service registry |
 | [`[[apps]]`](#apps) | `paapeos-core` | Web apps that are not discovered |
 | [`[[agents]]`](#agents) | `paapeos-core` | Long-running AI agents |
+| [`[[topology.links]]`](#topologylinks) | `paapeos-core` | Connections between inventory devices |
 | [`[[inventory]]`](#inventory) | `paapeos-core` | Machines and devices, as you describe them |
 | [`[network]`](#network) | `paapeos-core` | DNS servers to compare |
 | [`[context]`](#context) | `paapeos-core` | Notes for the context document for agents |
@@ -519,6 +520,55 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 | `runs` | list of strings | no | What runs on it. |
 | `notes` | string | no | Anything else worth knowing. |
 
+## `[[topology.links]]`
+
+Open **Infrastructure → Lab topology**. The server draws the graph in Rust.
+To try the [example](../../examples/topology.toml), run
+`paaped -c examples/topology.toml` and visit
+`http://127.0.0.1:18739/infra/topology`. For your installation, add links
+to the file that already holds the inventory, check it with `paaped --check -c config.toml`
+and restart the server.
+
+```toml
+[[inventory]]
+name = "switch"
+
+[[inventory]]
+name = "storage"
+address = "192.0.2.20"
+role = "NAS"
+runs = ["Backups"]
+
+[[topology.links]]
+from = "switch"
+from_port = "SFP1"
+to = "storage"
+to_port = "eth0"
+label = "10 GbE · VLAN 20"
+```
+
+Only `from` and `to` are required. Both are exact, case-sensitive inventory
+names. When links are present, names must be unique and non-empty. The
+server rejects unknown endpoints, self-links and repeated links (including
+the reverse). Separate ports or labels distinguish parallel connections.
+The first `from` in each connected group starts its layout. Links are
+undirected. They can represent physical cables or logical connections.
+The map makes no network probes of its own.
+
+Devices include inventory entries, observed machines and cluster nodes.
+The map joins exact names and lists registered services whose `runs_on`
+matches one. A failed scrape or unready node takes precedence over a healthy
+observation of the same name. With no observation, health is unknown.
+A provider error appears separately. Without links, the map still lists the
+devices. Select any card to see the device and its immediate neighbours.
+The numbered labels match the connection table. The full text of a shortened
+label is available on hover and in the tables.
+
+The diagram and its download follow Infra read access. Anyone who can
+reach an open server can see them. Review addresses and service names
+before sharing the SVG. The graph omits inventory access instructions,
+notes and service URLs.
+
 ## `[network]`
 
 | Key | Type | Default | Meaning |
@@ -582,7 +632,7 @@ the `[state]` store, never in this file, and wins over it:
 Everything else stays in this file only: `[auth]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
 `[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
-`[network] remote_access` and `query_log`, `[[inventory]]`, `[[apps]]`,
+`[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed
