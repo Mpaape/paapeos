@@ -1,0 +1,69 @@
+name: pull request
+
+# The rules of a pull request that are not about the code: what it changes
+# is in the changelog, which is what releases are planned and written from,
+# and its commits and text credit no AI. A label or a description edited
+# later is checked again, without running the whole of ci.yml.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    name: changelog and credits
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The change is in the changelog, under [Unreleased]
+        # Dependabot cannot write the entry. `no-changelog` is for a change
+        # nobody who uses or builds on paapeOS would notice.
+        if: >-
+          github.event.pull_request.user.login != 'dependabot[bot]' &&
+          !contains(github.event.pull_request.labels.*.name, 'no-changelog')
+        run: |
+          unreleased() { awk '/^## \[Unreleased\]/ { on = 1; next } /^## \[/ { on = 0 } on && /^- /'; }
+          from=$(git merge-base "$BASE" "$HEAD")
+          git show "$from:CHANGELOG.md" | unreleased | sort > before
+          git show "$HEAD:CHANGELOG.md" | unreleased | sort > after
+          new=$(comm -13 before after | wc -l)
+          # A release empties [Unreleased] into its own section.
+          released=$(git diff "$from" "$HEAD" -- CHANGELOG.md | grep -cE '^\+## \[[0-9]+\.' || true)
+          if [ "$new" -eq 0 ] && [ "$released" -eq 0 ]; then
+            echo "::error file=CHANGELOG.md::No new entry under [Unreleased]. Say what changed, for people (Added, Changed, Deprecated, Removed, Fixed or Security), or give the pull request the label no-changelog."
+            exit 1
+          fi
+          echo "$new new or changed entries"
+      - name: Commits and description credit no AI
+        if: success() || failure()
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          pattern='^co-authored-by:.*(claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor)|^claude-session:|claude\.ai/code|generated (with|by) .*(claude|chatgpt|codex|copilot|gemini|cursor)'
+          bad=0
+          for commit in $(git rev-list "$BASE..$HEAD"); do
+            if git show -s --format=%B "$commit" | grep -qiE "$pattern"; then
+              echo "::error::Commit $(git show -s --format='%h %s' "$commit") credits an AI. Reword it."
+              bad=1
+            fi
+          done
+          if printf '%s\n%s\n' "$TITLE" "$BODY" | grep -qiE "$pattern"; then
+            echo "::error::The title or the description credits an AI. Edit it."
+            bad=1
+          fi
+          exit "$bad"
