@@ -60,6 +60,7 @@ crate documentation.
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
+- [Compatibility](reference/compatibility.md): the public contract, what a release may change, versions and features, the schema
 
 ## Explanation: understand
 
