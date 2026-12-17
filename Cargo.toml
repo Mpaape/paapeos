@@ -24,7 +24,7 @@ axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 # Manual pages, made from the commands themselves (`<command> man <dir>`).
 clap_mangen = "0.3"
-dirs = "6"
+dirs = "7"
 futures = "0.3"
 # Random secrets: enrolment tokens, machine credentials, sessions.
 getrandom = "0.4"
