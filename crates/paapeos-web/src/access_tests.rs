@@ -729,3 +729,118 @@ async fn a_dry_run_restarts_nothing_and_a_flood_is_told_when_to_come_back() {
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.json()["kind"], "unknown_action");
 }
+
+async fn mcp_call(
+    lab: &Lab,
+    token: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": arguments },
+    });
+    let authorization = bearer(token);
+    call(
+        lab,
+        "POST",
+        "/mcp",
+        &[
+            ("content-type", "application/json"),
+            ("authorization", &authorization),
+        ],
+        &body.to_string(),
+    )
+    .await
+    .json()
+}
+
+#[tokio::test]
+async fn an_agent_sends_a_restart_again_with_its_key_and_asks_what_became_of_it() {
+    let lab = lab("token");
+    let mut arguments: serde_json::Value = serde_json::from_str(RESTART).unwrap();
+    arguments["idempotency_key"] = "agent-restart-1".into();
+    let first = mcp_call(&lab, OPERATOR, "restart_workload", arguments.clone()).await;
+    let result = &first["result"]["structuredContent"];
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    assert_eq!(result["untrusted"], crate::mcp::UNTRUSTED);
+    assert_eq!(
+        result["outcome"]["result"], "succeeded",
+        "the 0.9 fields stay"
+    );
+    let id = result["operation"]["id"].as_str().unwrap().to_string();
+    // The call timed out on the agent's side: it sends it again.
+    let again = mcp_call(&lab, OPERATOR, "restart_workload", arguments).await;
+    assert_eq!(again["result"]["structuredContent"]["replayed"], true);
+    assert_eq!(
+        again["result"]["structuredContent"]["operation"]["id"],
+        id.as_str()
+    );
+    assert_eq!(lab.control.0.lock().unwrap().len(), 1, "restarted once");
+    let asked = mcp_call(
+        &lab,
+        OPERATOR,
+        "operations",
+        serde_json::json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(asked["result"]["structuredContent"]["id"], id.as_str());
+    assert_eq!(
+        asked["result"]["structuredContent"]["untrusted"],
+        crate::mcp::UNTRUSTED
+    );
+    let latest = mcp_call(&lab, OPERATOR, "operations", serde_json::json!({})).await;
+    assert_eq!(
+        latest["result"]["structuredContent"]["operations"][0]["id"],
+        id.as_str()
+    );
+    // Another person does not see it.
+    let other = mcp_call(&lab, VIEWER, "operations", serde_json::json!({ "id": id })).await;
+    assert_eq!(other["result"]["isError"], true);
+    assert_eq!(other["result"]["structuredContent"]["kind"], "not_found");
+    // A dry run restarts nothing; arguments that do not fit name what is wrong.
+    let mut dry: serde_json::Value = serde_json::from_str(RESTART).unwrap();
+    dry["dry_run"] = true.into();
+    let tried = mcp_call(&lab, OPERATOR, "restart_workload", dry).await;
+    assert_eq!(
+        tried["result"]["structuredContent"]["dry_run"], true,
+        "{tried}"
+    );
+    assert_eq!(lab.control.0.lock().unwrap().len(), 1);
+    let wrong = mcp_call(
+        &lab,
+        OPERATOR,
+        "restart_workload",
+        serde_json::json!({ "namespace": "web" }),
+    )
+    .await;
+    assert_eq!(wrong["result"]["isError"], true);
+    let envelope = &wrong["result"]["structuredContent"];
+    assert_eq!(envelope["kind"], "invalid");
+    assert!(envelope["needs"].is_string());
+    assert!(envelope["hint"].is_string());
+    assert_eq!(envelope["untrusted"], crate::mcp::UNTRUSTED);
+    // The pool is off here: its tools answer which setting turns it on.
+    let off = mcp_call(
+        &lab,
+        OPERATOR,
+        "pool_cancel",
+        serde_json::json!({ "task": 1 }),
+    )
+    .await;
+    assert_eq!(off["result"]["structuredContent"]["kind"], "disabled");
+    assert_eq!(
+        off["result"]["structuredContent"]["needs"],
+        "[pool] enabled"
+    );
+    // Reads take a cursor and answer the next one.
+    let events = mcp_call(
+        &lab,
+        VIEWER,
+        "events",
+        serde_json::json!({ "after": 5, "limit": 10 }),
+    )
+    .await;
+    assert_eq!(events["result"]["isError"], false, "{events}");
+    assert!(events["result"]["structuredContent"]["next"].is_u64());
+}

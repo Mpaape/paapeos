@@ -703,3 +703,43 @@ async fn an_app_in_a_built_in_section_shows_on_its_module_page() {
         "a disabled app is not shown"
     );
 }
+
+#[tokio::test]
+async fn the_mcp_events_tool_reads_on_from_its_cursor() {
+    let lab = lab().await;
+    lab.install().await;
+    let read = |after: Option<u64>| {
+        let mut arguments = json!({ "limit": 1 });
+        if let Some(after) = after {
+            arguments["after"] = after.into();
+        }
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "events", "arguments": arguments}})
+    };
+    let (_, first) = lab
+        .call("POST", "/mcp", Some(VIEWER), Some(read(Some(0))))
+        .await;
+    let page = &first["result"]["structuredContent"];
+    assert_eq!(page["events"].as_array().unwrap().len(), 1, "{first}");
+    let next = page["next"].as_u64().unwrap();
+    assert_eq!(page["events"][0]["seq"], next);
+    assert_eq!(page["untrusted"], crate::mcp::UNTRUSTED);
+    let (_, second) = lab
+        .call("POST", "/mcp", Some(VIEWER), Some(read(Some(next))))
+        .await;
+    let page = &second["result"]["structuredContent"];
+    if let Some(event) = page["events"].as_array().unwrap().first() {
+        assert!(event["seq"].as_u64().unwrap() > next);
+    } else {
+        assert_eq!(page["next"], next, "nothing new: the same cursor");
+    }
+    // Without after: the newest.
+    let (_, newest) = lab
+        .call("POST", "/mcp", Some(VIEWER), Some(read(None)))
+        .await;
+    assert!(
+        newest["result"]["structuredContent"]["next"]
+            .as_u64()
+            .unwrap()
+            >= next
+    );
+}

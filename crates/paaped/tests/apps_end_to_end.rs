@@ -337,3 +337,102 @@ async fn an_http_app_is_installed_used_and_kept_over_a_restart() {
     let page = viewer.events(0, 100).await.unwrap();
     assert!(page.events.iter().any(|e| e.kind.slug() == "app_installed"));
 }
+
+/// An action an operator granted to an app is in the catalog, a tool for
+/// agents in paapeOS's own words, and runs through the catalog's one path:
+/// every audit event of the run, the app's own included, carries the
+/// operation's id.
+#[tokio::test]
+async fn an_apps_granted_action_runs_through_the_catalog() {
+    use paapeos_client::Called;
+    use paapeos_core::api::actions::{ActionSource, CallRequest, ErrorKind, OperationState};
+    use paapeos_core::Section;
+    let (authority, _seen) = app_server().await;
+    let extra = format!(
+        "[app_platform]\nenabled = true\nallowed_hosts = [\"{authority}\"]\n\n\
+         [[sections]]\nid = \"finance\"\nicon = \"wallet\"\norder = 35\n\
+         names = {{ en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }}\n"
+    );
+    let lab = Lab::start_with(
+        "catalog",
+        LabOptions {
+            extra,
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    let request = InstallRequest {
+        endpoint: Some(format!("http://{authority}")),
+        grants: Grants {
+            actions: vec![LocalId::new("mark_paid").unwrap()],
+            ..Grants::default()
+        },
+        ..InstallRequest::default()
+    };
+    lab.operator.install_app(&request).await.unwrap();
+
+    let catalog = lab.viewer.actions().await.unwrap();
+    let paid = catalog
+        .actions
+        .iter()
+        .find(|spec| spec.id == "app.personal-finance.mark_paid")
+        .expect("the granted action is in the catalog");
+    assert_eq!(
+        paid.source,
+        ActionSource::App {
+            app: "personal-finance".into()
+        }
+    );
+    assert_eq!(paid.title, "Mark as paid");
+    assert!(
+        !catalog
+            .actions
+            .iter()
+            .any(|spec| spec.id.ends_with(".wipe")),
+        "an action not granted is not offered"
+    );
+    let tools = lab.operator.tools().await.unwrap();
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name == "app__personal-finance__mark_paid")
+        .expect("an MCP tool");
+    assert!(tool.is_destructive());
+    assert!(!tool.description.contains("Mark as paid"));
+
+    let call = CallRequest {
+        arguments: json!({ "bill": "power" }).as_object().unwrap().clone(),
+        dry_run: false,
+    };
+    let Called::Ran(answer) = lab
+        .operator
+        .call_action("app.personal-finance.mark_paid", &call, Some("pay-power"))
+        .await
+        .unwrap()
+    else {
+        panic!("not a run")
+    };
+    assert_eq!(answer.operation.state, OperationState::Succeeded);
+    assert_eq!(answer.operation.detail.as_deref(), Some("Paid."));
+    let id = answer.operation.id.0.clone();
+    let Section::Ready(events) = lab.operator.audit(50).await.unwrap() else {
+        panic!("the audit log")
+    };
+    let ours: Vec<_> = events
+        .iter()
+        .filter(|event| event.operation.as_deref() == Some(id.as_str()))
+        .collect();
+    assert!(
+        ours.iter()
+            .any(|event| event.outcome == AuditOutcome::Requested)
+            && ours
+                .iter()
+                .any(|event| event.outcome == AuditOutcome::Succeeded),
+        "{events:?}"
+    );
+    let wipe = lab
+        .operator
+        .call_action("app.personal-finance.wipe", &CallRequest::default(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(wipe.envelope().unwrap().kind, ErrorKind::UnknownAction);
+}
