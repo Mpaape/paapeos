@@ -865,10 +865,20 @@ fn holder(entry: &ServiceEntry) -> Result<paapeos_core::files::Holder, String> {
     }
 }
 
+/// The ids a source of files cannot have: they are routes of their own
+/// under `/api/v1/files/`.
+const FILES_RESERVED_IDS: [&str; 2] = ["search", "ui"];
+
 fn files_source(
     entry: &ServiceEntry,
     library: Arc<dyn paapeos_core::files::FileLibrary>,
 ) -> Result<Plug, String> {
+    if FILES_RESERVED_IDS.contains(&entry.id.as_str()) {
+        return Err(format!(
+            "a source of files cannot be called {}: /api/v1/files/{} is a route of its own",
+            entry.id, entry.id
+        ));
+    }
     Ok(Plug {
         files: Some(paapeos_core::files::FileSource {
             service: entry.id.clone(),
@@ -1566,6 +1576,12 @@ mod tests {
             "person = \"ana\"\nreaders = [\"bruno\"]",
         ] {
             assert!(folder(wrong).is_err(), "{wrong}");
+        }
+        for id in ["search", "ui"] {
+            let taken = format!(
+                "[[services]]\nid = \"{id}\"\nadapter = \"folder\"\n[services.options]\npath = \"/srv\"\nperson = \"ana\"\n"
+            );
+            assert!(built(&taken).err().unwrap().contains("route"), "{id}");
         }
         let relative = "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"files\"\nperson = \"ana\"\n";
         assert!(built(relative).err().unwrap().contains("absolute"));
