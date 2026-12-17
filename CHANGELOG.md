@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two adapters behind one neutral port (`paapeos_core::projects::ProjectSource`, capability `projects`): the new `github` (a public repository needs no token; `url` for GitHub Enterprise Server) and `forgejo`, which reads the projects of the repositories `options.repositories` names next to listing repositories. A token comes only from `token_file` and needs read access only.
 - What was not read is never shown as done: a list cut by its page limit, checks that could not be asked and a state that is not recognised are "not known", and a pull request passes only when every check was read and passed. A reading is kept for a few minutes (twenty on GitHub without a token), refreshed in a task of its own so a slow host never holds a page, asked again with `ETag`, and, when a host limits the rate, left alone until the time it gives while the last reading is shown as older.
 - `GET /api/v1/projects`, `/api/v1/projects/ui` and `/api/v1/projects/{service}/{owner}/{name}`; the pages `/projects` and `/projects/{service}/{owner}/{name}` (a new `Target::Project`); the MCP read tool `projects`; `paapeos projects [list|show]`; a Projects tab in the terminal interface; a declared section with id `projects`, which members read only when its audience and readers admit them. English, Spanish and Portuguese.
+### Fixed
+
+- What to look at in the security screen names what an internal authority permits beyond the house, instead of the placeholder `{beyond}`.
 
 ## [0.11.0] - 2026-12-17
 

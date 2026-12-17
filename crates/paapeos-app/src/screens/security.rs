@@ -91,7 +91,7 @@ fn concern_row(tx: &Texts<'_>, view: &View, concern: &Concern) -> Vec<Cell> {
         }
         Concern::Authority { constraint } => vec![
             certificates(),
-            Cell::text(tx.t(&format!("security.constraint.{}", constraint.slug()))),
+            Cell::text(constraint_text(tx, constraint)),
             Cell::text(tx.t("security.fix.constraint")),
         ],
         Concern::Served { address, state } => vec![
@@ -990,6 +990,22 @@ mod tests {
             let (text, health) = headline(&unknown);
             assert_ne!(health, Health::Up, "not known is never drawn as safe");
             assert!(text.contains("not known"), "{text}");
+        });
+    }
+
+    #[test]
+    fn what_to_look_at_names_what_the_authority_permits_beyond_the_house() {
+        with(Lang::En, None, |tx| {
+            let row = concern_row(
+                tx,
+                &view(vec![]),
+                &Concern::Authority {
+                    constraint: Constraint::Wider {
+                        beyond: vec!["::/0".into()],
+                    },
+                },
+            );
+            assert_eq!(row[1], Cell::text("Wider than the house: ::/0"));
         });
     }
 
