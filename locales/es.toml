@@ -207,6 +207,7 @@
 "capability.wanted" = "Medios que faltan"
 "capability.requests" = "Pedidos de medios"
 "capability.photos" = "Fotos"
+"capability.images" = "Generación de imágenes"
 "adapter.sonarr" = "Cola de descargas y episodios que faltan de un servidor Sonarr (API v3)"
 "adapter.radarr" = "Cola de descargas y películas que faltan de un servidor Radarr (API v3)"
 "adapter.qbittorrent" = "Velocidades y torrents activos de un cliente qBittorrent (Web API v2)"

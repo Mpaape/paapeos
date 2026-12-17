@@ -46,6 +46,8 @@ pub enum Capability {
     /// A person's own photo library (ADR 29): shown only to that person,
     /// never read by an app.
     Photos,
+    /// An image generator: its models, jobs and results (ADR 29).
+    Images,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -54,7 +56,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 13] = [
+    pub const ALL: [Capability; 14] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -68,6 +70,7 @@ impl Capability {
         Capability::Wanted,
         Capability::Requests,
         Capability::Photos,
+        Capability::Images,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -87,6 +90,7 @@ impl Capability {
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
             Capability::Photos => "photos",
+            Capability::Images => "images",
             Capability::Unknown => "unknown",
         }
     }
@@ -117,7 +121,7 @@ impl Capability {
             | Capability::Requests => &[Module::Media],
             // The Studio's section shows it (ADR 29); its screen, as every
             // declared section's, is under the apps.
-            Capability::Photos => &[Module::Apps],
+            Capability::Photos | Capability::Images => &[Module::Apps],
             Capability::Unknown => &[],
         }
     }
@@ -137,6 +141,7 @@ impl Capability {
                 | Capability::Wanted
                 | Capability::Requests
                 | Capability::Photos
+                | Capability::Images
         )
     }
 
@@ -144,7 +149,11 @@ impl Capability {
     /// (photos) never is: it belongs to its person, not to the server.
     #[must_use]
     pub fn grantable(self) -> bool {
-        !matches!(self, Capability::Photos | Capability::Unknown)
+        // A generator's jobs carry people's prompts; it is not an app's.
+        !matches!(
+            self,
+            Capability::Photos | Capability::Images | Capability::Unknown
+        )
     }
 }
 

@@ -1387,6 +1387,8 @@ pub struct Providers {
     /// Every person's photo library, in configuration order (ADR 29). The
     /// use case shows each only to its own person.
     pub photos: Vec<crate::studio::photos::PhotoAccount>,
+    /// Every image generator, in configuration order (ADR 29).
+    pub images: Vec<crate::studio::images::GeneratorEntry>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

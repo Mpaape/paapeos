@@ -11,7 +11,29 @@
 //! data is reachable from the API, the command line, the terminal interface
 //! and MCP whether or not the section is declared.
 
+pub mod images;
 pub mod photos;
 
 /// The id of the declared section that shows the Studio.
 pub const SECTION: &str = "studio";
+
+/// `[studio]`: what the Studio offers beyond the services it reads. Empty
+/// by default: each part says it is not configured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioSettings {
+    /// `[studio.images]`: the workflows people may run.
+    #[serde(default)]
+    pub images: images::ImagesSettings,
+}
+
+impl StudioSettings {
+    /// Checks every rule that needs no file and no service.
+    ///
+    /// # Errors
+    ///
+    /// A sentence that names the key at fault.
+    pub fn validate(&self) -> Result<(), String> {
+        self.images.validate()
+    }
+}
