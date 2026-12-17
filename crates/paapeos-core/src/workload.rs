@@ -346,9 +346,50 @@ pub struct Workload {
     /// What its adapter can do to it.
     #[serde(default)]
     pub verbs: Vec<WorkloadVerb>,
+    /// How far its latest change has rolled out, when the source says:
+    /// what tells a finished restart from old instances still ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollout: Option<Rollout>,
+}
+
+/// How far a workload's latest change has rolled out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Rollout {
+    /// Instances that run the latest version of its definition.
+    pub updated: u64,
+    /// Whether the source has seen its latest definition (for Kubernetes,
+    /// the generation observed is the object's generation).
+    pub observed: bool,
 }
 
 impl Workload {
+    /// Whether its latest change has rolled out: every wanted instance
+    /// ready and, when the source says, updated and its definition seen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::{Workload, WorkloadKind};
+    /// use paapeos_core::workload::Rollout;
+    ///
+    /// let mut site = Workload {
+    ///     source: "cluster".into(), scope: "web".into(), name: "site".into(),
+    ///     kind: WorkloadKind::Service, ready: 2, desired: 2, verbs: Vec::new(), rollout: None,
+    /// };
+    /// assert!(site.rolled_out());
+    /// site.rollout = Some(Rollout { updated: 1, observed: true });
+    /// assert!(!site.rolled_out(), "old instances still ready are not the end of a restart");
+    /// site.rollout = Some(Rollout { updated: 2, observed: false });
+    /// assert!(!site.rolled_out());
+    /// ```
+    #[must_use]
+    pub fn rolled_out(&self) -> bool {
+        self.ready >= self.desired
+            && self
+                .rollout
+                .is_none_or(|rollout| rollout.observed && rollout.updated >= self.desired)
+    }
+
     /// Up when every replica is ready, down when none is, degraded in
     /// between, unknown when none is wanted.
     ///
@@ -365,6 +406,7 @@ impl Workload {
     ///     ready: 1,
     ///     desired: 2,
     ///     verbs: Vec::new(),
+    ///     rollout: None,
     /// };
     /// assert_eq!(workload.health(), Health::Degraded);
     /// ```

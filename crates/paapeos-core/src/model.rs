@@ -1693,6 +1693,7 @@ mod tests {
             ready,
             desired,
             verbs: Vec::new(),
+            rollout: None,
         };
         assert_eq!(workload(2, 2).health(), Health::Up);
         assert_eq!(workload(1, 2).health(), Health::Degraded);

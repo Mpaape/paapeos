@@ -355,6 +355,7 @@ pub fn parse_workloads(items: &[Value], kind: WorkloadKind) -> Vec<Workload> {
                 name: text(item, "/metadata/name")?,
                 kind,
                 verbs: VERBS.to_vec(),
+                rollout: rollout(item, "/status/updatedReplicas"),
                 ready: item
                     .pointer("/status/readyReplicas")
                     .and_then(Value::as_u64)
@@ -379,11 +380,33 @@ pub fn parse_daemonsets(items: &[Value]) -> Vec<Workload> {
                 name: text(item, "/metadata/name")?,
                 kind: WorkloadKind::PerMachine,
                 verbs: VERBS.to_vec(),
+                rollout: rollout(item, "/status/updatedNumberScheduled"),
                 ready: number(item, "/status/numberReady").unwrap_or(0),
                 desired: number(item, "/status/desiredNumberScheduled").unwrap_or(0),
             })
         })
         .collect()
+}
+
+/// How far the object's latest definition has rolled out: its updated
+/// replicas (at `updated`), and whether its controller has seen its
+/// latest generation. `None` when the cluster says neither.
+#[must_use]
+pub fn rollout(item: &Value, updated: &str) -> Option<paapeos_core::workload::Rollout> {
+    let generation = number(item, "/metadata/generation");
+    let observed = number(item, "/status/observedGeneration");
+    let updated = number(item, updated);
+    if generation.is_none() && updated.is_none() {
+        return None;
+    }
+    Some(paapeos_core::workload::Rollout {
+        updated: updated.unwrap_or(0),
+        observed: match (generation, observed) {
+            (Some(generation), Some(observed)) => observed >= generation,
+            (Some(_), None) => false,
+            (None, _) => true,
+        },
+    })
 }
 
 fn number(item: &Value, pointer: &str) -> Option<u64> {
@@ -739,6 +762,22 @@ mod tests {
         ];
         let workloads = parse_workloads(&items, WorkloadKind::Service);
         assert_eq!((workloads[0].ready, workloads[0].desired), (1, 2));
+        assert_eq!(workloads[0].rollout, None, "the cluster said nothing of it");
+        // Right after a restart: the old replicas are all ready, but none is
+        // updated yet and the controller has not seen the new generation.
+        let restarting = vec![json!({
+            "metadata": {"namespace": "web", "name": "site", "generation": 8},
+            "spec": {"replicas": 2},
+            "status": {"readyReplicas": 2, "updatedReplicas": 0, "observedGeneration": 7}
+        })];
+        let workload = &parse_workloads(&restarting, WorkloadKind::Service)[0];
+        assert!(!workload.rolled_out());
+        let done = vec![json!({
+            "metadata": {"namespace": "web", "name": "site", "generation": 8},
+            "spec": {"replicas": 2},
+            "status": {"readyReplicas": 2, "updatedReplicas": 2, "observedGeneration": 8}
+        })];
+        assert!(parse_workloads(&done, WorkloadKind::Service)[0].rolled_out());
         assert_eq!(workloads[0].scope, "web");
         assert!(workloads[0].can(WorkloadVerb::Restart) && workloads[0].can(WorkloadVerb::Logs));
     }

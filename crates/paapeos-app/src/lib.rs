@@ -2468,6 +2468,7 @@ mod tests {
                 WorkloadVerb::Diagnose,
                 WorkloadVerb::Logs,
             ],
+            rollout: None,
         };
         let service = acting_service(
             &control,
@@ -2645,6 +2646,7 @@ mod tests {
                         WorkloadVerb::Diagnose,
                         WorkloadVerb::Logs,
                     ],
+                    rollout: None,
                 }])),
             )],
             ..Providers::default()

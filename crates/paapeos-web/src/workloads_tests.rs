@@ -38,6 +38,7 @@ impl ClusterProvider for Cluster {
             ready: 0,
             desired: 1,
             verbs: vec![WorkloadVerb::Diagnose, WorkloadVerb::Logs],
+            rollout: None,
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<paapeos_core::model::App>> {

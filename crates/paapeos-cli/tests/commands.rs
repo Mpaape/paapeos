@@ -44,6 +44,7 @@ impl ClusterProvider for Cluster {
                 WorkloadVerb::Diagnose,
                 WorkloadVerb::Logs,
             ],
+            rollout: None,
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {

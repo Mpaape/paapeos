@@ -75,6 +75,14 @@ Reasons, event messages and log lines are **outside text**: escaped on
 the web page, marked `untrusted` by the MCP tools, shown with control
 characters escaped by the command line.
 
+A workload also carries its **rollout** when the source says (instances
+updated to its latest definition, and whether the source has seen that
+definition): the action catalog's restart (ADR 23) ends once every
+instance is ready *and* updated and the new generation is observed, so
+the old instances, still ready right after the restart was accepted, are
+not taken for its end. A source that says nothing of it is judged on
+readiness alone, as before.
+
 The Kubernetes adapter is the first source of diagnosis (pods by the
 workload's selector, their container states, the events of the workload
 and of its pods, `pods/log`); a **read-only Docker Engine adapter** is the

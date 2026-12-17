@@ -155,6 +155,7 @@ pub fn parse_containers(items: &[Value]) -> Vec<Workload> {
                 ready: u64::from(ready),
                 desired: u64::from(!clean_exit && state != "created"),
                 verbs: VERBS.to_vec(),
+                rollout: None,
             })
         })
         .collect();

@@ -14,15 +14,35 @@ use paapeos_store::MemoryStore;
 use std::sync::Mutex;
 
 /// A cluster whose workload `web/site` goes through `steps` of
-/// `(ready, desired)`, one per look, staying at the last.
+/// `(ready, desired)` and how far it rolled out, one per look, staying at
+/// the last.
 struct Rolling {
-    steps: Mutex<Vec<(u64, u64)>>,
+    steps: Mutex<Vec<(u64, u64, Option<paapeos_core::workload::Rollout>)>>,
 }
 
 impl Rolling {
     fn new(steps: &[(u64, u64)]) -> Arc<Rolling> {
         Arc::new(Rolling {
-            steps: Mutex::new(steps.to_vec()),
+            steps: Mutex::new(steps.iter().map(|&(r, d)| (r, d, None)).collect()),
+        })
+    }
+
+    /// Steps that also say how many replicas are updated and whether the
+    /// new generation was observed.
+    fn rolling(steps: &[(u64, u64, u64, bool)]) -> Arc<Rolling> {
+        Arc::new(Rolling {
+            steps: Mutex::new(
+                steps
+                    .iter()
+                    .map(|&(ready, desired, updated, observed)| {
+                        (
+                            ready,
+                            desired,
+                            Some(paapeos_core::workload::Rollout { updated, observed }),
+                        )
+                    })
+                    .collect(),
+            ),
         })
     }
 }
@@ -34,7 +54,7 @@ impl ClusterProvider for Rolling {
     }
     async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
         let mut steps = self.steps.lock().unwrap();
-        let (ready, desired) = steps[0];
+        let (ready, desired, rollout) = steps[0];
         if steps.len() > 1 {
             steps.remove(0);
         }
@@ -50,6 +70,7 @@ impl ClusterProvider for Rolling {
                 WorkloadVerb::Diagnose,
                 WorkloadVerb::Logs,
             ],
+            rollout,
         }])
     }
     async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
@@ -229,6 +250,38 @@ async fn a_restart_runs_until_every_replica_is_ready_and_its_events_carry_the_op
         .service
         .operation(&person("other", Role::Operator), &answer.operation.id.0)
         .is_none());
+}
+
+#[tokio::test]
+async fn old_replicas_still_ready_are_not_the_end_of_a_restart() {
+    // Right after the cluster accepted it, every old replica is still ready,
+    // none is updated and the new generation is not seen: not finished.
+    let stuck = lab(Some(Rolling::rolling(&[(2, 2, 0, false)])), 60);
+    let ops = person("ops", Role::Operator);
+    let answer = ran(stuck
+        .service
+        .call(&ops, RESTART, restart_args(), None, "en")
+        .await
+        .unwrap());
+    let done = settled(&stuck.service, &ops, &answer.operation.id).await;
+    assert_eq!(done.state, OperationState::Failed, "{done:?}");
+    // Updated one by one, then every replica updated and seen: finished.
+    let rolling = lab(
+        Some(Rolling::rolling(&[
+            (2, 2, 0, false),
+            (2, 2, 1, true),
+            (1, 2, 2, true),
+            (2, 2, 2, true),
+        ])),
+        5_000,
+    );
+    let answer = ran(rolling
+        .service
+        .call(&ops, RESTART, restart_args(), None, "en")
+        .await
+        .unwrap());
+    let done = settled(&rolling.service, &ops, &answer.operation.id).await;
+    assert_eq!(done.state, OperationState::Succeeded, "{done:?}");
 }
 
 #[tokio::test]

@@ -369,6 +369,7 @@ mod tests {
                 WorkloadVerb::Diagnose,
                 WorkloadVerb::Logs,
             ],
+            rollout: None,
         }
     }
 

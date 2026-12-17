@@ -949,7 +949,9 @@ impl Follower {
             if let Ok(Ok(list)) = tokio::time::timeout(self.limit, cluster.workloads()).await {
                 if let Some(workload) = find(&list, self.kind, &self.workload) {
                     seen = Some((workload.ready, workload.desired));
-                    if workload.ready == workload.desired {
+                    // Ready, and when the source says, updated and seen:
+                    // old replicas still ready are not the end (ADR 24).
+                    if workload.rolled_out() {
                         let detail = format!(
                             "every replica is ready again ({} of {})",
                             workload.ready, workload.desired
