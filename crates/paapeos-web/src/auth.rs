@@ -789,15 +789,16 @@ impl Auth {
     fn still_valid(&self, record: &SessionRecord) -> Result<Principal, String> {
         if record.origin.starts_with(SSO_ORIGIN) {
             // Signed in with the provider: valid while single sign-on is on,
-            // with the same provider and client id. The role was the one the
-            // provider's groups gave at sign-in, and never grows.
+            // with the same provider, client id and role mapping. The role
+            // was the one the provider's groups gave at sign-in, and never
+            // grows.
             return match &self.sso {
                 Some(sso) if sso.owns(&record.origin) => Ok(Principal {
                     name: record.principal.name.clone(),
                     role: record.principal.role.min(record.origin_role),
                 }),
                 _ => Err(format!(
-                    "single sign-on is off or uses another provider now: the sessions \"{}\" opened with it are ended",
+                    "single sign-on is off, uses another provider, or gives roles or names differently now: the sessions \"{}\" opened with it are ended",
                     record.principal.name
                 )),
             };

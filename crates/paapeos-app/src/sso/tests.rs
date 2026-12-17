@@ -427,8 +427,8 @@ async fn a_good_sign_in_gives_the_mapped_role_and_an_origin_of_fingerprints() {
         assert!(!signed_in.origin.contains("f3a1c0de"), "only fingerprints");
         assert_eq!(
             signed_in.origin.split(':').count(),
-            4,
-            "provider, subject, session"
+            5,
+            "provider, role mapping, subject, session"
         );
         let exchange = lab.provider.exchanges.lock().unwrap()[0].clone();
         assert_eq!(exchange.code_verifier, secrets(1).verifier);
@@ -440,6 +440,38 @@ async fn a_good_sign_in_gives_the_mapped_role_and_an_origin_of_fingerprints() {
             !format!("{exchange:?}").contains("client-secret"),
             "never in a log"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_session_ends_when_the_owner_changes_who_gets_which_role() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    let signed_in = round_trip(&lab, 1, |nonce| key.sign(&good_claims(nonce)))
+        .await
+        .unwrap();
+    assert_eq!(signed_in.principal.role, Role::Operator);
+    let audit = Arc::new(MemoryStore::default());
+    let with = |change: &dyn Fn(&mut SsoConfig)| {
+        let mut config = config();
+        change(&mut config);
+        Sso::new(config, lab.provider.clone(), audit.clone())
+    };
+    // The same mapping, written in another order: the session goes on.
+    let same = with(&|config| {
+        config.roles.operator = vec!["lab-admins".into(), "lab-admins".into()];
+    });
+    assert!(same.owns(&signed_in.origin));
+    // Operators are no longer "lab-admins", or they become viewers, or the
+    // role or the name comes from another claim: its sessions end.
+    let changes: [&dyn Fn(&mut SsoConfig); 4] = [
+        &|config| config.roles.operator.clear(),
+        &|config| config.roles.viewer.push("lab-admins".into()),
+        &|config| config.roles.claim = "roles".into(),
+        &|config| config.name_claim = "email".into(),
+    ];
+    for change in changes {
+        assert!(!with(change).owns(&signed_in.origin));
     }
 }
 

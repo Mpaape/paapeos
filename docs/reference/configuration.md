@@ -110,7 +110,8 @@ itself is first reached when someone signs in.
 Sessions opened with the provider are the sessions above: remembered or
 not, listed on the Devices page, revoked there or with `paapeos sessions`.
 They end when single sign-on is turned off or pointed at another issuer or
-client id, and when the provider sends a back-channel logout to
+client id, when `operator_groups`, `viewer_groups`, `role_claim` or
+`name_claim` change (their role came from the old mapping), and when the provider sends a back-channel logout to
 `/login/sso/logout`. See [sign in with an identity
 provider](../tutorials/sign-in-with-an-identity-provider.md).
 

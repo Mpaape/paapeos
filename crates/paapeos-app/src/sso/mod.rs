@@ -154,6 +154,27 @@ pub struct SsoConfig {
     pub logout: bool,
 }
 
+impl SsoConfig {
+    /// A fingerprint of what gives a person their role and name here: the
+    /// role claim, the operator and viewer groups (in any order) and the
+    /// name claim.
+    fn policy_fingerprint(&self) -> String {
+        let listed = |groups: &[String]| {
+            let mut groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+            groups.sort_unstable();
+            groups.dedup();
+            groups.join("\u{1f}")
+        };
+        fingerprint(&format!(
+            "{}\n{}\n{}\n{}",
+            self.roles.claim,
+            listed(&self.roles.operator),
+            listed(&self.roles.viewer),
+            self.name_claim
+        ))
+    }
+}
+
 impl std::fmt::Debug for SsoConfig {
     /// Never shows the client secret.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -208,8 +229,9 @@ pub struct Callback {
 pub struct SignedIn {
     /// Who, with the role the mapping gave.
     pub principal: Principal,
-    /// What their session carries: `oidc:<provider>:<subject>[:<session>]`,
-    /// fingerprints only.
+    /// What their session carries:
+    /// `oidc:<provider>:<role mapping>:<subject>[:<session>]`, fingerprints
+    /// only.
     pub origin: String,
     /// The local page to go to.
     pub next: String,
@@ -404,7 +426,8 @@ pub struct Sso {
     config: SsoConfig,
     provider: Arc<dyn IdentityProvider>,
     audit: Arc<dyn AuditLog>,
-    /// `oidc:<fingerprint of issuer and client id>:`.
+    /// `oidc:<fingerprint of issuer and client id>:<fingerprint of the
+    /// role mapping and the name claim>:`.
     prefix: String,
     metadata: Mutex<Metadata>,
     keys: Mutex<Keys>,
@@ -427,8 +450,9 @@ impl Sso {
         audit: Arc<dyn AuditLog>,
     ) -> Sso {
         let prefix = format!(
-            "oidc:{}:",
-            fingerprint(&format!("{}\n{}", config.issuer, config.client_id))
+            "oidc:{}:{}:",
+            fingerprint(&format!("{}\n{}", config.issuer, config.client_id)),
+            config.policy_fingerprint()
         );
         Sso {
             config,
@@ -451,7 +475,10 @@ impl Sso {
     }
 
     /// Whether a session with `origin` was opened through this provider,
-    /// with this client id.
+    /// with this client id, while roles and names were given as they are
+    /// now. A session opened before the owner changed `operator_groups`,
+    /// `viewer_groups`, the role claim or the name claim is not: its role
+    /// came from a mapping that no longer holds.
     #[must_use]
     pub fn owns(&self, origin: &str) -> bool {
         origin.starts_with(&self.prefix)

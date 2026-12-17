@@ -161,7 +161,18 @@ fn server(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool) -> Router 
 /// The state of a server with single sign-on through `fake` (turned off
 /// when `with_sso` is false) and the use cases of `service`.
 fn state(store: &Arc<MemoryStore>, fake: &Arc<Fake>, with_sso: bool, service: Service) -> AppState {
-    let raw = OIDC
+    state_from(OIDC, store, fake, with_sso, service)
+}
+
+/// [`state`], from the `[auth]` section `raw` instead of [`OIDC`].
+fn state_from(
+    raw: &str,
+    store: &Arc<MemoryStore>,
+    fake: &Arc<Fake>,
+    with_sso: bool,
+    service: Service,
+) -> AppState {
+    let raw = raw
         .replace("HASH", &auth::hash_token(OPERATOR))
         .replace("KIOSK", &auth::hash_token(KIOSK));
     let raw = if with_sso {
@@ -487,6 +498,29 @@ async fn signing_in_again_with_the_provider_ends_the_session_the_browser_had() {
     .await;
     let sessions = list.json()["sessions"]["data"].as_array().cloned().unwrap();
     assert_eq!(sessions.len(), 1, "{sessions:?}");
+}
+
+#[tokio::test]
+async fn a_session_ends_when_the_owner_moves_its_group_to_another_role() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let server = server(&store, &fake, true);
+    let browser = sign_in(&server, &fake, json!(["lab-admins"])).await;
+    assert_eq!(whoami(&server, &browser).await["role"], "operator");
+    // The owner makes "lab-admins" viewers and restarts.
+    let demoted = OIDC.replace(
+        "operator_groups = [\"lab-admins\"]\nviewer_groups = [\"family\"]",
+        "operator_groups = []\nviewer_groups = [\"family\", \"lab-admins\"]",
+    );
+    assert_ne!(demoted, OIDC);
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone());
+    let restarted = router(state_from(&demoted, &store, &fake, true, service));
+    let me = whoami(&restarted, &browser).await;
+    assert_ne!(me["name"], "alex", "{me}");
+    // Signing in again gives the role the mapping gives now.
+    let browser = sign_in(&restarted, &fake, json!(["lab-admins"])).await;
+    assert_eq!(whoami(&restarted, &browser).await["role"], "viewer");
 }
 
 #[tokio::test]
