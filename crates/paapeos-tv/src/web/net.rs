@@ -1,0 +1,134 @@
+//! Asking the paapeOS server, with the browser's own `fetch`.
+
+use super::js;
+use serde::de::DeserializeOwned;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Request, RequestInit, RequestMode, Response};
+
+/// How long an answer is waited for.
+pub(super) const PATIENCE_MS: i32 = 12_000;
+
+/// Why a request gave nothing to show.
+pub(super) enum Failure {
+    /// No answer the page may read: the server is unreachable, its
+    /// certificate is not trusted, or the browser refused a cross-origin
+    /// answer. The browser tells a page no more than this.
+    NoAnswer(String),
+    /// The server answered with a status that is not a success.
+    Status(u16, String),
+    /// The answer is not what this build reads.
+    Unreadable(String),
+}
+
+impl Failure {
+    /// The failure as a sentence and, when there is one, a detail.
+    pub(super) fn words(&self) -> (String, Option<String>) {
+        match self {
+            Failure::NoAnswer(why) => (
+                "The server gave no answer this application may read.".to_owned(),
+                Some(format!(
+                    "It is unreachable, its certificate is not trusted here, or it does not \
+                     allow a page from another origin. The diagnosis page tells them apart. ({why})"
+                )),
+            ),
+            Failure::Status(401, _) => (
+                "The server asks for sign-in.".to_owned(),
+                Some(
+                    "This prototype does not sign in yet (the short code of ADR 12 comes with \
+                     the client itself)."
+                        .to_owned(),
+                ),
+            ),
+            Failure::Status(status, body) => (
+                format!("The server answered {status}."),
+                (!body.is_empty()).then(|| crate::diagnosis::shortened(body, 200)),
+            ),
+            Failure::Unreadable(why) => (
+                "The server's answer is not a screen this build reads.".to_owned(),
+                Some(why.clone()),
+            ),
+        }
+    }
+}
+
+/// Sends a request and reads the answer's status and text.
+pub(super) async fn text(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+) -> Result<(u16, String), Failure> {
+    let unsent = |error: JsValue| Failure::NoAnswer(js::describe(&error));
+    let init = RequestInit::new();
+    init.set_method(method);
+    if let Some(body) = body {
+        init.set_body(&JsValue::from_str(body));
+    }
+    let request = Request::new_with_str_and_init(url, &init).map_err(unsent)?;
+    request
+        .headers()
+        .set("Accept", "application/json")
+        .map_err(unsent)?;
+    if body.is_some() {
+        request
+            .headers()
+            .set("Content-Type", "application/json")
+            .map_err(unsent)?;
+    }
+    let window = web_sys::window().ok_or_else(|| Failure::NoAnswer("no window".to_owned()))?;
+    let exchange = async {
+        let response: Response = JsFuture::from(window.fetch_with_request(&request))
+            .await
+            .map_err(unsent)?
+            .dyn_into()
+            .map_err(unsent)?;
+        let text = JsFuture::from(response.text().map_err(unsent)?)
+            .await
+            .map_err(unsent)?;
+        Ok((response.status(), text.as_string().unwrap_or_default()))
+    };
+    js::within(PATIENCE_MS, exchange).await.unwrap_or_else(|| {
+        Err(Failure::NoAnswer(format!(
+            "nothing after {} s",
+            PATIENCE_MS / 1000
+        )))
+    })
+}
+
+/// Sends a request and reads the answer as JSON, whatever its status: the
+/// server answers a place that is refused or missing with a screen too.
+pub(super) async fn json<T: DeserializeOwned>(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+) -> Result<T, Failure> {
+    let (status, text) = text(method, url, body).await?;
+    match serde_json::from_str(&text) {
+        Ok(value) => Ok(value),
+        Err(_) if !(200..300).contains(&status) => Err(Failure::Status(status, text)),
+        Err(problem) => Err(Failure::Unreadable(problem.to_string())),
+    }
+}
+
+/// Whether anything at all answers at `url`, asked in the mode that hides
+/// the answer from the page (`no-cors`) and so needs no permission from the
+/// server. It tells "the server is there but does not allow this origin"
+/// from "nothing answers, or its certificate is refused".
+pub(super) async fn reaches(url: &str) -> bool {
+    let init = RequestInit::new();
+    init.set_mode(RequestMode::NoCors);
+    let (Some(window), Ok(request)) = (
+        web_sys::window(),
+        Request::new_with_str_and_init(url, &init),
+    ) else {
+        return false;
+    };
+    matches!(
+        js::within(
+            PATIENCE_MS,
+            JsFuture::from(window.fetch_with_request(&request))
+        )
+        .await,
+        Some(Ok(_))
+    )
+}
