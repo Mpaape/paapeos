@@ -797,6 +797,9 @@ mod tests {
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
             }
+            if adapter.options.contains(&"person") {
+                raw.push_str("[services.options]\nperson = \"someone\"\n");
+            }
             let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
             for capability in &services[0].capabilities {
                 assert!(
@@ -807,6 +810,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_photo_library_needs_its_person() {
+        let bare = "[[services]]\nid = \"p\"\nadapter = \"immich\"\nurl = \"http://p\"\ntoken_file = \"/run/k\"\n";
+        assert!(built(bare).err().unwrap().contains("options.person"));
+        let blank = format!("{bare}[services.options]\nperson = \" \"\n");
+        assert!(built(&blank).err().unwrap().contains("options.person"));
+        let (providers, services) =
+            built(&format!("{bare}[services.options]\nperson = \"alice\"\n")).unwrap();
+        assert_eq!(providers.photos[0].person, "alice");
+        assert_eq!(services[0].capabilities, vec![Capability::Photos]);
     }
 
     #[test]
