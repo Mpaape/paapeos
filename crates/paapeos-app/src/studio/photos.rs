@@ -1,13 +1,15 @@
 //! Each person's own photos (ADR 29).
 //!
 //! A library belongs to the one person its service names
-//! (`options.person`). Only a caller with exactly that name, signed in as a
-//! person, reads it: an operator reads no one else's, a machine none, and a
-//! caller nobody knows (an open server without a token) none. Nothing here
+//! (`options.person`, declared by the operator, ADR 31). Only a caller with
+//! exactly that name, signed in as a person of any role (a member too), or a
+//! program that person granted their photos, reads it: an operator reads no
+//! one else's, a machine none, and a caller nobody knows (an open server
+//! without a token) none. Nothing here
 //! is cached across callers, logged, audited or published on the event bus.
 
 use crate::{section, Service};
-use paapeos_core::model::Principal;
+use paapeos_core::people::{Asker, Own};
 use paapeos_core::ports::ProviderError;
 use paapeos_core::studio::photos::{
     self, PhotoAccount, PhotoLibraryEntry, PhotoMatches, PhotoSearch, PhotosView, Thumbnail,
@@ -38,27 +40,27 @@ impl std::fmt::Display for PhotoError {
 
 impl std::error::Error for PhotoError {}
 
-/// Whether `caller` is the person `account` belongs to.
-fn owns(caller: Option<&Principal>, account: &PhotoAccount) -> bool {
-    caller.is_some_and(|caller| caller.role.for_people() && caller.name == account.person)
+/// Whether `asker` reads the photos of the person `account` belongs to.
+fn owns(asker: &Asker, account: &PhotoAccount) -> bool {
+    asker.owner(Own::Photos) == Some(account.person.as_str())
 }
 
 impl Service {
     /// The caller's own photo libraries.
     fn photo_accounts<'a>(
         &'a self,
-        caller: Option<&'a Principal>,
+        asker: &'a Asker,
     ) -> impl Iterator<Item = &'a PhotoAccount> + 'a {
         self.providers
             .photos
             .iter()
-            .filter(move |account| owns(caller, account))
+            .filter(move |account| owns(asker, account))
     }
 
     /// The caller's own libraries: counts, the newest items and albums,
     /// each read now under the time limit. Empty for anyone else.
-    pub async fn photos(&self, caller: Option<&Principal>) -> PhotosView {
-        let reads = self.photo_accounts(caller).map(|account| async move {
+    pub async fn photos(&self, asker: &Asker) -> PhotosView {
+        let reads = self.photo_accounts(asker).map(|account| async move {
             let library = &account.library;
             let (counts, recent, albums) = tokio::join!(
                 section(Some(library.counts()), self.limit),
@@ -86,11 +88,11 @@ impl Service {
     /// [`PhotoError::Invalid`] for an empty or too long search.
     pub async fn photo_search(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         query: &str,
     ) -> Result<PhotoSearch, PhotoError> {
         let query = photos::query(query).map_err(PhotoError::Invalid)?;
-        let reads = self.photo_accounts(caller).map(|account| {
+        let reads = self.photo_accounts(asker).map(|account| {
             let query = query.clone();
             async move {
                 PhotoMatches {
@@ -114,7 +116,7 @@ impl Service {
     /// could not be read.
     pub async fn photo_thumbnail(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         service: &str,
         id: &str,
     ) -> Result<Thumbnail, PhotoError> {
@@ -122,7 +124,7 @@ impl Service {
             return Err(PhotoError::NotFound);
         }
         let Some(account) = self
-            .photo_accounts(caller)
+            .photo_accounts(asker)
             .find(|account| account.service == service)
         else {
             return Err(PhotoError::NotFound);

@@ -48,6 +48,10 @@ pub struct Texts<'a> {
     /// Who the screen is for, when known. Commands are only put on screens
     /// for a caller who may carry them out.
     pub caller: Option<&'a Principal>,
+    /// Who asks, for what belongs to one person (ADR 31): a screen of
+    /// messages, photos or study shows what this asker reads, and nothing
+    /// for [`paapeos_core::people::NOBODY`].
+    pub asker: &'a paapeos_core::people::Asker,
 }
 
 const APPS_HINT: &str = "[[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"https://wiki.example.internal\"\ncategory = \"docs\"";
@@ -363,7 +367,7 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
 /// use paapeos_core::Section;
 ///
 /// let i18n = I18n::load()?;
-/// let tx = Texts { i18n: &i18n, lang: Lang::En, site: "homelab", adapters: &[], caller: None };
+/// let tx = Texts { i18n: &i18n, lang: Lang::En, site: "homelab", adapters: &[], caller: None asker: &paapeos_core::people::NOBODY };
 /// let data = Overview {
 ///     health: Health::Up,
 ///     attention: Vec::new(),
@@ -1859,6 +1863,7 @@ mod tests {
             site: "Home lab",
             adapters,
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         })
     }
 

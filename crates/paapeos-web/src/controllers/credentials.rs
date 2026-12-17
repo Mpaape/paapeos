@@ -106,7 +106,12 @@ pub(crate) async fn api_create(
             )))
         }
     };
-    match state.auth.issue_credential(&principal, request).await {
+    let by_person = caller.kind == Some(ActorKind::Person);
+    match state
+        .auth
+        .issue_credential(&principal, by_person, request)
+        .await
+    {
         Ok(issued) => (StatusCode::CREATED, Json(issued)).into_response(),
         Err(error) => refusal(&error),
     }
@@ -236,8 +241,13 @@ pub(crate) async fn page_issue(
             _ => Role::Viewer,
         },
         expires_in_days,
+        reads: Vec::new(),
     };
-    match state.auth.issue_credential(&principal, request).await {
+    match state
+        .auth
+        .issue_credential(&principal, caller.kind == Some(ActorKind::Person), request)
+        .await
+    {
         Ok(issued) => {
             render_page(
                 &state,

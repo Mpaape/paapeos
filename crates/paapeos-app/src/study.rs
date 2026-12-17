@@ -1,9 +1,11 @@
 //! Study (ADR 26): a person's decks and cards, reviewed with SM-2
-//! ([`paapeos_core::study::review`]). Every call is for the caller's own
-//! decks; a caller with no name has none.
+//! ([`paapeos_core::study::review`]). Every call is for the decks of the
+//! person the asker reads for (ADR 31): a person's own, of any role, or
+//! their granter's for a program granted study; nobody else has any.
 
 use crate::Service;
-use paapeos_core::model::{time, Principal, Role};
+use paapeos_core::model::time;
+use paapeos_core::people::{Asker, Own};
 use paapeos_core::ports::ProviderError;
 use paapeos_core::study::{
     clean_text, review, Card, CardId, Deck, DeckId, DeckSummary, Grade, StudyRefusal,
@@ -28,10 +30,10 @@ impl Service {
         self
     }
 
-    /// The store, and the person `caller` is.
+    /// The store, and the person whose decks `asker` reads.
     fn studying<'a>(
         &self,
-        caller: Option<&'a Principal>,
+        asker: &'a Asker,
     ) -> Result<(&Arc<dyn StudyStore>, &'a str), StudyRefusal> {
         let Some(store) = &self.study else {
             return Err(refused(
@@ -39,11 +41,9 @@ impl Service {
                 "study has no store on this server",
             ));
         };
-        match caller {
-            Some(caller) if matches!(caller.role, Role::Viewer | Role::Operator) => {
-                Ok((store, caller.name.as_str()))
-            }
-            _ => Err(refused(
+        match asker.owner(Own::Study) {
+            Some(person) => Ok((store, person)),
+            None => Err(refused(
                 StudyRefusalKind::Anonymous,
                 "sign in to study: decks are each person's own",
             )),
@@ -55,9 +55,9 @@ impl Service {
     /// # Errors
     ///
     /// A [`StudyRefusal`]: anonymous, or the store failed.
-    pub async fn study(&self, caller: Option<&Principal>) -> Result<StudyView, StudyRefusal> {
+    pub async fn study(&self, asker: &Asker) -> Result<StudyView, StudyRefusal> {
         let now = time::now_unix();
-        let (store, owner) = self.studying(caller)?;
+        let (store, owner) = self.studying(asker)?;
         let mut decks = store.decks(owner).await.map_err(|e| unavailable(&e))?;
         decks.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         let mut summaries = Vec::with_capacity(decks.len());
@@ -93,12 +93,8 @@ impl Service {
     ///
     /// A [`StudyRefusal`]: anonymous, an invalid name, too many decks, or
     /// the store failed.
-    pub async fn create_deck(
-        &self,
-        caller: Option<&Principal>,
-        name: &str,
-    ) -> Result<Deck, StudyRefusal> {
-        let (store, owner) = self.studying(caller)?;
+    pub async fn create_deck(&self, asker: &Asker, name: &str) -> Result<Deck, StudyRefusal> {
+        let (store, owner) = self.studying(asker)?;
         let name = clean_text(name, NAME_MAX, "a deck's name")
             .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?;
         if store.decks(owner).await.map_err(|e| unavailable(&e))?.len() >= MAX_DECKS {
@@ -119,12 +115,8 @@ impl Service {
     ///
     /// A [`StudyRefusal`]: anonymous, not the caller's deck, or the store
     /// failed.
-    pub async fn delete_deck(
-        &self,
-        caller: Option<&Principal>,
-        deck: DeckId,
-    ) -> Result<(), StudyRefusal> {
-        let (store, owner) = self.studying(caller)?;
+    pub async fn delete_deck(&self, asker: &Asker, deck: DeckId) -> Result<(), StudyRefusal> {
+        let (store, owner) = self.studying(asker)?;
         if store
             .delete_deck(owner, deck)
             .await
@@ -141,12 +133,8 @@ impl Service {
     /// # Errors
     ///
     /// As [`delete_deck`](Self::delete_deck).
-    pub async fn deck_cards(
-        &self,
-        caller: Option<&Principal>,
-        deck: DeckId,
-    ) -> Result<Vec<Card>, StudyRefusal> {
-        let (store, owner) = self.studying(caller)?;
+    pub async fn deck_cards(&self, asker: &Asker, deck: DeckId) -> Result<Vec<Card>, StudyRefusal> {
+        let (store, owner) = self.studying(asker)?;
         store
             .cards(owner, deck)
             .await
@@ -160,14 +148,10 @@ impl Service {
     /// # Errors
     ///
     /// As [`delete_deck`](Self::delete_deck).
-    pub async fn due_cards(
-        &self,
-        caller: Option<&Principal>,
-        deck: DeckId,
-    ) -> Result<Vec<Card>, StudyRefusal> {
+    pub async fn due_cards(&self, asker: &Asker, deck: DeckId) -> Result<Vec<Card>, StudyRefusal> {
         let now = time::now_unix();
         let mut cards: Vec<Card> = self
-            .deck_cards(caller, deck)
+            .deck_cards(asker, deck)
             .await?
             .into_iter()
             .filter(|card| card.schedule.due <= now)
@@ -185,7 +169,7 @@ impl Service {
     /// side, a full deck, or the store failed.
     pub async fn add_card(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         deck: DeckId,
         front: &str,
         back: &str,
@@ -196,13 +180,13 @@ impl Service {
             clean_text(back, SIDE_MAX, "a card's back")
                 .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?,
         );
-        if self.deck_cards(caller, deck).await?.len() >= MAX_CARDS {
+        if self.deck_cards(asker, deck).await?.len() >= MAX_CARDS {
             return Err(refused(
                 StudyRefusalKind::Full,
                 format!("a deck holds at most {MAX_CARDS} cards"),
             ));
         }
-        let (store, owner) = self.studying(caller)?;
+        let (store, owner) = self.studying(asker)?;
         store
             .add_card(owner, deck, &front, &back, time::now_unix())
             .await
@@ -218,11 +202,11 @@ impl Service {
     /// failed.
     pub async fn review_card(
         &self,
-        caller: Option<&Principal>,
+        asker: &Asker,
         card: CardId,
         grade: Grade,
     ) -> Result<Card, StudyRefusal> {
-        let (store, owner) = self.studying(caller)?;
+        let (store, owner) = self.studying(asker)?;
         let not_found = || refused(StudyRefusalKind::NotFound, "you have no such card");
         let mut found = store
             .card(owner, card)
@@ -246,12 +230,8 @@ impl Service {
     /// # Errors
     ///
     /// As [`review_card`](Self::review_card).
-    pub async fn delete_card(
-        &self,
-        caller: Option<&Principal>,
-        card: CardId,
-    ) -> Result<(), StudyRefusal> {
-        let (store, owner) = self.studying(caller)?;
+    pub async fn delete_card(&self, asker: &Asker, card: CardId) -> Result<(), StudyRefusal> {
+        let (store, owner) = self.studying(asker)?;
         if store
             .delete_card(owner, card)
             .await
@@ -268,14 +248,17 @@ impl Service {
 mod tests {
     use super::*;
     use crate::Providers;
+    use paapeos_core::credentials::ActorKind;
+    use paapeos_core::model::{Principal, Role};
+    use paapeos_core::people::OwnGrant;
     use paapeos_store::MemoryStore;
     use std::time::Duration;
 
-    fn who(name: &str) -> Principal {
-        Principal {
+    fn who(name: &str) -> Asker {
+        Asker::person(Principal {
             name: name.into(),
             role: Role::Viewer,
-        }
+        })
     }
 
     #[tokio::test]
@@ -283,56 +266,82 @@ mod tests {
         let service = Service::new(Providers::default(), Vec::new(), Duration::from_secs(1))
             .with_study(Arc::new(MemoryStore::default()));
         let ana = who("ana");
-        let deck = service.create_deck(Some(&ana), " Spanish ").await.unwrap();
+        let deck = service.create_deck(&ana, " Spanish ").await.unwrap();
         assert_eq!(deck.name, "Spanish");
         let card = service
-            .add_card(Some(&ana), deck.id, "hola", "hello")
+            .add_card(&ana, deck.id, "hola", "hello")
             .await
             .unwrap();
-        let view = service.study(Some(&ana)).await.unwrap();
+        let view = service.study(&ana).await.unwrap();
         assert_eq!(
             (view.decks[0].cards, view.decks[0].due, view.decks[0].new),
             (1, 1, 1)
         );
-        let due = service.due_cards(Some(&ana), deck.id).await.unwrap();
+        let due = service.due_cards(&ana, deck.id).await.unwrap();
         assert_eq!(due, std::slice::from_ref(&card));
         let answered = service
-            .review_card(Some(&ana), card.id, Grade::Good)
+            .review_card(&ana, card.id, Grade::Good)
             .await
             .unwrap();
         assert_eq!(answered.schedule.interval_days, 1);
-        assert!(service
-            .due_cards(Some(&ana), deck.id)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(service.due_cards(&ana, deck.id).await.unwrap().is_empty());
         // Someone else, an operator included, reaches none of it.
-        let root = Principal {
+        let root = Asker::person(Principal {
             name: "root".into(),
             role: Role::Operator,
-        };
-        assert!(service.study(Some(&root)).await.unwrap().decks.is_empty());
+        });
+        assert!(service.study(&root).await.unwrap().decks.is_empty());
         for refusal in [
-            service.due_cards(Some(&root), deck.id).await.unwrap_err(),
+            service.due_cards(&root, deck.id).await.unwrap_err(),
             service
-                .review_card(Some(&root), card.id, Grade::Easy)
+                .review_card(&root, card.id, Grade::Easy)
                 .await
                 .unwrap_err(),
-            service.delete_deck(Some(&root), deck.id).await.unwrap_err(),
+            service.delete_deck(&root, deck.id).await.unwrap_err(),
             service
-                .add_card(Some(&root), deck.id, "x", "y")
+                .add_card(&root, deck.id, "x", "y")
                 .await
                 .unwrap_err(),
         ] {
             assert_eq!(refusal.kind, StudyRefusalKind::NotFound);
         }
         assert_eq!(
-            service.study(None).await.unwrap_err().kind,
+            service.study(&Asker::nobody()).await.unwrap_err().kind,
             StudyRefusalKind::Anonymous
         );
         assert_eq!(
-            service.create_deck(Some(&ana), "").await.unwrap_err().kind,
+            service.create_deck(&ana, "").await.unwrap_err().kind,
             StudyRefusalKind::Invalid
         );
+    }
+
+    #[tokio::test]
+    async fn a_member_studies_and_a_program_only_with_a_grant() {
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_secs(1))
+            .with_study(Arc::new(MemoryStore::default()));
+        let member = Asker::person(Principal {
+            name: "bo".into(),
+            role: Role::Member,
+        });
+        let deck = service.create_deck(&member, "Birds").await.unwrap();
+        let program = |grant: Option<OwnGrant>| {
+            Asker::program(
+                Principal {
+                    name: "bo".into(),
+                    role: Role::Viewer,
+                },
+                ActorKind::Agent,
+                grant,
+            )
+        };
+        assert_eq!(
+            service.study(&program(None)).await.unwrap_err().kind,
+            StudyRefusalKind::Anonymous
+        );
+        let granted = program(Some(OwnGrant {
+            person: "bo".into(),
+            reads: vec![Own::Study],
+        }));
+        assert_eq!(service.study(&granted).await.unwrap().decks[0].deck, deck);
     }
 }

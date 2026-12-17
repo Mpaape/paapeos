@@ -275,13 +275,18 @@ pub struct SectionDeclaration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shows: Option<Capability>,
     /// Who among its audience may read what it shows, when it shows
-    /// something (ADR 25); the default depends on what it shows (see
+    /// something (ADR 25) or is one of the household's shared sections,
+    /// `home` and `games` (ADR 31); the default depends on what it shows (see
     /// [`SectionDeclaration::readers`]). Never served: the names stay in
     /// the configuration.
     #[serde(default, skip_serializing)]
     #[schemars(skip)]
     pub readers: Option<Readers>,
 }
+
+/// The household's shared sections (ADR 31): the smart home and the game
+/// libraries. Their readers say who among the household sees them.
+pub const SHARED: [&str; 2] = ["home", "games"];
 
 impl SectionDeclaration {
     /// Whether `caller` sees it; anyone anonymous in open mode reads as a
@@ -308,7 +313,7 @@ impl SectionDeclaration {
             }
         }
         match &self.readers {
-            Some(_) if self.shows.is_none() => {
+            Some(_) if self.shows.is_none() && !SHARED.contains(&self.id.as_str()) => {
                 return Err(SectionError::new("readers", SectionRule::NotAllowed));
             }
             Some(readers) => readers.validate()?,

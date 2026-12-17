@@ -42,6 +42,7 @@ use paapeos_core::api::actions::{
 };
 use paapeos_core::apps::ParamKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, WorkloadKind, WorkloadRef};
+use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, ClusterProvider};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -536,12 +537,15 @@ impl Service {
     /// written down.
     pub async fn call(
         &self,
-        actor: &Principal,
+        asker: &Asker,
         id: &str,
         request: CallRequest,
         key: Option<&str>,
         lang: &str,
     ) -> Result<Called, CallError> {
+        let Some(actor) = asker.principal() else {
+            return Err(ErrorBody::new(ErrorKind::Unauthorized, "sign in to run an action").into());
+        };
         let Some(spec) = self.action(id).await else {
             return Err(ErrorBody::new(
                 ErrorKind::UnknownAction,
@@ -614,7 +618,7 @@ impl Service {
             };
         let ran = within(
             &operation.id.0,
-            self.run(actor, &spec, arguments, key, lang),
+            self.run(asker, actor, &spec, arguments, key, lang),
         )
         .await;
         let now = time::now_unix();
@@ -668,6 +672,7 @@ impl Service {
     /// Runs the use case of `spec`, inside its operation.
     async fn run(
         &self,
+        asker: &Asker,
         actor: &Principal,
         spec: &ActionSpec,
         arguments: Map<String, Value>,
@@ -699,9 +704,9 @@ impl Service {
         match spec.id.as_str() {
             RESTART => self.run_restart(actor, arguments).await,
             NETWORK_ACT => self.run_network(actor, arguments).await,
-            HOME_ACT => self.run_home(actor, arguments).await,
-            id if id.starts_with("messages_") => self.run_messages(actor, id, arguments).await,
-            id if id.starts_with("study_") => self.run_study(actor, id, arguments).await,
+            HOME_ACT => self.run_home(asker, actor, arguments).await,
+            id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
+            id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
             STUDIO_IMAGE => {
                 let request = read(&arguments)?;
                 let generated = self.generate_image(actor, &request).await;
@@ -972,12 +977,13 @@ impl Service {
     /// what is allowed and what must be confirmed, and audits every attempt.
     async fn run_home(
         &self,
+        asker: &Asker,
         actor: &Principal,
         arguments: Map<String, Value>,
     ) -> Result<Ran, Refused> {
         let request: paapeos_core::home::HomeActionRequest = read(&arguments)?;
         let answer = self
-            .home_act(actor, &request)
+            .home_act(asker, &request)
             .await
             .map_err(|error| self.not_carried_out(error))?;
         let result = Some(json_of(&answer));
@@ -1006,7 +1012,7 @@ impl Service {
     /// Acts on the caller's own inbox (ADR 26).
     async fn run_messages(
         &self,
-        actor: &Principal,
+        asker: &Asker,
         id: &str,
         arguments: Map<String, Value>,
     ) -> Result<Ran, Refused> {
@@ -1016,7 +1022,7 @@ impl Service {
                 conversation: which.conversation,
                 message: which.message,
             };
-            self.mark_read(Some(actor), &which.inbox, &request)
+            self.mark_read(asker, &which.inbox, &request)
                 .await
                 .map_err(messages_error)?;
             json!({ "read": true })
@@ -1027,7 +1033,7 @@ impl Service {
             };
             json_of(
                 &self
-                    .reply(Some(actor), &which.inbox, &request)
+                    .reply(asker, &which.inbox, &request)
                     .await
                     .map_err(messages_error)?,
             )
@@ -1038,12 +1044,12 @@ impl Service {
     /// Acts on the caller's own study decks (ADR 26).
     async fn run_study(
         &self,
-        actor: &Principal,
+        asker: &Asker,
         id: &str,
         arguments: Map<String, Value>,
     ) -> Result<Ran, Refused> {
         use paapeos_core::study::{CardId, DeckId};
-        let who = Some(actor);
+        let who = asker;
         let result = match id {
             STUDY_NEW_DECK => {
                 let deck: NameArgument = read(&arguments)?;

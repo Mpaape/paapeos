@@ -163,10 +163,12 @@ pub(crate) async fn place_screen(
         if !paapeos_core::studio::StudioPart::ALL.contains(part) {
             return None;
         }
-        let reader = caller.principal.as_ref().filter(|_| caller.is_person());
         return Some((
             StatusCode::OK,
-            state.service.studio_part_screen(tx, reader, *part).await,
+            state
+                .service
+                .studio_part_screen(tx, &caller.asker(), *part)
+                .await,
         ));
     }
     if let Target::NetworkFirewall { source } = target {

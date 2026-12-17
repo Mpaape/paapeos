@@ -307,6 +307,8 @@ async fn serve(
     // before 0.10 notifies nobody (ADR 15).
     let sections = SectionCatalog::new(config.sections.clone())
         .map_err(|error| anyhow::anyhow!("[[sections]]: {error}"))?;
+    // Who among the household sees the home and the games (ADR 31).
+    service = service.with_sections(sections.clone());
     let bus = Arc::new(
         Bus::new(
             stores.events.clone(),

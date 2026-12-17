@@ -88,10 +88,9 @@ pub(crate) async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: CallRequest = if body.iter().all(u8::is_ascii_whitespace) {
         CallRequest::default()
     } else {
@@ -124,7 +123,7 @@ pub(crate) async fn call(
     let lang = state.ctx(&headers, &caller, None).lang;
     match state
         .service
-        .call(&principal, &id, request, key.as_deref(), lang.code())
+        .call(&caller.asker(), &id, request, key.as_deref(), lang.code())
         .await
     {
         Ok(Called::Ran(answer)) => {

@@ -14,6 +14,7 @@ fn with<R>(lang: Lang, run: impl FnOnce(&Texts) -> R) -> R {
         site: "Home lab",
         adapters: &[],
         caller: None,
+        asker: &paapeos_core::people::NOBODY,
     })
 }
 

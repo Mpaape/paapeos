@@ -17,7 +17,6 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::screens::messages as screens;
 use paapeos_core::messages::{MessagesRefusal, MessagesRefusalKind, ReadRequest, ReplyRequest};
-use paapeos_core::model::Principal;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
@@ -34,11 +33,6 @@ fn status_of(kind: MessagesRefusalKind) -> StatusCode {
 
 fn refusal(refused: MessagesRefusal) -> Response {
     (status_of(refused.kind), Json(refused)).into_response()
-}
-
-/// The caller, when it is a person.
-fn reader(caller: &Caller) -> Option<&Principal> {
-    caller.principal.as_ref().filter(|_| caller.is_person())
 }
 
 fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Response> {
@@ -61,7 +55,7 @@ pub(crate) async fn list(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
-    Json(state.service.messages(reader(&caller)).await).into_response()
+    Json(state.service.messages(&caller.asker()).await).into_response()
 }
 
 /// `GET /api/v1/messages/ui`.
@@ -71,8 +65,9 @@ pub(crate) async fn list_ui(
     headers: HeaderMap,
 ) -> Response {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, reader(&caller));
-    let view = state.service.messages(reader(&caller)).await;
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let view = state.service.messages(&asker).await;
     Json(screens::messages(&texts, &view)).into_response()
 }
 
@@ -85,7 +80,7 @@ pub(crate) async fn thread(
 ) -> Response {
     match state
         .service
-        .thread(reader(&caller), &inbox, &which.conversation)
+        .thread(&caller.asker(), &inbox, &which.conversation)
         .await
     {
         Ok(thread) => Json(thread).into_response(),
@@ -102,10 +97,11 @@ pub(crate) async fn thread_ui(
     Query(which): Query<Which>,
 ) -> Response {
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, reader(&caller));
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     match state
         .service
-        .thread(reader(&caller), &inbox, &which.conversation)
+        .thread(&asker, &inbox, &which.conversation)
         .await
     {
         Ok(thread) => Json(screens::thread(&texts, &thread)).into_response(),
@@ -121,17 +117,16 @@ pub(crate) async fn read(
     Path(inbox): Path<String>,
     bytes: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: ReadRequest = match body(&bytes) {
         Ok(request) => request,
         Err(response) => return response,
     };
     match state
         .service
-        .mark_read(Some(&principal), &inbox, &request)
+        .mark_read(&caller.asker(), &inbox, &request)
         .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -147,19 +142,14 @@ pub(crate) async fn reply(
     Path(inbox): Path<String>,
     bytes: Bytes,
 ) -> Response {
-    let principal = match person(&caller, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
     let request: ReplyRequest = match body(&bytes) {
         Ok(request) => request,
         Err(response) => return response,
     };
-    match state
-        .service
-        .reply(Some(&principal), &inbox, &request)
-        .await
-    {
+    match state.service.reply(&caller.asker(), &inbox, &request).await {
         Ok(replied) => Json(replied).into_response(),
         Err(refused) => refusal(refused),
     }

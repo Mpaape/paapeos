@@ -162,8 +162,7 @@ pub(crate) async fn studio_section(
     texts: &paapeos_app::screens::Texts<'_>,
     id: &str,
 ) -> Screen {
-    let reader = caller.principal.as_ref().filter(|_| caller.is_person());
-    let mut screen = state.service.studio_screen(texts, reader).await;
+    let mut screen = state.service.studio_screen(texts, &caller.asker()).await;
     if let Some(section) = state.sections.get(id) {
         screen.title = section.names.get(texts.lang.code()).to_string();
     }

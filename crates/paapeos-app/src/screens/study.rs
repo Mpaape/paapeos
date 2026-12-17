@@ -172,6 +172,7 @@ mod tests {
             site: "lab",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         };
         let view = StudyView {
             person: Some("ana".into()),
