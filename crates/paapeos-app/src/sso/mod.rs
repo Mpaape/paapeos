@@ -152,6 +152,11 @@ pub struct SsoConfig {
     /// Whether signing out of paapeOS also signs out at the provider, when
     /// it offers that.
     pub logout: bool,
+    /// How long one sign-in with the provider is trusted, in seconds: the
+    /// session it opens, and every device that session approves, ends this
+    /// long after it, and the person signs in with the provider again,
+    /// which reads their groups again.
+    pub reauthenticate_after: u64,
 }
 
 impl SsoConfig {
@@ -188,6 +193,7 @@ impl std::fmt::Debug for SsoConfig {
             .field("roles", &self.roles)
             .field("userinfo", &self.userinfo)
             .field("logout", &self.logout)
+            .field("reauthenticate_after", &self.reauthenticate_after)
             .finish()
     }
 }
@@ -230,8 +236,8 @@ pub struct SignedIn {
     /// Who, with the role the mapping gave.
     pub principal: Principal,
     /// What their session carries:
-    /// `oidc:<provider>:<role mapping>:<subject>[:<session>]`, fingerprints
-    /// only.
+    /// `oidc:<provider>:<role mapping>:<subject>:<signed in at>[:<session>]`,
+    /// fingerprints only, and the time of this sign-in in unix seconds.
     pub origin: String,
     /// The local page to go to.
     pub next: String,
@@ -250,17 +256,41 @@ pub struct LogoutTarget {
     session: Option<String>,
 }
 
+/// The parts of a session's origin after `oidc:<provider>:<role mapping>:`.
+struct OriginParts<'a> {
+    subject: &'a str,
+    signed_in_at: u64,
+    session: Option<&'a str>,
+}
+
+impl<'a> OriginParts<'a> {
+    fn parse(rest: &'a str) -> Option<OriginParts<'a>> {
+        let mut parts = rest.split(':');
+        let subject = parts.next().filter(|subject| !subject.is_empty())?;
+        let signed_in_at = parts.next()?.parse().ok()?;
+        let session = parts.next();
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(OriginParts {
+            subject,
+            signed_in_at,
+            session,
+        })
+    }
+}
+
 impl LogoutTarget {
     /// Whether a session with `origin` is one of them.
     #[must_use]
     pub fn matches(&self, origin: &str) -> bool {
-        let Some(rest) = origin.strip_prefix(&self.provider) else {
+        let Some(parts) = origin
+            .strip_prefix(&self.provider)
+            .and_then(OriginParts::parse)
+        else {
             return false;
         };
-        let (subject, session) = match rest.split_once(':') {
-            Some((subject, session)) => (subject, Some(session)),
-            None => (rest, None),
-        };
+        let (subject, session) = (parts.subject, parts.session);
         self.subject
             .as_deref()
             .is_none_or(|wanted| wanted == subject)
@@ -482,6 +512,37 @@ impl Sso {
     #[must_use]
     pub fn owns(&self, origin: &str) -> bool {
         origin.starts_with(&self.prefix)
+    }
+
+    /// Whether a session with `origin` may still be used at `now`, or why
+    /// not: it must be [owned](Sso::owns), and the sign-in with the
+    /// provider behind it, which read the person's groups, must be less than
+    /// [`SsoConfig::reauthenticate_after`] old. That holds for the devices
+    /// such a session approved too, which carry its origin: approving one
+    /// never starts the time again.
+    ///
+    /// # Errors
+    ///
+    /// A sentence saying why the session has ended.
+    pub fn still_trusted(&self, origin: &str, now: u64) -> Result<(), String> {
+        if !self.owns(origin) {
+            return Err("single sign-on is off, uses another provider, or gives roles or names differently now".into());
+        }
+        let parts = origin
+            .strip_prefix(&self.prefix)
+            .and_then(OriginParts::parse)
+            .ok_or("the session's origin cannot be read")?;
+        if now
+            >= parts
+                .signed_in_at
+                .saturating_add(self.config.reauthenticate_after)
+        {
+            return Err(format!(
+                "the sign-in with the provider behind it is more than {} hours old: sign in with the provider again, which reads the groups again",
+                self.config.reauthenticate_after / 3600
+            ));
+        }
+        Ok(())
     }
 
     /// The provider's metadata, fetched at most once an hour. A failure is
@@ -808,7 +869,7 @@ impl Sso {
                 )),
             ));
         };
-        let mut origin = format!("{}{}", self.prefix, fingerprint(&subject));
+        let mut origin = format!("{}{}:{now}", self.prefix, fingerprint(&subject));
         if let Some(sid) = claims.get("sid").and_then(ClaimValue::as_text) {
             origin.push(':');
             origin.push_str(&fingerprint(sid));

@@ -747,7 +747,7 @@ impl Auth {
             // A browser's secret sent as a credential, or the reverse.
             return None;
         }
-        let principal = match self.still_valid(&record) {
+        let principal = match self.still_valid(&record, now) {
             Ok(principal) => principal,
             Err(reason) => {
                 if let Err(error) = sessions.refuse(&record, &reason, now).await {
@@ -775,7 +775,7 @@ impl Auth {
             return false;
         };
         match sessions.live(id, now).await {
-            Ok(Some(record)) => self.still_valid(&record).is_ok(),
+            Ok(Some(record)) => self.still_valid(&record, now).is_ok(),
             Ok(None) => false,
             Err(error) => {
                 report(&error);
@@ -785,20 +785,25 @@ impl Auth {
     }
 
     /// Whether the token `record` was opened with is still configured, with
-    /// the same role: the principal it gives now, or why not.
-    fn still_valid(&self, record: &SessionRecord) -> Result<Principal, String> {
+    /// the same role (or the sign-in with the provider it came from is
+    /// still trusted at `now`): the principal it gives now, or why not.
+    fn still_valid(&self, record: &SessionRecord, now: u64) -> Result<Principal, String> {
         if record.origin.starts_with(SSO_ORIGIN) {
             // Signed in with the provider: valid while single sign-on is on,
-            // with the same provider, client id and role mapping. The role
-            // was the one the provider's groups gave at sign-in, and never
-            // grows.
-            return match &self.sso {
-                Some(sso) if sso.owns(&record.origin) => Ok(Principal {
+            // with the same provider, client id and role mapping, for a
+            // while after that sign-in. The role was the one the provider's
+            // groups gave then, and never grows.
+            let trusted = match &self.sso {
+                Some(sso) => sso.still_trusted(&record.origin, now),
+                None => Err("single sign-on is off".to_string()),
+            };
+            return match trusted {
+                Ok(()) => Ok(Principal {
                     name: record.principal.name.clone(),
                     role: record.principal.role.min(record.origin_role),
                 }),
-                _ => Err(format!(
-                    "single sign-on is off, uses another provider, or gives roles or names differently now: the sessions \"{}\" opened with it are ended",
+                Err(why) => Err(format!(
+                    "{why}: the session of \"{}\" opened with the provider is ended",
                     record.principal.name
                 )),
             };

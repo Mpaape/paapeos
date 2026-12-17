@@ -105,12 +105,14 @@ itself is first reached when someone signs in.
 | `viewer_groups` | list of strings | `[]` | Values of the role claim that make someone a viewer. Anyone in neither list is refused. At least one of the two lists must name a group. |
 | `name_claim` | string | `"preferred_username"` | The claim that names the person in paapeOS and its audit log. When it is missing, the subject is used; when it is not a plain name (letters, digits, `- _ . @`, at most 64), `sso-` and a fingerprint of the subject. A name that is also an API token's is refused. |
 | `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
+| `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
 | `logout` | boolean | `true` | After signing out of paapeOS, offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
 
 Sessions opened with the provider are the sessions above: remembered or
 not, listed on the Devices page, revoked there or with `paapeos sessions`.
-They end when single sign-on is turned off or pointed at another issuer or
-client id, when `operator_groups`, `viewer_groups`, `role_claim` or
+They end `reauthenticate_after_hours` after the sign-in at the provider (and
+so do the devices they approved), when single sign-on is turned off or
+pointed at another issuer or client id, when `operator_groups`, `viewer_groups`, `role_claim` or
 `name_claim` change (their role came from the old mapping), and when the provider sends a back-channel logout to
 `/login/sso/logout`. See [sign in with an identity
 provider](../tutorials/sign-in-with-an-identity-provider.md).

@@ -66,6 +66,18 @@ pub struct OidcSettings {
     /// too, when it supports RP-initiated logout. On by default.
     #[serde(default = "yes")]
     pub logout: bool,
+    /// How long one sign-in with the provider is trusted, in hours: the
+    /// session it opens, remembered or not, and every device it approves,
+    /// ends this long after it. Signing in with the provider again reads
+    /// the person's groups again, so a change of group at the provider
+    /// reaches paapeOS within this time. 168 (a week) by default; 1 to
+    /// 9600.
+    #[serde(default = "default_reauthenticate_after_hours")]
+    pub reauthenticate_after_hours: u64,
+}
+
+fn default_reauthenticate_after_hours() -> u64 {
+    168
 }
 
 fn default_scopes() -> Vec<String> {
@@ -169,6 +181,12 @@ impl OidcSettings {
         if self.role_claim.trim().is_empty() || self.name_claim.trim().is_empty() {
             return Err("auth.oidc.role_claim and name_claim must not be empty".to_string());
         }
+        if !(1..=9600).contains(&self.reauthenticate_after_hours) {
+            return Err(format!(
+                "auth.oidc.reauthenticate_after_hours must be 1 to 9600 (got {})",
+                self.reauthenticate_after_hours
+            ));
+        }
         let groups = |list: &[String]| -> Vec<String> {
             list.iter()
                 .map(|group| group.trim().to_string())
@@ -221,6 +239,7 @@ impl OidcSettings {
             },
             userinfo: self.userinfo,
             logout: self.logout,
+            reauthenticate_after: self.reauthenticate_after_hours * 3600,
         })
     }
 }
@@ -246,6 +265,18 @@ mod tests {
         assert_eq!(config.name_claim, "preferred_username");
         assert!(config.client_secret.is_none());
         assert!(config.logout && !config.userinfo);
+        assert_eq!(config.reauthenticate_after, 168 * 3600);
+        assert_eq!(
+            parse("reauthenticate_after_hours = 12")
+                .config(BASE)
+                .unwrap()
+                .reauthenticate_after,
+            12 * 3600
+        );
+        for hours in [0, 9601] {
+            let refused = parse(&format!("reauthenticate_after_hours = {hours}")).config(BASE);
+            assert!(refused.unwrap_err().contains("reauthenticate_after_hours"));
+        }
     }
 
     #[test]

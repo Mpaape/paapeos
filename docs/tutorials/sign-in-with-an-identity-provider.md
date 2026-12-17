@@ -135,8 +135,14 @@ out at Example ID too. Follow it only if you want to leave every app that
 uses the provider in this browser.
 
 When the owner removes someone at the provider, that person can no longer
-sign in. Their open sessions end at once if the provider sends back-channel
-logouts; otherwise revoke them on **Devices**.
+sign in. Their open sessions, and the devices those approved, end at once if
+the provider sends a back-channel logout (most do when the person's session
+at the provider ends, not when a group changes); otherwise they end at most
+`reauthenticate_after_hours` (a week by default) after the sign-in. To end
+them at once, revoke them on **Devices**. If the owner instead changes
+`operator_groups`, `viewer_groups`, `role_claim` or `name_claim` in the
+configuration, every session opened with the provider ends at its next
+request, and people sign in again with the role the new mapping gives.
 
 ## What next
 

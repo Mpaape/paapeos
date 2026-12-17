@@ -59,6 +59,7 @@ remember_max_days = 90
 # name_claim = "preferred_username"
 # userinfo = false                                    # true if groups are only in the userinfo answer
 # logout = true                                       # offer signing out at the provider too
+# reauthenticate_after_hours = 168                    # a sign-in with the provider, and what it approved, lasts a week at most
 
 # ---- Actions ----------------------------------------------------------------
 # Namespaces whose workloads an operator may restart (rolling restart, like

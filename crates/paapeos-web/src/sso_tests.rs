@@ -787,6 +787,27 @@ async fn a_session_opened_with_the_provider_approves_paapeos_login() {
     .await;
     assert_eq!(me.json()["name"], "alex");
 
+    // The device carries the browser's origin, and so the time of that one
+    // sign-in with the provider: approving a device, or a device approving
+    // another, never starts the time again, so the groups read then are
+    // trusted for `reauthenticate_after_hours` at most, along the chain.
+    let all = paapeos_core::ports::SessionStore::sessions(store.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].origin, all[1].origin);
+    let router_state = state(
+        &store,
+        &fake,
+        true,
+        Service::new(Providers::default(), Vec::new(), Duration::from_millis(200)),
+    );
+    let sso = router_state.auth.sso().unwrap();
+    let week = 168 * 3600;
+    let now = time::now_unix();
+    assert!(sso.still_trusted(&all[0].origin, now).is_ok());
+    assert!(sso.still_trusted(&all[0].origin, now + week).is_err());
+
     // When single sign-on is turned off, both the browser and the device
     // it approved are signed out.
     let without = self::server(&store, &fake, false);

@@ -256,6 +256,7 @@ fn config() -> SsoConfig {
         },
         userinfo: false,
         logout: true,
+        reauthenticate_after: 7 * 24 * 3600,
     }
 }
 
@@ -427,8 +428,8 @@ async fn a_good_sign_in_gives_the_mapped_role_and_an_origin_of_fingerprints() {
         assert!(!signed_in.origin.contains("f3a1c0de"), "only fingerprints");
         assert_eq!(
             signed_in.origin.split(':').count(),
-            5,
-            "provider, role mapping, subject, session"
+            6,
+            "provider, role mapping, subject, time, session"
         );
         let exchange = lab.provider.exchanges.lock().unwrap()[0].clone();
         assert_eq!(exchange.code_verifier, secrets(1).verifier);
@@ -473,6 +474,34 @@ async fn a_session_ends_when_the_owner_changes_who_gets_which_role() {
     for change in changes {
         assert!(!with(change).owns(&signed_in.origin));
     }
+}
+
+#[tokio::test]
+async fn one_sign_in_with_the_provider_is_trusted_for_a_while_only() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    let signed_in = round_trip(&lab, 1, |nonce| key.sign(&good_claims(nonce)))
+        .await
+        .unwrap();
+    // round_trip comes back at NOW + 5.
+    let until = NOW + 5 + config().reauthenticate_after;
+    assert_eq!(lab.sso.still_trusted(&signed_in.origin, NOW + 5), Ok(()));
+    assert_eq!(lab.sso.still_trusted(&signed_in.origin, until - 1), Ok(()));
+    let over = lab.sso.still_trusted(&signed_in.origin, until).unwrap_err();
+    assert!(over.contains("sign in with the provider again"), "{over}");
+    // A session of another installation, or one written by hand, is not.
+    assert!(lab.sso.still_trusted("token:0011", NOW).is_err());
+    let unreadable = format!("{}x", signed_in.origin.rsplit_once(':').unwrap().0);
+    assert!(lab.sso.still_trusted(&unreadable, NOW).is_err());
+    // The back-channel logout still finds it.
+    let header = json!({"alg": "EdDSA", "kid": "k1", "typ": "logout+jwt"});
+    let token = key.sign_with_header(&header, &logout_claims());
+    let target = lab
+        .sso
+        .logout_target(&token, PLACE, NOW + 10)
+        .await
+        .unwrap();
+    assert!(target.matches(&signed_in.origin));
 }
 
 #[tokio::test]
