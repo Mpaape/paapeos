@@ -429,53 +429,45 @@ impl FileLibrary for Smb {
             )));
         }
         let remote = self.remote(path);
-        let items = self
+        // Read a batch at a time and stop past LIST_MAX: a folder of a
+        // million entries is never held whole. A link the server marks as
+        // one is left out; a link it would not follow out of the share it
+        // does not list (Samba with `wide links = no`).
+        let (items, truncated) = self
             .with_session(|session| {
                 let remote = remote.clone();
                 Box::pin(async move {
-                    session
+                    let mut reader = session
                         .client
-                        .list_directory(&mut session.tree, &remote)
-                        .await
+                        .open_directory_reader(&mut session.tree, &remote)
+                        .await?;
+                    let mut items = Vec::new();
+                    let mut truncated = false;
+                    while let Some(batch) = reader.next_batch().await? {
+                        for item in batch {
+                            if item.is_link() || check_name(&item.name).is_err() {
+                                continue;
+                            }
+                            if items.len() >= LIST_MAX {
+                                truncated = true;
+                                break;
+                            }
+                            items.push(item);
+                        }
+                        if truncated {
+                            break;
+                        }
+                    }
+                    let _ = reader.close().await;
+                    Ok((items, truncated))
                 })
             })
             .await?;
-        let mut entries = Vec::new();
-        let mut truncated = false;
-        for item in &items {
-            if item.is_link() || check_name(&item.name).is_err() {
-                continue;
-            }
-            if entries.len() >= LIST_MAX {
-                truncated = true;
-                break;
-            }
-            if let Ok(child) = path.join(&item.name) {
-                entries.push(listed(child, item));
-            }
-        }
-        let mut page = Listing::page(entries, offset, limit, truncated);
-        // A server may list an entry it then refuses to open (a link that
-        // would lead out of the share): only what can be read is shown.
-        let paths: Vec<String> = page.entries.iter().map(|e| self.remote(&e.path)).collect();
-        let stats = self
-            .with_session(|session| {
-                let paths = paths.clone();
-                Box::pin(async move {
-                    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-                    Ok(session.client.stat_files(&session.tree, &refs).await)
-                })
-            })
-            .await?;
-        let mut kept = Vec::with_capacity(page.entries.len());
-        for (entry, stat) in page.entries.into_iter().zip(stats) {
-            match stat {
-                Ok(info) if !info.is_link() => kept.push(entry),
-                _ => page.total = page.total.saturating_sub(1),
-            }
-        }
-        page.entries = kept;
-        Ok(page)
+        let entries = items
+            .iter()
+            .filter_map(|item| Some(listed(path.join(&item.name).ok()?, item)))
+            .collect();
+        Ok(Listing::page(entries, offset, limit, truncated))
     }
 
     async fn read(&self, path: &RelPath, offset: u64, length: usize) -> ProviderResult<Chunk> {

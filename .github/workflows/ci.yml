@@ -266,8 +266,8 @@ jobs:
         run: cargo test --locked -p paapeos-providers --test smb_samba --no-run
       - name: Start Samba in a container
         run: |
-          mkdir -p "$SMB_DIR/root"
-          chmod 0777 "$SMB_DIR" "$SMB_DIR/root"
+          mkdir -p "$SMB_DIR/root" "$SMB_DIR/big" "$SMB_DIR/people"
+          chmod 0777 "$SMB_DIR" "$SMB_DIR/root" "$SMB_DIR/big" "$SMB_DIR/people"
           openssl rand -hex 24 > "$SMB_DIR/password"
           cat > "$SMB_DIR/smb.conf" <<'CONF'
           [global]
@@ -287,6 +287,11 @@ jobs:
             valid users = paapeos-test
             vfs objects = catia
             catia:mappings = 0x22:0xf020,0x2a:0xf021,0x3a:0xf022,0x3c:0xf023,0x3e:0xf024,0x3f:0xf025,0x5c:0xf026,0x7c:0xf027,0x09:0xf009,0x0a:0xf00a
+          [big]
+            path = /tmp/paapeos-smb/big
+            read only = yes
+            guest ok = no
+            valid users = paapeos-test
           CONF
           # Debian 12, pinned by digest.
           docker run -d --name samba -p 127.0.0.1:4450:445 \

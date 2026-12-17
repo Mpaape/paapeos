@@ -111,3 +111,37 @@ async fn a_wrong_password_is_refused_never_taken_as_a_guest() {
     }
     std::fs::remove_file(wrong).ok();
 }
+
+#[tokio::test]
+async fn a_folder_longer_than_list_max_is_read_up_to_it_and_says_so() {
+    use paapeos_core::files::LIST_MAX;
+    let Some(server) = server() else {
+        eprintln!("skipped: no Samba to test against");
+        return;
+    };
+    // The share `big` of the same server, next to `contract`.
+    let huge = server.dir.join("big").join("huge");
+    if !huge.join("f10002").exists() {
+        std::fs::create_dir_all(&huge).expect("the folder");
+        for i in 0..LIST_MAX + 3 {
+            std::fs::write(huge.join(format!("f{i:05}")), b"").expect("a file");
+        }
+    }
+    let big = Server {
+        url: server.url.replace("/contract", "/big"),
+        ..server
+    };
+    let share = smb(
+        &big,
+        &big.user,
+        big.password_file.clone(),
+        Encryption::WhenOffered,
+    );
+    let page = share
+        .list(&RelPath::parse("huge").expect("a path"), 0, 10)
+        .await
+        .expect("the folder");
+    assert!(page.truncated);
+    assert_eq!(page.total, LIST_MAX);
+    assert_eq!(page.entries.len(), 10);
+}
