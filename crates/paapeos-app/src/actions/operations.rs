@@ -159,6 +159,20 @@ impl Operations {
             .remove(&(actor.to_string(), key.to_string()));
     }
 
+    /// The newest `limit` operations of `actor`, newest first.
+    pub fn of(&self, actor: &str, limit: usize) -> Vec<Operation> {
+        let book = self.lock();
+        let mut list: Vec<Operation> = book
+            .operations
+            .values()
+            .filter(|operation| operation.actor == actor)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.created_unix.cmp(&a.created_unix).then(b.id.cmp(&a.id)));
+        list.truncate(limit);
+        list
+    }
+
     /// The operation `id`.
     pub fn get(&self, id: &OperationId) -> Option<Operation> {
         self.lock().operations.get(id).cloned()

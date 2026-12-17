@@ -219,6 +219,9 @@ async fn main() -> anyhow::Result<()> {
     if !config.actions.restart_namespaces.is_empty() {
         tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");
     }
+    // The events the pool, the apps and the communications layer write
+    // while an action of the catalog runs carry its operation's id (ADR 23).
+    let tagged_audit = paapeos_app::actions::tagged(stores.audit.clone());
     let mut service = Service::new(providers, declared_apps(&config), limit)
         .with_agents(config.agents.clone())
         .with_network(config.network.clone())
@@ -253,7 +256,7 @@ async fn main() -> anyhow::Result<()> {
     let apps = Arc::new(
         Apps::new(
             stores.apps.clone(),
-            stores.audit.clone(),
+            tagged_audit.clone(),
             Arc::new(SystemClock),
             AppsSettings {
                 platform: config.app_platform.clone(),
@@ -301,7 +304,7 @@ async fn main() -> anyhow::Result<()> {
         let comms = Arc::new(
             Comms::new(
                 stores.outbox.clone(),
-                stores.audit.clone(),
+                tagged_audit.clone(),
                 Arc::new(SystemClock),
                 config.comms.clone(),
                 channels,
@@ -340,7 +343,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         let (pool_store, pool_audit) =
-            publishing_pool(stores.pool.clone(), stores.audit.clone(), bus.clone());
+            publishing_pool(stores.pool.clone(), tagged_audit.clone(), bus.clone());
         let mut pool = Pool::new(
             pool_store,
             pool_audit,

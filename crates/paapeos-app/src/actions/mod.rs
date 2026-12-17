@@ -372,14 +372,15 @@ impl Service {
         }
     }
 
-    /// The action `id`, if this server offers it now.
+    /// The action `id`: a native one, whether or not its module is on, or
+    /// an app's while the catalog offers it.
     pub async fn action(&self, id: &str) -> Option<ActionSpec> {
         if id.starts_with("app.") {
             return self.catalog().await.into_iter().find(|spec| spec.id == id);
         }
-        native()
-            .into_iter()
-            .find(|spec| spec.id == id && self.offers(id))
+        // A native action of a module that is off is still found: running
+        // it says which setting turns the module on.
+        native().into_iter().find(|spec| spec.id == id)
     }
 
     /// The operation `id`, for the caller who started it. Another caller
@@ -390,6 +391,11 @@ impl Service {
         self.operations
             .get(&id)
             .filter(|operation| operation.actor == caller.name)
+    }
+
+    /// The newest `limit` operations `caller` started, newest first.
+    pub fn operations_of(&self, caller: &Principal, limit: usize) -> Vec<Operation> {
+        self.operations.of(&caller.name, limit)
     }
 
     /// Runs the action `id` for `actor`. See the [module](self) for the

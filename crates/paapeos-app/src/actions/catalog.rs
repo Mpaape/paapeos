@@ -143,9 +143,10 @@ pub fn native() -> Vec<ActionSpec> {
             dry_run: true,
             follows: true,
             params: vec![
-                text("namespace", 63, "The workload's namespace"),
+                // The use case checks the names and audits a bad one: no limit here.
+                ActionParam::new("namespace", ParamKind::String, "The workload's namespace"),
                 choice("kind", &["Deployment", "StatefulSet", "DaemonSet"], "The workload's kind"),
-                text("name", 253, "The workload's name"),
+                ActionParam::new("name", ParamKind::String, "The workload's name"),
             ],
             ..Native::operator(
                 RESTART,

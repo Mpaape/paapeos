@@ -404,7 +404,23 @@ async fn unknown_actions_bad_arguments_and_dry_runs_that_cannot_be_are_refused()
         .unwrap_err();
     assert_eq!(error.body.needs.as_deref(), Some("Idempotency-Key"));
     assert_eq!(lab.restarts(), 0);
-    // The pool is off: its actions are not offered.
-    assert!(lab.service.action(POOL_SUBMIT).await.is_none());
+    // The pool is off: its actions are not listed, and say what turns it on.
+    assert!(!lab
+        .service
+        .catalog()
+        .await
+        .iter()
+        .any(|s| s.id == POOL_SUBMIT));
+    let cancel = CallRequest {
+        arguments: json!({ "task": 1 }).as_object().cloned().unwrap(),
+        dry_run: false,
+    };
+    let error = lab
+        .service
+        .call(&ops, POOL_CANCEL, cancel, None, "en")
+        .await
+        .unwrap_err();
+    assert_eq!(error.body.kind, ErrorKind::Disabled);
+    assert_eq!(error.body.needs.as_deref(), Some("[pool] enabled"));
     assert!(lab.service.catalog().await.iter().any(|s| s.id == RESTART));
 }
