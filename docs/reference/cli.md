@@ -322,6 +322,29 @@ Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, 
 
 The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. The Pool tab (`--module pool`) shows the machines with their CPU and memory meters and the newest tasks; `Enter` on a machine or a task opens it (a task with the end of its output), `Esc` or `Backspace` comes back. It only reads the pool: every change is a `paapeos pool` or `paapeos tasks` command. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
 
+The theme is the one `paapeos theme` has in use; `t` opens the list of themes, which shows each one as you move, keeps it with `Enter` and goes back with `Esc`.
+
+### `paapeos theme [list|use|add|remove]`
+
+Colour themes of the terminal interface, and of the whole terminal when [`paapeos shell`](#paapeos-shell-showinstalluninstallsetaliasinit) is installed. Needs no server.
+
+- `paapeos theme` or `paapeos theme list`: every theme with its colours, and `▸` at the one in use. `--json` gives `name`, `own`, `current`, `accent` and `background`.
+- `paapeos theme use <name>`: keeps it as `theme` in the configuration. `paapeos` is the look without a theme.
+- `paapeos theme add <url|file> [--name NAME]`: from a repository on GitHub, the HTTPS address of a `colors.toml`, or a file. Only colours are read from it (64 KiB at most). It is kept in `themes/` beside the configuration, and wins over a built-in theme of the same name.
+- `paapeos theme remove <name>`: one you added.
+
+The format is in [the theme reference](terminal-theme.md).
+
+### `paapeos shell [show|install|uninstall|set|alias|init]`
+
+Your own bash or zsh, set up by settings. Needs no server. See [make the terminal yours](../how-to/make-the-terminal-yours.md).
+
+- `paapeos shell` or `paapeos shell show`: the settings.
+- `paapeos shell install [bash|zsh]` and `uninstall`: one marked block at the end of `.bashrc` or `.zshrc`, and nothing else.
+- `paapeos shell set <key> <value>`: `prompt` (`paapeos`, `starship`, `none`), `tools`, `keys` or `palette` (`on`, `off`). They are kept under `[shell]`.
+- `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
+- `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
+
 ### `paapeos completions <shell>`
 
 Prints a completion script for `bash`, `zsh`, `fish`, `powershell` or `elvish`:
@@ -332,6 +355,12 @@ paapeos completions zsh > "${fpath[1]}/_paapeos"
 paapeos completions fish > ~/.config/fish/completions/paapeos.fish
 paapeos completions powershell >> $PROFILE
 ```
+
+### `paapeos man <dir>`
+
+Writes the manual pages into a directory, one per command
+(`paapeos.1`, `paapeos-pool-enroll.1`). The Debian package installs them:
+`man paapeos`. `paaped man <dir>` and `paapeos-agent man <dir>` do the same.
 
 ## See also
 

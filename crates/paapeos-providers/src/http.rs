@@ -144,6 +144,63 @@ pub(crate) async fn json_with_headers(
     Ok((headers, body))
 }
 
+/// Like [`json`], but refuses a body longer than `max` bytes without
+/// reading the rest of it: for a peer that is not trusted to keep its
+/// answers small (an identity provider, whose keys and tokens are read by
+/// unauthenticated routes).
+pub(crate) async fn json_capped(
+    request: RequestBuilder,
+    provider: &str,
+    max: usize,
+) -> ProviderResult<Value> {
+    let response = request.send().await.map_err(|error| {
+        let message = format!("{provider}: {}", describe(&error));
+        if error.is_timeout() {
+            ProviderError::Timeout(message)
+        } else {
+            ProviderError::Unreachable(message)
+        }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(status_error(provider, status.as_u16()));
+    }
+    let body = capped_body(response, provider, max).await?;
+    serde_json::from_slice(&body)
+        .map_err(|_| ProviderError::Invalid(format!("{provider}: response is not valid JSON")))
+}
+
+/// The body of `response`, refused as soon as it passes `max` bytes.
+pub(crate) async fn capped_body(
+    mut response: reqwest::Response,
+    provider: &str,
+    max: usize,
+) -> ProviderResult<Vec<u8>> {
+    let too_long =
+        || ProviderError::Invalid(format!("{provider}: the answer is longer than {max} bytes"));
+    if response
+        .content_length()
+        .is_some_and(|length| length > max as u64)
+    {
+        return Err(too_long());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        let message = format!("{provider}: {}", describe(&error));
+        if error.is_timeout() {
+            ProviderError::Timeout(message)
+        } else {
+            ProviderError::Unreachable(message)
+        }
+    })? {
+        if body.len() + chunk.len() > max {
+            return Err(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// The error for an HTTP status that is not a success.
 pub(crate) fn status_error(provider: &str, status: u16) -> ProviderError {
     let message = format!("{provider}: HTTP {status}");

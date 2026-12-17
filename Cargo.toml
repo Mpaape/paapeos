@@ -17,6 +17,8 @@ anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
+# Manual pages, made from the commands themselves (`<command> man <dir>`).
+clap_mangen = "0.3"
 dirs = "6"
 futures = "0.3"
 # Random secrets: enrolment tokens, machine credentials, sessions.
@@ -76,3 +78,10 @@ doc_markdown = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# RSA keys are made in tests: the big-number arithmetic is too slow
+# unoptimised.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3

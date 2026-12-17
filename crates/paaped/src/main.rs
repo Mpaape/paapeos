@@ -3,11 +3,12 @@
 mod settings;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use paapeos_app::apps::{Apps, AppsSettings};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::pool::{Pool, RunnerOptions};
+use paapeos_app::sso::Sso;
 use paapeos_app::ActionLimit;
 use paapeos_app::Service;
 use paapeos_core::comms::CommsSettings;
@@ -18,6 +19,7 @@ use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::sections::SectionCatalog;
 use paapeos_providers::app_protocol::HttpAppClient;
 use paapeos_providers::kubernetes_jobs::KubernetesJobs;
+use paapeos_providers::oidc::OidcHttp;
 use paapeos_providers::{legacy, registry};
 use paapeos_web::auth::{self, Auth, AuthMode};
 use paapeos_web::AppState;
@@ -54,6 +56,12 @@ enum Command {
     Token {
         #[command(subcommand)]
         action: TokenAction,
+    },
+    /// Write the manual pages, one per command, into a directory.
+    Man {
+        /// The directory; made when it does not exist.
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
     },
 }
 
@@ -115,8 +123,13 @@ fn token_command(action: TokenAction) -> anyhow::Result<()> {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let cli = Cli::parse();
-    if let Some(Command::Token { action }) = cli.command {
-        return token_command(action);
+    match cli.command {
+        Some(Command::Token { action }) => return token_command(action),
+        Some(Command::Man { dir }) => {
+            std::fs::create_dir_all(&dir)?;
+            return Ok(clap_mangen::generate_to(Cli::command(), &dir)?);
+        }
+        None => {}
     }
     if cli.adapters {
         for adapter in registry::adapters() {
@@ -141,7 +154,18 @@ async fn main() -> anyhow::Result<()> {
     let (providers, services) =
         registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
-    server.public_base().map_err(anyhow::Error::msg)?;
+    let public_base = server.public_base().map_err(anyhow::Error::msg)?;
+    // Single sign-on: checked here, secret file included, so `--check`
+    // catches a mistake; the provider itself is only reached when someone
+    // signs in.
+    let sso = match &auth_settings.oidc {
+        Some(oidc) => Some((
+            oidc.config(public_base.as_deref())
+                .map_err(anyhow::Error::msg)?,
+            OidcHttp::new(&http).map_err(|error| anyhow::anyhow!("[auth.oidc]: {error}"))?,
+        )),
+        None => None,
+    };
     let cluster_runner = if pool_kubernetes.enabled {
         let runner = KubernetesJobs::new(&pool_kubernetes, &http, config.pool.timing.lease_seconds)
             .map_err(|error| anyhow::anyhow!("[pool.kubernetes]: {error}"))?;
@@ -170,17 +194,27 @@ async fn main() -> anyhow::Result<()> {
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    let auth = auth.with_sessions(
+    let mut auth = auth.with_sessions(
         stores.sessions.clone(),
         stores.audit.clone(),
         stores.persistent,
     );
+    if let Some((config, provider)) = sso {
+        tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
+        auth = auth.with_sso(Sso::new(
+            config,
+            Arc::new(provider),
+            stores.audit.clone(),
+            stores.state.clone(),
+        ));
+    }
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
             "[auth] mode is open: anyone who reaches this server reads every page, the inventory and the context for agents; actions still need an operator token"
         ),
         AuthMode::Token => tracing::info!(tokens = auth.token_count(), "[auth] mode is token"),
+        AuthMode::Oidc => tracing::info!(tokens = auth.token_count(), "[auth] mode is oidc"),
     }
     if !config.actions.restart_namespaces.is_empty() {
         tracing::info!(namespaces = ?config.actions.restart_namespaces, "operators may restart workloads");
@@ -565,7 +599,7 @@ mod tests {
         .unwrap();
         assert!(missing.contains("secret_file"), "{missing}");
         let private = comms_channels(
-            &parse("[channels.hook]\nadapter = \"push\"\nurl = \"https://192.168.1.10/\"\n"),
+            &parse("[channels.hook]\nadapter = \"push\"\nurl = \"https://10.0.0.10/\"\n"),
             &http,
         )
         .err()

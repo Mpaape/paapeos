@@ -25,6 +25,8 @@ binary (or the image tag); its state file is left as it is.
      without the panel. The server finishes in-flight requests on `SIGTERM`.
    - **Docker Compose:** change the tag in `compose.yaml`, then
      `docker compose up -d`.
+   - **Debian package:** `sudo apt install ./paapeos-server_<new version>_amd64.deb`;
+     your configuration is kept and the service restarts.
    - **systemd:** replace `/usr/local/bin/paaped` and
      `systemctl restart paapeos`.
 

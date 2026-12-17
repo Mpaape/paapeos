@@ -61,7 +61,7 @@ impl Settings {
         }
         if config.pool.enabled && auth.mode == AuthMode::Open {
             return Err(ConfigError::Invalid(
-                "[pool] enabled = true needs [auth] mode = \"token\": submitting a task runs a \
+                "[pool] enabled = true needs [auth] mode = \"token\" (or \"oidc\"): submitting a task runs a \
                  command on a machine, which must never be open to anyone who reaches the server"
                     .to_string(),
             ));

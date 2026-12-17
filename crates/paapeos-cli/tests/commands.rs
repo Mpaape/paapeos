@@ -474,6 +474,21 @@ async fn completions_are_generated_for_every_shell() {
 }
 
 #[tokio::test]
+async fn every_command_has_a_manual_page() {
+    let dir = scratch("man").join("pages");
+    let path = dir.to_str().unwrap();
+    let cli = Cli::try_parse_from(["paapeos", "man", path]).unwrap();
+    paapeos_cli::commands::run(&cli, &mut Vec::new())
+        .await
+        .unwrap();
+    for page in ["paapeos.1", "paapeos-status.1", "paapeos-pool-enroll.1"] {
+        let text = std::fs::read_to_string(dir.join(page)).unwrap();
+        assert!(text.contains(".SH SYNOPSIS"), "{page}");
+    }
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
 async fn login_by_device_saves_the_credential_another_device_approved() {
     let url = serve().await;
     let dir = scratch("login-device");

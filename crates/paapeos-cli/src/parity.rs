@@ -92,8 +92,8 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/theme/{mode}",
-        "--no-color",
-        Tui::Gap("the terminal's own colours"),
+        "theme use",
+        Tui::Gap("the terminal's own themes, with t"),
     ),
     entry(
         "GET",
@@ -130,6 +130,24 @@ pub const ROUTES: &[Entry] = &[
         "/sessions/revoke",
         "sessions revoke",
         Tui::Gap("a list to act on once; paapeos sessions"),
+    ),
+    entry(
+        "POST",
+        "/login/sso",
+        "login",
+        Tui::Gap("a browser signs in at the identity provider; paapeos login is approved from such a session"),
+    ),
+    entry(
+        "GET",
+        "/login/sso/callback",
+        "login",
+        Tui::Gap("a browser signs in at the identity provider; paapeos login is approved from such a session"),
+    ),
+    entry(
+        "POST",
+        "/login/sso/logout",
+        "--",
+        Tui::Gap("the identity provider calls it, never a person"),
     ),
     entry(
         "GET",

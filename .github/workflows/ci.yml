@@ -106,7 +106,7 @@ jobs:
         run: cargo "+$MSRV" check --workspace --all-targets --locked
 
   server:
-    name: paaped (static, musl)
+    name: static binaries and Debian packages
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -121,7 +121,13 @@ jobs:
       - name: Install musl tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build static binary
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p paaped
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p paaped -p paapeos-cli -p paapeos-agent
+      - name: Pack for Debian and install on Debian and Ubuntu
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          bin=target/x86_64-unknown-linux-musl/release
+          packaging/debian/build.sh "$version" amd64 "$bin" "$bin" debs
+          packaging/debian/test.sh debs amd64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paaped-x86_64-linux-musl

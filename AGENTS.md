@@ -11,6 +11,14 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 2. **Agnostic.** paapeOS runs on anyone's homelab. Kubernetes, Docker, Plex,
    Forgejo and every other product are *means*, reached through adapters; the
    core (`paapeos-core`) never names a product or a transport.
+   The operating system is a means too: **paapeOS is a layer, in Rust, over
+   whatever system a machine already runs.** It is delivered as binaries for
+   Linux of any distribution (static), macOS and Windows. No feature may need
+   one distribution, package manager or service manager: what differs between
+   systems lives in an adapter, and a system without it says so instead of
+   failing. A package for one distribution is only a wrapping of the same
+   binaries: it adds convenience, never a feature. The terminal is a
+   first-class interface, for machines that have no graphical one.
 3. **Built like an operating system, inside out.** Kernel and API first, then
    users and permissions, audit, drivers (adapters), the app/package model,
    the event bus, and only then the visual shell. The shell draws what the

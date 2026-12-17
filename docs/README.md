@@ -16,6 +16,7 @@ crate documentation.
 - [Add a machine to the pool and run your first task](tutorials/add-a-machine-to-the-pool.md)
 - [Install your first app](tutorials/install-an-app.md)
 - [Send your first message](tutorials/send-your-first-message.md)
+- [Sign in with an identity provider](tutorials/sign-in-with-an-identity-provider.md) (OpenID Connect single sign-on)
 
 ## How-to guides: get something done
 
@@ -23,6 +24,7 @@ crate documentation.
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
+- [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
 - [Run a task on the pool](how-to/run-a-task.md)
@@ -35,7 +37,9 @@ crate documentation.
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
+- [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
+- [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent
 - [Run with systemd](how-to/run-with-systemd.md)
 - [Install without a registry](how-to/install-offline.md)
 - [Update paapeOS](how-to/update.md)
@@ -51,6 +55,7 @@ crate documentation.
 - [Command line and terminal parity](reference/cli-tui-parity.md): which command reaches each route
 - [Machine pool API](reference/pool-api.md): the pool's routes, bodies, states and the agent's protocol, checked by a test
 - [The machine agent](reference/agent.md): `paapeos-agent`, its commands, files and runners
+- [Terminal themes](reference/terminal-theme.md): the file, the built-in ones, terminals with few colours
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
 - [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
@@ -63,7 +68,7 @@ crate documentation.
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
-- [Security model](explanation/security.md): threat model, tokens, actions and audit
+- [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
 - [The pool and its scheduler](explanation/pool-and-scheduler.md): machines, tasks and attempts, how a machine is chosen, what happens when something fails
 - [Terminal interface design](explanation/tui-design.md)
 - [Use cases](explanation/use-cases.md): the question each module answers

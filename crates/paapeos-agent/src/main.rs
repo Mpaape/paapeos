@@ -2,7 +2,7 @@
 //! tasks the scheduler places on it. See the crate's README.
 
 use anyhow::{bail, Context as _};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use paapeos_agent::exec::EngineKind;
 use paapeos_agent::facts::{self, Announce};
 use paapeos_agent::setup::{self, client, JoinOptions, RunOptions};
@@ -57,6 +57,12 @@ enum Command {
     },
     /// Print what this machine would announce to the pool, as JSON.
     Facts,
+    /// Write the manual pages, one per command, into a directory.
+    Man {
+        /// The directory; made when it does not exist.
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+    },
 }
 
 /// Options of `join`.
@@ -189,6 +195,10 @@ async fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let registration = registration_for_facts(&paths).await;
             println!("{}", serde_json::to_string_pretty(&registration)?);
             Ok(())
+        }
+        Command::Man { dir } => {
+            std::fs::create_dir_all(&dir)?;
+            Ok(clap_mangen::generate_to(Cli::command(), &dir)?)
         }
     }
 }

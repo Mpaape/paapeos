@@ -8,7 +8,9 @@ pub mod config;
 pub mod parity;
 pub mod pool;
 pub mod render;
+pub mod shell;
 pub mod text;
+pub mod themes;
 pub mod tui;
 
 use paapeos_client::ClientError;

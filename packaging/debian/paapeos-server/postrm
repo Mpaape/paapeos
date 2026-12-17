@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl --system daemon-reload >/dev/null || true
+fi
+if [ "$1" = purge ]; then
+  if [ -x /usr/bin/deb-systemd-helper ]; then
+    deb-systemd-helper purge paapeos.service >/dev/null || true
+  fi
+  # The audit log and the history are the owner's: left, and said.
+  if [ -e /var/lib/private/paapeos ] || [ -e /var/lib/paapeos ]; then
+    echo "paapeos-server: kept /var/lib/private/paapeos (audit log, history); remove it by hand if you no longer want it"
+  fi
+fi

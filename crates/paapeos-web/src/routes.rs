@@ -2,7 +2,9 @@
 //! The router is built from it, `/api/v1/routes` serves it, and the context
 //! for agents lists it, so the three cannot drift apart.
 
-use crate::controllers::{actions, api, apps, comms, device, mcp, pages, pool, session, system};
+use crate::controllers::{
+    actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
+};
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
@@ -346,6 +348,30 @@ pub fn catalog() -> Vec<Route> {
             || post(session::form_revoke),
         )
         .with(Access::Act),
+        route(
+            "POST",
+            "/login/sso",
+            Page,
+            "Sign in with the identity provider (next, remember): redirects there with PKCE, state and nonce; same site only",
+            || post(sso::start),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/login/sso/callback",
+            Page,
+            "Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session",
+            || get(sso::callback),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/login/sso/logout",
+            Api,
+            "Back-channel logout from the identity provider (form: logout_token): ends the sessions it names",
+            || post(sso::backchannel),
+        )
+        .with(Access::Public),
         route(
             "GET",
             "/login/device",

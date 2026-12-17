@@ -270,10 +270,114 @@ pub enum Command {
         #[arg(long, value_parser = parse_tab, value_name = "MODULE")]
         module: Option<Tab>,
     },
+    /// Colour themes of the terminal interface, and of the shell when
+    /// `paapeos shell` is installed. Alone, list them.
+    Theme {
+        /// What to do; nothing to list them.
+        #[command(subcommand)]
+        command: Option<ThemeCommand>,
+    },
+    /// Your own shell, modern: a prompt, keys, short names and the theme's
+    /// colours, as settings. Alone, show them.
+    Shell {
+        /// What to do; nothing to show the settings.
+        #[command(subcommand)]
+        command: Option<ShellCommand>,
+    },
     /// Print a shell completion script.
     Completions {
         /// bash, zsh, fish, powershell or elvish.
         shell: Shell,
+    },
+    /// Write the manual pages, one per command, into a directory.
+    Man {
+        /// The directory; made when it does not exist.
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+    },
+}
+
+/// What `paapeos theme` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ThemeCommand {
+    /// Every theme, with its colours and the one in use.
+    #[command(visible_alias = "ls")]
+    List,
+    /// Use a theme; `paapeos` is the look without one.
+    Use {
+        /// Its name, as the list shows it.
+        name: String,
+    },
+    /// Add a theme from a repository on GitHub, the address of a
+    /// `colors.toml`, or a file. Only colours are read from it.
+    Add {
+        /// Such as `https://github.com/someone/omarchy-ash-theme`.
+        #[arg(value_name = "URL|FILE")]
+        source: String,
+        /// Its name here [default: from the address].
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Remove a theme you added.
+    Remove {
+        /// Its name.
+        name: String,
+    },
+}
+
+/// A shell `paapeos shell` sets up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ShellKind {
+    /// bash.
+    Bash,
+    /// zsh.
+    Zsh,
+}
+
+/// What `paapeos shell` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ShellCommand {
+    /// The settings.
+    Show,
+    /// Turn it on: one block at the end of `.bashrc` or `.zshrc`.
+    Install {
+        /// The shell [default: yours].
+        #[arg(value_enum)]
+        shell: Option<ShellKind>,
+    },
+    /// Turn it off: take that block out, and nothing else.
+    Uninstall {
+        /// The shell [default: yours].
+        #[arg(value_enum)]
+        shell: Option<ShellKind>,
+    },
+    /// Change a setting: `prompt` (paapeos, starship, none), `tools`, `keys`
+    /// or `palette` (on, off). New shells follow it.
+    Set {
+        /// The setting.
+        key: String,
+        /// Its value.
+        value: String,
+    },
+    /// Give a command a short name; without a command, forget the name.
+    Alias {
+        /// The short name.
+        name: String,
+        /// The command, as one argument.
+        command: Option<String>,
+    },
+    /// Print what the shell evaluates when it starts.
+    Init {
+        /// The shell.
+        #[arg(value_enum)]
+        shell: ShellKind,
+    },
+    /// Give the terminal the theme's colours.
+    #[command(hide = true)]
+    Paint {
+        /// Give it its own back.
+        #[arg(long)]
+        restore: bool,
     },
 }
 
