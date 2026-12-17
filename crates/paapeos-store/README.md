@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             action: "workload.restart".into(),
             target: "Deployment web/site".into(),
             outcome: AuditOutcome::Succeeded,
+            operation: None,
         };
         store.audit.record(event.clone()).await?;
         assert_eq!(store.audit.recent(10).await?, vec![event]);
