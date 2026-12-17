@@ -22,6 +22,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
+| `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -173,6 +174,19 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+
+## firefly-iii
+
+Accounts and balances of a [Firefly III](https://www.firefly-iii.org/) personal finance manager, written from its official API specification, Firefly III API v6.7.8 (`firefly-iii-v6.7.8-v1.yaml`, at [api-docs.firefly-iii.org](https://api-docs.firefly-iii.org/)). Sensitive: a section that shows `finance` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/v1/accounts?type=asset&limit=100&page=N`, every page up to 20 (`meta.pagination.total_pages`) |
+| Token | A Personal Access Token (Options, Profile, OAuth), sent as `Authorization: Bearer`; `Accept: application/vnd.api+json` |
+| Shows | Active asset accounts: name, kind (from `account_role`), `current_balance` in `currency_code` with `currency_decimal_places`; a total per currency of the accounts with `include_net_worth`, never converted |
+| Exact | Every amount is read as decimal text (`"1234.560000000000"`); a JSON number is refused as invalid. |
+| Never | An error names the adapter and what was wrong, never an amount, an account's name or the answer's body. |
+| Health | The API specification documents no health route; the service map probes the service's `url`. |
 
 ## web
 

@@ -124,6 +124,16 @@ release. Installed apps remove that cost for what lives outside the binary.
 - **The event bus.** A typed, durable, bounded feed; the notification
   centre and the event stream follow it ([ADR 15](../adr/0015-event-bus.md)).
 
+## Personal sections
+
+A module about someone's own life (money, health, reading, news) is neither
+a new built-in module nor an installed app: it is a **personal capability**
+with a native adapter, shown by a section the owner declares with
+`shows = "finance"`, to the audience that section names. Sensitive ones are
+private by default and never reach the context for agents
+([ADR 25](../adr/0025-personal-modules.md),
+[how-to](../how-to/set-up-personal-sections.md)).
+
 The screen contract does not change: a screen an app returns is the same
 `Screen` the core builds, described in the [blocks reference](../reference/blocks.md).
 

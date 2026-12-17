@@ -244,6 +244,13 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 | `names` | table | yes | `{ en = "...", es = "...", pt = "..." }`, each 1 to 60 characters. |
 | `icon` | string | yes | A name of the interface's icon set (`apps`, `media`, `code`...); an unknown name is drawn as a neutral shape. |
 | `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
+| `shows` | string | no | A personal capability whose data the section shows first ([ADR 25](../adr/0025-personal-modules.md)): `finance`. At most one section shows each. |
+| `audience` | table | no | Only with `shows`: who may see the section. When present it replaces the default whole. |
+| `audience.people` | list of strings | `[]` | Names of people who may see it: an API token's `name`, or the name a person signs in with. At most 64. |
+| `audience.roles` | list of strings | `[]` | `viewer` (every signed-in reader) or `operator` (operators only). |
+| `audience.agents` | boolean | `false` | Whether an agent may read it over MCP (`section_data`), with the token of someone it admits. The context for agents never carries it. |
+
+Without `audience`, a section that shows a **sensitive** capability (`finance`) admits nobody: name who may see it. One that shows another personal capability is seen by every reader, people and agents, as the built-in modules are. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
 ## `[events]`
 

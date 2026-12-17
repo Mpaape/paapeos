@@ -34,6 +34,7 @@ crate documentation.
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
+- [Set up personal sections](how-to/set-up-personal-sections.md): finance, with who may see it
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows

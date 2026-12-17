@@ -193,6 +193,15 @@ url = "https://vault.example.internal"
 # url = "http://requests.example.internal:5055"
 # token_file = "/etc/paapeos/seerr-key"
 
+# Accounts and balances of a Firefly III personal finance manager. Sensitive:
+# shown only by a section with shows = "finance", to the audience it names
+# (ADR 25). The token is a Personal Access Token.
+# [[services]]
+# id = "money"
+# adapter = "firefly-iii"
+# url = "http://finance.example.internal:8080"
+# token_file = "/etc/paapeos/firefly-token"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
@@ -295,6 +304,10 @@ machine_labels = { trust = "builds" }
 # icon = "wallet"
 # order = 35                      # built-in sections are 10, 20, 30...
 # names = { en = "Finance", es = "Finanzas", pt = "Finanças" }
+# shows = "finance"               # a personal capability it shows first (ADR 25)
+# [sections.audience]             # who may see it; finance: nobody until named
+# people = ["alice"]              # token names, or the names people sign in with
+# agents = false                  # an agent may read it over MCP for them
 
 # The event log (ADR 15): how many events it keeps.
 # [events]

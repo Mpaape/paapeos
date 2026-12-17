@@ -90,7 +90,7 @@ impl Audience {
         if who.role < Role::Viewer {
             return false;
         }
-        self.people.iter().any(|name| *name == who.name)
+        self.people.contains(&who.name)
             || self
                 .roles
                 .iter()
