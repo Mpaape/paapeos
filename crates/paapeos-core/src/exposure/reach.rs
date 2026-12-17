@@ -198,6 +198,9 @@ pub struct PageProbe {
     pub url: String,
     /// Whether it answered at all.
     pub answers: bool,
+    /// The HTTP status it answered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
     /// Whether the address is plain `http`.
     pub plain_http: bool,
     /// Whether it asked for sign-in (a 401, a redirect to a sign-in page,
@@ -211,6 +214,15 @@ pub struct PageProbe {
     /// Why it could not be asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+impl PageProbe {
+    /// Whether it still works: it answered, with a status that is not a
+    /// server error (a proxy that lost its backend answers 502 or 503).
+    #[must_use]
+    pub fn works(&self) -> bool {
+        self.answers && self.error.is_none() && self.status.is_none_or(|s| s < 500)
+    }
 }
 
 /// Asks a page once, without credentials, and reads what it shows.

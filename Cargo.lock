@@ -1573,6 +1573,8 @@ dependencies = [
  "paapeos-service",
  "paapeos-store",
  "paapeos-web",
+ "rcgen",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

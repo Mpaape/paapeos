@@ -734,7 +734,7 @@ impl Service {
                     tokio::time::sleep(self.security.settle).await;
                 }
                 let probe = prober.probe(url).await;
-                if probe.answers && probe.error.is_none() {
+                if probe.works() {
                     answered = true;
                     break;
                 }

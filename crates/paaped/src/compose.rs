@@ -102,6 +102,16 @@ impl Runtime {
             .with_certificates(Arc::new(paapeos_providers::certificates::Watch::new(
                 &self.http,
             )));
+        let mut security = paapeos_app::security::SecurityPart::new(config.exposure.clone());
+        security.served = Some(Arc::new(paapeos_providers::exposure::served::Watch::new(
+            &self.http,
+        )));
+        security.prober = Some(Arc::new(
+            paapeos_providers::exposure::probe::HttpProbe::new(&self.http),
+        ));
+        security.store = Some(self.state.clone());
+        security.own_url = settings.server.public_url.clone();
+        service = service.with_security(security);
         if let Some(comms) = &self.comms {
             service = service.with_comms(comms.clone());
         }

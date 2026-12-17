@@ -40,3 +40,7 @@ paapeos-cli.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
+# ADR 33 end to end: an internal authority with name constraints, and
+# the public trust downloads read as a browser would.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
+reqwest.workspace = true

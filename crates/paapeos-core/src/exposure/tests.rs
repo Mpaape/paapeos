@@ -38,6 +38,7 @@ fn probe(url: &str) -> PageProbe {
     PageProbe {
         url: url.into(),
         answers: true,
+        status: Some(200),
         plain_http: url.starts_with("http:"),
         asks_sign_in: Some(true),
         admin: false,

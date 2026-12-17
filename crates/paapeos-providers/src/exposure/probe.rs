@@ -85,6 +85,7 @@ pub fn read_page(url: &str, status: u16, location: Option<&str>, body: &str) -> 
     PageProbe {
         url: url.to_string(),
         answers: true,
+        status: Some(status),
         plain_http: url.starts_with("http://"),
         asks_sign_in,
         admin,

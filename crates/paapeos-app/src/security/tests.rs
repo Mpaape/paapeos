@@ -41,6 +41,7 @@ impl PageProber for Pages {
         PageProbe {
             url: url.into(),
             answers,
+            status: answers.then_some(200),
             plain_http: url.starts_with("http:"),
             asks_sign_in: Some(self.sign_in),
             admin: false,
