@@ -467,14 +467,29 @@ pub(crate) async fn shell_page(
                 i18n.t(lang, "shell.services"),
                 i18n.t(lang, "shell.settings"),
             ),
+            caller: caller.principal.as_ref(),
         },
         &prefs.arrangement,
     );
     let theme = prefs.effective(false);
+    // The lab's health is for viewers and operators; a member sees the
+    // health of their own apps only (ADR 22).
+    let lab = paapeos_core::model::Audience::Viewer.admits(caller.principal.as_ref());
     let (health, attention) = match &overview {
-        Ok(overview) => (Some(overview.health), overview.attention.as_slice()),
-        Err(_) => (None, &[][..]),
+        Ok(overview) if lab => (Some(overview.health), overview.attention.as_slice()),
+        _ if lab => (None, &[][..]),
+        _ => (
+            home::worst(built.items.iter().filter_map(|i| i.health)).or_else(|| {
+                built
+                    .items
+                    .iter()
+                    .any(|i| i.health.is_some())
+                    .then_some(paapeos_core::model::Health::Up)
+            }),
+            &[][..],
+        ),
     };
+    let services: &[paapeos_core::service::ServiceStatus] = if lab { &services } else { &[] };
     let markup = page::render(&page::PageInput {
         lang,
         i18n,
@@ -487,7 +502,7 @@ pub(crate) async fn shell_page(
         kept,
         pool: state.pool().is_some(),
         prefs: prefs.to_value(),
-        services: &services,
+        services,
         sections: &state.sections,
         own_themes: prefs
             .themes

@@ -10,7 +10,7 @@
 
 use super::icons;
 use paapeos_core::apps::{AppState, InstalledApp};
-use paapeos_core::model::{App, Health, Module};
+use paapeos_core::model::{App, Audience, Health, Module, Principal};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::prefs::Arrangement;
@@ -118,6 +118,10 @@ pub(crate) struct Sources<'a> {
     pub installed: &'a [InstalledApp],
     /// The names of the shell's own apps: Services and Settings.
     pub own_names: (&'a str, &'a str),
+    /// Who looks (ADR 22): sections and apps outside their audience are
+    /// not drawn; the registry and the web apps are the lab's machinery,
+    /// for viewers and operators.
+    pub caller: Option<&'a Principal>,
 }
 
 /// A key made of a name: lowercase letters, digits and `-`.
@@ -151,7 +155,16 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     let mut items: Vec<Item> = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
     // The sections: a group each, holding the section's own screen.
+    let lab = Audience::Viewer.admits(src.caller);
+    let shown = |id: &str| {
+        src.sections
+            .get(id)
+            .is_some_and(|section| section.shown_to(src.caller))
+    };
     for section in src.sections.all() {
+        if !section.shown_to(src.caller) {
+            continue;
+        }
         let name = section.names.get(src.lang).to_string();
         if let Some(module) = section.module {
             if OWN_PARTS.contains(&module) {
@@ -186,7 +199,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     }
     // The services of the registry: the real apps, with their logos.
     let mut urls: Vec<String> = Vec::new();
-    for status in src.services {
+    for status in src.services.iter().filter(|_| lab) {
         let info = &status.service;
         let section = info
             .modules
@@ -210,7 +223,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         });
     }
     // Web apps the registry does not already show.
-    for app in src.apps {
+    for app in src.apps.iter().filter(|_| lab) {
         let url = app.url.trim_end_matches('/');
         if urls.iter().any(|known| known == url)
             || !(app.url.starts_with("http://") || app.url.starts_with("https://"))
@@ -238,10 +251,13 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     }
     // Installed apps, in the section their manifest names.
     for installed in src.installed {
-        if installed.state != AppState::Enabled {
+        let info = &installed.manifest.app;
+        if installed.state != AppState::Enabled
+            || !info.audience.admits(src.caller)
+            || !shown(info.section.as_str())
+        {
             continue;
         }
-        let info = &installed.manifest.app;
         let section = src
             .sections
             .get(info.section.as_str())
@@ -265,16 +281,18 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             words: vec![info.id.as_str().to_string()],
         });
     }
-    // The shell's own apps.
-    items.push(Item {
-        key: "sys:services".into(),
-        name: src.own_names.0.to_string(),
-        icon: icons::Icon::Glyph("services".into()),
-        section: None,
-        health: None,
-        open: Open::Services,
-        words: vec!["services".into()],
-    });
+    // The shell's own apps; Services shows the lab's machinery.
+    if lab {
+        items.push(Item {
+            key: "sys:services".into(),
+            name: src.own_names.0.to_string(),
+            icon: icons::Icon::Glyph("services".into()),
+            section: None,
+            health: None,
+            open: Open::Services,
+            words: vec!["services".into()],
+        });
+    }
     items.push(Item {
         key: "sys:settings".into(),
         name: src.own_names.1.to_string(),
@@ -412,6 +430,7 @@ mod tests {
                 apps,
                 installed: &[],
                 own_names: ("Serviços", "Ajustes"),
+                caller: None,
             },
             arrangement,
         )

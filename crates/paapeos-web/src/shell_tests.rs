@@ -14,6 +14,7 @@ use tower::ServiceExt;
 
 const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
 
 pub(crate) fn shell_lab(on: bool, open: bool) -> Router {
     shell_lab_with(on, open, paapeos_core::sections::SectionCatalog::default())
@@ -39,9 +40,11 @@ pub(crate) fn shell_lab_full(
         format!(
             "mode = \"token\"\n\
              [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
-             [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+             [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\
+             [[tokens]]\nname = \"kid\"\nrole = \"member\"\nsha256 = \"{}\"\n",
             auth::hash_token(OPERATOR),
-            auth::hash_token(VIEWER)
+            auth::hash_token(VIEWER),
+            auth::hash_token(MEMBER)
         )
     };
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
@@ -590,4 +593,52 @@ async fn the_check_without_a_theme_measures_the_callers_own_and_thumbnails_are_s
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     assert!(page.body.contains("<template id=\"settings\">"));
     assert!(page.body.contains("data-theme=\"t1\"") && page.body.contains(">Mine<"));
+}
+
+#[tokio::test]
+async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
+    let lab = shell_lab_full(
+        true,
+        false,
+        declared(
+            "id = \"family\"\nicon = \"games\"\norder = 35\naudience = \"member\"\nnames = { en = \"Family\", es = \"Familia\", pt = \"Família\" }\n\n\
+             id = \"books\"\nicon = \"library\"\norder = 36\nnames = { en = \"Books\", es = \"Libros\", pt = \"Livros\" }",
+        ),
+        vec![info("plex", "plex", Module::Media, Some("node-a"))],
+    );
+    let member = bearer(MEMBER);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &member)], "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let html = &page.body;
+    assert!(html.contains("data-group=\"family\""));
+    for hidden in [
+        "data-group=\"books\"",
+        "data-group=\"media\"",
+        "data-group=\"infra\"",
+        "plex",
+        "node-a",
+        "sys:services",
+    ] {
+        assert!(!html.contains(hidden), "{hidden}");
+    }
+    // Their own arrangement is theirs to keep.
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &member)],
+        r#"{"theme":"dark"}"#,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    // A viewer sees the lab, and the member's section is theirs too.
+    let viewer = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &bearer(VIEWER))],
+        "",
+    )
+    .await;
+    assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
 }
