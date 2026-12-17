@@ -361,6 +361,9 @@ impl Pool {
         outcome: AuditOutcome,
     ) -> Result<(), PoolError> {
         let event = AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(self.now()),
             actor: printable(actor, TARGET_LIMIT),
             action: action.to_string(),

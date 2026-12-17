@@ -869,6 +869,9 @@ fn find(requests: &[Pending], code: &str, now: u64) -> Option<usize> {
 
 fn event(actor: &str, action: &str, target: String, outcome: AuditOutcome, now: u64) -> AuditEvent {
     AuditEvent {
+        id: String::new(),
+        via: None,
+        reason: None,
         at: time::rfc3339(now),
         actor: actor.to_string(),
         action: action.to_string(),

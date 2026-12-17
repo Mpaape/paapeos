@@ -241,6 +241,9 @@ impl Apps {
             target = clean_to(&target, TARGET_LIMIT);
         }
         AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(self.clock.now_unix()),
             actor: actor.to_string(),
             action: action.to_string(),

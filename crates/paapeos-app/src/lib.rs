@@ -620,6 +620,9 @@ impl Service {
             target.truncate(end);
         }
         let event = |outcome| AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(time::now_unix()),
             actor: actor.name.clone(),
             action: RESTART_ACTION.to_string(),

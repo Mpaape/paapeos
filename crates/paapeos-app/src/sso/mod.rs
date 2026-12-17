@@ -1003,6 +1003,9 @@ impl Sso {
             Recording::Nothing => return,
         };
         let event = AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(now),
             actor: who.chars().take(REASON_LIMIT).collect(),
             action: action.to_string(),

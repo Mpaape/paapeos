@@ -198,7 +198,9 @@ impl Credentials {
         };
         let id_ok = issue.id.len() == 32 && issue.id.bytes().all(|b| b.is_ascii_hexdigit());
         if !id_ok {
-            return Err(CredentialError::Invalid("the id must be 32 hexadecimal digits".into()));
+            return Err(CredentialError::Invalid(
+                "the id must be 32 hexadecimal digits".into(),
+            ));
         }
         let _issuing = self.issuing.lock().await;
         let all = self.all().await?;
@@ -223,7 +225,13 @@ impl Credentials {
         };
         let target = describe(&record);
         self.audit
-            .record(event(&by.name, CREATE_ACTION, &target, AuditOutcome::Requested, now))
+            .record(event(
+                &by.name,
+                CREATE_ACTION,
+                &target,
+                AuditOutcome::Requested,
+                now,
+            ))
             .await
             .map_err(|error| {
                 CredentialError::NotAudited(format!(
@@ -276,7 +284,13 @@ impl Credentials {
         };
         let target = describe(&record);
         self.audit
-            .record(event(&by.name, REVOKE_ACTION, &target, AuditOutcome::Requested, now))
+            .record(event(
+                &by.name,
+                REVOKE_ACTION,
+                &target,
+                AuditOutcome::Requested,
+                now,
+            ))
             .await
             .map_err(|error| {
                 CredentialError::NotAudited(format!(
@@ -345,6 +359,9 @@ fn describe(record: &CredentialRecord) -> String {
 
 fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome, now: u64) -> AuditEvent {
     AuditEvent {
+        id: String::new(),
+        via: None,
+        reason: None,
         at: time::rfc3339(now),
         actor: actor.to_string(),
         action: action.to_string(),
@@ -428,11 +445,15 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(
-            credentials.issue(&operator(), issue("hermes", 2), |_| false, 100).await,
+            credentials
+                .issue(&operator(), issue("hermes", 2), |_| false, 100)
+                .await,
             Err(CredentialError::Taken(_))
         ));
         assert!(matches!(
-            credentials.issue(&operator(), issue("tv", 3), |name| name == "tv", 100).await,
+            credentials
+                .issue(&operator(), issue("tv", 3), |name| name == "tv", 100)
+                .await,
             Err(CredentialError::Taken(_))
         ));
         let viewer = Principal {
@@ -440,7 +461,9 @@ mod tests {
             role: Role::Viewer,
         };
         assert!(matches!(
-            credentials.issue(&viewer, issue("x", 4), |_| false, 100).await,
+            credentials
+                .issue(&viewer, issue("x", 4), |_| false, 100)
+                .await,
             Err(CredentialError::NotAllowed(_))
         ));
         assert!(matches!(
@@ -450,7 +473,9 @@ mod tests {
         let mut machine = issue("m", 5);
         machine.request.role = Role::Machine;
         assert!(matches!(
-            credentials.issue(&operator(), machine, |_| false, 100).await,
+            credentials
+                .issue(&operator(), machine, |_| false, 100)
+                .await,
             Err(CredentialError::NotAllowed(_))
         ));
         let mut person = issue("p", 6);
@@ -471,7 +496,15 @@ mod tests {
             .await
             .unwrap();
         let digest = SecretDigest([1; 32]);
-        assert!(credentials.verify(&record.id, &digest, 86_399).await.unwrap().is_some());
-        assert!(credentials.verify(&record.id, &digest, 86_400).await.unwrap().is_none());
+        assert!(credentials
+            .verify(&record.id, &digest, 86_399)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(credentials
+            .verify(&record.id, &digest, 86_400)
+            .await
+            .unwrap()
+            .is_none());
     }
 }

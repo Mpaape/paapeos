@@ -797,6 +797,9 @@ impl Sessions {
         now: u64,
     ) -> AuditEvent {
         AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(now),
             actor: actor.to_string(),
             action: action.to_string(),

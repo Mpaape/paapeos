@@ -284,11 +284,12 @@ mod tests {
 
     #[test]
     fn a_request_reads_with_defaults() {
-        let new: NewCredential = serde_json::from_str(r#"{"name":"hermes","kind":"agent"}"#)
-            .expect("valid");
+        let new: NewCredential =
+            serde_json::from_str(r#"{"name":"hermes","kind":"agent"}"#).expect("valid");
         assert_eq!(new.role, Role::Viewer);
         assert!(new.expires_in_days.is_none());
-        assert!(serde_json::from_str::<NewCredential>(r#"{"name":"x","kind":"agent","x":1}"#)
-            .is_err());
+        assert!(
+            serde_json::from_str::<NewCredential>(r#"{"name":"x","kind":"agent","x":1}"#).is_err()
+        );
     }
 }

@@ -129,6 +129,9 @@ pub(crate) mod contract {
 
     pub(crate) fn event(actor: &str, outcome: AuditOutcome) -> AuditEvent {
         AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: "2026-01-01T00:00:00Z".to_string(),
             actor: actor.to_string(),
             action: "workload.restart".to_string(),
