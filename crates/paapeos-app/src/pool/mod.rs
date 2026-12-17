@@ -31,6 +31,7 @@
 //! The pool is off unless the composition root builds a [`Pool`]; it is
 //! only built for `[pool] enabled = true`, which needs sign-in by token.
 
+mod artifacts;
 mod attempts;
 mod cluster;
 #[cfg(test)]
@@ -99,6 +100,8 @@ pub mod actions {
     pub const START: &str = "pool.attempt.start";
     /// A machine sent output of an attempt.
     pub const LOGS: &str = "pool.attempt.logs";
+    /// A machine sent a piece of an attempt's artifact (ADR 29).
+    pub const ARTIFACTS: &str = "pool.attempt.artifacts";
     /// A machine reported how an attempt ended.
     pub const REPORT: &str = "pool.attempt.report";
     /// The server started again and moved the deadlines of the attempts in
@@ -264,6 +267,8 @@ pub struct Pool {
     cluster: Option<cluster::Cluster>,
     /// Joins refused before a token was proven, counted for the audit log.
     refused_joins: Mutex<machines::RefusedJoins>,
+    /// Where attempts' artifacts are kept (ADR 29); none refuses them.
+    artifacts: Option<Arc<dyn paapeos_core::pool::ArtifactStore>>,
 }
 
 impl Pool {
@@ -289,6 +294,7 @@ impl Pool {
             why: Mutex::new(BTreeMap::new()),
             cluster: None,
             refused_joins: Mutex::new(machines::RefusedJoins::default()),
+            artifacts: None,
         }
     }
 

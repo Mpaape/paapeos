@@ -470,6 +470,62 @@ pub struct LogPiece {
     pub text: String,
 }
 
+/// The query of `PUT /api/v1/pool/attempts/artifacts` (machine): one piece
+/// of a file an attempt leaves behind (ADR 29). The body is the piece's
+/// bytes, at most [`ARTIFACT_PIECE_MAX_BYTES`](crate::pool::ARTIFACT_PIECE_MAX_BYTES).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactPiece {
+    /// The attempt's task.
+    pub task: u64,
+    /// The attempt's generation.
+    pub generation: u32,
+    /// The machine that runs it.
+    pub machine: u64,
+    /// The incarnation of the agent's start.
+    pub incarnation: u64,
+    /// The file's name, relative to the task's artifact directory.
+    pub name: String,
+    /// Where the piece starts in the file.
+    pub offset: u64,
+    /// The whole file's SHA-256, sent with its last piece.
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+impl ArtifactPiece {
+    /// The attempt it names.
+    #[must_use]
+    pub fn attempt(&self) -> AttemptRef {
+        AttemptRef {
+            task: TaskId(self.task),
+            generation: self.generation,
+            machine: MachineId(self.machine),
+            incarnation: self.incarnation,
+        }
+    }
+}
+
+/// The answer to [`ArtifactPiece`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactAnswer {
+    /// How many bytes of the file the server has.
+    pub bytes: u64,
+    /// The file, once its last piece arrived and matched its digest.
+    #[serde(default)]
+    pub artifact: Option<crate::pool::ArtifactInfo>,
+}
+
+/// `GET /api/v1/tasks/{id}/artifacts` (viewer): the files a task's attempts
+/// left, oldest attempt first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactList {
+    /// Whether the pool is on.
+    pub enabled: bool,
+    /// The files.
+    pub artifacts: Vec<crate::pool::ArtifactInfo>,
+}
+
 /// `POST /api/v1/pool/attempts/logs` (machine): output of an attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -970,6 +970,20 @@ fn core_catalog() -> Vec<Route> {
             || get(pool::task_logs),
         ),
         route(
+            "GET",
+            "/api/v1/tasks/{id}/artifacts",
+            Api,
+            "The files a task's attempts left, oldest attempt first, with their size and SHA-256 (ADR 29)",
+            || get(pool::artifacts),
+        ),
+        route(
+            "GET",
+            "/api/v1/tasks/{id}/artifacts/{generation}/{*name}",
+            Api,
+            "One complete artifact, as a download",
+            || get(pool::artifact),
+        ),
+        route(
             "POST",
             "/api/v1/tasks/{id}/cancel",
             Api,
@@ -1031,6 +1045,14 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Output of the machine's current attempt, in numbered pieces",
             || post(pool::logs),
+        )
+        .with(Access::Machine),
+        route(
+            "PUT",
+            "/api/v1/pool/attempts/artifacts",
+            Api,
+            "A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB",
+            || put(pool::put_artifact),
         )
         .with(Access::Machine),
         route(

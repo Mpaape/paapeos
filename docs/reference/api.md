@@ -125,6 +125,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/tasks` | api | read | Tasks, newest first (?active=true, ?before=<id>, ?limit=, at most 500); sensitive values redacted |
 | `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts, and what the scheduler thought of every machine |
 | `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output, oldest first (?after_generation=&after_seq=, ?limit=, at most 1000); sensitive values redacted |
+| `GET` | `/api/v1/tasks/{id}/artifacts` | api | read | The files a task's attempts left, oldest attempt first, with their size and SHA-256 (ADR 29) |
+| `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | api | read | One complete artifact, as a download |
 | `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task; one that runs stops when its machine confirms; operator only, audited |
 | `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited |
 | `POST` | `/api/v1/pool/join` | api | public | A machine joins with an enrolment token and gets its own credential, shown once |
@@ -133,6 +135,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run on this machine (at most [pool.timing] poll_seconds) |
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
+| `PUT` | `/api/v1/pool/attempts/artifacts` | api | machine | A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
 
 ### Apps, sections, events and notifications

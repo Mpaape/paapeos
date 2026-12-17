@@ -350,7 +350,8 @@ async fn main() -> anyhow::Result<()> {
             pool_audit,
             Arc::new(SystemClock),
             config.pool.clone(),
-        );
+        )
+        .with_artifacts(stores.artifacts.clone());
         if let Some(runner) = cluster_runner {
             let options = RunnerOptions {
                 pending_seconds: runner.settings().pending_seconds,

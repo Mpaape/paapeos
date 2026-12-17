@@ -157,6 +157,7 @@ walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool
 | `enabled` | boolean | `false` | Whether the pool's routes answer and the scheduler runs. Off, the lists answer `{"enabled": false}` and every other pool route refuses with `disabled`. |
 | `enrolment_ttl_seconds` | integer | `3600` | How long an enrolment token is valid when its creator does not say (60 to 604800). |
 | `task_log_bytes` | integer | `1048576` | Most output kept per task, oldest dropped first (at least 65536). |
+| `artifact_bytes` | integer | `4294967296` | Most bytes of artifacts kept per task, the files a task leaves in the directory its request names (`artifacts`), kept in `<[state] path>.artifacts/` ([ADR 29](../adr/0029-studio.md)); at least 1048576. |
 
 ### `[pool.timing]`
 

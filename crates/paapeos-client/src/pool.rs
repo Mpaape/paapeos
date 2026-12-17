@@ -333,6 +333,71 @@ impl Client {
     ) -> Result<ReportResponse, ClientError> {
         self.post("api/v1/pool/attempts/report", request).await
     }
+
+    /// `PUT /api/v1/pool/attempts/artifacts` (machine): a piece of a file
+    /// the current attempt left; the whole file's SHA-256 with the last.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Refused`] when refused.
+    pub async fn pool_put_artifact(
+        &self,
+        piece: &paapeos_core::api::pool::ArtifactPiece,
+        bytes: Vec<u8>,
+    ) -> Result<paapeos_core::api::pool::ArtifactAnswer, ClientError> {
+        let path = "api/v1/pool/attempts/artifacts";
+        let response = self
+            .http
+            .put(self.url(path)?)
+            .query(piece)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|error| crate::describe(&error, path))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| crate::describe(&error, path))?;
+        if !status.is_success() {
+            return Err(ClientError::from_status(status.as_u16(), path, &text));
+        }
+        crate::decode(path, &text)
+    }
+
+    /// `GET /api/v1/tasks/{id}/artifacts`: the files a task's attempts left.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn task_artifacts(
+        &self,
+        task: TaskId,
+    ) -> Result<paapeos_core::api::pool::ArtifactList, ClientError> {
+        self.get(&format!("api/v1/tasks/{task}/artifacts")).await
+    }
+
+    /// `GET /api/v1/tasks/{id}/artifacts/{generation}/{name}`: one complete
+    /// artifact's bytes.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn task_artifact(
+        &self,
+        task: TaskId,
+        generation: u32,
+        name: &str,
+    ) -> Result<Vec<u8>, ClientError> {
+        let name: Vec<String> = name.split('/').map(crate::apps::encode).collect();
+        self.bytes(&format!(
+            "api/v1/tasks/{task}/artifacts/{generation}/{}",
+            name.join("/")
+        ))
+        .await
+        .map(|(_, bytes)| bytes)
+    }
 }
 
 #[cfg(test)]

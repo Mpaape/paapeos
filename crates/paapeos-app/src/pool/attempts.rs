@@ -151,7 +151,7 @@ impl Pool {
 
     /// Refuses, and records, a call of `machine` about `reference` when the
     /// attempt was given to another machine.
-    async fn own(
+    pub(super) async fn own(
         &self,
         machine: &Machine,
         reference: &AttemptRef,
@@ -173,7 +173,7 @@ impl Pool {
 
     /// Records a call about an attempt that is not current, and returns
     /// the refusal.
-    async fn not_current(
+    pub(super) async fn not_current(
         &self,
         machine: &Machine,
         action: &str,
@@ -194,7 +194,7 @@ impl Pool {
 
     /// The kind of refusal for `error`: an older start of the agent opens
     /// a new session, anything else kills and forgets the attempt.
-    fn kind_of(error: &NotCurrent, machine: &Machine) -> PoolRefusalKind {
+    pub(super) fn kind_of(error: &NotCurrent, machine: &Machine) -> PoolRefusalKind {
         match error {
             NotCurrent::OldIncarnation { reference, .. }
                 if reference.incarnation < machine.incarnation =>
