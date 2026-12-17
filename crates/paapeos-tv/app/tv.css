@@ -55,10 +55,10 @@ body {
 .panel, .alert, .line { width: 24rem; min-height: 9.5rem; }
 .alert { border-left: 0.5rem solid var(--degraded); }
 
-.up { color: var(--up); }
-.degraded { color: var(--degraded); }
-.down { color: var(--down); }
-.unknown { color: var(--unknown); }
+.up, .item p.up { color: var(--up); }
+.degraded, .item p.degraded { color: var(--degraded); }
+.down, .item p.down { color: var(--down); }
+.unknown, .item p.unknown { color: var(--unknown); }
 
 .headline h1 { font-size: 2.4rem; color: var(--ink); }
 .headline .facts { display: flex; gap: 2.4rem; margin-top: 0.6rem; color: var(--ink); }
