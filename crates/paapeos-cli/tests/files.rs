@@ -209,3 +209,30 @@ async fn someone_elses_folder_is_not_found_for_a_person_and_an_operator() {
     assert_eq!(hostile.unwrap_err().exit_code(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_or_a_drive_in_a_name_reads_nothing_of_the_file() {
+    // On Windows `notes.txt::$DATA` is the file itself and `notes.txt:s` a
+    // stream of it: neither is a file of the folder. Elsewhere they are
+    // names that are not there. Either way: not found.
+    let dir = scratch("streams");
+    let url = serve(&dir).await;
+    let config = dir.join("config.toml");
+    for place in [
+        "ana-files:docs/notes.txt::$DATA",
+        "ana-files:docs/notes.txt:hidden",
+        "ana-files:docs::$INDEX_ALLOCATION",
+    ] {
+        let out = dir.join("out.bin");
+        let got = run(
+            &url,
+            ANA,
+            &["files", "get", place, "-o", out.to_str().unwrap()],
+            &config,
+        )
+        .await;
+        assert_eq!(got.unwrap_err().exit_code(), 4, "{place}");
+        assert!(!out.exists(), "{place} wrote a file");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
