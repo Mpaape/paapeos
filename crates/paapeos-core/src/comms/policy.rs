@@ -53,7 +53,15 @@ pub struct CommsSettings {
     /// Which events of the bus become messages, and for whom:
     /// `[[comms.events]]`.
     pub events: Vec<EventRule>,
+    /// How many days the outbox keeps a message once every delivery of it
+    /// has settled (delivered, merged into a digest, or dead); 0 keeps
+    /// everything. What is still on its way, or uncertain and waiting for
+    /// an operator, is never removed, however old.
+    pub outbox_days: u64,
 }
+
+/// The most days `outbox_days` may say: ten years.
+pub const OUTBOX_DAYS_MAX: u64 = 3650;
 
 /// One rule turning events of the bus into messages: every event of these
 /// topics becomes a message of this kind and priority to each recipient.
@@ -109,7 +117,27 @@ impl Default for CommsSettings {
             retry: RetrySettings::default(),
             dedup_seconds: 86_400,
             events: Vec::new(),
+            outbox_days: 30,
         }
+    }
+}
+
+impl CommsSettings {
+    /// Before when, at `now`, a settled message may be removed; `None`
+    /// when the outbox keeps everything.
+    ///
+    /// ```
+    /// use paapeos_core::comms::CommsSettings;
+    ///
+    /// let settings = CommsSettings::default();
+    /// assert_eq!(settings.outbox_days, 30);
+    /// assert_eq!(settings.prune_before(40 * 86_400), Some(10 * 86_400));
+    /// let keep = CommsSettings { outbox_days: 0, ..CommsSettings::default() };
+    /// assert_eq!(keep.prune_before(40 * 86_400), None);
+    /// ```
+    #[must_use]
+    pub fn prune_before(&self, now: u64) -> Option<u64> {
+        (self.outbox_days > 0).then(|| now.saturating_sub(self.outbox_days.saturating_mul(86_400)))
     }
 }
 
@@ -522,6 +550,11 @@ impl CommsSettings {
     ///
     /// A sentence naming the first key that is wrong.
     pub fn validate(&self) -> Result<(), String> {
+        if self.outbox_days > OUTBOX_DAYS_MAX {
+            return Err(format!(
+                "[comms] outbox_days is at most {OUTBOX_DAYS_MAX} (0 keeps everything)"
+            ));
+        }
         for (name, channel) in &self.channels {
             if !valid_name(name) {
                 return Err(format!(

@@ -35,7 +35,7 @@ mod worker;
 
 pub use centre::CentreChannel;
 pub use relay::EventRelay;
-pub use worker::TickReport;
+pub use worker::{TickReport, PRUNE_BATCH};
 
 use paapeos_core::api::comms::{
     ChannelList, ChannelStatus, CommsRefusal, CommsRefusalKind, MessageSummary, OutboxEntry,
