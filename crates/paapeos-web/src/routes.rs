@@ -5,6 +5,7 @@
 use crate::controllers::{
     actions, api, apps, comms, device, mcp, pages, pool, session, sso, system,
 };
+use crate::shell;
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::model::Module;
@@ -756,6 +757,35 @@ pub fn catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "GET",
+            "/api/v1/shell/prefs",
+            Api,
+            "The caller's own shell preferences: theme, own themes, arrangement (ADR 27)",
+            || get(shell::get_prefs),
+        ),
+        route(
+            "PUT",
+            "/api/v1/shell/prefs",
+            Api,
+            "Replace the caller's shell preferences, read strictly by the core",
+            || put(shell::put_prefs),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/shell/themes",
+            Api,
+            "The built-in shell themes, accents and wallpapers",
+            || get(shell::themes),
+        ),
+        route(
+            "POST",
+            "/api/v1/shell/themes/check",
+            Api,
+            "Read a theme document, apply an accent or base, fix it if asked, and answer its contrast",
+            || post(shell::check),
+        ),
+        route(
             "POST",
             "/api/v1/ui/open",
             Api,
@@ -961,6 +991,20 @@ pub fn catalog() -> Vec<Route> {
             Mcp,
             "Model Context Protocol over HTTP: one JSON-RPC message per request",
             || post(mcp::post),
+        ),
+        route(
+            "GET",
+            "/shell/theme.css",
+            Page,
+            "The caller's shell theme as style variables",
+            || get(shell::theme_stylesheet),
+        ),
+        route(
+            "GET",
+            "/shell/wallpapers/{file}",
+            System,
+            "A built-in wallpaper of the shell, drawn as SVG",
+            || get(shell::wallpaper),
         ),
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)

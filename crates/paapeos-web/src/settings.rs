@@ -31,6 +31,10 @@ pub struct ServerSettings {
     /// client is; any other request is taken to come from the address that
     /// opened the connection. Empty by default: nothing is trusted.
     pub trusted_proxies: Vec<std::net::IpAddr>,
+    /// The visual shell (a desktop and a phone drawn from the API) at
+    /// `/shell`, and its routes. Off by default: the current interface stays
+    /// as it is, and every shell route answers 404.
+    pub shell: bool,
 }
 
 impl ServerSettings {
@@ -74,6 +78,7 @@ impl Default for ServerSettings {
             deadline_seconds: 3,
             public_url: None,
             trusted_proxies: Vec::new(),
+            shell: false,
         }
     }
 }
@@ -97,6 +102,12 @@ mod tests {
             parse("deadline_seconds = 0\n").unwrap().deadline(),
             std::time::Duration::from_secs(1)
         );
+    }
+
+    #[test]
+    fn the_shell_is_off_unless_asked_for() {
+        assert!(!parse("").unwrap().shell);
+        assert!(parse("shell = true\n").unwrap().shell);
     }
 
     #[test]

@@ -1,0 +1,332 @@
+//! The visual shell (ADR 27): a desktop and a phone drawn from the API,
+//! at `/shell`, behind `[server] shell`, which is off by default so the
+//! current interface stays as it is.
+//!
+//! The server draws what it can in Rust: the page itself, the theme as a
+//! stylesheet of variables computed by the core, the wallpapers as SVG. The
+//! browser script (`/shell/assets/shell.js`) only does what interaction
+//! needs, and reads everything else from the API: sections, module screens
+//! (`/api/v1/ui/{module}`), places (`/api/v1/ui/open`), commands
+//! (`/api/v1/commands`), notifications and events.
+//!
+//! The only data the shell keeps of its own is each person's preferences
+//! (their theme and the arrangement of their home screen), checked by the
+//! core and kept by the server.
+
+pub(crate) mod wallpapers;
+
+use crate::auth::Caller;
+use crate::Shared;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use paapeos_core::model::Principal;
+use paapeos_core::presentation::palette::Rgb;
+use paapeos_core::shell::prefs::{Prefs, PrefsError};
+use paapeos_core::shell::theme::{self, Base, Theme, ThemeError, WallpaperName};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+/// Whether the shell is on.
+pub(crate) fn enabled(state: &Shared) -> bool {
+    state.server.shell
+}
+
+fn off() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "the visual shell is off: set shell = true in [server]" })),
+    )
+        .into_response()
+}
+
+fn refused(status: StatusCode, error: &str, code: &str, field: Option<&str>) -> Response {
+    (
+        status,
+        Json(json!({ "error": error, "code": code, "field": field })),
+    )
+        .into_response()
+}
+
+fn theme_refused(error: &ThemeError) -> Response {
+    refused(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        &error.to_string(),
+        error.code(),
+        error.field(),
+    )
+}
+
+fn prefs_refused(error: &PrefsError) -> Response {
+    match error {
+        PrefsError::Theme { error, .. } => theme_refused(error),
+        other => refused(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &other.to_string(),
+            "prefs",
+            None,
+        ),
+    }
+}
+
+/// The person calling, if it is one.
+fn person(caller: &Caller) -> Option<&Principal> {
+    caller.principal.as_ref().filter(|_| caller.is_person())
+}
+
+/// What `caller` keeps; the defaults for nobody, or without a store.
+pub(crate) async fn prefs_of(state: &Shared, caller: &Caller) -> (Prefs, bool) {
+    let (Some(who), Some(shell)) = (person(caller), state.service.shell()) else {
+        return (Prefs::default(), false);
+    };
+    match shell.load(&who.name).await {
+        Ok(prefs) => (prefs, true),
+        Err(_) => (Prefs::default(), false),
+    }
+}
+
+/// `GET /api/v1/shell/prefs`: the caller's own preferences.
+pub(crate) async fn get_prefs(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if !enabled(&state) {
+        return off();
+    }
+    let Some(who) = person(&caller) else {
+        return refused(
+            StatusCode::UNAUTHORIZED,
+            "only a person who signed in keeps preferences",
+            "nobody",
+            None,
+        );
+    };
+    let Some(shell) = state.service.shell() else {
+        return Json(Prefs::default().to_value()).into_response();
+    };
+    match shell.load(&who.name).await {
+        Ok(prefs) => Json(prefs.to_value()).into_response(),
+        Err(error) => refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &error.to_string(),
+            "store",
+            None,
+        ),
+    }
+}
+
+/// `PUT /api/v1/shell/prefs`: replaces the caller's preferences with the
+/// document sent, read by the core as untrusted.
+pub(crate) async fn put_prefs(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !enabled(&state) {
+        return off();
+    }
+    let who = match crate::controllers::pool::person(&caller, &headers) {
+        Ok(who) => who,
+        Err(response) => return response,
+    };
+    let Some(shell) = state.service.shell() else {
+        return refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this server keeps no preferences",
+            "store",
+            None,
+        );
+    };
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "the preferences are not UTF-8",
+            "prefs",
+            None,
+        );
+    };
+    match shell.replace(&who.name, text).await {
+        Ok(prefs) => Json(prefs.to_value()).into_response(),
+        Err(paapeos_app::shell::ShellError::Invalid(error)) => prefs_refused(&error),
+        Err(error) => refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &error.to_string(),
+            "store",
+            None,
+        ),
+    }
+}
+
+/// `GET /api/v1/shell/themes`: the built-in themes, the accents and the
+/// wallpapers a person chooses from.
+pub(crate) async fn themes(State(state): State<Shared>) -> Response {
+    if !enabled(&state) {
+        return off();
+    }
+    let built_in: Vec<Value> = theme::BUILT_IN_IDS
+        .iter()
+        .filter_map(|id| theme::builtin(id).map(|t| json!({ "id": id, "doc": t.to_value() })))
+        .collect();
+    let accents: Vec<Value> = theme::accents()
+        .into_iter()
+        .map(|(id, colour)| json!({ "id": id, "color": colour.to_string() }))
+        .collect();
+    let wallpapers: Vec<&str> = WallpaperName::ALL.iter().map(|w| w.slug()).collect();
+    Json(json!({ "built_in": built_in, "accents": accents, "wallpapers": wallpapers }))
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct CheckRequest {
+    theme: Value,
+    #[serde(default)]
+    accent: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    fix: bool,
+}
+
+/// A theme as JSON with what the editor shows of it: its style variables
+/// and the contrast of each pair.
+pub(crate) fn checked(theme: &Theme) -> Value {
+    let variables: Map<String, Value> = theme
+        .variables()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), Value::String(value)))
+        .collect();
+    let contrast: Vec<Value> = theme::measure(theme)
+        .into_iter()
+        .map(|m| {
+            json!({
+                "pair": pair_slug(m.pair),
+                "ratio": (m.ratio * 100.0).round() / 100.0,
+                "passes": m.passes(),
+            })
+        })
+        .collect();
+    json!({
+        "theme": theme.to_value(),
+        "variables": variables,
+        "passes": theme::failures(theme).is_empty(),
+        "contrast": contrast,
+    })
+}
+
+pub(crate) fn pair_slug(pair: theme::Pair) -> &'static str {
+    match pair {
+        theme::Pair::Text => "text",
+        theme::Pair::TextSecondary => "text_secondary",
+        theme::Pair::AccentText => "accent_text",
+        theme::Pair::OnAccent => "on_accent",
+        theme::Pair::TextOnWallpaper => "text_on_wallpaper",
+    }
+}
+
+/// `POST /api/v1/shell/themes/check`: reads a theme document as the core
+/// does, applies an accent or a base when asked (the four colours that go
+/// with an accent come from it), fixes it when asked, and answers the
+/// theme with its variables and contrast. Nothing is kept.
+pub(crate) async fn check(State(state): State<Shared>, body: Bytes) -> Response {
+    if !enabled(&state) {
+        return off();
+    }
+    if body.len() > theme::TEXT_MAX * 2 {
+        return theme_refused(&ThemeError::TooLarge);
+    }
+    let request: CheckRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(_) => return theme_refused(&ThemeError::NotJson),
+    };
+    let mut theme = match Theme::from_value(&request.theme) {
+        Ok(theme) => theme,
+        Err(error) => return theme_refused(&error),
+    };
+    if let Some(base) = request.base.as_deref() {
+        let base = match base {
+            "light" => Base::Light,
+            "dark" => Base::Dark,
+            _ => {
+                return theme_refused(&ThemeError::OneOf {
+                    field: "base".into(),
+                    allowed: "light, dark".into(),
+                })
+            }
+        };
+        theme::set_base(&mut theme, base);
+    }
+    if let Some(accent) = request.accent.as_deref() {
+        match Rgb::parse(accent).filter(|_| accent.starts_with('#') && accent.len() == 7) {
+            Some(colour) => theme::set_accent(&mut theme, colour),
+            None => return theme_refused(&ThemeError::Colour("accent".into())),
+        }
+    }
+    if request.fix {
+        theme = theme::fix(&theme);
+    }
+    Json(checked(&theme)).into_response()
+}
+
+fn css_block(theme: &Theme) -> String {
+    let mut out = String::new();
+    for (name, value) in theme.variables() {
+        out.push_str(name);
+        out.push(':');
+        out.push_str(&value);
+        out.push(';');
+    }
+    out
+}
+
+/// The stylesheet of a person's theme: the variables of the theme they
+/// chose, and in `auto` those of the night theme when the device prefers
+/// dark.
+pub(crate) fn theme_css(prefs: &Prefs) -> String {
+    let day = prefs.effective(false);
+    let mut out = format!(":root{{{}}}\n", css_block(&day));
+    if prefs.theme == "auto" {
+        let night = prefs.effective(true);
+        out.push_str(&format!(
+            "@media (prefers-color-scheme: dark){{:root{{{}}}}}\n",
+            css_block(&night)
+        ));
+    }
+    out
+}
+
+/// `GET /shell/theme.css`: the caller's theme as style variables.
+pub(crate) async fn theme_stylesheet(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (prefs, _) = prefs_of(&state, &caller).await;
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        theme_css(&prefs),
+    )
+        .into_response()
+}
+
+/// `GET /shell/wallpapers/{file}`: a built-in wallpaper, as SVG.
+pub(crate) async fn wallpaper(State(state): State<Shared>, Path(file): Path<String>) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match wallpapers::from_file(&file) {
+        Some((name, dark)) => (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            wallpapers::svg(name, dark),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}

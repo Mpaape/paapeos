@@ -172,6 +172,21 @@ A screen built for a caller who may act carries commands: a button in a table ce
 
 The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
 
+### Visual shell
+
+Only while `[server] shell = true` (off by default); otherwise every route here answers `404`. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/shell/prefs` | api | read | The caller's own shell preferences: theme, own themes, arrangement (ADR 27) |
+| `PUT` | `/api/v1/shell/prefs` | api | act | Replace the caller's shell preferences, read strictly by the core |
+| `GET` | `/api/v1/shell/themes` | api | read | The built-in shell themes, accents and wallpapers |
+| `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
+| `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
+| `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
+
+`PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme", "accent"?, "base"?, "fix"?}` and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
+
 ### Communications
 
 `[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409), `unroutable` (422) or `too_many` (429: each caller may send, test or retry 10 times a minute, refusals included; only the first attempt over the limit is audited). See [ADR 18](../adr/0018-communications.md).
