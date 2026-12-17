@@ -559,7 +559,8 @@ Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0
 | `house_domains` | list of strings | `[]` | The house's domains (`home.example.org`): names under them are the house's. What an internal authority's name constraints are judged against. |
 | `house_networks` | list of networks | `[]` | The house's networks (`192.0.2.0/24`). Inside them is the house; applying `house` lets only them in. Without any, no reach is applied. |
 | `vpn_networks` | list of networks | `[]` | The addresses the house's VPN gives devices (`100.64.0.0/10`), also let in for a service declared `vpn`. |
-| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list. Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. |
+| `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
+| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list. Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
 | `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
 
 ## `[context]`

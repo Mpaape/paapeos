@@ -112,7 +112,14 @@ systems":
   that says so when the system has none paapeOS knows.
 
 The page is public, because a device that does not trust the house yet
-cannot sign in comfortably; it gives only public certificate data.
+cannot sign in comfortably; it gives only public certificate data, drawn
+as one card like the sign-in page, without the lab's navigation. The
+public routes read the issuers alone (cached), never ask a service.
+
+`paapeos trust` records each authority it installs in the user's data
+directory; `remove` takes out every recorded one and only those, showing
+their fingerprints first. The file macOS and Windows read before trusting
+it is created new, in a directory only its user can read.
 
 **6. The chicken and the egg.** A device that does not trust the
 authority fetches it over a connection it cannot verify, so someone on
@@ -121,8 +128,9 @@ otherwise. The page shows the authority's SHA-256 fingerprint, as text
 and as a QR code, to compare through another channel: the Certificates
 page of a device that is already signed in, or `paapeos trust status` on
 a trusted machine. `paapeos trust install` fetches the certificate, then
-asks the signed-in session for its fingerprint, and refuses when they
-differ; it then shows the fingerprint and asks the person to confirm it
+asks the signed-in session for its fingerprint (only over verified
+`https`: over plain `http` the answer proves nothing), and refuses when
+they differ; it then shows the fingerprint and asks the person to confirm it
 (or takes `--fingerprint`). The threat model says what remains: a
 person who confirms without comparing is not protected.
 
@@ -168,17 +176,29 @@ never as staying in the house, and the summary says how many.
 in the catalog (ADR 23), refused unless `[exposure] apply = true`, for
 operators, confirmed, throttled and audited before and after. Through an
 `ReachEnforcer` port; the first adapter writes a cluster's
-`NetworkPolicy` (traffic to the service's pods only from the house's
-networks and the ingress controller) and the ingress allow-list
-annotation. It:
+`NetworkPolicy` (traffic to the service's own ports only from the house's
+networks, the ingress controller's namespace, the service's own namespace
+and those of `[exposure] allow_namespaces`) and ingress-nginx's
+allow-list annotation, marked as paapeOS's. It:
 
-1. shows the exact change first (a dry run answers the objects as they
-   would be written, and the current ones);
-2. applies it, remembering the objects as they were;
-3. checks that what had to keep working still answers: the service's
-   address and paapeOS's own, from the house;
-4. undoes by itself, putting every object back as it was, when one
-   check fails, and records `undone` with the failed check.
+1. refuses before anything is shown when paapeOS's own address
+   (`[server] public_url`) is not known, the reach is wider than the one
+   declared, the declarations or the routes cannot be read, the proxy is
+   not ingress-nginx, an allow-list or a policy is there that paapeOS did
+   not write (it never changes or removes one), an ingress leads to
+   several services or a service is behind several ingresses, or the
+   service's pods use the machine's network;
+2. shows the exact change first (a dry run answers the objects as they
+   would be written, and the current ones), and who loses access;
+3. asks each check once before writing, then keeps the change in the
+   store, and writes it, in a task of its own: a caller that gives up does
+   not stop the check or the undo;
+4. checks that what had to keep working still answers: the service's
+   address and paapeOS's own, from the house. A server error, no answer,
+   or a 401, 403 or 404 that was not there before counts as broken;
+5. undoes by itself, putting every object back as it was, when one
+   check fails, and records `undone` with the failed check. A change a
+   stopped server left unchecked is put back at its next start.
 
 **11. The proxy trap.** An address allow-list on a proxy is only as good
 as the address it sees. Behind a load balancer that rewrites the source
@@ -225,8 +245,10 @@ English, Spanish and Portuguese.
 - The trust page is public; the fingerprint is its defence.
 - No ACME client in paapeOS in this version: it would need credentials
   for each DNS provider, which belong to the certificate controller.
-- Only the cluster has an enforcer; other proxies are observed, not
-  changed.
+- Only the cluster has an enforcer, and only ingress-nginx's allow-list
+  is written; other proxies are observed, not changed, and their
+  annotations narrow nothing.
+- An apply needs `[server] public_url`, to check paapeOS still answers.
 
 ## Consequences
 

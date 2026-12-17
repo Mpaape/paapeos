@@ -71,11 +71,32 @@ paapeos security apply wiki
 ```
 
 paapeOS shows the exact change first: a `NetworkPolicy` named
-`paapeos-reach-<service>` that lets in the house's networks and the
-ingress controller's namespace, and the ingress's allow-list annotation,
-each as it is and as it would be. After you agree it writes them, checks
-that the service and paapeOS itself still answer, and puts everything
-back by itself when one does not.
+`paapeos-reach-<service>` that lets the house's networks, the ingress
+controller's namespace and the service's own namespace reach the
+service's own ports, and ingress-nginx's allow-list annotation, each as
+it is and as it would be, and who loses access. Namespaces that must keep
+reaching the service (a metrics scraper, a tunnel's connector) go in
+`[exposure] allow_namespaces`. After you agree it writes them, checks
+that the service and paapeOS itself still answer as they did before (a
+new 401, 403 or 404 counts as broken), and puts everything back by itself
+when one does not, even if your command gave up waiting; a change left
+unchecked when the server stopped is put back at its next start.
+
+It refuses, before anything is written, when:
+
+- `[server] public_url` is not set: it could not check that paapeOS
+  still answers;
+- the reach is wider than the one declared: declare it first;
+- the declarations, or the routes in front of the service, cannot be
+  read;
+- the proxy is not ingress-nginx (its allow-list annotation means
+  nothing to Traefik and others, so paapeOS does not count it either);
+- an allow-list or a network policy is there that you wrote: paapeOS
+  never changes or removes one it did not write;
+- an ingress leads to several services, or the service is behind several
+  ingresses;
+- the service's pods use the machine's network (`hostNetwork`), which a
+  network policy does not cover.
 
 ### The proxy trap
 

@@ -110,5 +110,9 @@ approve this device's sign-in, or `paapeos trust status`).
 `paapeos trust install` refuses by itself when the fingerprint differs
 from the one your signed-in session gives, and asks you to confirm it.
 
-To take it out again: `paapeos trust remove`, or remove the profile or
-the certificate in the system's settings.
+`paapeos trust` remembers what it installed (in your data directory);
+`paapeos trust remove` takes out exactly those, showing each fingerprint
+first, and never one it did not install. Over plain `http` a signed-in
+session confirms nothing: compare the fingerprint yourself. To take one
+out by hand, remove the profile or the certificate in the system's
+settings.
