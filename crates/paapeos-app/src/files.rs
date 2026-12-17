@@ -192,7 +192,7 @@ impl OpenFile {
     /// # Errors
     ///
     /// [`FilesRefusalKind::Failed`] when the source fails, or the file
-    /// changed size since it was opened (a half-written file is not served
+    /// changed size or date since it was opened (a half-written file is not served
     /// as if it were whole); `NotFound` when it is gone or now leads out of
     /// its root.
     pub async fn chunk(&self, offset: u64, length: usize) -> Result<Vec<u8>, FilesRefusal> {
@@ -210,7 +210,11 @@ impl OpenFile {
         )
         .await
         .map_err(|error| failed(&error))?;
-        if chunk.size != self.size {
+        let rewritten = match (&chunk.modified, &self.item.entry.modified) {
+            (Some(now), Some(then)) => now != then,
+            _ => false,
+        };
+        if chunk.size != self.size || rewritten {
             return Err(FilesRefusal::new(
                 FilesRefusalKind::Failed,
                 "the file changed while it was read",

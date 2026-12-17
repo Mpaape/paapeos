@@ -19,6 +19,8 @@ struct Memory {
     /// The size a read reports grows by this much each time (a file being
     /// written).
     growing: bool,
+    /// Past the first piece, the file reads as written again, same size.
+    rewritten: bool,
 }
 
 impl Memory {
@@ -53,7 +55,11 @@ impl FileLibrary for Memory {
     async fn item(&self, path: &RelPath) -> ProviderResult<Entry> {
         self.check()?;
         if let Some(bytes) = self.files.get(path.as_str()) {
-            return Ok(Entry::file(path.clone(), bytes.len() as u64, None));
+            return Ok(Entry::file(
+                path.clone(),
+                bytes.len() as u64,
+                Some("2026-12-17T10:00:00Z".into()),
+            ));
         }
         if self.is_folder(path) {
             return Ok(Entry::folder(path.clone(), None));
@@ -94,10 +100,15 @@ impl FileLibrary for Memory {
         let start = usize::try_from(offset).unwrap().min(bytes.len());
         let end = (start + length.min(CHUNK_MAX)).min(bytes.len());
         let size = bytes.len() as u64 + if self.growing && offset > 0 { 1 } else { 0 };
+        let modified = if self.rewritten && offset > 0 {
+            "2026-12-17T10:00:01Z"
+        } else {
+            "2026-12-17T10:00:00Z"
+        };
         Ok(Chunk {
             bytes: bytes[start..end].to_vec(),
             size,
-            modified: None,
+            modified: Some(modified.into()),
         })
     }
 }
@@ -502,4 +513,26 @@ async fn a_read_nobody_takes_gives_its_place_up() {
     assert_eq!(fresh.chunk(0, 5).await.unwrap(), b"hello");
     let stale = held[0].chunk(0, 5).await;
     assert_eq!(stale.unwrap_err().kind, FilesRefusalKind::Failed);
+}
+
+#[tokio::test]
+async fn a_file_written_again_with_the_same_size_is_not_served_mixed() {
+    let rewritten = Memory {
+        rewritten: true,
+        ..Memory::with(&[("doc.txt", b"version one\n")])
+    };
+    let service = service_with(vec![source(
+        "ana-files",
+        Holder::Person("ana".into()),
+        rewritten,
+    )]);
+    let file = service
+        .file_open(&who("ana", Role::Member), "ana-files", "doc.txt")
+        .await
+        .unwrap();
+    assert_eq!(file.chunk(0, 4).await.unwrap(), b"vers");
+    assert_eq!(
+        file.chunk(4, 4).await.unwrap_err().kind,
+        FilesRefusalKind::Failed
+    );
 }
