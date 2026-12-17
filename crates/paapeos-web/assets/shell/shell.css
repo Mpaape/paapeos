@@ -395,3 +395,33 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile .wls{grid-template-columns:repeat(4,1fr)}#os.mobile .wl{width:100%}
 .swt.outra input{width:44px;height:44px}
 .fl.cc input[type=color]{flex:none;width:52px}
+
+/* ---------- edit mode: at rest nothing of this shows ---------- */
+.bt{height:44px;display:flex;align-items:center;gap:7px;padding:0 12px;border-radius:calc(11px*var(--r,1));font-weight:700}
+.bt svg{width:16px;height:16px}
+#b-done i{width:20px;height:20px;border-radius:50%;background:var(--acc);color:var(--on-acc);display:grid;place-items:center}
+#b-done i svg{width:12px;height:12px}
+#os.desktop .bt:hover{background:var(--hover)}
+#os.edit .mv>.rm:not([hidden]){display:block;position:absolute;z-index:3;width:22px;height:22px;border-radius:50%;background:rgb(var(--surf)/.96);box-shadow:0 1px 4px rgba(8,28,36,.38);left:2px;top:2px;cursor:pointer}
+.rm::before{content:"";position:absolute;left:6px;right:6px;top:9.8px;height:2.4px;border-radius:2px;background:var(--ink)}
+.rm::after{content:"";position:absolute;inset:-4px}
+@keyframes boia{0%,100%{transform:translateY(1px) rotate(-1deg)}50%{transform:translateY(-2px) rotate(1deg)}}
+#os.edit .mv.wobble>.ic,#os.edit .mv.wobble>.pile{animation:boia 2.8s ease-in-out infinite}
+#os.edit .mv.wobble[data-i="1"]>*{animation-delay:-.4s}#os.edit .mv.wobble[data-i="2"]>*{animation-delay:-.8s}#os.edit .mv.wobble[data-i="3"]>*{animation-delay:-1.2s}
+#os.edit .mv.wobble[data-i="4"]>*{animation-delay:-1.6s}#os.edit .mv.wobble[data-i="5"]>*{animation-delay:-2s}#os.edit .mv.wobble[data-i="6"]>*{animation-delay:-2.4s}
+#os.edit .mv{cursor:grab}
+#os.edit .mv.held{opacity:.35}
+#os.dragging,#os.dragging *{cursor:grabbing}
+.ghost{position:fixed;left:0;top:0;z-index:98;pointer-events:none;will-change:transform}
+.ghost .ic,.ghost .pile{--s:60px;transform:scale(1.12) rotate(-3deg);filter:drop-shadow(0 16px 14px rgba(8,28,36,.4))}
+.into::before{content:"";position:absolute;left:50%;top:50%;width:96px;height:96px;margin:-48px 0 0 -48px;border-radius:50%;pointer-events:none;background:radial-gradient(closest-side,color-mix(in srgb,var(--acc-hi) 60%,transparent),transparent)}
+.stn{display:block;width:100%;min-height:44px;text-align:center;font-size:14px;font-weight:700;color:var(--ink);border-radius:calc(10px*var(--r,1));background:var(--fill)}
+.cm{position:absolute;min-width:240px;max-height:60vh;overflow:auto}
+.ren{position:absolute;width:240px}
+@media (prefers-reduced-motion:reduce){#os.edit .mv.wobble>*{animation:none!important}}
+#os[data-motion="none"].edit .mv.wobble>*{animation:none!important}
+#os a{-webkit-user-drag:none}
+.bb,.bt{flex:none}
+#os.mobile #b-new span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#os.mobile .bt{padding:0 10px;min-width:44px;justify-content:center}
+.ly.away{opacity:0;pointer-events:none}

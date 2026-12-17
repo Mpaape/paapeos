@@ -193,6 +193,20 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
         ("health_unknown", "shell.health.unknown"),
         ("confirm", "shell.confirm"),
         ("cancel", "action.cancel"),
+        ("new_group", "shell.new_group"),
+        ("pin", "shell.pin"),
+        ("unpin", "shell.unpin"),
+        ("move_to", "shell.move_to"),
+        ("hide", "shell.hide"),
+        ("show", "shell.show"),
+        ("rename", "shell.rename"),
+        ("delete_group", "shell.delete_group"),
+        ("move_left", "shell.move_left"),
+        ("move_right", "shell.move_right"),
+        ("editing", "shell.editing"),
+        ("dock_full", "shell.dock_full"),
+        ("page_full", "shell.page_full"),
+        ("edit_home", "shell.edit_home"),
         ("done", "shell.done"),
         ("no_session", "shell.no_session"),
         ("services", "shell.services"),
@@ -300,7 +314,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                         button class="bb" id="b-brand" aria-label=(tx.t("shell.menu")) aria-haspopup="menu" aria-expanded="false" { (line("mark")) }
                         span id="appname" {}
                         span class="sp" {}
-                        button id="b-done" hidden { i { (line("check")) } span { (tx.t("shell.close")) } }
+                        button id="b-new" class="bt" hidden { (line("plus")) span { (tx.t("shell.new_group")) } }
+                        button id="b-done" class="bt" hidden { i { (line("check")) } span { (tx.t("shell.done")) } }
                         button class="bb" id="b-search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /" { (line("search")) }
                         button class="bb" id="b-health" aria-label=(health_label) aria-haspopup="dialog" { (icons::health(health)) }
                         button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }

@@ -108,3 +108,25 @@ copy) or from a document you paste, shows a live preview with the contrast
 of each pair, fixes what cannot be read, exports the document and saves it.
 The browser computes nothing: the server reads every value through the core
 and sends back the variables to draw.
+
+## Arranging the home screen
+
+Nothing moves by itself: you arrange the home screen in edit mode, from the
+system menu, search, Settings or a long press on an icon. Drag a group to
+reorder it or to another page; drag an app into a group, into the dock or
+out of it. Every move can also be made from the icon's menu (Shift F10, or
+a right click), so the keyboard and a screen reader reach all of it. "New
+group" adds a group of your own, its name is edited in place, "−" hides an
+app from the home screen (it stays in All apps), and Done or Esc leaves.
+
+Each change is kept at once on the server, for you alone, and the server
+draws the home again; the core keeps the limits (six groups a page, four
+apps in the dock). Settings > Home screen and Dock puts it back as it came.
+
+## Who sees what
+
+The shell draws only what the person signed in may see (ADR 22): sections
+and installed apps outside their audience are not drawn, and the
+registry, the web apps, Services and the lab's health are for viewers and
+operators. A member of the household sees their sections, keeps their own
+arrangement and theme, and sees the health of their own apps.

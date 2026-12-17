@@ -237,7 +237,7 @@
       remember(entry.key);
       closeLayer(false);
       if (entry.kind === 'app') activate(entry.el, from);
-      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); const r = phone() ? b : $(`#dock [data-group="${CSS.escape(entry.key.slice(6))}"]`); openGroup(entry.key.slice(6), r || b || from); }
+      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); const r = phone() ? b : $(`#dock [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), r || b || from); }
       else action(entry.id, from);
     }
   }
@@ -447,7 +447,7 @@
     const sys = t.closest('[data-sys]');
     const app = t.closest('a[data-open]');
     if (SHELL.editing && SHELL.editing() && SHELL.editClick && SHELL.editClick(e)) return;
-    if (group && !t.closest('.ly')) { e.preventDefault(); dropHint(); openGroup(group.dataset.group, group); return; }
+    if (group && !t.closest('.ly')) { e.preventDefault(); dropHint(); SHELL.openGroup(group.dataset.group, group); return; }
     if (sys) { e.preventDefault(); dropHint(); if (sys.dataset.sys === 'launcher') openLauncher(sys); else openSearch(sys); return; }
     if (app) {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
@@ -509,7 +509,7 @@
     if (SHELL.back) SHELL.back();
   });
 
-  Object.assign(SHELL, { h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, fmt });
+  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, fmt });
   fit();
   syncMotion();
 })();
@@ -880,6 +880,7 @@
   S.services = from => S.open('services', null, from);
   if (location.hash === '#settings') setTimeout(() => S.open('settings', null, $('#b-brand')), 0);
   S.window = { show, screen, paint, closeWin, W, focusWin, makeWin };
+  S.dockMark = dockMark;
   /* the dock: an open app's icon brings its window back */
   $('#dock').addEventListener('click', e => {
     const d = e.target.closest('.di[data-key]');
@@ -1094,4 +1095,297 @@
       if (ok) location.reload();
     });
   }
+})();
+
+/* ---------- edit mode: the person arranges the home screen ----------
+   Nothing moves by itself. Every change is sent at once to the server, which
+   checks it and keeps it; the home is then drawn again by the server. Every
+   drag has an alternative in the icon's menu, for the keyboard and screen readers. */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.h) return;
+  const { h, $, $$, T } = S;
+  const os = $('#os');
+  let ED = false;
+  S.editing = () => ED;
+
+  /* the arrangement as it is drawn now: what the person sees is what is kept */
+  function current() {
+    const a = JSON.parse(JSON.stringify(S.prefs().arrangement || {}));
+    a.pages = $$('#pages .pg').map(pg => $$('[data-group]', pg).map(g => g.dataset.group));
+    a.dock = $$('#dock > .di.mv[data-key]').map(d => d.dataset.key);
+    for (const k of ['groups', 'hidden']) a[k] = a[k] || [];
+    for (const k of ['names', 'places', 'order']) a[k] = a[k] || {};
+    return a;
+  }
+  const groupItems = id => { const t = document.getElementById('group-' + id); return t ? [...t.content.querySelectorAll('[data-key]')].map(x => x.dataset.key) : []; };
+  async function change(fn) {
+    const a = current();
+    if (fn(a) === false) return;
+    if (await S.savePrefs(p => { p.arrangement = a; })) await redraw();
+  }
+  S.change = change;
+
+  /* the server draws the home again; the shell swaps it in */
+  async function redraw() {
+    const r = await fetch('/shell', { credentials: 'same-origin', headers: { accept: 'text/html' } }).catch(() => null);
+    if (!r || !r.ok) return;
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    for (const sel of ['#pages', '#dock']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
+    $$('template[id^="group-"], template#launcher').forEach(t => t.remove());
+    const anchor = $('#launcher-anchor') || $('#layers');
+    doc.querySelectorAll('template[id^="group-"], template#launcher').forEach(t => $('#os').append(document.adoptNode(t)));
+    if (S.dockMark) S.dockMark();
+    if (S.drawDots) S.drawDots();
+    mark();
+    void anchor;
+  }
+  function mark() {
+    $$('#dock .mv, #pages .mv, #layers .pop .mv').forEach((el, i) => {
+      el.classList.toggle('wobble', ED);
+      if (ED) el.setAttribute('aria-describedby', 'ed-help'); else el.removeAttribute('aria-describedby');
+      const rm = el.querySelector('.rm');
+      if (rm) rm.hidden = !ED || (el.dataset.group && !el.dataset.group.startsWith('own:'));
+      el.dataset.i = i % 7;
+    });
+  }
+
+  function enter() {
+    if (!S.DATA.kept) { S.toast(T.not_kept); return; }
+    ED = true;
+    os.classList.add('edit');
+    $('#b-done').hidden = false; $('#b-new').hidden = false;
+    if (S.closeLayer) S.closeLayer(false);
+    S.say(T.editing);
+    mark();
+    $('#b-done').focus();
+  }
+  function exit() {
+    ED = false;
+    os.classList.remove('edit');
+    $('#b-done').hidden = true; $('#b-new').hidden = true;
+    mark();
+  }
+  S.edit = enter;
+  $('#b-done').addEventListener('click', exit);
+  $('#b-new').addEventListener('click', () => change(a => {
+    let n = 1; while (a.groups.some(g => g.id === 'own:' + n)) n++;
+    a.groups.push({ id: 'own:' + n, name: T.new_group });
+    const last = a.pages[a.pages.length - 1];
+    if (!last || last.length >= 6) a.pages.push(['own:' + n]); else last.push('own:' + n);
+  }));
+  const prevEscape = S.escape;
+  S.escape = e => { if (ED) { exit(); return; } if (prevEscape) prevEscape(e); };
+
+  /* ---------- what an icon can do, also without dragging ---------- */
+  function groupsList() { return $$('#pages [data-group]').map(g => ({ id: g.dataset.group, name: g.querySelector('.nm').textContent })); }
+  function menuFor(el) {
+    const key = el.dataset.key, gid = el.dataset.group;
+    const items = [];
+    const add = (label, fn) => items.push([label, fn]);
+    if (key) {
+      if (!ED) add(T.open, () => S.activate(el, el));
+      const a = S.prefs().arrangement || {};
+      const docked = $$('#dock > .di.mv[data-key]').some(d => d.dataset.key === key);
+      if (docked) add(T.unpin, () => change(x => { x.dock = x.dock.filter(k => k !== key); }));
+      else add(T.pin, () => change(x => { if (x.dock.length >= 4) { S.toast(T.dock_full); return false; } x.dock.push(key); }));
+      const hidden = (a.hidden || []).includes(key);
+      add(hidden ? T.show : T.hide, () => change(x => { x.hidden = hidden ? x.hidden.filter(k => k !== key) : [...x.hidden, key]; }));
+      for (const g of groupsList()) add(`${T.move_to} ${g.name}`, () => change(x => { x.places[key] = g.id; x.hidden = x.hidden.filter(k => k !== key); }));
+    }
+    if (gid) {
+      add(T.move_left, () => change(x => shift(x, gid, -1)));
+      add(T.move_right, () => change(x => shift(x, gid, 1)));
+      add(T.rename, () => rename(gid));
+      if (gid.startsWith('own:')) add(T.delete_group, () => change(x => dropGroup(x, gid)));
+    }
+    if (!ED) add(T.edit_home, enter);
+    return items;
+  }
+  function shift(a, gid, by) {
+    const flat = a.pages.flat(), i = flat.indexOf(gid), j = i + by;
+    if (i < 0 || j < 0 || j >= flat.length) return false;
+    const sizes = a.pages.map(p => p.length);
+    [flat[i], flat[j]] = [flat[j], flat[i]];
+    let k = 0; a.pages = sizes.map(n => flat.slice(k, k += n));
+  }
+  function dropGroup(a, gid) {
+    a.groups = a.groups.filter(g => g.id !== gid);
+    a.pages = a.pages.map(p => p.filter(x => x !== gid)).filter(p => p.length);
+    for (const [k, v] of Object.entries(a.places)) if (v === gid) delete a.places[k];
+    delete a.names[gid]; delete a.order[gid];
+  }
+  function rename(gid) {
+    const b = $(`#pages [data-group="${CSS.escape(gid)}"]`);
+    const name = b ? b.querySelector('.nm').textContent : '';
+    const input = h('input', { class: 'stn', value: name, maxlength: 24, 'aria-label': T.rename });
+    const box = S.layer('menu glass ren', h('div', {}, input), b || $('#b-done'), { label: T.rename });
+    const r = (b || $('#b-done')).getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left - 60)) + 'px'; box.style.top = Math.max(50, r.top - 70) + 'px';
+    input.focus(); input.select();
+    input.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const v = input.value.trim();
+      S.closeLayer();
+      if (v) change(x => { if (x.groups.some(g => g.id === gid)) x.groups = x.groups.map(g => g.id === gid ? { id: gid, name: v } : g); else x.names[gid] = v; });
+    });
+  }
+  function openMenu(el) {
+    const items = menuFor(el);
+    const box = S.layer('menu glass cm', h('div', { role: 'menu' }, items.map(([label, fn]) => {
+      const b = h('button', { role: 'menuitem' }, label);
+      b.addEventListener('click', () => { S.closeLayer(false); fn(); });
+      return b;
+    })), el, { role: 'presentation' });
+    const r = el.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left)) + 'px';
+    box.style.top = Math.max(50, Math.min(innerHeight - box.offsetHeight - 10, r.bottom + 6)) + 'px';
+    const list = $$('[role="menuitem"]', box);
+    box.addEventListener('keydown', e => { const i = list.indexOf(document.activeElement); if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); } });
+    list[0].focus();
+  }
+  os.addEventListener('contextmenu', e => {
+    const el = e.target.closest('[data-key].gi, [data-key].di, [data-group].hi, [data-group].rail');
+    if (!el) return;
+    e.preventDefault();
+    openMenu(el);
+  });
+  /* in edit mode a tap on "−" hides or unpins; a tap on an icon opens its menu */
+  S.editClick = e => {
+    const rm = e.target.closest('.rm');
+    const el = e.target.closest('.mv');
+    if (!el || e.target.closest('.ly .menu')) return false;
+    if (Date.now() - dropped < 300) { e.preventDefault(); return true; }
+    if (rm && el.dataset.key) {
+      e.preventDefault();
+      const key = el.dataset.key, inDock = !!el.closest('#dock');
+      change(x => { if (inDock) x.dock = x.dock.filter(k => k !== key); else x.hidden = [...x.hidden, key]; });
+      return true;
+    }
+    if (rm && el.dataset.group && el.dataset.group.startsWith('own:')) { e.preventDefault(); change(x => dropGroup(x, el.dataset.group)); return true; }
+    if (el.dataset.key) { e.preventDefault(); openMenu(el); return true; }
+    return false;
+  };
+
+  /* ---------- dragging: mouse and pen by pointer, touch by a long press ---------- */
+  let DR = null, dropped = 0;
+  function begin(el, x, y) {
+    const ic = el.querySelector('.ic, .pile');
+    if (!ic) return;
+    const ghost = h('div', { class: 'ghost', 'aria-hidden': 'true' }, ic.cloneNode(true));
+    document.body.append(ghost);
+    DR = { el, ghost, key: el.dataset.key, group: el.dataset.group, from: el.closest('#dock') ? 'dock' : el.closest('.pop') ? 'pop' : el.closest('.lp') ? 'launcher' : 'home', popGroup: S.openGroupId };
+    el.classList.add('held');
+    os.classList.add('dragging');
+    /* from a group or All apps the destination is the home: get the layer out of the way */
+    /* (kept in the page, so a touch that began in it keeps arriving) */
+    if (DR.from === 'pop' || DR.from === 'launcher') $$('#layers .ly').forEach(l => l.classList.add('away'));
+    move(x, y);
+  }
+  function move(x, y) {
+    if (!DR) return;
+    DR.ghost.style.transform = `translate(${x - 30}px,${y - 30}px)`;
+    const t = target(x, y);
+    $$('.into').forEach(n => n.classList.remove('into'));
+    if (t && t.el) t.el.classList.add('into');
+  }
+  function target(x, y) {
+    DR.ghost.hidden = true;
+    const under = document.elementFromPoint(x, y);
+    DR.ghost.hidden = false;
+    if (!under) return null;
+    const group = under.closest('#pages [data-group], #dock [data-group]');
+    if (group) return { kind: 'group', el: group, id: group.dataset.group };
+    const docked = under.closest('#dock > .di.mv[data-key]');
+    if (docked) return { kind: 'dock', el: docked, before: docked.dataset.key };
+    if (under.closest('#dock')) return { kind: 'dock', el: null, before: null };
+    const page = under.closest('#pages .pg');
+    if (page) return { kind: 'page', el: null, page: $$('#pages .pg').indexOf(page) };
+    return { kind: 'wall', el: null };
+  }
+  function finish(x, y) {
+    if (!DR) return;
+    const t = target(x, y);
+    const d = DR; DR = null;
+    d.ghost.remove(); d.el.classList.remove('held'); os.classList.remove('dragging');
+    if (d.from === 'pop' || d.from === 'launcher') S.closeLayer(false);
+    $$('.into').forEach(n => n.classList.remove('into'));
+    dropped = Date.now();
+    if (!t) return;
+    if (d.key) {
+      if (t.kind === 'group') return change(a => { a.places[d.key] = t.id; a.hidden = a.hidden.filter(k => k !== d.key); if (d.from === 'dock') a.dock = a.dock.filter(k => k !== d.key); });
+      if (t.kind === 'dock') return change(a => {
+        const rest = a.dock.filter(k => k !== d.key);
+        if (rest.length >= 4) { S.toast(T.dock_full); return false; }
+        const i = t.before ? rest.indexOf(t.before) : -1;
+        rest.splice(i < 0 ? rest.length : i, 0, d.key); a.dock = rest;
+      });
+      if (d.from === 'dock') return change(a => { a.dock = a.dock.filter(k => k !== d.key); });
+      return;
+    }
+    if (d.group) {
+      if (t.kind === 'group' && t.id !== d.group) return change(a => {
+        a.pages = a.pages.map(p => p.filter(g => g !== d.group));
+        const pi = a.pages.findIndex(p => p.includes(t.id));
+        const page = a.pages[pi];
+        page.splice(page.indexOf(t.id), 0, d.group);
+        if (page.length > 6) { const extra = page.pop(); (a.pages[pi + 1] = a.pages[pi + 1] || []).unshift(extra); }
+        a.pages = a.pages.filter(p => p.length);
+      });
+      if (t.kind === 'page') return change(a => {
+        const to = Math.min(t.page, a.pages.length - 1);
+        a.pages = a.pages.map(p => p.filter(g => g !== d.group));
+        if ((a.pages[to] || []).length >= 6) { S.toast(T.page_full); return false; }
+        (a.pages[to] = a.pages[to] || []).push(d.group);
+        a.pages = a.pages.filter(p => p.length);
+      });
+    }
+  }
+  const draggable = el => ED && el && (el.dataset.key || el.dataset.group) && el.matches('.mv, .lp .gi');
+  /* mouse and pen */
+  os.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    const el = e.target.closest('.mv, .lp .gi');
+    if (!draggable(el) || e.target.closest('.rm')) return;
+    e.preventDefault(); /* no native link drag: the shell moves it */
+    const x0 = e.clientX, y0 = e.clientY;
+    const mv = ev => { if (!DR && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) begin(el, ev.clientX, ev.clientY); else move(ev.clientX, ev.clientY); };
+    const up = ev => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (DR) finish(ev.clientX, ev.clientY); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+  /* touch: hold still for a moment, then drag; scrolling before that stays a scroll,
+     so an app found below the fold of All apps is dragged out after scrolling */
+  let hold = null;
+  os.addEventListener('touchstart', e => {
+    const el = e.target.closest('.mv, .lp .gi');
+    if (!el || (!ED && !el.matches('.mv')) || e.target.closest('.rm')) return;
+    const t = e.touches[0], x0 = t.clientX, y0 = t.clientY;
+    clearTimeout(hold && hold.timer);
+    hold = { el, x0, y0, timer: setTimeout(() => { if (!ED) enter(); if (ED) begin(el, hold.x0, hold.y0); }, 420) };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (DR) { e.preventDefault(); move(t.clientX, t.clientY); return; }
+    if (hold && Math.hypot(t.clientX - hold.x0, t.clientY - hold.y0) > 8) { clearTimeout(hold.timer); hold = null; }
+  }, { passive: false });
+  document.addEventListener('touchend', e => {
+    if (hold) { clearTimeout(hold.timer); hold = null; }
+    if (DR) { const t = e.changedTouches[0]; finish(t.clientX, t.clientY); }
+  });
+  /* renaming in place: the title of an open group is a field in edit mode */
+  const prevOpen = S.openGroup;
+  S.openGroup = (id, from) => {
+    S.openGroupId = id;
+    prevOpen(id, from);
+    if (!ED) return;
+    mark();
+    const title = $('#layers .pop h2');
+    if (!title) return;
+    const input = h('input', { class: 'stn', value: title.textContent, maxlength: 24, 'aria-label': T.rename });
+    title.replaceWith(input);
+    input.addEventListener('change', () => { const v = input.value.trim(); if (v) change(x => { if (x.groups.some(g => g.id === id)) x.groups = x.groups.map(g => g.id === id ? { id, name: v } : g); else x.names[id] = v; }); });
+  };
+  /* keep the description the screen reader hears in edit mode */
+  if (!$('#ed-help')) $('#os').append(h('span', { id: 'ed-help', class: 'vh' }, T.editing));
 })();
