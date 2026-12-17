@@ -5,6 +5,7 @@ mod commands;
 mod comms;
 mod error;
 mod home;
+mod messages;
 mod pool;
 mod types;
 

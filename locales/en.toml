@@ -1059,3 +1059,9 @@
 "messages.encrypted_detail" = "paapeOS does not implement end-to-end encryption yet, so it shows no message of this conversation and does not reply to it. Read it in your Matrix app."
 "messages.encrypted_message" = "Encrypted message"
 "messages.other_message" = "(not text)"
+
+# Messages, command line (ADR 26)
+"cli.messages.read" = "Marked read"
+"cli.messages.sent" = "Sent"
+"cli.messages.no_text" = "Say what to send with --text or --text-file."
+"cli.confirm.reply" = "Send this reply to {conversation}, as you? [y/N] "

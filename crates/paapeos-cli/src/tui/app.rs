@@ -43,17 +43,20 @@ pub enum Tab {
 pub enum Place {
     /// The smart home.
     Home,
+    /// The reader's own messages.
+    Messages,
 }
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 1] = [Place::Home];
+    pub const ALL: [Place; 2] = [Place::Home, Place::Messages];
 
     /// Its slug, as `paapeos tui` takes it, and its command.
     #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
             Place::Home => "home",
+            Place::Messages => "messages",
         }
     }
 
@@ -62,6 +65,7 @@ impl Place {
     pub fn name_key(self) -> &'static str {
         match self {
             Place::Home => "home.title",
+            Place::Messages => "messages.title",
         }
     }
 
@@ -70,6 +74,7 @@ impl Place {
     pub fn ui_path(self) -> &'static str {
         match self {
             Place::Home => "api/v1/home/ui",
+            Place::Messages => "api/v1/messages/ui",
         }
     }
 }

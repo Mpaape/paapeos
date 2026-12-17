@@ -100,6 +100,10 @@ own notifications.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. Operators; audited. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. Operators; audited. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. Operators; audited. |
+| `messages` | My messages | `GET /api/v1/messages`: the token's own person's inboxes only, marked untrusted. |
+| `messages_thread` | Read a conversation | `GET /api/v1/messages/{inbox}/thread`: `inbox`, `conversation`. Marked untrusted; nothing of an encrypted conversation. |
+| `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
+| `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
 | `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
 
 Running an app's own action is not an MCP tool: an action changes something

@@ -198,6 +198,19 @@ refusal `403`; a server that failed `502`; too many attempts `429` with
 | `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
 | `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited |
 
+### Messages
+
+A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), shown only to the person each names (`options.person` of its service), operators included; a declared section with the id `messages` shows them before its apps. Every route needs a person's token or session in every mode. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`: not one of the caller's inboxes or conversations, whether it exists for someone else is not said), `400` (`invalid`), `409` (`encrypted`: paapeOS does not implement end-to-end encryption, so it neither shows nor answers an encrypted conversation), `429` (`too_many`), `502` (`failed`). Replies and marks are audited as `messages.reply` and `messages.read` with the inbox's id only. Messages are never in `/api/v1/context`, the event log or a capability an app can be granted.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/messages` | api | act | The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26) |
+| `GET` | `/api/v1/messages/ui` | api | act | The caller's own messages as a screen of generic blocks, translated |
+| `GET` | `/api/v1/messages/{inbox}/thread` | api | act | One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one |
+| `GET` | `/api/v1/messages/{inbox}/thread/ui` | api | act | One conversation of the caller's inbox (?conversation=) as a screen |
+| `POST` | `/api/v1/messages/{inbox}/read` | api | act | Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content |
+| `POST` | `/api/v1/messages/{inbox}/reply` | api | act | Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |

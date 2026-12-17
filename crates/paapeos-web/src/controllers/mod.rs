@@ -8,6 +8,7 @@ pub(crate) mod comms;
 pub(crate) mod device;
 pub(crate) mod home;
 pub(crate) mod mcp;
+pub(crate) mod messages;
 pub(crate) mod pages;
 pub(crate) mod pool;
 pub(crate) mod session;

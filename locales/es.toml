@@ -1059,3 +1059,9 @@
 "messages.encrypted_detail" = "paapeOS aún no implementa el cifrado de extremo a extremo, así que no muestra mensajes de esta conversación ni responde en ella. Léela en tu aplicación de Matrix."
 "messages.encrypted_message" = "Mensaje cifrado"
 "messages.other_message" = "(no es texto)"
+
+# Messages, command line (ADR 26)
+"cli.messages.read" = "Marcada como leída"
+"cli.messages.sent" = "Enviado"
+"cli.messages.no_text" = "Indica qué enviar con --text o --text-file."
+"cli.confirm.reply" = "¿Enviar esta respuesta a {conversation}, como tú? [y/N] "

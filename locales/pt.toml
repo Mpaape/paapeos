@@ -1059,3 +1059,9 @@
 "messages.encrypted_detail" = "O paapeOS ainda não implementa criptografia de ponta a ponta, então não mostra mensagens desta conversa nem responde nela. Leia-a no seu aplicativo Matrix."
 "messages.encrypted_message" = "Mensagem criptografada"
 "messages.other_message" = "(não é texto)"
+
+# Messages, command line (ADR 26)
+"cli.messages.read" = "Marcada como lida"
+"cli.messages.sent" = "Enviada"
+"cli.messages.no_text" = "Diga o que enviar com --text ou --text-file."
+"cli.confirm.reply" = "Enviar esta resposta para {conversation}, como você? [y/N] "

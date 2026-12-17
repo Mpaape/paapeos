@@ -263,6 +263,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<HomeCommand>,
     },
+    /// Your own messages: what is unread, one conversation, marking read
+    /// and replying. Nobody else's, whatever their role.
+    Messages {
+        /// What to do; nothing to list your conversations.
+        #[command(subcommand)]
+        command: Option<MessagesCommand>,
+    },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
         /// What to do; nothing to list them.
@@ -579,6 +586,44 @@ pub struct GrantArgs {
     /// of an app served over HTTP is read by the server).
     #[arg(long = "grant-all")]
     pub all: bool,
+}
+
+/// What `paapeos messages` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum MessagesCommand {
+    /// The newest messages of one conversation.
+    Show {
+        /// The inbox's id, as `paapeos messages` lists it.
+        inbox: String,
+        /// The conversation's id.
+        conversation: String,
+    },
+    /// Mark a conversation read, up to a message or its newest.
+    Read {
+        /// The inbox's id.
+        inbox: String,
+        /// The conversation's id.
+        conversation: String,
+        /// The newest message read.
+        #[arg(long)]
+        message: Option<String>,
+    },
+    /// Reply in a conversation, as you. Refused in an encrypted one.
+    Reply {
+        /// The inbox's id.
+        inbox: String,
+        /// The conversation's id.
+        conversation: String,
+        /// What to send.
+        #[arg(long, required_unless_present = "text_file")]
+        text: Option<String>,
+        /// A file holding what to send.
+        #[arg(long, conflicts_with = "text")]
+        text_file: Option<std::path::PathBuf>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos home` does.

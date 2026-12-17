@@ -3,7 +3,7 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, home, mcp, pages, pool, session, sso, system,
+    actions, api, apps, comms, device, home, mcp, messages, pages, pool, session, sso, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -828,6 +828,54 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited",
             || post(home::act),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages",
+            Api,
+            "The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26)",
+            || get(messages::list),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/ui",
+            Api,
+            "The caller's own messages as a screen of generic blocks, translated",
+            || get(messages::list_ui),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/{inbox}/thread",
+            Api,
+            "One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one",
+            || get(messages::thread),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/{inbox}/thread/ui",
+            Api,
+            "One conversation of the caller's inbox (?conversation=) as a screen",
+            || get(messages::thread_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/messages/{inbox}/read",
+            Api,
+            "Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content",
+            || post(messages::read),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/messages/{inbox}/reply",
+            Api,
+            "Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content",
+            || post(messages::reply),
         )
         .with(Access::Act),
         route(

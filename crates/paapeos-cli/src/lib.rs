@@ -6,6 +6,7 @@ pub mod commands;
 pub mod comms;
 pub mod config;
 pub mod home;
+pub mod messages;
 pub mod parity;
 pub mod pool;
 pub mod render;

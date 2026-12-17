@@ -63,6 +63,9 @@ const COMMS: &str = "no screen yet; paapeos comms, which asks first before it se
 /// Why acting on the home is a command only.
 const HOME_ACT: &str = "the interface only reads the home; paapeos home act acts, and asks first for what opens the house";
 
+/// Why one conversation is a command only.
+const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -430,6 +433,32 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/home", "home", Tui::Module("home")),
     entry("GET", "/api/v1/home/ui", "home", Tui::Module("home")),
     entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
+    entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
+    entry("GET", "/api/v1/messages/ui", "messages", Tui::Module("messages")),
+    entry(
+        "GET",
+        "/api/v1/messages/{inbox}/thread",
+        "messages show",
+        Tui::Gap(MESSAGES),
+    ),
+    entry(
+        "GET",
+        "/api/v1/messages/{inbox}/thread/ui",
+        "messages show",
+        Tui::Gap(MESSAGES),
+    ),
+    entry(
+        "POST",
+        "/api/v1/messages/{inbox}/read",
+        "messages read",
+        Tui::Gap(MESSAGES),
+    ),
+    entry(
+        "POST",
+        "/api/v1/messages/{inbox}/reply",
+        "messages reply",
+        Tui::Gap(MESSAGES),
+    ),
     entry(
         "POST",
         "/api/v1/pool/enrolments",
