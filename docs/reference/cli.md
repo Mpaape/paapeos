@@ -150,7 +150,7 @@ The audit log, newest first: who did what, to what, when, through which front en
 
 ### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study] [--reason TEXT]`
 
-Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos or study decks (ADR 31), nothing by default; only you, signed in as yourself, can grant what is yours. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos, study decks or files (ADR 31, 36), nothing by default; only you, signed in as yourself, can grant what is yours. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
 
 ### `paapeos agents list`
 

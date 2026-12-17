@@ -1,0 +1,417 @@
+//! Files (ADR 36): each person's folders and the folders shared with them,
+//! read only.
+//!
+//! A source is shown only to the person it belongs to, or to one of the
+//! people it is shared with, as [`Asker::owner`] with [`Own::Files`] names
+//! them: a person of any role reads theirs, an operator reads nobody
+//! else's, a program reads only with a grant of `files` from its person, a
+//! machine and nobody read none. A source the caller may not read answers
+//! exactly as one that does not exist.
+//!
+//! Every call to a source runs under the time limit. Reading content holds
+//! one of [`READS_MAX`] permits for as long as the file is read. Nothing
+//! here is cached across callers, logged, audited or published.
+
+use crate::Service;
+use paapeos_core::files::{
+    self, sniff, Content, FileRoot, FileSearch, FileSource, FilesRefusal, FilesRefusalKind,
+    FilesView, Folder, Found, Item, RelPath, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
+    SEARCH_DEPTH, SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT, SNIFF_LEN,
+};
+use paapeos_core::people::{Asker, Own};
+use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::Section;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// The permits to read content, shared by every request of a server.
+#[derive(Debug, Clone)]
+pub struct Reads(Arc<Semaphore>);
+
+impl Default for Reads {
+    fn default() -> Reads {
+        Reads(Arc::new(Semaphore::new(READS_MAX)))
+    }
+}
+
+/// What a source's failure says to the caller: never a path.
+fn failed(error: &ProviderError) -> FilesRefusal {
+    match error {
+        ProviderError::NotFound(_) => FilesRefusal::not_found(),
+        other => FilesRefusal::new(FilesRefusalKind::Failed, other.to_string()),
+    }
+}
+
+/// `call` under `limit`.
+async fn timed<T>(
+    limit: Duration,
+    call: impl std::future::Future<Output = ProviderResult<T>>,
+) -> ProviderResult<T> {
+    match tokio::time::timeout(limit, call).await {
+        Ok(result) => result,
+        Err(_) => Err(ProviderError::Timeout(
+            "the source did not answer in time".into(),
+        )),
+    }
+}
+
+/// A path the caller sent, checked.
+fn path_of(text: &str) -> Result<RelPath, FilesRefusal> {
+    RelPath::parse(text)
+        .map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why.to_string()))
+}
+
+/// A file opened for the caller: what it is and how it is served, and the
+/// pieces of it, one at a time. It holds a permit to read until dropped.
+pub struct OpenFile {
+    /// The file and how it is served.
+    pub item: Item,
+    /// Its size when it was opened.
+    pub size: u64,
+    source: FileSource,
+    limit: Duration,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl std::fmt::Debug for OpenFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenFile")
+            .field("item", &self.item)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenFile {
+    /// At most `length` bytes (never more than [`CHUNK_MAX`]) from
+    /// `offset`. Empty past the end.
+    ///
+    /// # Errors
+    ///
+    /// [`FilesRefusalKind::Failed`] when the source fails, or the file
+    /// changed size since it was opened (a half-written file is not served
+    /// as if it were whole); `NotFound` when it is gone or now leads out of
+    /// its root.
+    pub async fn chunk(&self, offset: u64, length: usize) -> Result<Vec<u8>, FilesRefusal> {
+        let chunk = timed(
+            self.limit,
+            self.source
+                .library
+                .read(&self.item.entry.path, offset, length.min(CHUNK_MAX)),
+        )
+        .await
+        .map_err(|error| failed(&error))?;
+        if chunk.size != self.size {
+            return Err(FilesRefusal::new(
+                FilesRefusalKind::Failed,
+                "the file changed while it was read",
+            ));
+        }
+        Ok(chunk.bytes)
+    }
+}
+
+impl Service {
+    /// The sources the caller reads: theirs first, then the shared ones.
+    fn file_sources(&self, asker: &Asker) -> Vec<&FileSource> {
+        let Some(person) = asker.owner(Own::Files) else {
+            return Vec::new();
+        };
+        let mut sources: Vec<&FileSource> = self
+            .providers
+            .files
+            .iter()
+            .filter(|source| source.holder.admits(person))
+            .collect();
+        sources.sort_by_key(|source| source.holder.is_shared());
+        sources
+    }
+
+    /// The caller's source `service`, or the same refusal as for one that
+    /// does not exist.
+    fn file_source(&self, asker: &Asker, service: &str) -> Result<FileSource, FilesRefusal> {
+        self.file_sources(asker)
+            .into_iter()
+            .find(|source| source.service == service)
+            .cloned()
+            .ok_or_else(FilesRefusal::not_found)
+    }
+
+    /// The caller's roots, each asked now whether it answers.
+    pub async fn files(&self, asker: &Asker) -> FilesView {
+        let reads = self
+            .file_sources(asker)
+            .into_iter()
+            .map(|source| async move {
+                let top = match timed(self.limit, source.library.item(&RelPath::root())).await {
+                    Ok(entry) => Section::Ready(entry),
+                    Err(error) => Section::Failed(paapeos_core::section::Failure::from(&error)),
+                };
+                FileRoot {
+                    service: source.service.clone(),
+                    name: source.name.clone(),
+                    shared: source.holder.is_shared(),
+                    top,
+                }
+            });
+        FilesView {
+            configured: !self.providers.files.is_empty(),
+            person: asker.owner(Own::Files).map(str::to_string),
+            roots: futures::future::join_all(reads).await,
+        }
+    }
+
+    /// One page of the folder `path` of the caller's source `service`.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` when the source is not the caller's, or there is no such
+    /// folder; `Invalid` for a path that is not one; `Failed` when the
+    /// source did not answer, never an empty folder.
+    pub async fn file_folder(
+        &self,
+        asker: &Asker,
+        service: &str,
+        path: &str,
+        offset: usize,
+        limit: Option<usize>,
+    ) -> Result<Folder, FilesRefusal> {
+        let source = self.file_source(asker, service)?;
+        let path = path_of(path)?;
+        let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
+        let listing = timed(self.limit, source.library.list(&path, offset, limit))
+            .await
+            .map_err(|error| failed(&error))?;
+        Ok(Folder {
+            service: source.service,
+            name: source.name,
+            path,
+            offset,
+            listing,
+        })
+    }
+
+    /// What the entry `path` of the caller's source is, and for a file how
+    /// it is served, read from its first bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_folder`].
+    pub async fn file_item(
+        &self,
+        asker: &Asker,
+        service: &str,
+        path: &str,
+    ) -> Result<Item, FilesRefusal> {
+        let source = self.file_source(asker, service)?;
+        let path = path_of(path)?;
+        self.item_of(&source, &path).await
+    }
+
+    async fn item_of(&self, source: &FileSource, path: &RelPath) -> Result<Item, FilesRefusal> {
+        let entry = timed(self.limit, source.library.item(path))
+            .await
+            .map_err(|error| failed(&error))?;
+        let content = if entry.is_folder() {
+            None
+        } else {
+            let head = timed(self.limit, source.library.read(path, 0, SNIFF_LEN))
+                .await
+                .map_err(|error| failed(&error))?;
+            let whole = head.bytes.len() as u64 >= head.size;
+            let served = sniff(&entry.name, &head.bytes, whole);
+            Some(Content {
+                content_type: served.content_type.to_string(),
+                kind: served.kind,
+                inline: served.inline,
+            })
+        };
+        Ok(Item {
+            service: source.service.clone(),
+            source: source.name.clone(),
+            entry,
+            content,
+        })
+    }
+
+    /// Opens the file `path` of the caller's source to be read a piece at a
+    /// time, holding one of the server's [`READS_MAX`] permits.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_item`]; `NotFound` for a folder; `TooMany` when
+    /// every permit is taken.
+    pub async fn file_open(
+        &self,
+        asker: &Asker,
+        service: &str,
+        path: &str,
+    ) -> Result<OpenFile, FilesRefusal> {
+        let source = self.file_source(asker, service)?;
+        let path = path_of(path)?;
+        let permit = self.file_reads.0.clone().try_acquire_owned().map_err(|_| {
+            FilesRefusal::new(
+                FilesRefusalKind::TooMany,
+                "too many files are being read now; try again in a moment",
+            )
+        })?;
+        let item = self.item_of(&source, &path).await?;
+        let Some(size) = item.entry.size.filter(|_| !item.entry.is_folder()) else {
+            return Err(FilesRefusal::not_found());
+        };
+        Ok(OpenFile {
+            item,
+            size,
+            source,
+            limit: self.limit,
+            _permit: permit,
+        })
+    }
+
+    /// The text of the file `path`, at most `max` bytes, for a reader that
+    /// shows only text (MCP): refused for anything that is not plain text.
+    /// Says whether it was cut.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_open`]; `Invalid` when the file is not text.
+    pub async fn file_text(
+        &self,
+        asker: &Asker,
+        service: &str,
+        path: &str,
+        max: usize,
+    ) -> Result<(Item, String, bool), FilesRefusal> {
+        let open = self.file_open(asker, service, path).await?;
+        let is_text = open
+            .item
+            .content
+            .as_ref()
+            .is_some_and(|content| content.inline && content.kind == files::MediaKind::Text);
+        if !is_text {
+            return Err(FilesRefusal::new(
+                FilesRefusalKind::Invalid,
+                "only a text file can be read here; download it instead",
+            ));
+        }
+        let mut bytes = Vec::new();
+        let want = usize::try_from(open.size).unwrap_or(usize::MAX).min(max);
+        while bytes.len() < want {
+            let chunk = open
+                .chunk(bytes.len() as u64, (want - bytes.len()).min(CHUNK_MAX))
+                .await?;
+            if chunk.is_empty() {
+                break;
+            }
+            bytes.extend(chunk);
+        }
+        bytes.truncate(want);
+        let cut = (bytes.len() as u64) < open.size;
+        // A cut may fall inside a character.
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => {
+                let valid = error.utf8_error().valid_up_to();
+                let mut bytes = error.into_bytes();
+                bytes.truncate(valid);
+                String::from_utf8(bytes).unwrap_or_default()
+            }
+        };
+        Ok((open.item, text, cut))
+    }
+
+    /// What the caller's sources hold whose name contains `query` (case
+    /// ignored), walking each breadth first, at most [`SEARCH_DEPTH`] deep,
+    /// [`SEARCH_VISIT`] entries and [`SEARCH_SECONDS`] seconds in all, and
+    /// [`SEARCH_MAX`] results. Says when it stopped early.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for an empty or too long search.
+    pub async fn file_search(
+        &self,
+        asker: &Asker,
+        query: &str,
+    ) -> Result<FileSearch, FilesRefusal> {
+        let query =
+            files::query(query).map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why))?;
+        let needle = query.to_lowercase();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(SEARCH_SECONDS);
+        let mut found = Vec::new();
+        let mut failed_sources = Vec::new();
+        let mut visited = 0usize;
+        let mut complete = true;
+        'sources: for source in self.file_sources(asker) {
+            let mut queue = std::collections::VecDeque::from([RelPath::root()]);
+            while let Some(folder) = queue.pop_front() {
+                let mut offset = 0;
+                loop {
+                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if left.is_zero() {
+                        complete = false;
+                        break 'sources;
+                    }
+                    let page = match timed(
+                        left.min(self.limit),
+                        source.library.list(&folder, offset, PAGE_MAX),
+                    )
+                    .await
+                    {
+                        Ok(page) => page,
+                        Err(_) if folder.is_root() => {
+                            failed_sources.push(source.service.clone());
+                            complete = false;
+                            break;
+                        }
+                        // A folder that cannot be read is skipped.
+                        Err(_) => {
+                            complete = false;
+                            break;
+                        }
+                    };
+                    if page.truncated {
+                        complete = false;
+                    }
+                    for entry in &page.entries {
+                        visited += 1;
+                        if entry.name.to_lowercase().contains(&needle) {
+                            found.push(Found {
+                                service: source.service.clone(),
+                                entry: entry.clone(),
+                            });
+                            if found.len() >= SEARCH_MAX {
+                                complete = false;
+                                break 'sources;
+                            }
+                        }
+                        if entry.is_folder() {
+                            if entry.path.depth() < SEARCH_DEPTH {
+                                queue.push_back(entry.path.clone());
+                            } else {
+                                complete = false;
+                            }
+                        }
+                        if visited >= SEARCH_VISIT {
+                            complete = false;
+                            break 'sources;
+                        }
+                    }
+                    offset += page.entries.len();
+                    if page.entries.is_empty() || offset >= page.total {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(FileSearch {
+            query,
+            found,
+            complete,
+            failed: failed_sources,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

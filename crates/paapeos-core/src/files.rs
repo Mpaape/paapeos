@@ -45,6 +45,8 @@ pub const SEARCH_DEPTH: usize = 8;
 pub const SEARCH_VISIT: usize = 20_000;
 /// The most results a search returns.
 pub const SEARCH_MAX: usize = 100;
+/// How long a search may walk, in seconds.
+pub const SEARCH_SECONDS: u64 = 10;
 /// The longest search text, in bytes.
 pub const QUERY_MAX: usize = 200;
 /// The most bytes of a text file MCP returns.
@@ -460,3 +462,62 @@ mod tests {
         assert!(!Holder::Person(String::new()).admits(""));
     }
 }
+
+/// What kind of refusal a request for files met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FilesRefusalKind {
+    /// No such source, folder or file of the caller's. Someone else's reads
+    /// the same as one that does not exist.
+    NotFound,
+    /// What was asked is not valid: a path, a search, a page.
+    Invalid,
+    /// Too many files are being read now.
+    TooMany,
+    /// The source did not answer, or failed.
+    Failed,
+    /// A kind this build does not know, sent by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a request for files was refused: `{"error": true, "kind", "message"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesRefusal {
+    /// Always `true`, so a client tells a refusal from an answer.
+    pub error: bool,
+    /// What kind of refusal.
+    pub kind: FilesRefusalKind,
+    /// A sentence for people, which names no path of anyone else's.
+    pub message: String,
+}
+
+impl FilesRefusal {
+    /// A refusal of `kind`.
+    #[must_use]
+    pub fn new(kind: FilesRefusalKind, message: impl Into<String>) -> FilesRefusal {
+        FilesRefusal {
+            error: true,
+            kind,
+            message: message.into(),
+        }
+    }
+
+    /// No such source, folder or file of the caller's.
+    #[must_use]
+    pub fn not_found() -> FilesRefusal {
+        FilesRefusal::new(
+            FilesRefusalKind::NotFound,
+            "no such folder or file of yours",
+        )
+    }
+}
+
+impl std::fmt::Display for FilesRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for FilesRefusal {}
