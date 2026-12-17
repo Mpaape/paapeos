@@ -63,7 +63,23 @@ log is a list of every site every device visited.
    firewall can lock its author out. paapeOS proposes a change as a diff
    and applies it only where the product's API rolls it back by itself
    unless the caller confirms, within a time limit, that the network still
-   works. Where the API cannot, paapeOS reads and does not change.
+   works. Where the API cannot, paapeOS reads and does not change. The
+   first firewall adapter, OPNsense, had such an API (a savepoint, then
+   an apply that rolls back after 60 seconds unless cancelled) until 26.1;
+   26.7, the current release, removed it. So `Firewall` is a read-only
+   port in this release: zones, rules, port forwards, leases and
+   certificates, and what is open to the outside worked out from them in
+   the core (`firewall::exposure`).
+8. **Remote access is off until the owner turns it on.** Enrolling a
+   device gives it a way in from anywhere, so `EnrolDevice` is refused
+   unless `[network] remote_access = true`; revoking is always allowed.
+   The configuration an enrolment gives back (a private key, a
+   pre-authentication key) is returned once in the answer and nowhere
+   else: not stored, logged or audited (`Enrolment`'s `Debug` hides it),
+   and the MCP tool refuses to enrol so it never enters an agent's
+   context. The probe says in plain words why a way in cannot work from
+   outside (no known address, a name that does not resolve, a private
+   address, carrier-grade NAT, an address the internet does not route).
 
 ## Consequences
 
@@ -78,7 +94,13 @@ log is a list of every site every device visited.
   adapter changes it one call at a time, and keeps every rule it does not
   understand where it was.
 - An agent can pause filtering or allow a name for its owner, and can read
-  the state, but it cannot read what anyone browsed.
+  the state, but it cannot read what anyone browsed, nor enrol a device.
+- Headscale's `/api/v1` is frozen in 0.30 and to be removed in 0.33; the
+  adapter will need its `/api/headscale/v0` then. wg-easy calls its API
+  unstable; the adapter is tied to 15.x.
+- A firewall in this release is read only. When a product's API offers a
+  rollback again, changes come as a proposal shown as a diff, applied with
+  confirmation, and rolled back by the product unless confirmed in time.
 
 ## Alternatives
 
@@ -87,6 +109,10 @@ log is a list of every site every device visited.
   which ADR 3 forbids.
 - **Keep a Pi-hole session open.** Fewer requests, but a session held by a
   server that restarts often uses up the Pi-hole's seats.
+- **Firewall changes with a rollback of paapeOS's own** (remember what was
+  changed, undo it when the caller does not confirm). Rejected: if the
+  change cut paapeOS off from the firewall, its undo would never arrive;
+  only the firewall itself can roll back safely.
 - **Show the query log to viewers, or to agents, when it is on.** It is the
   most private data the lab holds; one operator reading it on purpose is the
   only use that needs it.

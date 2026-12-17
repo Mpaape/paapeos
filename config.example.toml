@@ -232,6 +232,16 @@ url = "https://vault.example.internal"
 # username = "admin"
 # endpoint = "vpn.example.org:51820"
 
+# A firewall, read only: what is open to the outside, in plain words, its
+# rules, port forwards, DHCP leases and certificates that end soon.
+# [[services]]
+# id = "edge"
+# adapter = "opnsense"
+# url = "https://192.0.2.1"
+# token_file = "/etc/paapeos/opnsense-apikey.txt"   # the key= and secret= file
+# [services.options]
+# outside = ["wan"]
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"

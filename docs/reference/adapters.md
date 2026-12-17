@@ -26,6 +26,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `pihole` | dns_filter | required | optional, the password or an application password | – |
 | `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
 | `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` |
+| `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -226,6 +227,17 @@ A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet st
 | Enrol | `POST /api/client` `{name, expiresAt: null}`, then `GET /api/client/{id}/configuration`: the WireGuard file with the device's private key, shown once as text and QR code. When the file cannot be read, the new client is deleted again |
 | Revoke | `DELETE /api/client/{id}` |
 | `endpoint` | `host:port` devices dial (the server's WireGuard port); the host of `url` when absent |
+
+## opnsense
+
+An OPNsense firewall, **read only** ([ADR 28](../adr/0028-network-services.md)). Written from docs.opnsense.org/development/api (core, the 26.7 series; checked against the controllers of 26.7.11).
+
+| | |
+|---|---|
+| `token_file` | The API key and secret, as the file OPNsense offers to download (`key=...` and `secret=...` lines) or as `key:secret`; sent as HTTP Basic |
+| Reads | `GET /api/firewall/filter/get_interface_list` (zones), `GET /api/firewall/filter/search_rule` (rules), `GET /api/firewall/d_nat/search_rule` (port forwards, since 26.1; older releases say they have none), `GET /api/kea/leases4/search` (DHCP leases with Kea) and `GET /api/trust/cert/search` (certificates and when they end) |
+| `outside` | The zone ids that face the internet (`["wan"]` when absent). What is open to the outside is every enabled port forward on such a zone and every enabled rule that lets traffic in through it |
+| Changes | None. OPNsense 26.7 removed the filter's savepoint and automatic rollback from its API (`savepoint`, `apply/{revision}`, `cancel_rollback`), so a change paapeOS made would stay even if it cut you off. ADR 28 allows firewall changes only with such a rollback, so this adapter reads and never writes |
 
 ## web
 
