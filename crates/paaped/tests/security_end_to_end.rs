@@ -28,9 +28,34 @@ struct Cluster {
     authority: String,
     policies: Mutex<Map<String, Value>>,
     allow_list: Mutex<Option<String>>,
+    /// Whether the allow-list carries paapeOS's marker.
+    owned: Mutex<bool>,
+    /// The ingress class.
+    class: &'static str,
     breaks: bool,
     broken: Arc<Mutex<bool>>,
     writes: Mutex<Vec<String>>,
+}
+
+impl Cluster {
+    fn ingress(&self) -> Value {
+        let mut annotations = Map::new();
+        if let Some(list) = self.allow_list.lock().unwrap().clone() {
+            annotations.insert(
+                "nginx.ingress.kubernetes.io/whitelist-source-range".into(),
+                json!(list),
+            );
+        }
+        if *self.owned.lock().unwrap() {
+            annotations.insert("paapeos.org/allow-list".into(), json!("managed"));
+        }
+        json!({
+            "metadata": {"namespace": "media", "name": "player", "annotations": annotations},
+            "spec": {"ingressClassName": self.class, "rules": [{"host": "127.0.0.1",
+                "http": {"paths": [{"backend": {"service": {"name": "player"}}}]}}]},
+            "status": {"loadBalancer": {"ingress": [{"ip": "127.0.0.1"}]}}
+        })
+    }
 }
 
 fn list(items: Value) -> Json<Value> {
@@ -55,20 +80,10 @@ async fn kube(
     let policy_prefix = "/apis/networking.k8s.io/v1/namespaces/media/networkpolicies";
     match (method.as_str(), path.as_str()) {
         ("GET", "/apis/networking.k8s.io/v1/ingresses") => {
-            let mut annotations = Map::new();
-            if let Some(list) = cluster.allow_list.lock().unwrap().clone() {
-                annotations.insert(
-                    "nginx.ingress.kubernetes.io/whitelist-source-range".into(),
-                    json!(list),
-                );
-            }
-            list(json!([{
-                "metadata": {"namespace": "media", "name": "player", "annotations": annotations},
-                "spec": {"ingressClassName": "nginx", "rules": [{"host": "127.0.0.1",
-                    "http": {"paths": [{"backend": {"service": {"name": "player"}}}]}}]},
-                "status": {"loadBalancer": {"ingress": [{"ip": "127.0.0.1"}]}}
-            }]))
-            .into_response()
+            list(json!([cluster.ingress()])).into_response()
+        }
+        ("GET", "/apis/networking.k8s.io/v1/namespaces/media/ingresses/player") => {
+            Json(cluster.ingress()).into_response()
         }
         ("GET", "/api/v1/services") => list(json!([{
             "metadata": {"namespace": "ingress", "name": "controller"},
@@ -79,7 +94,8 @@ async fn kube(
         .into_response(),
         ("GET", "/api/v1/namespaces/media/services/player") => Json(json!({
             "metadata": {"namespace": "media", "name": "player"},
-            "spec": {"type": "ClusterIP", "selector": {"app": "player"}}
+            "spec": {"type": "ClusterIP", "selector": {"app": "player"},
+                "ports": [{"port": 80, "targetPort": 8080, "protocol": "TCP"}]}
         }))
         .into_response(),
         ("PATCH", "/apis/networking.k8s.io/v1/namespaces/media/ingresses/player") => {
@@ -89,6 +105,9 @@ async fn kube(
                 )
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            *cluster.owned.lock().unwrap() = body
+                .pointer("/metadata/annotations/paapeos.org~1allow-list")
+                .is_some_and(|v| !v.is_null());
             *cluster.allow_list.lock().unwrap() = value;
             Json(json!({})).into_response()
         }
@@ -204,12 +223,23 @@ struct House {
 }
 
 async fn house(tag: &str, breaks: bool) -> House {
+    house_with(tag, breaks, "nginx", None).await
+}
+
+async fn house_with(
+    tag: &str,
+    breaks: bool,
+    class: &'static str,
+    foreign_list: Option<&str>,
+) -> House {
     let (pem, der) = authority();
     let broken = Arc::new(Mutex::new(false));
     let cluster = Arc::new(Cluster {
         authority: pem,
         policies: Mutex::default(),
-        allow_list: Mutex::default(),
+        allow_list: Mutex::new(foreign_list.map(str::to_string)),
+        owned: Mutex::new(false),
+        class,
         breaks,
         broken: broken.clone(),
         writes: Mutex::default(),
@@ -251,6 +281,7 @@ apply = true
         tag,
         LabOptions {
             extra,
+            public_url: true,
             ..LabOptions::default()
         },
     )
@@ -427,12 +458,25 @@ async fn the_house_is_compared_its_authority_served_and_a_reach_applied() {
         house.cluster.allow_list.lock().unwrap().as_deref(),
         Some("127.0.0.0/8")
     );
-    assert!(house
-        .cluster
-        .policies
-        .lock()
-        .unwrap()
-        .contains_key("paapeos-reach-player"));
+    let policy = house.cluster.policies.lock().unwrap()["paapeos-reach-player"].clone();
+    assert_eq!(
+        policy.pointer("/spec/ingress/0/ports/0/port"),
+        Some(&json!(8080)),
+        "only the service's own port: {policy}"
+    );
+    assert!(*house.cluster.owned.lock().unwrap());
+    // Applied twice, nothing changes: the list is paapeOS's own now.
+    let Called::DryRun(again) = call(
+        &lab.operator,
+        "exposure_apply",
+        json!({"service": "player"}),
+        true,
+    )
+    .await
+    .unwrap() else {
+        panic!("a dry run");
+    };
+    assert!(!again.would_run, "{again:?}");
     let writes = house.cluster.writes.lock().unwrap().clone();
     assert!(
         writes.iter().all(|w| !w.starts_with("SECRET")),
@@ -479,4 +523,50 @@ async fn an_apply_that_breaks_the_service_is_undone_by_itself() {
     assert!(audit
         .iter()
         .any(|e| e.action == "exposure.apply" && matches!(e.outcome, AuditOutcome::Failed(_))));
+}
+
+async fn refused_with(house: &House) -> String {
+    let Called::DryRun(dry) = call(
+        &house.lab.operator,
+        "exposure_apply",
+        json!({"service": "player"}),
+        true,
+    )
+    .await
+    .unwrap() else {
+        panic!("a dry run");
+    };
+    assert!(!dry.would_run, "{dry:?}");
+    dry.reason
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_allow_list_the_owner_wrote_is_never_changed() {
+    let house = house_with("security-foreign", false, "nginx", Some("10.0.0.0/8")).await;
+    assert_eq!(refused_with(&house).await, "not_ours");
+    let refused = call(
+        &house.lab.operator,
+        "exposure_apply",
+        json!({"service": "player", "confirm": true}),
+        false,
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(house.cluster.writes.lock().unwrap().is_empty());
+    assert_eq!(
+        house.cluster.allow_list.lock().unwrap().as_deref(),
+        Some("10.0.0.0/8")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proxy_whose_allow_list_paapeos_cannot_write_is_refused() {
+    let house = house_with("security-traefik", false, "traefik", Some("127.0.0.0/8")).await;
+    // The annotation means nothing to this proxy: it narrows nothing.
+    let view = house.lab.viewer.security().await.unwrap();
+    assert!(view.reach.service("player").unwrap().routes[0]
+        .allow_list
+        .is_empty());
+    assert_eq!(refused_with(&house).await, "proxy_not_supported");
+    assert!(house.cluster.writes.lock().unwrap().is_empty());
 }

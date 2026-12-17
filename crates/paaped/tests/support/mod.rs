@@ -106,6 +106,8 @@ pub struct LabOptions {
     pub clocks: Clocks,
     /// More TOML appended to the configuration (more profiles, say).
     pub extra: String,
+    /// Give `[server] public_url` the lab's own address.
+    pub public_url: bool,
 }
 
 /// A directory removed when dropped.
@@ -210,6 +212,7 @@ impl Lab {
         let text = format!(
             r#"[server]
 listen = "127.0.0.1:{port}"
+{public_url}
 
 [auth]
 mode = "token"
@@ -250,6 +253,11 @@ max_disk_bytes = 1099511627776
 
 {extra}
 "#,
+            public_url = if options.public_url {
+                format!("public_url = \"http://127.0.0.1:{port}\"")
+            } else {
+                String::new()
+            },
             operator = paapeos_web::auth::hash_token(OPERATOR_TOKEN),
             viewer = paapeos_web::auth::hash_token(VIEWER_TOKEN),
             state = toml_string(&dir.path().join("state.redb").display().to_string()),
