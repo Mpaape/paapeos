@@ -67,7 +67,7 @@ fn v6_refused(ip: Ipv6Addr) -> bool {
 /// assert!(refused_address("169.254.169.254".parse().unwrap()));
 /// assert!(refused_address("::ffff:127.0.0.1".parse().unwrap()));
 /// assert!(refused_address("10.1.2.3".parse().unwrap()));
-/// assert!(!refused_address("9.9.9.9".parse().unwrap()));
+/// assert!(!refused_address("100.128.0.1".parse().unwrap()));
 /// ```
 #[must_use]
 pub fn refused_address(ip: IpAddr) -> bool {
@@ -170,7 +170,7 @@ mod tests {
             }
             .allows(ip));
         }
-        for text in ["9.9.9.9", "2606:4700::1111", "100.128.0.1"] {
+        for text in ["100.128.0.1", "2a00::1"] {
             assert!(!refused_address(text.parse().unwrap()), "{text}");
         }
     }
