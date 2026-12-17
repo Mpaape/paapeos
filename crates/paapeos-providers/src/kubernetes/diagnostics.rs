@@ -506,4 +506,124 @@ mod tests {
             Err(ProviderError::Unsupported(_))
         ));
     }
+
+    /// A fake API server with one deployment, its pod, events and log, and
+    /// the requests it got.
+    mod against_a_fake_api {
+        use super::*;
+        use crate::kubernetes::KubernetesSettings;
+        use axum::extract::State;
+        use axum::http::{StatusCode, Uri};
+        use axum::response::{IntoResponse, Response};
+        use std::sync::{Arc, Mutex};
+
+        type Asked = Arc<Mutex<Vec<String>>>;
+
+        async fn api(State(asked): State<Asked>, uri: Uri) -> Response {
+            asked.lock().unwrap().push(uri.to_string());
+            let segments: Vec<&str> = uri.path().trim_matches('/').split('/').collect();
+            match segments.as_slice() {
+                ["apis", "apps", "v1", "namespaces", "web", "deployments", "site"] => {
+                    axum::Json(json!({"spec": {"selector": {"matchLabels": {"app": "site"}}}}))
+                        .into_response()
+                }
+                ["apis", "apps", "v1", "namespaces", _, _, _] => {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+                ["api", "v1", "namespaces", "web", "pods"] => axum::Json(json!({"items": [{
+                    "metadata": {"name": "site-1"},
+                    "spec": {"nodeName": "node-2", "containers": [{"name": "app"}]},
+                    "status": {"phase": "Running", "containerStatuses": [{
+                        "restartCount": 4,
+                        "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+                        "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137}}
+                    }]}
+                }]}))
+                .into_response(),
+                ["api", "v1", "namespaces", "web", "events"] => axum::Json(json!({"items": [{
+                    "involvedObject": {"name": "site-1"}, "type": "Warning", "reason": "BackOff",
+                    "message": "Back-off restarting failed container", "lastTimestamp": "2026-12-14T17:58:01Z", "count": 9
+                }]}))
+                .into_response(),
+                ["api", "v1", "namespaces", "web", "pods", "site-1", "log"] => {
+                    "listening\nout of memory\n".into_response()
+                }
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+
+        async fn serve() -> (Kubernetes, Asked) {
+            let asked: Asked = Arc::default();
+            let app = axum::Router::new().fallback(api).with_state(asked.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let token = std::env::temp_dir().join(format!(
+                "paapeos-k8s-diagnosis-{}-{}",
+                std::process::id(),
+                address.port()
+            ));
+            std::fs::write(&token, "test-token").unwrap();
+            let settings = KubernetesSettings {
+                url: Some(format!("http://{address}")),
+                token_file: Some(token),
+                ..KubernetesSettings::default()
+            };
+            let kubernetes =
+                Kubernetes::from_config(&settings, &crate::http::HttpSettings::default()).unwrap();
+            (kubernetes, asked)
+        }
+
+        #[tokio::test]
+        async fn a_deployment_is_found_and_its_pods_events_and_logs_read() {
+            let (kubernetes, asked) = serve().await;
+            let site = WorkloadRef::new("cluster", "web", "site");
+            let diagnosis = kubernetes.diagnose(&site).await.unwrap();
+            assert_eq!(diagnosis.kind, WorkloadKind::Service);
+            assert_eq!(diagnosis.instances[0].machine.as_deref(), Some("node-2"));
+            assert_eq!(diagnosis.reason(), Some(Reason::OutOfMemory));
+            assert_eq!(diagnosis.events[0].count, 9);
+            let logs = kubernetes
+                .logs(&site, LogLimits::tail(Some(30)))
+                .await
+                .unwrap();
+            assert_eq!(logs[0].instance, "site-1");
+            assert_eq!(logs[0].lines, ["listening", "out of memory"]);
+            let asked = asked.lock().unwrap();
+            assert!(
+                asked
+                    .iter()
+                    .any(|uri| uri.contains("labelSelector=app%3Dsite")),
+                "{asked:?}"
+            );
+            let log = asked.iter().find(|uri| uri.contains("/log")).unwrap();
+            for bound in [
+                "tailLines=30",
+                "limitBytes=",
+                "sinceSeconds=86400",
+                "container=app",
+            ] {
+                assert!(log.contains(bound), "{log}");
+            }
+            assert!(
+                asked.iter().all(|uri| !uri.contains("statefulsets")),
+                "found at the first kind"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_missing_workload_is_not_found_and_a_bad_name_sends_nothing() {
+            let (kubernetes, asked) = serve().await;
+            let gone = kubernetes
+                .diagnose(&WorkloadRef::new("cluster", "web", "gone"))
+                .await;
+            assert!(matches!(gone, Err(ProviderError::NotFound(_))));
+            assert_eq!(asked.lock().unwrap().len(), 3, "one get per kind");
+            let bad = kubernetes
+                .diagnose(&WorkloadRef::new("cluster", "Web", "site"))
+                .await;
+            assert!(matches!(bad, Err(ProviderError::Invalid(_))));
+            assert_eq!(asked.lock().unwrap().len(), 3);
+        }
+    }
 }
