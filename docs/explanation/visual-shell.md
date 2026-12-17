@@ -35,3 +35,34 @@ formula, whether the text of a theme can be read on everything it is drawn
 on, including the wallpaper, and offers to fix it with the least change.
 Cyberpunk and Tokyo Night share their colours with the terminal's themes of
 the same name.
+
+## The home screen
+
+Little information per screen, more one layer at a time:
+
+- **At rest** the screen shows the bar (the paapeOS mark for the system
+  menu, search, one health indicator, notifications, the clock) and the
+  dock. Nothing is written on the wallpaper.
+- **A group** is one icon, the symbol of its subject; it is never fanned
+  into its apps nor drawn over another. Clicking it opens a glass balloon
+  with its apps in a grid: at most eight, then "See all".
+- **Groups are the sections** the server announces. A section holds its own
+  screen (the module, or a declared section's apps), the services of the
+  registry that feed it, the web apps of that category and the apps
+  installed into it. The overview, the apps and the services sections are
+  parts of the shell instead: the health indicator, "All apps" and the
+  Services explorer.
+- **"All apps"** lists everything by function, or A to Z, with a field that
+  filters.
+- **Search** (the magnifier, Ctrl K or `/`) finds apps, groups and actions,
+  grouped by kind, at most eight rows, the best already chosen. Empty, it
+  shows what you opened last and a few suggestions.
+- **Health** is one indicator: a neutral ring with a check when all is well,
+  an amber `!` when something needs attention, a red `×` when something
+  stopped, an empty grey ring when nothing is known. A click shows at most
+  three sentences, each leading to where to look. When the server stops
+  answering, the shell says "No data since HH:MM" instead of showing old
+  data as current.
+- **Real apps keep their logos** (the dashboard-icons collection,
+  Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
+  An icon name the shell does not know is drawn as a neutral shape.

@@ -16,6 +16,14 @@ const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
 
 pub(crate) fn shell_lab(on: bool, open: bool) -> Router {
+    shell_lab_with(on, open, paapeos_core::sections::SectionCatalog::default())
+}
+
+pub(crate) fn shell_lab_with(
+    on: bool,
+    open: bool,
+    sections: paapeos_core::sections::SectionCatalog,
+) -> Router {
     let raw = if open {
         "mode = \"open\"\n".to_string()
     } else {
@@ -46,7 +54,7 @@ pub(crate) fn shell_lab(on: bool, open: bool) -> Router {
             false,
         ),
         i18n: I18n::load().unwrap(),
-        sections: paapeos_core::sections::SectionCatalog::default(),
+        sections,
         version: "test",
     })
 }
@@ -366,4 +374,119 @@ async fn wallpapers_are_svg_and_only_the_known_ones() {
         let answer = call(&lab, "GET", &format!("/shell/wallpapers/{wrong}"), &[], "").await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{wrong}");
     }
+}
+
+fn declared(raw: &str) -> paapeos_core::sections::SectionCatalog {
+    let sections: Vec<paapeos_core::sections::SectionDeclaration> = raw
+        .split("\n\n")
+        .map(|one| toml::from_str(one).unwrap())
+        .collect();
+    paapeos_core::sections::SectionCatalog::new(sections).unwrap()
+}
+
+#[tokio::test]
+async fn the_page_draws_every_section_with_no_code_change() {
+    let lab = shell_lab_with(
+        true,
+        false,
+        declared(
+            "id = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n\n\
+             id = \"study\"\nicon = \"school\"\norder = 95\nnames = { en = \"Study\", es = \"Estudio\", pt = \"Estudo\" }\n\n\
+             id = \"garden\"\nicon = \"plant\"\norder = 96\nnames = { en = \"Garden\", es = \"Jardín\", pt = \"Jardim\" }",
+        ),
+    );
+    let auth = bearer(OPERATOR);
+    let page = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &auth), ("accept-language", "pt")],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    let html = &page.body;
+    for section in paapeos_core::sections::builtin() {
+        let module = section.module.unwrap();
+        let own = matches!(module, Module::Overview | Module::Apps | Module::Services);
+        assert_eq!(
+            html.contains(&format!("data-group=\"{}\"", section.id.as_str())),
+            !own,
+            "{}",
+            section.id.as_str()
+        );
+    }
+    for id in ["finance", "study", "garden"] {
+        assert!(html.contains(&format!("data-group=\"{id}\"")), "{id}");
+    }
+    // Ready icons for the sections to come; an unknown icon is neutral.
+    assert!(html.contains("ic sys g-finance") && html.contains("ic sys g-study"));
+    assert!(html.contains("ic sys g-neutral"));
+    assert!(html.contains("Finanças"));
+    // Nothing of the prototype's example data.
+    for example in [
+        "Tocando agora",
+        "node-1",
+        "nas",
+        "Seerr",
+        "Kavita",
+        "Sonarr",
+        "Hermes",
+    ] {
+        assert!(!html.contains(&format!(">{example}<")), "{example}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_holds_no_inline_script_nor_style() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    let html = &page.body;
+    assert!(!html.contains(" style=") && !html.contains("<style"));
+    assert!(!html.contains(" onclick") && !html.contains("javascript:"));
+    // The only inline script is data, which is never run.
+    assert_eq!(html.matches("<script").count(), 2);
+    assert!(html.contains("<script src=\"/shell/assets/shell.js\" defer>"));
+    assert!(html.contains("<script type=\"application/json\" id=\"shell-data\">"));
+    assert!(page.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .contains("script-src 'self'"));
+    // The script and the logos are served by this server.
+    for path in [
+        "/shell/assets/shell.js",
+        "/shell/assets/shell.css",
+        "/shell/logos/plex.svg",
+    ] {
+        let answer = call(&lab, "GET", path, &[], "").await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}");
+    }
+    assert_eq!(
+        call(&lab, "GET", "/shell/logos/x.svg", &[], "")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&lab, "GET", "/shell/assets/x.js", &[], "")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn names_from_the_configuration_are_text_never_markup() {
+    let lab = shell_lab_with(
+        true,
+        false,
+        declared(
+            "id = \"evil\"\nicon = \"xx\"\norder = 35\nnames = { en = \"<img src=x>\", es = \"a\", pt = \"b\" }",
+        ),
+    );
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(!page.body.contains("<img src=x>"));
+    assert!(page.body.contains("&lt;img src=x&gt;"));
 }

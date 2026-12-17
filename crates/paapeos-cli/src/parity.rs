@@ -57,6 +57,10 @@ const NOTIFICATIONS: &str = "a person's own list, with the command";
 /// Why a route has no command: only an installed app calls it.
 const APP_SECRET: &str = "called by an installed app, with its own secret";
 
+/// Why the visual shell's routes have no command (ADR 27).
+const SHELL: &str =
+    "the visual shell's own: its files, and the preferences of the person signed in to it";
+
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
@@ -516,6 +520,15 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("the web interface's files"),
     ),
+    entry("GET", "/shell", "--", Tui::Gap(SHELL)),
+    entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
+    entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),
+    entry("GET", "/shell/assets/{file}", "--", Tui::Gap(SHELL)),
+    entry("GET", "/shell/logos/{file}", "--", Tui::Gap(SHELL)),
+    entry("GET", "/api/v1/shell/prefs", "--", Tui::Gap(SHELL)),
+    entry("PUT", "/api/v1/shell/prefs", "--", Tui::Gap(SHELL)),
+    entry("GET", "/api/v1/shell/themes", "--", Tui::Gap(SHELL)),
+    entry("POST", "/api/v1/shell/themes/check", "--", Tui::Gap(SHELL)),
     entry(
         "GET",
         "/manifest.webmanifest",

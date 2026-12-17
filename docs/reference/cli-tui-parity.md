@@ -133,6 +133,15 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
+| `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/shell/theme.css` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/shell/wallpapers/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/shell/assets/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/shell/logos/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/api/v1/shell/prefs` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `PUT` | `/api/v1/shell/prefs` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/api/v1/shell/themes` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `POST` | `/api/v1/shell/themes/check` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/manifest.webmanifest` | — | Gap | installs the web interface as an app |
 | `GET` | `/sw.js` | — | Gap | the web interface's service worker |
 | `GET` | `/offline` | — | Gap | the web interface's offline page |

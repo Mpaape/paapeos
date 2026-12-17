@@ -182,8 +182,11 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `PUT` | `/api/v1/shell/prefs` | api | act | Replace the caller's shell preferences, read strictly by the core |
 | `GET` | `/api/v1/shell/themes` | api | read | The built-in shell themes, accents and wallpapers |
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
+| `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
+| `GET` | `/shell/assets/{file}` | system | public | The shell's script and stylesheet |
+| `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme", "accent"?, "base"?, "fix"?}` and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
