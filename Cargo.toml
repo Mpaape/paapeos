@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = [
+    "crates/*",
+    # The adapter of the native widget guide, compiled so the guide cannot rot.
+    "examples/widgets/rss-reader",
+    "examples/widgets/rss-reader/kernel",
+]
 
 [workspace.package]
 version = "0.10.0"

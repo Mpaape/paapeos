@@ -1705,6 +1705,29 @@ name = "paapeos-docs"
 version = "0.10.0"
 
 [[package]]
+name = "paapeos-example-rss-kernel"
+version = "0.10.0"
+dependencies = [
+ "async-trait",
+ "paapeos-core",
+ "serde",
+]
+
+[[package]]
+name = "paapeos-example-rss-reader"
+version = "0.10.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures",
+ "paapeos-example-rss-kernel",
+ "paapeos-providers",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "paapeos-providers"
 version = "0.10.0"
 dependencies = [
