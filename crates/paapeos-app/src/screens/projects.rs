@@ -23,11 +23,13 @@ const CLOSED_MILESTONES: usize = 3;
 /// how many issues are open when it has none.
 fn progress_line(tx: &Texts, summary: &Summary, open: u64) -> String {
     match (&summary.milestone, summary.progress) {
+        // The title last: it is the host's text, and must not be read as
+        // a placeholder of the sentence.
         (Some(milestone), Some(progress)) => tx
             .t("projects.line.progress")
-            .replace("{milestone}", milestone)
             .replace("{done}", &progress.done.to_string())
-            .replace("{total}", &progress.total.to_string()),
+            .replace("{total}", &progress.total.to_string())
+            .replace("{milestone}", milestone),
         (Some(milestone), None) => tx
             .t("projects.line.unknown")
             .replace("{milestone}", milestone),
@@ -736,6 +738,20 @@ mod tests {
                     ..
                 }
             ));
+        });
+    }
+
+    #[test]
+    fn a_milestone_named_like_a_placeholder_is_shown_as_it_is() {
+        let mut odd = read();
+        odd.milestones.items[0].title = "{done} of {total} {milestone}".into();
+        with(Lang::En, |tx| {
+            let project = Project::from_read(odd, DECISION_LABEL);
+            assert!(
+                line(tx, &project).starts_with("{done} of {total} {milestone}: 3 of 8 done"),
+                "{}",
+                line(tx, &project)
+            );
         });
     }
 
