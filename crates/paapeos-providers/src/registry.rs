@@ -8,6 +8,7 @@
 use crate::alertmanager::Alertmanager;
 use crate::arr::{Arr, Flavour};
 use crate::dns::UdpDns;
+use crate::firefly::Firefly;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
 use crate::http::{self, HttpSettings};
@@ -22,8 +23,8 @@ use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
-    VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
+    DownloadProvider, FinanceProvider, MachineProvider, MediaProvider, ModelProvider, Providers,
+    RequestProvider, VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -71,6 +72,8 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// Accounts and balances of a personal finance manager.
+    pub finance: Option<Arc<dyn FinanceProvider>>,
 }
 
 impl Plug {
@@ -89,6 +92,7 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::Finance, self.finance.is_some()),
         ];
         present
             .into_iter()
@@ -243,6 +247,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "firefly-iii",
+        summary: "Accounts and balances of a Firefly III personal finance manager (sensitive)",
+        capabilities: &[Capability::Finance],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: firefly,
     },
     Adapter {
         name: "web",
@@ -487,6 +500,18 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn firefly(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        finance: Some(Arc::new(Firefly::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -649,6 +674,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.downloads.extend(plug.downloads);
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
+    providers.finance.extend(plug.finance);
     Ok(())
 }
 
@@ -775,5 +801,17 @@ mod tests {
     fn a_public_hub_needs_an_author() {
         let bare = "[[services]]\nid = \"hf\"\nadapter = \"hf-hub\"\n";
         assert!(built(bare).err().unwrap().contains("options.author"));
+    }
+
+    #[test]
+    fn a_finance_manager_feeds_no_module() {
+        let raw = "[[services]]\nid = \"money\"\nadapter = \"firefly-iii\"\nurl = \"http://192.0.2.40:8080\"\ntoken_file = \"/run/secrets/firefly\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.finance.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Finance]);
+        assert!(services[0].modules.is_empty());
+        let no_token =
+            "[[services]]\nid = \"money\"\nadapter = \"firefly-iii\"\nurl = \"http://m\"\n";
+        assert!(built(no_token).err().unwrap().contains("token_file"));
     }
 }
