@@ -953,6 +953,29 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
             ),
         },
     ));
+    let by_base: [(&'static str, &str, &str); 8] = [
+        ("--fill", "rgb(13 27 34/.07)", "rgb(255 255 255/.09)"),
+        ("--fill2", "rgb(13 27 34/.42)", "rgb(255 255 255/.40)"),
+        ("--hover", "rgb(13 27 34/.07)", "rgb(255 255 255/.08)"),
+        (
+            "--spec",
+            "inset 0 1px 0 rgb(255 255 255/.72),inset 0 0 0 .5px rgb(255 255 255/.30)",
+            "inset 0 1px 0 rgb(255 255 255/.17),inset 0 0 0 .5px rgb(255 255 255/.07)",
+        ),
+        (
+            "--sh",
+            "0 22px 60px -18px rgb(8 28 36/.42),0 2px 8px rgb(8 28 36/.08)",
+            "0 26px 70px -18px rgb(0 0 0/.75),0 2px 8px rgb(0 0 0/.3)",
+        ),
+        ("--dim", "rgb(8 20 26/.14)", "rgb(0 0 0/.30)"),
+        ("--mute", "#6f7a82", "#8c969e"),
+        ("--haze", "rgb(226 236 238/.30)", "rgb(6 12 16/.40)"),
+    ];
+    for (name, light, night) in by_base {
+        out.push((name, if dark { night } else { light }.to_string()));
+    }
+    out.push(("--motion", t.motion.slug().to_string()));
+    out.push(("--base", t.base.slug().to_string()));
     out.push(("color-scheme", t.base.slug().to_string()));
     out
 }

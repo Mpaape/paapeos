@@ -994,6 +994,13 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/shell",
+            Page,
+            "The visual shell: desktop and phone, drawn from the API (ADR 27)",
+            || get(shell::shell_page),
+        ),
+        route(
+            "GET",
             "/shell/theme.css",
             Page,
             "The caller's shell theme as style variables",
@@ -1005,6 +1012,20 @@ pub fn catalog() -> Vec<Route> {
             System,
             "A built-in wallpaper of the shell, drawn as SVG",
             || get(shell::wallpaper),
+        ),
+        route(
+            "GET",
+            "/shell/assets/{file}",
+            System,
+            "The shell's script and stylesheet",
+            || get(shell::asset),
+        ),
+        route(
+            "GET",
+            "/shell/logos/{file}",
+            System,
+            "A logo of the dashboard-icons collection (Apache-2.0), for the shell",
+            || get(shell::logo),
         ),
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)

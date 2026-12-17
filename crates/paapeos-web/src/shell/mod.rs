@@ -13,6 +13,9 @@
 //! (their theme and the arrangement of their home screen), checked by the
 //! core and kept by the server.
 
+pub(crate) mod home;
+pub(crate) mod icons;
+pub(crate) mod page;
 pub(crate) mod wallpapers;
 
 use crate::auth::Caller;
@@ -329,4 +332,119 @@ pub(crate) async fn wallpaper(State(state): State<Shared>, Path(file): Path<Stri
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+const SCRIPT: &str = include_str!("../../assets/shell/shell.js");
+const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
+
+/// `GET /shell/assets/{file}`: the shell's script and stylesheet.
+pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (kind, body) = match file.as_str() {
+        "shell.js" => ("text/javascript; charset=utf-8", SCRIPT),
+        "shell.css" => ("text/css; charset=utf-8", STYLESHEET),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// `GET /shell/logos/{file}`: a logo of the dashboard-icons collection.
+/// An SVG drawn as an image runs no script; its own styles are allowed.
+pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match file.strip_suffix(".svg").and_then(icons::logo_file) {
+        Some(svg) => (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+                (
+                    header::CONTENT_SECURITY_POLICY,
+                    "default-src 'none'; style-src 'unsafe-inline'",
+                ),
+            ],
+            svg,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `GET /shell`: the shell, drawn from what the API knows for this caller.
+/// Each source has the page's deadline; one that does not answer in time
+/// is drawn as unknown, never made up.
+pub(crate) async fn shell_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    let deadline = state.server.deadline();
+    let in_time = |future| tokio::time::timeout(deadline, future);
+    let installed = async {
+        match state.service.installed_apps() {
+            Some(apps) if apps.enabled() => apps.list().await.unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    };
+    let ((prefs, kept), services, apps, overview, installed) = tokio::join!(
+        prefs_of(&state, &caller),
+        in_time(state.service.services()),
+        tokio::time::timeout(deadline, state.service.apps()),
+        tokio::time::timeout(deadline, state.service.overview()),
+        tokio::time::timeout(deadline, installed),
+    );
+    let services = services.unwrap_or_default();
+    let apps = match apps {
+        Ok(paapeos_core::Section::Ready(apps)) => apps,
+        _ => Vec::new(),
+    };
+    let installed = installed.unwrap_or_default();
+    let i18n = &state.i18n;
+    let built = home::build(
+        &home::Sources {
+            lang: lang.code(),
+            sections: &state.sections,
+            services: &services,
+            apps: &apps,
+            installed: &installed,
+            own_names: (
+                i18n.t(lang, "shell.services"),
+                i18n.t(lang, "shell.settings"),
+            ),
+        },
+        &prefs.arrangement,
+    );
+    let theme = prefs.effective(false);
+    let (health, attention) = match &overview {
+        Ok(overview) => (Some(overview.health), overview.attention.as_slice()),
+        Err(_) => (None, &[][..]),
+    };
+    let markup = page::render(&page::PageInput {
+        lang,
+        i18n,
+        site: &state.server.title,
+        home: &built,
+        health,
+        attention,
+        theme: &theme,
+        csrf: caller.csrf.as_deref(),
+        kept,
+        pool: state.pool().is_some(),
+        prefs: prefs.to_value(),
+    });
+    axum::response::Html(markup.into_string()).into_response()
 }
