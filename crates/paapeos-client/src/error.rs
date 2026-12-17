@@ -126,6 +126,16 @@ impl ClientError {
                 return ClientError::CommsRefused { status, refusal };
             }
         }
+        if path.contains("/messages") {
+            if let Ok(refusal) =
+                serde_json::from_str::<paapeos_core::messages::MessagesRefusal>(body)
+            {
+                return ClientError::Status {
+                    status,
+                    message: refusal.message,
+                };
+            }
+        }
         let about_apps = ["/apps/", "/apps?", "/sections", "/events", "/notifications"]
             .iter()
             .any(|part| path.contains(part));

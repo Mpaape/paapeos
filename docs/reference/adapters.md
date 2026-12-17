@@ -23,6 +23,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – |
+| `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -185,6 +186,18 @@ A smart home through the [Home Assistant REST API](https://developers.home-assis
 | Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device; at most 500 devices. |
 | Opens the house | A lock, an alarm panel, and a cover whose `device_class` is not `awning`, `blind`, `curtain`, `damper`, `shade` or `shutter` (a door, gate, garage, window, or none) |
 | Acts | `POST /api/services/<domain>/<service>` with `entity_id`: `turn_on`, `turn_off`, `turn_on` with `brightness_pct`, `climate.set_temperature`, `cover.open_cover` and `close_cover`, `lock.lock` and `unlock`, `alarm_control_panel.alarm_arm_away` and `alarm_disarm`, `scene.turn_on`. Only what `[home] allow` names, for an operator, audited. |
+
+## matrix
+
+One person's inbox on a Matrix homeserver, through the [Client-Server API](https://spec.matrix.org/v1.19/client-server-api/) (specification v1.19). `token_file` holds that person's access token (in Element: Settings, Help & About, Access token). `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever reads it, operators included ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One service per person; several are fine.
+
+| | |
+|---|---|
+| Reads | `GET /_matrix/client/v3/sync?timeout=0` with an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none) |
+| Unread | `unread_notifications`: `notification_count`, and `highlight_count` for mentions |
+| Writes | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` (`m.fully_read` and `m.read`), `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` (`msgtype` `m.text`) |
+| Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
+| Privacy | No error of the adapter quotes a message; nothing is cached, logged, published or audited with what a message says. |
 
 ## web
 

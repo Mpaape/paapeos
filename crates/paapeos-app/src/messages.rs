@@ -62,21 +62,22 @@ impl Service {
     }
 
     /// The inbox `id` of `caller`.
-    fn own_inbox(
+    fn own_inbox<'a>(
         &self,
-        caller: Option<&Principal>,
+        caller: Option<&'a Principal>,
         id: &str,
-    ) -> Result<Arc<dyn InboxProvider>, MessagesRefusal> {
-        if person(caller).is_none() {
+    ) -> Result<(Arc<dyn InboxProvider>, &'a Principal), MessagesRefusal> {
+        let Some(who) = person(caller) else {
             return Err(refused(
                 MessagesRefusalKind::Anonymous,
                 "sign in to read your messages",
             ));
-        }
+        };
         // Whether the inbox exists for someone else is not said.
         self.own_inboxes(caller)
             .into_iter()
             .find(|inbox| inbox.id() == id)
+            .map(|inbox| (inbox, who))
             .ok_or_else(|| {
                 refused(
                     MessagesRefusalKind::NotFound,
@@ -121,7 +122,7 @@ impl Service {
         inbox: &str,
         conversation: &str,
     ) -> Result<Thread, MessagesRefusal> {
-        let provider = self.own_inbox(caller, inbox)?;
+        let (provider, _) = self.own_inbox(caller, inbox)?;
         if !is_conversation_id(conversation) {
             return Err(refused(
                 MessagesRefusalKind::Invalid,
@@ -214,8 +215,7 @@ impl Service {
         inbox: &str,
         request: &ReplyRequest,
     ) -> Result<Replied, MessagesRefusal> {
-        let provider = self.own_inbox(caller, inbox)?;
-        let caller = person(caller).expect("own_inbox checked the person");
+        let (provider, caller) = self.own_inbox(caller, inbox)?;
         self.admit_messages(caller, REPLY_ACTION, inbox).await?;
         let refuse = |kind, reason: &str| {
             let reason = reason.to_string();
@@ -290,8 +290,7 @@ impl Service {
         inbox: &str,
         request: &ReadRequest,
     ) -> Result<(), MessagesRefusal> {
-        let provider = self.own_inbox(caller, inbox)?;
-        let caller = person(caller).expect("own_inbox checked the person");
+        let (provider, caller) = self.own_inbox(caller, inbox)?;
         self.admit_messages(caller, READ_ACTION, inbox).await?;
         if !is_conversation_id(&request.conversation)
             || request

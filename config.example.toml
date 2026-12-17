@@ -381,3 +381,19 @@ machine_labels = { trust = "builds" }
 # icon = "home"
 # order = 15
 # names = { en = "Home", es = "Casa", pt = "Casa" }
+
+# A person's messages (ADR 26): one Matrix inbox per person, shown only to
+# the person it names, operators included; a declared section whose id is
+# messages shows the reader's own. Encrypted rooms are not readable.
+# [[services]]
+# id = "matrix-ana"
+# adapter = "matrix"
+# url = "https://matrix.example.org"
+# token_file = "/run/secrets/paapeos/matrix-ana"   # Ana's access token
+# [services.options]
+# person = "ana"                                    # her token's or sign-in's name
+# [[sections]]
+# id = "messages"
+# icon = "chat"
+# order = 16
+# names = { en = "Messages", es = "Mensajes", pt = "Mensagens" }

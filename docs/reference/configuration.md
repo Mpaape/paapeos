@@ -253,7 +253,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 | `icon` | string | yes | A name of the interface's icon set (`apps`, `media`, `code`...); an unknown name is drawn as a neutral shape. |
 | `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
 
-A declared section whose id is `home` shows the smart home before the apps placed in it ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+A declared section whose id is `home` shows the smart home before the apps placed in it, and one whose id is `messages` the reader's own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
 ## `[events]`
 
