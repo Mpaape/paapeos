@@ -105,8 +105,19 @@ fn read_input(sender: UnboundedSender<Msg>, stop: Arc<AtomicBool>) {
 }
 
 /// Loads what a view shows, as the message that carries it.
-async fn load(client: &Client, view: View) -> Msg {
+async fn load(client: &Client, view: View, section: Option<String>) -> Msg {
     match view {
+        View::Section(index) => Msg::SectionScreen(
+            index,
+            match section {
+                Some(id) => client
+                    .section_screen(&id)
+                    .await
+                    .map(|opened| opened.screen)
+                    .map_err(|e| e.to_string()),
+                None => Err("no such section".into()),
+            },
+        ),
         View::Module(module) => Msg::Screen(
             module,
             client.screen(module).await.map_err(|e| e.to_string()),
@@ -154,6 +165,8 @@ async fn event_loop(
     let mut drawn = None;
     let mut theme = theme::Theme::new(options.color);
     let mut pending: Vec<Effect> = app.start();
+    // The declared sections become tabs after the modules once they arrive.
+    pending.push(Effect::Sections);
     let mut refresh = tokio::time::interval(options.interval);
     refresh.tick().await;
     let mut clock = tokio::time::interval(Duration::from_secs(1));
@@ -164,8 +177,32 @@ async fn event_loop(
                 Effect::Quit => quit = true,
                 Effect::Load(view) => {
                     let (client, sender) = (client.clone(), sender.clone());
+                    let section = app.section_id(view);
                     tokio::spawn(async move {
-                        let _ = sender.send(load(&client, view).await);
+                        let _ = sender.send(load(&client, view, section).await);
+                    });
+                }
+                Effect::Sections => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    let lang = app.texts.lang().code();
+                    tokio::spawn(async move {
+                        let result = client
+                            .sections()
+                            .await
+                            .map(|list| {
+                                list.sections
+                                    .into_iter()
+                                    .filter(|section| section.module.is_none())
+                                    .map(|section| {
+                                        (
+                                            section.id.to_string(),
+                                            section.names.get(lang).to_string(),
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .map_err(|e| e.to_string());
+                        let _ = sender.send(Msg::Sections(result));
                     });
                 }
                 Effect::Who => {

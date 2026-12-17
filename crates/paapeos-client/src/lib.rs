@@ -4,6 +4,7 @@ mod apps;
 mod commands;
 mod comms;
 mod error;
+mod personal;
 mod pool;
 mod types;
 

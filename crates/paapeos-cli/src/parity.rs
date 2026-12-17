@@ -13,6 +13,9 @@ pub enum Tui {
     RestartDialog,
     /// The header (who is signed in, the server).
     Header,
+    /// A tab per declared section, after the modules' tabs: what the
+    /// section shows first, then its apps.
+    Section,
     /// Not in the terminal interface; the reason.
     Gap(&'static str),
 }
@@ -281,7 +284,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/sections/{id}",
         "sections",
-        Tui::Gap("the interface draws the built-in modules; paapeos sections <id> draws a section's apps"),
+        Tui::Section,
     ),
     entry(
         "GET",
@@ -293,8 +296,15 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/sections/{id}/apps",
         "sections",
-        Tui::Gap("the interface draws the built-in modules; paapeos sections <id> draws a section's apps"),
+        Tui::Section,
     ),
+    entry(
+        "GET",
+        "/api/v1/sections/{id}/data",
+        "sections",
+        Tui::Gap("JSON for programs: paapeos sections <id> --data; the section's tab draws its screen"),
+    ),
+    entry("GET", "/api/v1/sections/{id}/screen", "sections", Tui::Section),
     entry(
         "GET",
         "/api/v1/apps/installed",

@@ -18,7 +18,7 @@ The machine pool's routes for operators and viewers map to `paapeos pool` and `p
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
 
-Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
+Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. Each declared section the server lets the reader see is a tab after the modules': what it shows first (a personal section's data, [ADR 25](../adr/0025-personal-modules.md)), then its apps; a private one is not listed. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
 
@@ -84,9 +84,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/inventory` | `paapeos inventory` | Gap | no screen yet; paapeos inventory |
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
-| `GET` | `/sections/{id}` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/sections/{id}` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/sections` | `paapeos sections` | Gap | a reference, not a state |
-| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | TUI | a tab per declared section, after the modules |
+| `GET` | `/api/v1/sections/{id}/data` | `paapeos sections` | Gap | JSON for programs: `paapeos sections <id> --data`; the section's tab draws its screen |
+| `GET` | `/api/v1/sections/{id}/screen` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/apps/installed` | `paapeos app list` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `POST` | `/api/v1/apps/installed` | `paapeos app install` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/installed/{id}` | `paapeos app show` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |

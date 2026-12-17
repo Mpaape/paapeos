@@ -216,10 +216,14 @@ pub enum Command {
         #[command(subcommand)]
         command: AppCommand,
     },
-    /// The sections of the navigation; with an id, the apps placed in it.
+    /// The sections of the navigation; with an id, its screen: what it
+    /// shows first (finance...), then the apps placed in it.
     Sections {
         /// A section's id.
         id: Option<String>,
+        /// With an id: what a personal section shows, as JSON.
+        #[arg(long, requires = "id")]
+        data: bool,
     },
     /// The event log: what changed, newest last.
     Events {

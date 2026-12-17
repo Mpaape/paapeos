@@ -274,9 +274,9 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
 
-### `paapeos sections [<id>]`
+### `paapeos sections [<id>] [--data]`
 
-Every section of the navigation, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the apps placed in that section and the widgets they put there. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/apps`.
+Every section of the navigation the caller may see, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the section's screen: what it shows first when it shows a personal capability (finance...), then the apps placed in it and the widgets they put there; a private section the caller may not see says only that it is private. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/screen`. `--data` prints what a personal section shows as JSON (`/api/v1/sections/{id}/data`), amounts as exact decimal text. See [personal sections](../how-to/set-up-personal-sections.md).
 
 ### `paapeos events [--after N] [--limit N] [--follow]`
 

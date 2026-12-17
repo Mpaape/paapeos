@@ -151,7 +151,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::pool::commands::tasks(&client, command, &mut ctx).await
         }
         Command::App { command } => crate::apps::app(&client, command, &mut ctx).await,
-        Command::Sections { id } => crate::apps::sections(&client, id.as_deref(), &mut ctx).await,
+        Command::Sections { id, data } => {
+            crate::apps::sections(&client, id.as_deref(), *data, &mut ctx).await
+        }
         Command::Events {
             after,
             limit,

@@ -33,6 +33,9 @@ pub enum Tab {
     Module(Module),
     /// The machine pool: machines, their load, and tasks.
     Pool,
+    /// A declared section, as an index of [`App::sections`]: what it
+    /// shows (finance...), then its apps.
+    Section(u8),
 }
 
 impl Tab {
@@ -75,6 +78,7 @@ impl Tab {
         match self {
             Tab::Module(module) => module.slug(),
             Tab::Pool => POOL,
+            Tab::Section(_) => "sections",
         }
     }
 
@@ -84,6 +88,7 @@ impl Tab {
         match self {
             Tab::Module(module) => format!("nav.{}", module.slug()),
             Tab::Pool => "tui.pool".into(),
+            Tab::Section(_) => "cli.sections.title".into(),
         }
     }
 
@@ -93,6 +98,7 @@ impl Tab {
         match self {
             Tab::Module(module) => View::Module(module),
             Tab::Pool => View::Pool,
+            Tab::Section(index) => View::Section(index),
         }
     }
 }
@@ -111,6 +117,8 @@ pub enum View {
     Task(TaskId),
     /// One machine of the pool.
     Machine(MachineId),
+    /// A declared section, as an index of [`App::sections`].
+    Section(u8),
 }
 
 impl View {
@@ -122,6 +130,7 @@ impl View {
             View::Pool => "paapeos pool".into(),
             View::Task(id) => format!("paapeos tasks show {id}"),
             View::Machine(id) => format!("paapeos pool show {id}"),
+            View::Section(_) => "paapeos sections".into(),
         }
     }
 }
@@ -200,6 +209,10 @@ pub enum Msg {
     Who(Result<WhoAmI, String>),
     /// A restart ended.
     Restarted(Dialog, Result<RestartOutcome, String>),
+    /// The declared sections the server lets us see, as id and name.
+    Sections(Result<Vec<(String, String)>, String>),
+    /// A section's screen arrived, or failed.
+    SectionScreen(u8, Result<Screen, String>),
 }
 
 /// Something for the runner to do.
@@ -211,6 +224,8 @@ pub enum Effect {
     Load(View),
     /// Ask who we are.
     Who,
+    /// Ask which declared sections there are.
+    Sections,
     /// Restart a workload; the person already said yes.
     Restart(Dialog),
     /// Put this text on the clipboard.
@@ -273,6 +288,9 @@ pub struct App {
     pub loading: Vec<View>,
     /// Where things were drawn, for the mouse.
     pub hits: HitAreas,
+    /// The declared sections, as id and name, in the order the server
+    /// lists them; [`Tab::Section`] holds an index of it.
+    pub sections: Vec<(String, String)>,
 }
 
 impl App {
@@ -302,6 +320,7 @@ impl App {
             who: None,
             loading: Vec::new(),
             hits: HitAreas::default(),
+            sections: Vec::new(),
         }
     }
 
@@ -328,7 +347,26 @@ impl App {
     /// The name of a tab, translated.
     #[must_use]
     pub fn tab_name(&self, index: usize) -> String {
-        self.texts.t(&self.tabs[index].name_key())
+        match self.tabs[index] {
+            Tab::Section(section) => self
+                .sections
+                .get(usize::from(section))
+                .map(|(_, name)| clean(name))
+                .unwrap_or_default(),
+            tab => self.texts.t(&tab.name_key()),
+        }
+    }
+
+    /// The id of the section a view shows, when it shows one.
+    #[must_use]
+    pub fn section_id(&self, view: View) -> Option<String> {
+        match view {
+            View::Section(index) => self
+                .sections
+                .get(usize::from(index))
+                .map(|(id, _)| id.clone()),
+            _ => None,
+        }
     }
 
     /// What the panel shows, if loaded.
@@ -369,7 +407,10 @@ impl App {
             Some(LineAction::Open(module)) => View::Module(module).command(),
             Some(LineAction::Task(id)) => View::Task(id).command(),
             Some(LineAction::Machine(id)) => View::Machine(id).command(),
-            None => self.view().command(),
+            None => match self.section_id(self.view()) {
+                Some(id) => format!("paapeos sections {id}"),
+                None => self.view().command(),
+            },
         }
     }
 
@@ -484,6 +525,24 @@ impl App {
                 let result =
                     result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
                 self.loaded(View::Module(module), result);
+                Vec::new()
+            }
+            Msg::Sections(Ok(sections)) => {
+                for (id, name) in sections.into_iter().take(usize::from(u8::MAX)) {
+                    if let Ok(index) = u8::try_from(self.sections.len()) {
+                        self.sections.push((id, name));
+                        self.tabs.push(Tab::Section(index));
+                    }
+                }
+                Vec::new()
+            }
+            // An older server, or one that cannot be asked now: the tabs of
+            // the modules are still there.
+            Msg::Sections(Err(_)) => Vec::new(),
+            Msg::SectionScreen(index, result) => {
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Section(index), result);
                 Vec::new()
             }
             Msg::Pool(result) => {

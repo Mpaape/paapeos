@@ -393,10 +393,20 @@ pub(crate) async fn app(
 pub(crate) async fn sections(
     client: &Client,
     id: Option<&str>,
+    data: bool,
     ctx: &mut Ctx<'_>,
 ) -> Result<(), CliError> {
+    if let (Some(id), true) = (id, data) {
+        let data = client.section_data(id).await?;
+        return ctx.json_value(&json_of(&data));
+    }
     if let Some(id) = id {
-        let screen = client.section_apps(id).await?;
+        let screen = match client.section_screen(id).await {
+            Ok(opened) => opened.screen,
+            // A server older than personal sections (ADR 25).
+            Err(paapeos_client::ClientError::NotFound(_)) => client.section_apps(id).await?,
+            Err(error) => return Err(error.into()),
+        };
         if ctx.json {
             return ctx.json_value(&json_of(&screen));
         }
