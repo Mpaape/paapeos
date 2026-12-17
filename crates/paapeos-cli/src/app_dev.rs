@@ -61,7 +61,7 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
                     serde_json::to_string_pretty(&manifest).unwrap_or_default()
                 )?;
             } else {
-                writeln!(out, "{}", summary(&manifest))?;
+                writeln!(out, "✓ {}", summary(&manifest))?;
             }
             Ok(())
         }
@@ -131,7 +131,7 @@ fn summary(manifest: &Manifest) -> String {
         .map(|level| level.slug())
         .collect();
     format!(
-        "✓ {} {} is a valid manifest ({} entry; levels: {}; {} widgets, {} actions, {} events). \
+        "{} {} is a valid manifest ({} entry; levels: {}; {} widgets, {} actions, {} events). \
          Its section, {}, must exist where it is installed.",
         manifest.app.id.as_str(),
         manifest.app.version,

@@ -32,6 +32,7 @@ crate documentation.
 - [Use Kubernetes nodes as machines of the pool](how-to/use-kubernetes-nodes-as-machines.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
+- [Write an app from zero](how-to/write-an-app-from-zero.md): in Rust, on the app SDK, outside this repository
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
