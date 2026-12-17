@@ -53,9 +53,6 @@ use subtle::ConstantTimeEq;
 
 /// What the origin of a session opened through single sign-on starts with.
 const SSO_ORIGIN: &str = "oidc:";
-/// How long after signing in with the provider a session may grant a role
-/// that may act to a new device without a token typed again, in seconds.
-const SSO_FRESH_FOR: u64 = 300;
 /// The cookie that holds a sign-in session.
 pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
 /// The cookie that holds a browser's device code while it waits for
@@ -215,6 +212,17 @@ pub enum Via {
     Token,
     /// A session cookie.
     Session,
+}
+
+/// A browser session opened with the identity provider, as the approval
+/// page needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProviderSession {
+    /// It may grant a role that may act: the person authenticated at the
+    /// provider again within the last five minutes.
+    pub fresh: bool,
+    /// It is remembered on this device.
+    pub remember: bool,
 }
 
 /// The caller of one request, as the `identify` middleware found it.
@@ -882,6 +890,21 @@ impl Auth {
         by_sso
     }
 
+    /// For the browser session `id` opened with the provider: whether it is
+    /// fresh at `now` (may grant operator), and whether it is remembered.
+    /// `None` for any other session.
+    pub(crate) async fn provider_session(&self, id: &str, now: u64) -> Option<ProviderSession> {
+        let sso = self.sso.as_ref()?;
+        let record = self.sessions.as_ref()?.session(id).await.ok()??;
+        if !record.origin.starts_with(SSO_ORIGIN) || record.kind != SessionKind::Browser {
+            return None;
+        }
+        Some(ProviderSession {
+            fresh: record.approved_from.is_none() && sso.fresh(&record.origin, now),
+            remember: record.remember,
+        })
+    }
+
     /// Adds single sign-on: people may then sign in with the provider.
     #[must_use]
     pub fn with_sso(mut self, sso: Sso) -> Auth {
@@ -1077,13 +1100,19 @@ impl Auth {
             // or a sign-in at the identity provider just now: a copy of the
             // cookie alone is not enough to hand out a role that may act.
             let now = time::now_unix();
+            // A sign-in at the provider counts only when the person
+            // authenticated there again during it (not a provider session
+            // that was still open), less than five minutes ago, in this
+            // browser itself rather than one it approved.
             let confirmed = self
                 .token(confirm)
                 .is_some_and(|token| token.origin == record.origin)
-                || (record.origin.starts_with(SSO_ORIGIN)
-                    && record.kind == SessionKind::Browser
+                || (record.kind == SessionKind::Browser
                     && record.approved_from.is_none()
-                    && now.saturating_sub(record.created_at) <= SSO_FRESH_FOR);
+                    && self
+                        .sso
+                        .as_ref()
+                        .is_some_and(|sso| sso.fresh(&record.origin, now)));
             if role.may_act() && !confirmed {
                 // Counted as a lookup, so the token cannot be guessed here.
                 devices
@@ -1091,7 +1120,7 @@ impl Auth {
                     .await
                     .map_err(DeviceLoginError::Refused)?;
                 let why = if record.origin.starts_with(SSO_ORIGIN) {
-                    "to grant a role that may act, sign in with the identity provider again, then approve within five minutes"
+                    "to grant a role that may act, sign in again with the identity provider, which asks for the password again, then approve within five minutes"
                 } else {
                     "to grant a role that may act, type the token this device signed in with"
                 };

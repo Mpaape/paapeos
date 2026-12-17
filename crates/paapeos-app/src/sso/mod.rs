@@ -69,6 +69,10 @@ const PLACES_KEPT: usize = 256;
 pub const REASON_LIMIT: usize = 300;
 /// How far clocks may disagree, in seconds.
 pub const LEEWAY: u64 = 60;
+/// How long after a fresh sign-in at the provider (one where the person
+/// authenticated there again, see [`Sso::begin_fresh`]) its session may
+/// grant a role that may act, in seconds.
+pub const FRESH_FOR: u64 = 300;
 /// How long the provider's metadata and keys are reused, in seconds.
 pub const CACHE_FOR: u64 = 3600;
 /// The least time between two key fetches caused by an unknown key id,
@@ -256,10 +260,13 @@ pub struct LogoutTarget {
     session: Option<String>,
 }
 
-/// The parts of a session's origin after `oidc:<provider>:<role mapping>:`.
+/// The parts of a session's origin after `oidc:<provider>:<role mapping>:`:
+/// `<subject>:<signed in at>[f][:<session>]`, where `f` marks a sign-in in
+/// which the person authenticated at the provider just then.
 struct OriginParts<'a> {
     subject: &'a str,
     signed_in_at: u64,
+    fresh: bool,
     session: Option<&'a str>,
 }
 
@@ -267,7 +274,12 @@ impl<'a> OriginParts<'a> {
     fn parse(rest: &'a str) -> Option<OriginParts<'a>> {
         let mut parts = rest.split(':');
         let subject = parts.next().filter(|subject| !subject.is_empty())?;
-        let signed_in_at = parts.next()?.parse().ok()?;
+        let time = parts.next()?;
+        let (time, fresh) = match time.strip_suffix('f') {
+            Some(time) => (time, true),
+            None => (time, false),
+        };
+        let signed_in_at = time.parse().ok()?;
         let session = parts.next();
         if parts.next().is_some() {
             return None;
@@ -275,6 +287,7 @@ impl<'a> OriginParts<'a> {
         Some(OriginParts {
             subject,
             signed_in_at,
+            fresh,
             session,
         })
     }
@@ -358,6 +371,8 @@ struct Pending {
     remember: bool,
     place: String,
     replaces: Option<String>,
+    /// The person was asked to authenticate at the provider again.
+    fresh: bool,
     started_at: u64,
 }
 
@@ -514,6 +529,19 @@ impl Sso {
         origin.starts_with(&self.prefix)
     }
 
+    /// Whether a session with `origin` comes from a sign-in, at most
+    /// [`FRESH_FOR`] seconds before `now`, in which the person authenticated
+    /// at the provider again (an `auth_time` within the sign-in): proof
+    /// enough to grant a role that may act, as typing a token is. A
+    /// provider session that is still open does not make a sign-in fresh.
+    #[must_use]
+    pub fn fresh(&self, origin: &str, now: u64) -> bool {
+        origin
+            .strip_prefix(&self.prefix)
+            .and_then(OriginParts::parse)
+            .is_some_and(|parts| parts.fresh && now < parts.signed_in_at.saturating_add(FRESH_FOR))
+    }
+
     /// Whether a session with `origin` may still be used at `now`, or why
     /// not: it must be [owned](Sso::owns), and the sign-in with the
     /// provider behind it, which read the person's groups, must be less than
@@ -631,6 +659,37 @@ impl Sso {
         place: &str,
         now: u64,
     ) -> Result<Started, SsoError> {
+        self.start(secrets, next, remember, place, false, now).await
+    }
+
+    /// As [`Sso::begin`], and the person must authenticate at the provider
+    /// again, even with a session open there (`prompt=login`,
+    /// `max_age=0`): the answer is refused unless its `auth_time` falls
+    /// within this sign-in. The session it opens is [fresh](Sso::fresh).
+    ///
+    /// # Errors
+    ///
+    /// As [`Sso::metadata`].
+    pub async fn begin_fresh(
+        &self,
+        secrets: &Secrets,
+        next: String,
+        remember: bool,
+        place: &str,
+        now: u64,
+    ) -> Result<Started, SsoError> {
+        self.start(secrets, next, remember, place, true, now).await
+    }
+
+    async fn start(
+        &self,
+        secrets: &Secrets,
+        next: String,
+        remember: bool,
+        place: &str,
+        fresh: bool,
+        now: u64,
+    ) -> Result<Started, SsoError> {
         let metadata = self.metadata(now).await?;
         let challenge = jws::b64url(&Sha256::digest(secrets.verifier.as_bytes()));
         let mut scopes = vec!["openid".to_string()];
@@ -639,16 +698,22 @@ impl Sso {
                 scopes.push(scope.clone());
             }
         }
-        let query = [
+        let scope = scopes.join(" ");
+        let mut query = vec![
             ("response_type", "code"),
-            ("client_id", &self.config.client_id),
-            ("redirect_uri", &self.config.redirect_uri),
-            ("scope", &scopes.join(" ")),
-            ("state", &secrets.state),
-            ("nonce", &secrets.nonce),
-            ("code_challenge", &challenge),
+            ("client_id", self.config.client_id.as_str()),
+            ("redirect_uri", self.config.redirect_uri.as_str()),
+            ("scope", scope.as_str()),
+            ("state", secrets.state.as_str()),
+            ("nonce", secrets.nonce.as_str()),
+            ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ];
+        if fresh {
+            // OpenID Connect Core 3.1.2.1: authenticate again, and send
+            // auth_time (required in the answer when max_age is asked).
+            query.extend([("prompt", "login"), ("max_age", "0")]);
+        }
         let authorization_url = with_query(&metadata.authorization_endpoint, &query);
         let place = place_name(place);
         let mut pending = lock(&self.pending);
@@ -687,6 +752,7 @@ impl Sso {
                 remember,
                 place,
                 replaces: None,
+                fresh,
                 started_at: now,
             },
         );
@@ -869,7 +935,26 @@ impl Sso {
                 )),
             ));
         };
-        let mut origin = format!("{}{}:{now}", self.prefix, fingerprint(&subject));
+        // Fresh: the person authenticated at the provider during this
+        // sign-in, not earlier in a provider session that was still open.
+        let authenticated_now = number(&claims, "auth_time").is_some_and(|at| {
+            at.saturating_add(LEEWAY) >= pending.started_at && at <= now + LEEWAY
+        });
+        if pending.fresh && !authenticated_now {
+            return Err((
+                name,
+                SsoError::Token(
+                    "the provider did not ask for the password again (auth_time is missing or older than this sign-in)"
+                        .into(),
+                ),
+            ));
+        }
+        let mut origin = format!(
+            "{}{}:{now}{}",
+            self.prefix,
+            fingerprint(&subject),
+            if authenticated_now { "f" } else { "" }
+        );
         if let Some(sid) = claims.get("sid").and_then(ClaimValue::as_text) {
             origin.push(':');
             origin.push_str(&fingerprint(sid));

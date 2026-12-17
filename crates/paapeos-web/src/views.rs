@@ -5,7 +5,7 @@
 //! security policy can forbid both. Sizes that depend on data (a bar's
 //! length, a line's points) are SVG attributes; colours are classes.
 
-use crate::auth::{Auth, Caller};
+use crate::auth::{Auth, Caller, ProviderSession};
 use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use maud::{html, Markup, DOCTYPE};
@@ -699,6 +699,10 @@ pub(crate) enum ApproveView<'a> {
         /// Whether a browser it approves can be remembered: sessions
         /// survive a restart.
         remembers: bool,
+        /// When the approver's session was opened with the provider: its
+        /// name, and that session. Granting operator then needs a fresh
+        /// sign-in there instead of a token.
+        provider: Option<(String, ProviderSession)>,
     },
     /// The decision was recorded.
     Done {
@@ -754,7 +758,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                 }
                 p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
             },
-            ApproveView::Confirm { waiting, approver, may_decide, remembers } => {
+            ApproveView::Confirm { waiting, approver, may_decide, remembers, provider } => {
                 p class="lead" { (cx.t("device.confirm_lead")) }
                 section class="shelf" {
                     dl class="approve-facts" {
@@ -787,9 +791,17 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                             }
                             p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
                             @if approver.role.may_act() {
-                                label for="token" { (cx.t("device.confirm_token")) }
-                                input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
-                                p id="token-hint" class="hint" { (cx.t("device.confirm_token_hint")) }
+                                @match provider {
+                                    Some((name, session)) if session.fresh => {
+                                        p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }
+                                    },
+                                    Some(_) => {},
+                                    None => {
+                                        label for="token" { (cx.t("device.confirm_token")) }
+                                        input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
+                                        p id="token-hint" class="hint" { (cx.t("device.confirm_token_hint")) }
+                                    },
+                                }
                             }
                             @if *remembers && waiting.kind == SessionKind::Browser {
                                 div class="remember" {
@@ -801,6 +813,22 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                             div class="decide" {
                                 button type="submit" name="decision" value="approve" class="button primary" { (icon("check")) span { (cx.t("device.approve")) } }
                                 button type="submit" name="decision" value="deny" class="button danger" { (icon("close")) span { (cx.t("device.deny")) } }
+                            }
+                        }
+                        @if let (true, Some((name, session))) = (approver.role.may_act(), provider) {
+                            @if !session.fresh {
+                                // A form of its own (forms do not nest): the
+                                // provider asks for the password again, and
+                                // the browser comes back here.
+                                form method="post" action="/login/sso" class="login" {
+                                    input type="hidden" name="next" value=(format!("/device?code={}", waiting.user_code));
+                                    input type="hidden" name="fresh" value="on";
+                                    @if session.remember {
+                                        input type="hidden" name="remember" value="on";
+                                    }
+                                    p class="hint" { (cx.t("device.sso_again_hint").replace("{provider}", name)) }
+                                    button type="submit" class="button" { (icon("key")) span { (cx.t("device.sso_again").replace("{provider}", name)) } }
+                                }
                             }
                         }
                     }

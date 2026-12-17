@@ -124,9 +124,12 @@ paapeos --url https://paapeos.example.com login
 ```
 
 It shows a code. In the browser, open **Devices**, then **Approve a device**,
-type the code, and approve it as viewer. To give it operator, sign in with
-the provider again first (sign out, then **Sign in with Example ID**): for
-five minutes after that, granting operator needs no token.
+type the code, and approve it as viewer. To give it operator, use **Sign in
+again with Example ID** on the same page: Example ID asks for your password
+again, even though you are signed in there, and brings you back. For five
+minutes after that, you may grant operator. Signing out and back in is not
+enough: while your session at the provider is open, it lets you straight
+through, and that does not prove that you are the one at the keyboard.
 
 ## 6. Sign out
 

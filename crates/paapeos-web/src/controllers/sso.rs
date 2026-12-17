@@ -90,6 +90,10 @@ pub(crate) struct StartForm {
     /// Present when "Remember this device" is ticked.
     #[serde(default)]
     remember: Option<String>,
+    /// Present to authenticate at the provider again, even with a session
+    /// open there: a fresh sign-in, which may then grant operator.
+    #[serde(default)]
+    fresh: Option<String>,
 }
 
 /// `POST /login/sso`: sends the browser to the provider.
@@ -127,10 +131,15 @@ pub(crate) async fn start(
     };
     let remember = form.remember.is_some() && state.auth.remembers();
     let from = place(&state, &headers, peer);
-    match sso
-        .begin(&secrets, next.clone(), remember, &from, time::now_unix())
-        .await
-    {
+    let now = time::now_unix();
+    let started = if form.fresh.is_some() {
+        sso.begin_fresh(&secrets, next.clone(), remember, &from, now)
+            .await
+    } else {
+        sso.begin(&secrets, next.clone(), remember, &from, now)
+            .await
+    };
+    match started {
         Ok(started) => {
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 sso.replacing(&secrets.state, old);

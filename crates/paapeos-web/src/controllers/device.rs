@@ -463,6 +463,14 @@ pub(crate) async fn approve_page(
     if code.trim().is_empty() {
         return page(views::device_approve(&cx, &ApproveView::Enter { code: "" }));
     }
+    let provider = match (&caller.session, state.auth.sso_name()) {
+        (Some(id), Some(name)) if caller.via == Via::Session => state
+            .auth
+            .provider_session(id, time::now_unix())
+            .await
+            .map(|session| (name.to_string(), session)),
+        _ => None,
+    };
     let (status, view) = match state.auth.lookup_device(&principal, &code).await {
         Ok(Some(waiting)) => (
             StatusCode::OK,
@@ -471,6 +479,7 @@ pub(crate) async fn approve_page(
                 approver: principal,
                 may_decide: caller.via == Via::Session,
                 remembers: state.auth.remembers(),
+                provider,
             },
         ),
         Ok(None) => (StatusCode::NOT_FOUND, ApproveView::NotFound { code: &code }),
@@ -537,10 +546,21 @@ pub(crate) async fn decide(
             StatusCode::NOT_FOUND,
             ApproveView::NotFound { code: &form.code },
         ),
-        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => (
-            StatusCode::FORBIDDEN,
-            ApproveView::Problem("device.not_allowed"),
-        ),
+        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => {
+            let from_provider = state
+                .auth
+                .provider_session(&session, time::now_unix())
+                .await
+                .is_some();
+            (
+                StatusCode::FORBIDDEN,
+                ApproveView::Problem(if from_provider {
+                    "device.not_allowed_sso"
+                } else {
+                    "device.not_allowed"
+                }),
+            )
+        }
         Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
             StatusCode::TOO_MANY_REQUESTS,
             ApproveView::Problem("device.lookup_too_many"),

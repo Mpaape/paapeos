@@ -504,6 +504,75 @@ async fn one_sign_in_with_the_provider_is_trusted_for_a_while_only() {
     assert!(target.matches(&signed_in.origin));
 }
 
+/// Starts a sign-in that asks the person to authenticate again, and comes
+/// back with the token `token` gives for its nonce.
+async fn fresh_round_trip(
+    lab: &Lab,
+    n: u8,
+    token: impl FnOnce(&str) -> String,
+) -> (String, Result<SignedIn, SsoError>) {
+    let s = secrets(n);
+    let started = lab
+        .sso
+        .begin_fresh(&s, "/device".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
+    let url = started.authorization_url;
+    (url, round_trip_with(lab, &s, token).await)
+}
+
+#[tokio::test]
+async fn only_a_sign_in_where_the_person_authenticated_again_is_fresh() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    let with_auth_time = |at: Option<u64>| {
+        let key = key.clone();
+        move |nonce: &str| {
+            let mut claims = good_claims(nonce);
+            if let Some(at) = at {
+                claims["auth_time"] = json!(at);
+            }
+            key.sign(&claims)
+        }
+    };
+    // An ordinary sign-in asks nothing more of the provider...
+    let started = lab
+        .sso
+        .begin(&secrets(1), "/".into(), false, PLACE, NOW)
+        .await
+        .unwrap();
+    assert!(!started.authorization_url.contains("prompt="));
+    assert!(!started.authorization_url.contains("max_age="));
+    // ...and a provider session that was still open does not make it fresh:
+    // no auth_time, or one from before this sign-in.
+    for at in [None, Some(NOW - 3600)] {
+        let signed_in = round_trip(&lab, 2, with_auth_time(at)).await.unwrap();
+        assert!(!lab.sso.fresh(&signed_in.origin, NOW + 5), "{at:?}");
+    }
+    // A password typed during the sign-in makes it fresh, for five minutes.
+    let signed_in = round_trip(&lab, 3, with_auth_time(Some(NOW + 2)))
+        .await
+        .unwrap();
+    assert!(lab.sso.fresh(&signed_in.origin, NOW + 5));
+    assert!(!lab.sso.fresh(&signed_in.origin, NOW + 5 + FRESH_FOR));
+    assert_eq!(lab.sso.still_trusted(&signed_in.origin, NOW + 5), Ok(()));
+
+    // Asking for it: prompt=login and max_age=0, and an answer whose
+    // auth_time is not within this sign-in is refused.
+    let (url, result) = fresh_round_trip(&lab, 4, with_auth_time(Some(NOW + 3))).await;
+    assert_eq!(query_param(&url, "prompt"), "login");
+    assert_eq!(query_param(&url, "max_age"), "0");
+    let signed_in = result.unwrap();
+    assert!(lab.sso.fresh(&signed_in.origin, NOW + 5));
+    for at in [None, Some(NOW - 3600)] {
+        let (_, result) = fresh_round_trip(&lab, 5, with_auth_time(at)).await;
+        token_refused(&result, "did not ask for the password again");
+    }
+    // A fresh mark written by hand on another installation's origin, or
+    // on a token's, is not fresh here.
+    assert!(!lab.sso.fresh("token:0011", NOW));
+}
+
 #[tokio::test]
 async fn roles_come_from_the_claim_and_the_default_is_deny() {
     let key = Signer::ed("k1", 1);
