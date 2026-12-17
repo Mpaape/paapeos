@@ -178,6 +178,9 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/network/filters/{id}` | api | read | One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases |
+| `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name; operator only, audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
@@ -325,6 +328,30 @@ use case with the status its kind has in the pool's API, or `403` when the
 session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
+
+### `POST /api/v1/network/actions`
+
+An action on a network service ([ADR 28](../adr/0028-network-services.md)), by the id of its `[[services]]` entry. The caller says it was confirmed:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -d '{"action":{"action":"pause_filtering","source":"dns","minutes":15},"confirm":true}' \
+  https://paapeos.homelab.example/api/v1/network/actions
+```
+
+| `action` | Fields | What |
+|---|---|---|
+| `pause_filtering` | `source`, `minutes` (1 to 1440) | stop blocking for a while; it comes back by itself |
+| `resume_filtering` | `source` | block again now |
+| `add_record`, `remove_record` | `source`, `name`, `answer` (an IP address) | a name the filter answers itself |
+| `list_name` | `source`, `name`, `list` (`allow` or `block`) | a name never, or always, blocked |
+| `unlist_name` | `source`, `name` | back to what the lists say |
+
+The answer is `{"event": <audit event>}` with the statuses of a restart: 200 done, 403 refused (not an operator, not confirmed, an unknown source, a name that is not a plain DNS name, an answer that is not an IP address), 502 failed at the service, 429 too many actions, 503 no audit log. Names are written to the audit log as given; nothing from a query log ever is.
+
+### `GET /api/v1/network/filters/{id}/queries?limit=50`
+
+What each device asked one filter for: `{"queries": [{"at", "client", "name", "blocked"}]}`. It shows what people browse, so it is **off by default**: `404` until `[network] query_log = true`, and then only for an operator (a viewer gets `403`). Every read is audited with the source's id alone. Queries never reach `/context.md`, the MCP tools, the server's log or the audit log.
 
 ### `GET /api/v1/audit?limit=100`
 

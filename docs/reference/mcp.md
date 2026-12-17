@@ -99,6 +99,8 @@ own notifications.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. Operators; audited. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. Operators; audited. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. Operators; audited. |
+| `network_filter` | DNS filter in detail | `GET /api/v1/network/filters/{id}`: `id`. Never the query log: what each device browsed is not given to agents. |
+| `network_act` | Act on a network service | `POST /api/v1/network/actions`: `action`, `confirm`. Operators; refused (and audited) without `confirm: true`; limited like a restart. |
 
 Running an app's own action is not an MCP tool: an action changes something
 in another program, so it stays with an operator on the API or the

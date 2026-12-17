@@ -352,6 +352,34 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
             out.line(format!("- {}: {}", name.name, answers.join("; ")));
         }
     });
+    // Each filter's state and counts only: never a name a device asked for.
+    let filters = if snapshot.network.filters.is_empty() {
+        Section::NotConfigured
+    } else {
+        Section::Ready(&snapshot.network.filters)
+    };
+    section(out, "DNS filters", &filters, |out, filters| {
+        for filter in filters.iter() {
+            let state = match &filter.status {
+                Section::Ready(status) => {
+                    let protection = match status.protection {
+                        paapeos_core::network::Protection::On => "filtering",
+                        paapeos_core::network::Protection::Paused => "paused",
+                        paapeos_core::network::Protection::Off => "off",
+                        _ => "unknown",
+                    };
+                    format!(
+                        "{protection}, {} queries, {:.1} % blocked",
+                        status.queries,
+                        status.blocked_percent()
+                    )
+                }
+                Section::NotConfigured => "not configured".to_string(),
+                Section::Failed(error) => format!("failed to load: {error}"),
+            };
+            out.line(format!("- {} ({}): {state}", filter.name, filter.id));
+        }
+    });
     section(
         out,
         "Alerts firing",

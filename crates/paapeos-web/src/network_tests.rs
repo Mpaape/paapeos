@@ -1,0 +1,357 @@
+//! The network services over HTTP and MCP: who may read and act, what a
+//! refusal looks like, and that query logs reach nobody they should not.
+
+use super::*;
+use axum::body::Body;
+use axum::http::Request;
+use paapeos_app::Providers;
+use paapeos_core::network::{
+    DnsFilter, FilterStatus, ListKind, LocalRecord, NameCount, NameRule, Protection, QueryEntry,
+    Source,
+};
+use paapeos_core::ports::{AuditLog, ProviderResult};
+use paapeos_store::MemoryStore;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+/// What a device browsed, in the fake filter's query log only.
+const BROWSED: &str = "very-private.example.org";
+const DEVICE: &str = "192.0.2.44";
+
+/// A filter in memory, for these tests only.
+#[derive(Default)]
+struct Filter {
+    paused: Mutex<Option<u64>>,
+}
+
+#[paapeos_core::async_trait]
+impl DnsFilter for Filter {
+    async fn status(&self) -> ProviderResult<FilterStatus> {
+        let paused = *self.paused.lock().unwrap();
+        Ok(FilterStatus {
+            protection: if paused.is_some() {
+                Protection::Paused
+            } else {
+                Protection::On
+            },
+            resumes_in_seconds: paused,
+            queries: 100,
+            blocked: 20,
+        })
+    }
+    async fn top_blocked(&self, _count: usize) -> ProviderResult<Vec<NameCount>> {
+        Ok(vec![NameCount {
+            name: "ads.example.org".into(),
+            count: 20,
+        }])
+    }
+    async fn records(&self) -> ProviderResult<Vec<LocalRecord>> {
+        Ok(Vec::new())
+    }
+    async fn rules(&self) -> ProviderResult<Vec<NameRule>> {
+        Ok(Vec::new())
+    }
+    async fn pause(&self, duration: Duration) -> ProviderResult<()> {
+        *self.paused.lock().unwrap() = Some(duration.as_secs());
+        Ok(())
+    }
+    async fn resume(&self) -> ProviderResult<()> {
+        *self.paused.lock().unwrap() = None;
+        Ok(())
+    }
+    async fn add_record(&self, _record: &LocalRecord) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn remove_record(&self, _record: &LocalRecord) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn set_rule(&self, _name: &str, _list: Option<ListKind>) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn queries(&self, _limit: usize) -> ProviderResult<Vec<QueryEntry>> {
+        Ok(vec![QueryEntry {
+            at: Some(1_800_000_000),
+            client: DEVICE.into(),
+            name: BROWSED.into(),
+            blocked: false,
+        }])
+    }
+}
+
+struct Lab {
+    router: Router,
+    store: Arc<MemoryStore>,
+}
+
+fn lab(query_log: bool) -> Lab {
+    let raw = format!(
+        "mode = \"token\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER)
+    );
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let providers = Providers {
+        filters: vec![Source::new(
+            "dns",
+            "Home DNS",
+            Arc::new(Filter::default()) as Arc<dyn DnsFilter>,
+        )],
+        ..Providers::default()
+    };
+    let network = paapeos_core::config::Network {
+        query_log,
+        ..paapeos_core::config::Network::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
+        .with_network(network)
+        .with_audit(store.clone());
+    let router = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            false,
+        ),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    });
+    Lab { router, store }
+}
+
+async fn call(
+    lab: &Lab,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: &Value,
+) -> (StatusCode, String) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let body = if body.is_null() {
+        Body::empty()
+    } else {
+        Body::from(body.to_string())
+    };
+    let response = lab
+        .router
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn json_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
+fn pause(confirm: bool) -> Value {
+    json!({ "action": { "action": "pause_filtering", "source": "dns", "minutes": 10 }, "confirm": confirm })
+}
+
+#[tokio::test]
+async fn a_viewer_reads_and_only_a_confirming_operator_acts() {
+    let lab = lab(false);
+    let (status, body) = call(&lab, "GET", "/api/v1/network", Some(VIEWER), &Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json_of(&body)["filters"][0]["status"]["data"]["protection"],
+        "on"
+    );
+    let (status, body) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/filters/dns",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json_of(&body)["top_blocked"]["data"][0]["name"],
+        "ads.example.org"
+    );
+    let (status, _) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/filters/nope",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = call(&lab, "POST", "/api/v1/network/actions", None, &pause(true)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = call(
+        &lab,
+        "POST",
+        "/api/v1/network/actions",
+        Some(VIEWER),
+        &pause(true),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json_of(&body)["event"]["outcome"]["result"], "refused");
+    let (status, body) = call(
+        &lab,
+        "POST",
+        "/api/v1/network/actions",
+        Some(OPERATOR),
+        &pause(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(json_of(&body)["event"]["outcome"]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("not confirmed"));
+    let (status, body) = call(
+        &lab,
+        "POST",
+        "/api/v1/network/actions",
+        Some(OPERATOR),
+        &pause(true),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = call(&lab, "GET", "/api/v1/network", Some(VIEWER), &Value::Null).await;
+    assert_eq!(
+        json_of(&body)["filters"][0]["status"]["data"]["protection"],
+        "paused",
+        "the module is read again after a change"
+    );
+    let events = lab.store.recent(10).await.unwrap();
+    assert_eq!(events.len(), 4, "two refusals, then requested and done");
+    let (status, _) = call(
+        &lab,
+        "POST",
+        "/api/v1/network/actions",
+        Some(OPERATOR),
+        &json!({ "action": { "action": "open_port", "source": "dns" }, "confirm": true }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an unknown action is not read"
+    );
+}
+
+#[tokio::test]
+async fn the_query_log_is_off_by_default_and_never_reaches_agents() {
+    let off = lab(false);
+    let (status, _) = call(
+        &off,
+        "GET",
+        "/api/v1/network/filters/dns/queries",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let lab = lab(true);
+    let (status, _) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/filters/dns/queries",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/filters/dns/queries?limit=5",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(BROWSED),
+        "an operator who turned it on sees it"
+    );
+
+    // Nowhere else: the context for agents, the MCP tools, the audit log.
+    let (_, context) = call(
+        &lab,
+        "GET",
+        "/context.md?detail=full",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    assert!(
+        context.contains("Home DNS") || context.contains("dns"),
+        "{context}"
+    );
+    let mut seen = vec![context];
+    for (tool, arguments) in [
+        ("lab_context", json!({ "detail": "full" })),
+        ("network", json!({})),
+        ("network_filter", json!({ "id": "dns" })),
+    ] {
+        let (_, answer) = call(
+            &lab,
+            "POST",
+            "/mcp",
+            Some(OPERATOR),
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": { "name": tool, "arguments": arguments } }),
+        )
+        .await;
+        assert!(answer.contains("\"result\""), "{tool}: {answer}");
+        seen.push(answer);
+    }
+    let audit = serde_json::to_string(&lab.store.recent(50).await.unwrap()).unwrap();
+    assert!(audit.contains("network.queries.read"));
+    seen.push(audit);
+    for text in seen {
+        assert!(!text.contains(BROWSED), "a browsed name leaked: {text}");
+        assert!(!text.contains(DEVICE), "a device leaked: {text}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_acts_through_mcp_only_with_confirm() {
+    let lab = lab(false);
+    let act = |confirm: bool| {
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "network_act", "arguments": {
+                    "action": { "action": "list_name", "source": "dns", "name": "ads.example.org", "list": "allow" },
+                    "confirm": confirm } } })
+    };
+    let (_, answer) = call(&lab, "POST", "/mcp", Some(OPERATOR), &act(false)).await;
+    let answer = json_of(&answer);
+    assert_eq!(answer["result"]["isError"], true);
+    let (_, answer) = call(&lab, "POST", "/mcp", Some(OPERATOR), &act(true)).await;
+    let answer = json_of(&answer);
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert_eq!(
+        answer["result"]["structuredContent"]["event"]["action"],
+        "network.name.list"
+    );
+}

@@ -67,7 +67,7 @@ pub const TOOLS: [Tool; 23] = [
     tool(
         "network",
         "Network",
-        "Each DNS server and how it resolves every name that matters.",
+        "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts.",
     ),
     tool(
         "monitoring",
@@ -200,7 +200,7 @@ fn grants_schema() -> Value {
     })
 }
 
-pub const PERSON_TOOLS: [PersonTool; 10] = [
+pub const PERSON_TOOLS: [PersonTool; 12] = [
     PersonTool {
         name: "app_install",
         title: "Install an app",
@@ -329,6 +329,45 @@ pub const PERSON_TOOLS: [PersonTool; 10] = [
             "type": "object",
             "properties": { "id": { "type": "integer", "minimum": 1 } },
             "required": ["id"],
+            "additionalProperties": false,
+        }),
+        changes: true,
+    },
+    PersonTool {
+        name: "network_filter",
+        title: "DNS filter in detail",
+        description: "One DNS filter (ad blocking) by its service id: whether it blocks, its counts, the names it blocks most, local records, allow and block lists, DHCP leases. Never the query log: what each device browsed is not given to agents.",
+        schema: || json!({
+            "type": "object",
+            "properties": { "id": { "type": "string", "description": "The filter's service id" } },
+            "required": ["id"],
+            "additionalProperties": false,
+        }),
+        changes: false,
+    },
+    PersonTool {
+        name: "network_act",
+        title: "Act on a network service",
+        description: "Pause or resume filtering, add or remove a local record, allow, block or unlist a name. Use it only when the owner asked, and set confirm only once they agreed. Operators only; audited and limited. Returns the audit event.",
+        schema: || json!({
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "object",
+                    "description": "{\"action\": \"pause_filtering\", \"source\", \"minutes\"} | resume_filtering {source} | add_record / remove_record {source, name, answer} | list_name {source, name, list: allow|block} | unlist_name {source, name}",
+                    "properties": {
+                        "action": { "type": "string", "enum": ["pause_filtering", "resume_filtering", "add_record", "remove_record", "list_name", "unlist_name"] },
+                        "source": { "type": "string" },
+                        "minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+                        "name": { "type": "string" },
+                        "answer": { "type": "string" },
+                        "list": { "type": "string", "enum": ["allow", "block"] },
+                    },
+                    "required": ["action", "source"],
+                },
+                "confirm": { "type": "boolean", "description": "true once the owner agreed to this exact action" },
+            },
+            "required": ["action", "confirm"],
             "additionalProperties": false,
         }),
         changes: true,
@@ -701,6 +740,26 @@ async fn person_tool(
         return Ok(match result {
             // A delivery carries what its far end answered.
             Ok(data) => structured(&marked(data), false),
+            Err(error) => tool_error(&error.to_string()),
+        });
+    }
+    if name.starts_with("network_") {
+        if name == "network_filter" {
+            let id: IdArgument = arguments(name, params)?;
+            return Ok(match service.network_filter(&id.id).await {
+                Some(detail) => structured(
+                    &marked(serde_json::to_value(detail).unwrap_or_default()),
+                    false,
+                ),
+                None => tool_error("no DNS filter has that id"),
+            });
+        }
+        let request: paapeos_core::network::ActionRequest = arguments(name, params)?;
+        return Ok(match service.network_act(principal, request).await {
+            Ok(answer) => {
+                let failed = answer.event.outcome != AuditOutcome::Succeeded;
+                structured(&serde_json::to_value(answer).unwrap_or_default(), failed)
+            }
             Err(error) => tool_error(&error.to_string()),
         });
     }
