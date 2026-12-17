@@ -1,0 +1,592 @@
+//! A router that serves the app protocol for a type that implements
+//! [`App`], and [`run`] to serve it.
+
+use crate::protocol::{
+    paths, ActionAnswer, ActionRequest, AppError, Caller, EventsAnswer, ScreenAnswer, SearchAnswer,
+};
+use crate::secret::Secret;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use paapeos_core::apps::Manifest;
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+
+/// What an app does. Only [`manifest`](App::manifest) is required; every
+/// other method answers "nothing" by default, so an app implements what its
+/// manifest declares.
+///
+/// The router has checked the secret before calling any method but
+/// `manifest` and `healthy`.
+pub trait App: Send + Sync + 'static {
+    /// The manifest, served as JSON at `/.well-known/paapeos/manifest`.
+    fn manifest(&self) -> &Manifest;
+
+    /// A screen, by the `screen` a widget declares.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotFound`] for a screen the app does not have (the
+    /// default); [`AppError::Failed`] when it cannot be built.
+    fn screen(
+        &self,
+        caller: &Caller,
+        screen: &str,
+    ) -> impl Future<Output = Result<ScreenAnswer, AppError>> + Send {
+        let _ = (caller, screen);
+        async { Err(AppError::NotFound) }
+    }
+
+    /// Carries out an action the core already checked and audited. A
+    /// retry carries the same `request_id`; the router answers a retry it
+    /// has seen with the first answer, without calling this again.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotFound`] for an action the app does not have (the
+    /// default). An action that ran and failed is an
+    /// [`ActionAnswer::failed`], not an error.
+    fn action(
+        &self,
+        caller: &Caller,
+        action: &str,
+        request: ActionRequest,
+    ) -> impl Future<Output = Result<ActionAnswer, AppError>> + Send {
+        let _ = (caller, action, request);
+        async { Err(AppError::NotFound) }
+    }
+
+    /// The events after the cursor `after` (empty the first time). An
+    /// [`EventLog`](crate::EventLog) answers this with
+    /// [`page`](crate::EventLog::page).
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Failed`] when they cannot be read. By default there are
+    /// none, and the cursor stays.
+    fn events(
+        &self,
+        caller: &Caller,
+        after: &str,
+    ) -> impl Future<Output = Result<EventsAnswer, AppError>> + Send {
+        let _ = caller;
+        let next = after.to_string();
+        async move {
+            Ok(EventsAnswer {
+                events: Vec::new(),
+                next,
+            })
+        }
+    }
+
+    /// Results for `query`, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Failed`] when the app cannot search. By default there
+    /// are no results.
+    fn search(
+        &self,
+        caller: &Caller,
+        query: &str,
+        limit: u32,
+    ) -> impl Future<Output = Result<SearchAnswer, AppError>> + Send {
+        let _ = (caller, query, limit);
+        async {
+            Ok(SearchAnswer {
+                results: Vec::new(),
+            })
+        }
+    }
+
+    /// Whether the app is up, for its `[health]` path. Up by default.
+    fn healthy(&self) -> impl Future<Output = bool> + Send {
+        async { true }
+    }
+}
+
+/// How many answers to actions are remembered, so that a retry is
+/// answered without carrying the action out again.
+const REMEMBERED: usize = 1024;
+
+struct Shared<A> {
+    app: Arc<A>,
+    secret: Secret,
+    answered: Mutex<VecDeque<(String, ActionAnswer)>>,
+}
+
+/// Serves the app protocol for `app`: the manifest without the secret,
+/// its `[health]` path (when the manifest has one) without the secret, and
+/// every other route only with `secret`.
+///
+/// # Panics
+///
+/// When the manifest's health path is one of the protocol's own paths.
+pub fn router<A: App>(app: Arc<A>, secret: Secret) -> Router {
+    let health = app
+        .manifest()
+        .health
+        .as_ref()
+        .and_then(|check| check.path.clone());
+    let shared = Arc::new(Shared {
+        app,
+        secret,
+        answered: Mutex::new(VecDeque::new()),
+    });
+    let mut router = Router::new()
+        .route(paths::MANIFEST, get(manifest::<A>))
+        .route(paths::SCREEN, get(screen::<A>))
+        .route(paths::ACTION, post(action::<A>))
+        .route(paths::EVENTS, get(events::<A>))
+        .route(paths::SEARCH, get(search::<A>));
+    if let Some(path) = health {
+        router = router.route(&path, get(healthy::<A>));
+    }
+    router
+        .fallback(|| async { refusal(StatusCode::NOT_FOUND, "no such route") })
+        .with_state(shared)
+}
+
+/// Serves `app` at `address` (such as `0.0.0.0:8080`) until the process
+/// is interrupted, on a runtime of its own. Prints the address it listens
+/// at on standard error.
+///
+/// # Errors
+///
+/// When the address cannot be bound, or serving fails.
+pub fn run<A: App>(app: A, secret: Secret, address: &str) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        eprintln!(
+            "{} listening on http://{}",
+            app.manifest().app.id.as_str(),
+            listener.local_addr()?
+        );
+        axum::serve(listener, router(Arc::new(app), secret))
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await
+    })
+}
+
+fn refusal(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+fn failure(error: &AppError) -> Response {
+    let status = match error {
+        AppError::NotFound => StatusCode::NOT_FOUND,
+        AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        AppError::Failed(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    refusal(status, &error.to_string())
+}
+
+/// The caller, when the call carries the secret.
+fn admit<A>(shared: &Shared<A>, headers: &HeaderMap) -> Result<Caller, Response> {
+    let authorization = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    if !shared.secret.verify(authorization) {
+        return Err(refusal(
+            StatusCode::UNAUTHORIZED,
+            "this call needs the app's secret",
+        ));
+    }
+    Ok(Caller::from_headers(|name| {
+        headers.get(name).and_then(|value| value.to_str().ok())
+    }))
+}
+
+async fn manifest<A: App>(State(shared): State<Arc<Shared<A>>>) -> Response {
+    Json(shared.app.manifest()).into_response()
+}
+
+async fn healthy<A: App>(State(shared): State<Arc<Shared<A>>>) -> Response {
+    if shared.app.healthy().await {
+        (StatusCode::OK, "ok").into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "down").into_response()
+    }
+}
+
+async fn screen<A: App>(
+    State(shared): State<Arc<Shared<A>>>,
+    Path(screen): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match admit(&shared, &headers) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    match shared.app.screen(&caller, &screen).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+async fn action<A: App>(
+    State(shared): State<Arc<Shared<A>>>,
+    Path(action): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let caller = match admit(&shared, &headers) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    let request: ActionRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(error) => {
+            return failure(&AppError::BadRequest(format!(
+                "expected {{\"request_id\", \"params\"}}: {error}"
+            )))
+        }
+    };
+    let key = format!("{action}\u{0}{}", request.request_id);
+    if let Some(answer) = remembered(&shared, &key) {
+        return Json(answer).into_response();
+    }
+    match shared.app.action(&caller, &action, request).await {
+        Ok(answer) => {
+            remember(&shared, key, answer.clone());
+            Json(answer).into_response()
+        }
+        Err(error) => failure(&error),
+    }
+}
+
+fn remembered<A>(shared: &Shared<A>, key: &str) -> Option<ActionAnswer> {
+    let answered = shared
+        .answered
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    answered
+        .iter()
+        .find(|(seen, _)| seen == key)
+        .map(|(_, answer)| answer.clone())
+}
+
+fn remember<A>(shared: &Shared<A>, key: String, answer: ActionAnswer) {
+    let mut answered = shared
+        .answered
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    answered.push_back((key, answer));
+    while answered.len() > REMEMBERED {
+        answered.pop_front();
+    }
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: String,
+}
+
+async fn events<A: App>(
+    State(shared): State<Arc<Shared<A>>>,
+    Query(query): Query<After>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match admit(&shared, &headers) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    match shared.app.events(&caller, &query.after).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct Search {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+async fn search<A: App>(
+    State(shared): State<Arc<Shared<A>>>,
+    Query(query): Query<Search>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match admit(&shared, &headers) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    let limit = query.limit.unwrap_or(10).clamp(1, 100);
+    match shared.app.search(&caller, &query.q, limit).await {
+        Ok(mut answer) => {
+            answer.results.truncate(limit as usize);
+            Json(answer).into_response()
+        }
+        Err(error) => failure(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{Outcome, SearchResult};
+    use crate::EventLog;
+    use axum::body::Body;
+    use axum::http::Request;
+    use paapeos_core::presentation::ui::{Block, Tone};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tower::ServiceExt;
+
+    const MANIFEST: &str = r#"
+manifest_version = 1
+[app]
+id = "hello"
+version = "0.1.0"
+name = "Hello"
+section = "apps"
+icon = "apps"
+levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+[health]
+path = "/healthz"
+[[widgets]]
+id = "hello"
+placement = "section"
+title = "Hello"
+screen = "hello"
+blocks = ["notice"]
+[[actions]]
+id = "wave"
+label = "Wave"
+role = "operator"
+confirm = "Wave?"
+audit = { verb = "hello.wave" }
+[[events]]
+id = "waved"
+title = "Someone waved"
+severity = "info"
+[search]
+kinds = ["greeting"]
+"#;
+
+    struct Hello {
+        manifest: Manifest,
+        waves: AtomicUsize,
+        log: EventLog,
+    }
+
+    impl App for Hello {
+        fn manifest(&self) -> &Manifest {
+            &self.manifest
+        }
+
+        async fn screen(&self, caller: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+            if screen != "hello" {
+                return Err(AppError::NotFound);
+            }
+            Ok(ScreenAnswer::new(vec![Block::Notice {
+                title: String::new(),
+                tone: Tone::Good,
+                text: format!("Hello, {}.", caller.actor.as_deref().unwrap_or("someone")),
+                detail: None,
+                code: None,
+            }]))
+        }
+
+        async fn action(
+            &self,
+            _: &Caller,
+            action: &str,
+            request: ActionRequest,
+        ) -> Result<ActionAnswer, AppError> {
+            if action != "wave" {
+                return Err(AppError::NotFound);
+            }
+            let n = self.waves.fetch_add(1, Ordering::SeqCst) + 1;
+            self.log
+                .push("waved", &request.request_id, "Someone waved.", None);
+            Ok(ActionAnswer::succeeded(format!("Wave {n}.")))
+        }
+
+        async fn events(&self, _: &Caller, after: &str) -> Result<EventsAnswer, AppError> {
+            Ok(self.log.page(after))
+        }
+
+        async fn search(&self, _: &Caller, query: &str, _: u32) -> Result<SearchAnswer, AppError> {
+            Ok(SearchAnswer {
+                results: (0..5)
+                    .map(|n| SearchResult {
+                        kind: "greeting".into(),
+                        title: format!("{query} {n}"),
+                        subtitle: None,
+                        url: None,
+                        screen: None,
+                    })
+                    .collect(),
+            })
+        }
+    }
+
+    fn app() -> (Router, Arc<Hello>) {
+        let hello = Arc::new(Hello {
+            manifest: Manifest::from_toml(MANIFEST).unwrap(),
+            waves: AtomicUsize::new(0),
+            log: EventLog::default(),
+        });
+        (router(hello.clone(), Secret::Value("s3cret".into())), hello)
+    }
+
+    async fn call(
+        router: &Router,
+        method: &str,
+        uri: &str,
+        secret: Option<&str>,
+        body: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-paapeos-actor", "ana");
+        if let Some(secret) = secret {
+            request = request.header("authorization", format!("Bearer {secret}"));
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_manifest_and_health_need_no_secret_and_the_manifest_reads_back() {
+        let (router, _) = app();
+        let (status, manifest) = call(&router, "GET", paths::MANIFEST, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        let read = Manifest::from_json(manifest.to_string().as_bytes()).unwrap();
+        assert_eq!(read, Manifest::from_toml(MANIFEST).unwrap());
+        assert_eq!(
+            call(&router, "GET", "/healthz", None, "").await.0,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn every_other_route_refuses_a_call_without_the_secret() {
+        let (router, hello) = app();
+        for (method, uri) in [
+            ("GET", "/paapeos/v1/screens/hello"),
+            ("POST", "/paapeos/v1/actions/wave"),
+            ("GET", "/paapeos/v1/events?after="),
+            ("GET", "/paapeos/v1/search?q=hi&limit=3"),
+        ] {
+            let body = r#"{"request_id":"r-1","params":{}}"#;
+            for secret in [None, Some("wrong"), Some("s3cre"), Some("s3cret0")] {
+                let (status, _) = call(&router, method, uri, secret, body).await;
+                assert_eq!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "{method} {uri} {secret:?}"
+                );
+            }
+        }
+        assert_eq!(hello.waves.load(Ordering::SeqCst), 0, "no action ran");
+    }
+
+    #[tokio::test]
+    async fn with_the_secret_every_route_answers() {
+        let (router, _) = app();
+        let secret = Some("s3cret");
+        let (status, screen) = call(&router, "GET", "/paapeos/v1/screens/hello", secret, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(screen["blocks"][0]["text"], "Hello, ana.");
+        let (status, _) = call(&router, "GET", "/paapeos/v1/screens/nope", secret, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (_, hits) = call(
+            &router,
+            "GET",
+            "/paapeos/v1/search?q=hi&limit=3",
+            secret,
+            "",
+        )
+        .await;
+        assert_eq!(hits["results"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_action_retried_with_the_same_id_runs_once() {
+        let (router, hello) = app();
+        let body = r#"{"request_id":"r-7","params":{}}"#;
+        let (_, first) = call(
+            &router,
+            "POST",
+            "/paapeos/v1/actions/wave",
+            Some("s3cret"),
+            body,
+        )
+        .await;
+        let (_, again) = call(
+            &router,
+            "POST",
+            "/paapeos/v1/actions/wave",
+            Some("s3cret"),
+            body,
+        )
+        .await;
+        assert_eq!(first, again);
+        assert_eq!(first["outcome"], "succeeded");
+        assert_eq!(hello.waves.load(Ordering::SeqCst), 1);
+        let answer: ActionAnswer = serde_json::from_value(first).unwrap();
+        assert_eq!(answer.outcome, Outcome::Succeeded);
+
+        let (_, events) = call(
+            &router,
+            "GET",
+            "/paapeos/v1/events?after=",
+            Some("s3cret"),
+            "",
+        )
+        .await;
+        assert_eq!(events["events"].as_array().unwrap().len(), 1);
+        let next = events["next"].as_str().unwrap();
+        let (_, later) = call(
+            &router,
+            "GET",
+            &format!("/paapeos/v1/events?after={next}"),
+            Some("s3cret"),
+            "",
+        )
+        .await;
+        assert!(later["events"].as_array().unwrap().is_empty());
+
+        let (status, _) = call(
+            &router,
+            "POST",
+            "/paapeos/v1/actions/wave",
+            Some("s3cret"),
+            "{",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}

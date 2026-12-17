@@ -1627,6 +1627,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "paapeos-app-sdk"
+version = "0.10.0"
+dependencies = [
+ "axum",
+ "paapeos-core",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "paapeos-cli"
 version = "0.10.0"
 dependencies = [

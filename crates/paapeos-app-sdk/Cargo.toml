@@ -1,0 +1,31 @@
+[package]
+name = "paapeos-app-sdk"
+description = "Write a paapeOS app in Rust: the app protocol's types, the secret check, an optional router and an event cursor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+default = ["router"]
+# An axum router that serves the protocol, and `run` to serve it.
+router = ["dep:axum", "dep:tokio"]
+
+[dependencies]
+paapeos-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The secret is compared in constant time.
+subtle = "2.6"
+axum = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tokio = { workspace = true }
