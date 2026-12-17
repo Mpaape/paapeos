@@ -1179,6 +1179,18 @@ impl Sso {
         let owner = fingerprint(subject);
         let key = format!("sso/names/{}/{name}", self.provider_id);
         let _naming = self.naming.lock().await;
+        let program = format!("{}{name}", crate::credentials::NAME_PREFIX);
+        if self
+            .names
+            .get(&program)
+            .await
+            .map_err(SsoError::Provider)?
+            .is_some()
+        {
+            // A program's credential has this name (ADR 22): the person
+            // gets a name of their own, never the program's actor.
+            return Ok(fallback);
+        }
         match self.names.get(&key).await.map_err(SsoError::Provider)? {
             None => {
                 self.names

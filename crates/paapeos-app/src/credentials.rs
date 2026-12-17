@@ -15,6 +15,12 @@ use std::sync::Arc;
 
 /// Where the records live in the state store.
 const KEY_PREFIX: &str = "credentials/";
+/// Where each credential's name points to its id, so single sign-on can
+/// tell a name is a program's without reading the records (ADR 22).
+pub const NAME_PREFIX: &str = "credential-names/";
+/// Where single sign-on binds the names of people to their subject
+/// (`sso/names/<provider>/<name>`): a credential never takes one.
+const SSO_NAMES: &str = "sso/names/";
 /// The most credentials one server keeps.
 pub const MAX_CREDENTIALS: usize = 1000;
 /// The longest a credential may be issued for, in days.
@@ -204,7 +210,18 @@ impl Credentials {
         }
         let _issuing = self.issuing.lock().await;
         let all = self.all().await?;
-        if reserved(&request.name) || all.iter().any(|record| record.name == request.name) {
+        let people = self
+            .store
+            .keys(SSO_NAMES)
+            .await
+            .map_err(|error| CredentialError::Store(error.to_string()))?;
+        let a_person = people
+            .iter()
+            .any(|key| key.rsplit('/').next() == Some(request.name.as_str()));
+        if reserved(&request.name)
+            || a_person
+            || all.iter().any(|record| record.name == request.name)
+        {
             return Err(CredentialError::Taken(format!(
                 "the name \"{}\" is already taken by a credential, an API token or a person",
                 request.name
@@ -240,7 +257,13 @@ impl Credentials {
             })?;
         let bytes = serde_json::to_vec(&record)
             .map_err(|error| CredentialError::Store(error.to_string()))?;
-        let written = self.store.put(&key(&record.id), bytes).await;
+        let mut written = self
+            .store
+            .put(&name_key(&record.name), record.id.clone().into_bytes())
+            .await;
+        if written.is_ok() {
+            written = self.store.put(&key(&record.id), bytes).await;
+        }
         let outcome = match &written {
             Ok(()) => AuditOutcome::Succeeded,
             Err(error) => AuditOutcome::Failed(error.to_string()),
@@ -297,7 +320,13 @@ impl Credentials {
                     "the request could not be recorded, so nothing was revoked: {error}"
                 ))
             })?;
-        let outcome = match self.store.delete(&key(id)).await {
+        // The record first: once it is gone, the token is refused. The
+        // name stays held until its index goes too.
+        let mut deleted = self.store.delete(&key(id)).await;
+        if deleted.is_ok() {
+            deleted = self.store.delete(&name_key(&record.name)).await;
+        }
+        let outcome = match deleted {
             Ok(()) => AuditOutcome::Succeeded,
             Err(error) => AuditOutcome::Failed(error.to_string()),
         };
@@ -344,6 +373,10 @@ impl Credentials {
 
 fn key(id: &str) -> String {
     format!("{KEY_PREFIX}{id}")
+}
+
+fn name_key(name: &str) -> String {
+    format!("{NAME_PREFIX}{name}")
 }
 
 /// The credential as the audit log names it.
@@ -503,6 +536,42 @@ mod tests {
             .is_some());
         assert!(credentials
             .verify(&record.id, &digest, 86_400)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_name_a_person_signed_in_with_is_never_a_programs() {
+        let (credentials, store) = use_case();
+        StateStore::put(
+            store.as_ref(),
+            "sso/names/0123abcd/alex",
+            b"fingerprint".to_vec(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            credentials
+                .issue(&operator(), issue("alex", 1), |_| false, 100)
+                .await,
+            Err(CredentialError::Taken(_))
+        ));
+        // A credential's name is indexed for single sign-on, and freed when
+        // it is revoked.
+        let record = credentials
+            .issue(&operator(), issue("hermes", 2), |_| false, 100)
+            .await
+            .unwrap();
+        let indexed = StateStore::get(store.as_ref(), "credential-names/hermes")
+            .await
+            .unwrap();
+        assert_eq!(indexed, Some(record.id.clone().into_bytes()));
+        credentials
+            .revoke(&operator(), &record.id, 101)
+            .await
+            .unwrap();
+        assert!(StateStore::get(store.as_ref(), "credential-names/hermes")
             .await
             .unwrap()
             .is_none());

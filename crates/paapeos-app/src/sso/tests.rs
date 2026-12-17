@@ -1627,3 +1627,26 @@ fn member_groups_make_members_and_leave_older_sessions_alone() {
     with_members.roles.member = vec!["kids".into()];
     assert_ne!(with_members.policy_fingerprint(), old);
 }
+
+#[tokio::test]
+async fn a_person_never_signs_in_as_a_programs_credential() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    // A program holds a credential named "hermes" (ADR 22).
+    paapeos_core::ports::StateStore::put(
+        lab.audit.as_ref(),
+        "credential-names/hermes",
+        b"0123".to_vec(),
+    )
+    .await
+    .unwrap();
+    let signed = round_trip(&lab, 1, |nonce: &str| {
+        let mut claims = good_claims(nonce);
+        claims["sub"] = json!("subject-of-hermes");
+        claims["preferred_username"] = json!("hermes");
+        key.sign(&claims)
+    })
+    .await
+    .unwrap();
+    assert_eq!(signed.principal.name, fallback_name("subject-of-hermes"));
+}
