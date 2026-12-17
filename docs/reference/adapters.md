@@ -22,6 +22,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
+| `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
+| `pihole` | dns_filter | required | optional, the password or an application password | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -173,6 +175,30 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+
+## adguard-home
+
+A DNS filter served by AdGuard Home ([ADR 28](../adr/0028-network-services.md)). Written from the API's OpenAPI description, `openapi/openapi.yaml` of the AdGuard Home repository as released with **v1.0.2**; every call used has been the same since v0.107.79.
+
+| | |
+|---|---|
+| Reads | `GET /control/status` (`protection_enabled`, `protection_disabled_duration` in milliseconds), `GET /control/stats` (`num_dns_queries`, `num_blocked_filtering`, `top_blocked_domains`), `GET /control/rewrite/list`, `GET /control/filtering/status` (`user_rules`), `GET /control/dhcp/status` |
+| Changes | `POST /control/protection` `{enabled, duration}`, `POST /control/rewrite/add` and `/delete` `{domain, answer}`, `POST /control/filtering/set_rules` `{rules}` |
+| Lists | A name is allowed with the user rule `@@\|\|name^` and blocked with `\|\|name^`. Only those two forms are read or written; every other user rule is kept as it is, in its place. The API replaces the whole list, so paapeOS changes it one call at a time |
+| `username` | With `token_file` (its password), sent as HTTP Basic on every request. Both or neither |
+| Query log | `GET /control/querylog?limit=N`, only through the opt-in query route (`[network] query_log`) |
+
+## pihole
+
+A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/api.php` is not supported). Written from the OpenAPI description in the FTL repository (`src/api/docs/content/specs`, API 6.0 as shipped with **FTL v6.9**) and docs.pi-hole.net/api.
+
+| | |
+|---|---|
+| Session | `POST /api/auth` `{password}` gives a `sid`, sent as `X-FTL-SID`; every operation signs in and out (`DELETE /api/auth`), because sessions are few (16 by default). Without `token_file` no session is opened, for a Pi-hole without a password |
+| Reads | `GET /api/dns/blocking` (`blocking`, `timer` in seconds), `GET /api/stats/summary` (`queries.total`, `queries.blocked`), `GET /api/stats/top_domains?blocked=true&count=N`, `GET /api/config/dns/hosts`, `GET /api/domains` (exact names only), `GET /api/config/dhcp/active` and `GET /api/dhcp/leases` |
+| Changes | `POST /api/dns/blocking` `{blocking, timer}`, `PUT` and `DELETE /api/config/dns/hosts/{IP NAME}`, `POST /api/domains/{allow\|deny}/exact` and `DELETE /api/domains/{allow\|deny}/exact/{name}` |
+| `token_file` | The web password, or better an application password (Settings → Web interface / API). Changing records and lists with an application password needs `webserver.api.app_sudo = true` on the Pi-hole |
+| Query log | `GET /api/queries?length=N`, only through the opt-in query route |
 
 ## web
 

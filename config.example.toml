@@ -193,6 +193,23 @@ url = "https://vault.example.internal"
 # url = "http://requests.example.internal:5055"
 # token_file = "/etc/paapeos/seerr-key"
 
+# DNS filters (ad blocking), side by side: whether each blocks, its counts,
+# local records and allow and block lists; operators pause it or change its
+# lists from the Network page or with `paapeos net` (ADR 28).
+# [[services]]
+# id = "dns"
+# adapter = "adguard-home"
+# url = "http://192.0.2.53:3000"
+# token_file = "/etc/paapeos/adguard-password"
+# [services.options]
+# username = "paapeos"
+#
+# [[services]]
+# id = "dns-backup"
+# adapter = "pihole"                          # Pi-hole 6
+# url = "http://192.0.2.54"
+# token_file = "/etc/paapeos/pihole-app-password"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
@@ -231,6 +248,9 @@ url = "http://assistant.example.internal"
 [network]
 names = ["nas.example.internal"]
 check_app_hosts = true
+# What each device asks a DNS filter for shows what people browse: off by
+# default; even on, it is for operators only and never reaches agents.
+query_log = false
 
 [[network.resolvers]]
 name = "Main DNS"
