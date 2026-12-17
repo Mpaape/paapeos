@@ -317,13 +317,18 @@ impl StateStore for RedbStore {
 #[async_trait]
 impl AuditLog for RedbStore {
     async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
-        let json = serde_json::to_vec(&event).map_err(store_error)?;
+        let needs_id = event.id.is_empty();
+        let mut value = serde_json::to_value(&event).map_err(store_error)?;
         self.blocking(move |db| {
             let write = db.begin_write()?;
             {
                 let mut table = write.open_table(AUDIT)?;
                 let next = table.last()?.map_or(1, |(key, _)| key.value() + 1);
-                table.insert(next, json.as_slice())?;
+                if let (true, Some(fields)) = (needs_id, value.as_object_mut()) {
+                    // The row's key: ids grow with time, like the rows.
+                    fields.insert("id".into(), next.to_string().into());
+                }
+                table.insert(next, value.to_string().as_bytes())?;
             }
             write.commit()?;
             Ok(())
@@ -332,22 +337,28 @@ impl AuditLog for RedbStore {
     }
 
     async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
-        let rows: Vec<Vec<u8>> = self
+        let rows: Vec<(u64, Vec<u8>)> = self
             .blocking(move |db| {
                 let read = db.begin_read()?;
                 let table = read.open_table(AUDIT)?;
                 let mut rows = Vec::new();
                 for entry in table.iter()?.rev().take(limit) {
-                    let (_, value) = entry?;
-                    rows.push(value.value().to_vec());
+                    let (key, value) = entry?;
+                    rows.push((key.value(), value.value().to_vec()));
                 }
                 Ok(rows)
             })
             .await?;
         rows.iter()
-            .map(|row| {
-                serde_json::from_slice(row)
-                    .map_err(|error| ProviderError::Invalid(format!("state store: audit: {error}")))
+            .map(|(key, row)| {
+                let mut event: AuditEvent = serde_json::from_slice(row).map_err(|error| {
+                    ProviderError::Invalid(format!("state store: audit: {error}"))
+                })?;
+                if event.id.is_empty() {
+                    // Written before events had ids: the row's key is one.
+                    event.id = key.to_string();
+                }
+                Ok(event)
             })
             .collect()
     }

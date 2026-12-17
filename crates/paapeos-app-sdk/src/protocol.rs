@@ -1,0 +1,301 @@
+//! The app protocol's types: what the core sends and what an app answers.
+//! The core reads every answer as untrusted data; these types write what it
+//! reads (see `docs/reference/app-manifest.md`).
+
+use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::presentation::ui::Block;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The protocol this crate speaks.
+pub const PROTOCOL: &str = paapeos_core::apps::PROTOCOL;
+
+/// The core's version, on every call.
+pub const HEADER_VERSION: &str = "x-paapeos-version";
+/// A unique id of the call; the same on a retry of an action.
+pub const HEADER_REQUEST: &str = "x-paapeos-request";
+/// The person a call is made for, for the app's own records.
+pub const HEADER_ACTOR: &str = "x-paapeos-actor";
+/// That person's role.
+pub const HEADER_ROLE: &str = "x-paapeos-role";
+
+/// The paths of the protocol, relative to the app's address.
+pub mod paths {
+    /// The manifest, as JSON; served without the secret.
+    pub const MANIFEST: &str = "/.well-known/paapeos/manifest";
+    /// A screen; `{screen}` is a widget's `screen`.
+    pub const SCREEN: &str = "/paapeos/v1/screens/{screen}";
+    /// An action; `{id}` is an action's `id`.
+    pub const ACTION: &str = "/paapeos/v1/actions/{id}";
+    /// The events after a cursor (`?after=`).
+    pub const EVENTS: &str = "/paapeos/v1/events";
+    /// Search (`?q=&limit=`).
+    pub const SEARCH: &str = "/paapeos/v1/search";
+}
+
+/// Who a call is made for, as the core told the app. For the app's own
+/// records only: the core already decided what is allowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    /// The reader's language.
+    pub lang: Lang,
+    /// The person, when the call is made for one.
+    pub actor: Option<String>,
+    /// Their role, `viewer` or `operator`.
+    pub role: Option<String>,
+    /// The call's id.
+    pub request: Option<String>,
+    /// The core's version.
+    pub core_version: Option<String>,
+}
+
+impl Default for Caller {
+    fn default() -> Caller {
+        Caller {
+            lang: Lang::En,
+            actor: None,
+            role: None,
+            request: None,
+            core_version: None,
+        }
+    }
+}
+
+impl Caller {
+    /// Reads a caller from the headers of a call, given as a lookup by
+    /// lower-case name. A language other than `es` or `pt` is English.
+    pub fn from_headers<'a>(header: impl Fn(&str) -> Option<&'a str>) -> Caller {
+        let text = |name: &str| header(name).map(|value| value.chars().take(256).collect());
+        Caller {
+            lang: header("accept-language")
+                .and_then(|value| value.split([',', ';', '-']).next())
+                .and_then(|code| Lang::parse(code.trim()))
+                .unwrap_or(Lang::En),
+            actor: text(HEADER_ACTOR),
+            role: text(HEADER_ROLE),
+            request: text(HEADER_REQUEST),
+            core_version: text(HEADER_VERSION),
+        }
+    }
+}
+
+/// The answer to `GET /paapeos/v1/screens/{screen}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScreenAnswer {
+    /// The blocks, top to bottom. The core keeps only the types the widget
+    /// declares, and drops anything that is not data.
+    pub blocks: Vec<Block>,
+}
+
+impl ScreenAnswer {
+    /// A screen of `blocks`.
+    #[must_use]
+    pub fn new(blocks: Vec<Block>) -> ScreenAnswer {
+        ScreenAnswer { blocks }
+    }
+}
+
+/// The body of `POST /paapeos/v1/actions/{id}`: already checked against
+/// the action's declaration and audited by the core.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionRequest {
+    /// The request's id: the same on a retry. Carry out one id at most once.
+    pub request_id: String,
+    /// The parameters, by name.
+    #[serde(default)]
+    pub params: Map<String, Value>,
+}
+
+impl ActionRequest {
+    /// A text parameter.
+    #[must_use]
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.params.get(name).and_then(Value::as_str)
+    }
+
+    /// A whole-number parameter.
+    #[must_use]
+    pub fn integer(&self, name: &str) -> Option<i64> {
+        self.params.get(name).and_then(Value::as_i64)
+    }
+
+    /// A yes-or-no parameter.
+    #[must_use]
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        self.params.get(name).and_then(Value::as_bool)
+    }
+}
+
+/// How an action ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// It was carried out.
+    Succeeded,
+    /// It was not; the message says why.
+    Failed,
+}
+
+/// The answer to an action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionAnswer {
+    /// How it ended.
+    pub outcome: Outcome,
+    /// A sentence for people; the core keeps 500 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl ActionAnswer {
+    /// Carried out, with a sentence.
+    #[must_use]
+    pub fn succeeded(message: impl Into<String>) -> ActionAnswer {
+        ActionAnswer {
+            outcome: Outcome::Succeeded,
+            message: Some(message.into()),
+        }
+    }
+
+    /// Not carried out, and why.
+    #[must_use]
+    pub fn failed(message: impl Into<String>) -> ActionAnswer {
+        ActionAnswer {
+            outcome: Outcome::Failed,
+            message: Some(message.into()),
+        }
+    }
+}
+
+/// One event of an app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEvent {
+    /// The event's id, as the manifest declares it under `[[events]]`.
+    pub id: String,
+    /// What it is about, so a later event can resolve it (at most 128
+    /// bytes are kept).
+    pub key: String,
+    /// A sentence for people (500 characters are kept).
+    pub text: String,
+    /// An `http` or `https` address with more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Whether this ends an earlier event with the same key.
+    #[serde(default)]
+    pub resolved: bool,
+}
+
+/// The answer to `GET /paapeos/v1/events?after=`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventsAnswer {
+    /// The events after the cursor, oldest first, at most 100.
+    pub events: Vec<AppEvent>,
+    /// The cursor to ask with next: printable, at most 512 bytes, and
+    /// different from `after` when there are events.
+    pub next: String,
+}
+
+/// One search result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchResult {
+    /// The kind, one the manifest's `[search] kinds` declares.
+    pub kind: String,
+    /// What was found.
+    pub title: String,
+    /// A second line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// An `http` or `https` address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// A screen of the app that shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+}
+
+/// The answer to `GET /paapeos/v1/search?q=&limit=`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchAnswer {
+    /// The results, best first.
+    pub results: Vec<SearchResult>,
+}
+
+/// Why an app could not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppError {
+    /// No such screen, action or route (`404`).
+    NotFound,
+    /// The request is not one the app can read (`400`), and why.
+    BadRequest(String),
+    /// The app failed (`500`), and why, as a sentence for people.
+    Failed(String),
+}
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AppError::NotFound => f.write_str("not found"),
+            AppError::BadRequest(why) | AppError::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for AppError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn answers_are_written_as_the_core_reads_them() {
+        let answer = ActionAnswer::succeeded("Saved.");
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({ "outcome": "succeeded", "message": "Saved." })
+        );
+        let events = EventsAnswer {
+            events: vec![AppEvent {
+                id: "added".into(),
+                key: "1".into(),
+                text: "A bookmark was added.".into(),
+                url: None,
+                resolved: false,
+            }],
+            next: "1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&events).unwrap(),
+            json!({ "events": [{ "id": "added", "key": "1", "text": "A bookmark was added.", "resolved": false }], "next": "1" })
+        );
+    }
+
+    #[test]
+    fn a_request_reads_its_parameters() {
+        let request: ActionRequest = serde_json::from_value(
+            json!({ "request_id": "r-1", "params": { "title": "Docs", "stars": 3, "pinned": true } }),
+        )
+        .unwrap();
+        assert_eq!(request.text("title"), Some("Docs"));
+        assert_eq!(request.integer("stars"), Some(3));
+        assert_eq!(request.flag("pinned"), Some(true));
+        assert_eq!(request.text("stars"), None);
+    }
+
+    #[test]
+    fn the_caller_comes_from_the_headers() {
+        let headers = [
+            ("accept-language", "pt-BR,pt;q=0.9"),
+            (HEADER_ACTOR, "ana"),
+            (HEADER_ROLE, "operator"),
+        ];
+        let caller = Caller::from_headers(|name| {
+            headers
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| *value)
+        });
+        assert_eq!(caller.lang, Lang::Pt);
+        assert_eq!(caller.actor.as_deref(), Some("ana"));
+        assert_eq!(Caller::from_headers(|_| None).lang, Lang::En);
+    }
+}

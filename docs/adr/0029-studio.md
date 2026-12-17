@@ -95,7 +95,12 @@ where a person *creates*. Four parts, each bound by earlier decisions:
     request.
 11. Generating is an operator's action, audited as
     `studio.images.generate` with the workflow's id; the prompt is not in
-    the audit log. A result image is served only when the job's own result
+    the audit log. Generating, a video job and a build are actions of the
+    catalog ([ADR 23](0023-action-catalog.md): `studio_image_generate`,
+    `studio_video_submit`, `studio_build`), so MCP, the command line and
+    `POST /api/v1/actions/{id}` run them the same way, inside an operation.
+    An operation does not hold the arguments, so never the prompt. A
+    result image is served only when the job's own result
     names it, never by a file name from the request.
 12. **paapeOS adds no content filter.** What a generator will make is the
     operator's policy, set in the generator and its models.

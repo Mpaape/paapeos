@@ -169,6 +169,39 @@ pub(crate) async fn place_screen(
             state.service.studio_part_screen(tx, reader, *part).await,
         ));
     }
+    if let Target::NetworkFirewall { source } = target {
+        return Some(
+            match state.service.network_firewall_screen(source, tx).await {
+                Some(screen) => (StatusCode::OK, screen),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    paapeos_app::screens::network::firewall::not_found(tx),
+                ),
+            },
+        );
+    }
+    if let Target::NetworkAccess { source } = target {
+        return Some(
+            match state.service.network_access_screen(source, tx).await {
+                Some(screen) => (StatusCode::OK, screen),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    paapeos_app::screens::network::access::not_found(tx),
+                ),
+            },
+        );
+    }
+    if let Target::NetworkFilter { source } = target {
+        return Some(
+            match state.service.network_filter_screen(source, tx).await {
+                Some(screen) => (StatusCode::OK, screen),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    paapeos_app::screens::network::not_found(tx),
+                ),
+            },
+        );
+    }
     let Some(pool) = state.pool() else {
         // Like a module's page: what is missing, not an error.
         let status = match target {
@@ -237,6 +270,60 @@ pub(crate) async fn pool_task(
         return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
     };
     place_page(&state, &caller, &cx, &Target::Task { task: id }, false).await
+}
+
+/// `GET /network/filters/{id}`: one DNS filter in detail.
+pub(crate) async fn network_filter(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Network));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::NetworkFilter { source: id },
+        false,
+    )
+    .await
+}
+
+/// `GET /network/firewalls/{id}`: one firewall, read only.
+pub(crate) async fn network_firewall(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Network));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::NetworkFirewall { source: id },
+        false,
+    )
+    .await
+}
+
+/// `GET /network/access/{id}`: one way into the lab from outside.
+pub(crate) async fn network_access(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Network));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::NetworkAccess { source: id },
+        true,
+    )
+    .await
 }
 
 /// A place's screen as a page; `still` for a form, which the automatic

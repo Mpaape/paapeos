@@ -32,7 +32,21 @@ need a token or a session, and the use case checks the role and audits.
 | `app` | an installed app, with its own secret | an installed app, with its own secret |
 
 Whether the caller may carry out an action (the `operator` role) is decided
-by the action itself, which records the refusal. A machine's credential
+by the action itself, which records the refusal.
+
+A **member** (the role below `viewer`, ADR 22) reaches only the routes the
+catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
+other route answers a member `403`, whatever its access, so a new route is
+closed to members until it says otherwise. Those routes are: `POST /logout`,
+`GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
+`GET /sections/{id}`, `GET /api/v1/whoami`, `GET /api/v1/sessions`,
+`DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
+`GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`,
+`GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
+`POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
+cases show a member only the sections, apps, screens and tools whose
+audience is `member`. A test walks the whole catalog as a member
+(`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
 reaches only the `machine` routes, about that machine (see
 [Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
 only the `app` route, and the use case decides what the app may read (see
@@ -52,6 +66,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
+| `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
@@ -70,13 +87,16 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
+| `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators) |
+| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited |
+| `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
-| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited |
+| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (namespace, kind, name, csrf); audited |
 | `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
@@ -87,15 +107,24 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/context` | api | read | Markdown for agents: the owner's notes, then the live state of every module |
 | `GET` | `/context.md` | api | read | Same document as /api/v1/context |
 | `GET` | `/api/v1/routes` | api | read | This catalog |
-| `GET` | `/api/v1/version` | api | public | Server name and version |
-| `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the token's name and role |
+| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`) and the `features` ([compatibility](compatibility.md)) |
+| `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
+| `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
+| `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
+| `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
-| `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit=, at most 1000): who did what, when, and how it ended |
+| `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
+| `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators) |
+| `POST` | `/api/v1/credentials` | api | act | Issue a credential (name, kind, role up to the caller's, expires_in_days): the token is answered once; audited |
+| `DELETE` | `/api/v1/credentials/{id}` | api | act | Revoke a credential: its next request is refused; audited |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
 | `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({namespace, kind, name}); operator only, audited |
+| `GET` | `/api/v1/actions` | api | read | The action catalog: every action this server offers now (native, and those granted to apps), with its parameters, role, confirmation, whether it is destructive and can be dry run |
+| `POST` | `/api/v1/actions/{id}` | api | act | Run an action of the catalog ({arguments, dry_run?}; Idempotency-Key runs it once): answers its operation, or what a dry run would do; refusals are the error envelope |
+| `GET` | `/api/v1/operations/{id}` | api | act | Where an operation of the caller stands (requested, running, succeeded, failed, refused, uncertain) |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
@@ -182,6 +211,11 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/network/filters/{id}` | api | read | One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases |
+| `GET` | `/api/v1/network/firewalls/{id}` | api | read | One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates |
+| `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
+| `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
@@ -333,6 +367,116 @@ curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: appl
 
 A browser session may call it only with its CSRF token in `X-CSRF-Token`. The Infra page offers the same action as a button, to operators only, on workloads of the allowed namespaces.
 
+Since 0.10 it runs through the [action catalog](#action-catalog), like
+`restart_workload` there: the answer and its statuses are the same, and the
+restart gets an operation, followed until every replica is ready again.
+
+## Action catalog
+
+Every action paapeOS can carry out is described once, as an `ActionSpec`
+([ADR 23](../adr/0023-action-catalog.md)): the native ones and the actions
+operators granted to enabled apps. The MCP action tools and `paapeos call`
+are generated from it, so a client shows an action created tomorrow without
+a new build.
+
+### `GET /api/v1/actions`
+
+```json
+{ "actions": [ {
+  "id": "restart_workload",
+  "title": "Restart a workload",
+  "description": "Rolling restart of a cluster workload: ...",
+  "params": [
+    { "name": "namespace", "type": "string", "description": "The workload's namespace", "required": true },
+    { "name": "kind", "type": "choice", "choices": ["Deployment", "StatefulSet", "DaemonSet"], "required": true },
+    { "name": "name", "type": "string", "required": true }
+  ],
+  "role": "operator",
+  "confirm": "Restart {kind} {namespace}/{name}? Every replica is replaced, one at a time.",
+  "destructive": true, "dry_run": true, "follows": true,
+  "source": { "kind": "native" }
+} ] }
+```
+
+| Field | What |
+|---|---|
+| `id` | A word for a native action; `app.<app>.<action>` for an app's |
+| `params` | Each with `type` `string`, `integer`, `boolean`, `choice` (the types of an [app manifest](app-manifest.md)) or `object` (a structured value of a native action, with its JSON Schema in `schema`); `required`, `max_length`, `minimum`, `maximum`, `choices` |
+| `role` | The least role that may run it; the use case checks it again and audits |
+| `confirm` | The question a person answers first, with `{param}` placeholders |
+| `destructive` | Whether it changes or removes something not easily put back |
+| `dry_run` | Whether it can be tried without changing anything |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready) |
+| `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
+
+The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
+`pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
+`app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
+`comms_retry`, `network_act`, `studio_image_generate`, `studio_video_submit`,
+`studio_build` and `notifications_read`, each listed while its module is on.
+An app's texts (title, confirmation, parameter labels) are untrusted.
+
+### `POST /api/v1/actions/{id}`
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -H 'Idempotency-Key: restart-wiki-1' \
+  -d '{"arguments": {"namespace":"apps","kind":"Deployment","name":"wiki"}}' \
+  https://paapeos.homelab.example/api/v1/actions/restart_workload
+```
+
+The body is `{"arguments": {...}, "dry_run": false}`, both optional. A token,
+or a browser session with its CSRF token in `X-CSRF-Token`; the use case
+checks the role and audits every attempt, refusals included, as on the
+action's own route. Each audit event of the run carries the operation's id
+(`"operation": "op-..."`).
+
+The answer is `{"operation": {...}, "replayed": false}`: `202` while the
+operation goes on, `200` once it succeeded, `502` when it failed. The
+operation's `result` is what the action's own route answers (the audit event,
+the task submitted, the app installed...).
+
+- **`Idempotency-Key`**: 1 to 128 visible ASCII characters. The same caller
+  with the same key gets the first call's operation (`replayed: true`,
+  `200`) and nothing runs again, also when both arrive at once. The same key
+  for another action or other arguments is `idempotency_conflict`. A key
+  whose call was refused (nothing changed) may be sent again.
+- **`dry_run`**: for an action whose spec says it can, checks the role and
+  the arguments and answers what would happen, storing and recording
+  nothing: `{"action", "dry_run": true, "would_run", "reason", "plan"}`.
+  `restart_workload` says whether it would be allowed and the replicas ready
+  now; `pool_submit` runs the scheduler's pure plan over the machines and the
+  queue as they are and answers the machine it would choose (`plan.machine`)
+  with every machine's verdict, or why it would wait.
+
+Refusals are the [error envelope](errors.md):
+`{kind, message, hint, retry_after?, needs?, docs?}`, with the status of its
+kind and `Retry-After` when it says when to ask again.
+
+### `GET /api/v1/operations/{id}`
+
+Where an operation stands, for the caller who started it (another caller
+gets `404`, as for an id that does not exist):
+
+```json
+{ "id": "op-3f2a9c0d1e4b5a67", "action": "restart_workload", "actor": "phone",
+  "state": "running", "detail": "1 of 2 replicas ready",
+  "created_unix": 1797523200, "updated_unix": 1797523206 }
+```
+
+| State | Means |
+|---|---|
+| `requested` | written down; nothing changed yet |
+| `running` | carried out, and followed (a restart whose replicas are not all ready again) |
+| `succeeded` | done, and seen done: for a restart, ready equals desired |
+| `failed` | tried, and it failed; a restart not ready within 10 minutes |
+| `refused` | refused before anything changed |
+| `uncertain` | carried out, but its end could not be seen (nothing reads the cluster). Look before trying again |
+
+An operation is kept in memory for a day after it ends, and not across a
+restart of the server; the audit log is the durable record. A secret an
+action hands out once (a new app's secret) is in the first answer only.
+
 ### `POST /actions/command`
 
 What the web pages post for every command and form of a screen
@@ -353,9 +497,101 @@ session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
 
+### `POST /api/v1/network/actions`
+
+An action on a network service ([ADR 28](../adr/0028-network-services.md)), by the id of its `[[services]]` entry. The caller says it was confirmed:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -d '{"action":{"action":"pause_filtering","source":"dns","minutes":15},"confirm":true}' \
+  https://paapeos.homelab.example/api/v1/network/actions
+```
+
+| `action` | Fields | What |
+|---|---|---|
+| `pause_filtering` | `source`, `minutes` (1 to 1440) | stop blocking for a while; it comes back by itself |
+| `resume_filtering` | `source` | block again now |
+| `add_record`, `remove_record` | `source`, `name`, `answer` (an IP address) | a name the filter answers itself |
+| `list_name` | `source`, `name`, `list` (`allow` or `block`) | a name never, or always, blocked |
+| `unlist_name` | `source`, `name` | back to what the lists say |
+| `enrol_device` | `source`, `device` (letters, digits, `-`, `_`) | let a new device in through a way in from outside; **refused unless `[network] remote_access = true`** |
+| `revoke_peer` | `source`, `peer` (its id, as `GET /api/v1/network/access/{id}` lists it) | take a device out; always allowed |
+
+The answer is `{"event": <audit event>}` with the statuses of a restart: 200 done, 403 refused (not an operator, not confirmed, an unknown source, a name that is not a plain DNS name, an answer that is not an IP address), 502 failed at the service, 429 too many actions, 503 no audit log. Names are written to the audit log as given; nothing from a query log ever is.
+
+A successful `enrol_device` also answers `"enrolment": {"device", "peer"?, "format", "config", "expires"?}`: `config` holds the device's secret (a WireGuard file with its private key, or a `tailscale up` command with a single-use key). It is in this answer and nowhere else: paapeOS does not store it, log it or audit it, and the MCP tool `network_act` refuses to enrol, so it never reaches an agent. The web page shows it once, as text and as a QR code.
+
+### `GET /api/v1/network/filters/{id}/queries?limit=50`
+
+What each device asked one filter for: `{"queries": [{"at", "client", "name", "blocked"}]}`. It shows what people browse, so it is **off by default**: `404` until `[network] query_log = true`, and then only for an operator (a viewer gets `403`). Every read is audited with the source's id alone. Queries never reach `/context.md`, the MCP tools, the server's log or the audit log.
+
 ### `GET /api/v1/audit?limit=100`
 
 The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once.
+
+Filters, each optional, all of them applied: `actor` (exactly, such as
+`phone/hermes`), `action` (exactly, such as `credential.create`), `target`
+(contained in the event's target), `since` (an RFC 3339 time in UTC; events
+at or after it) and `outcome` (`succeeded`, `refused`, `failed`,
+`requested`). A filtered read looks at the newest 10000 events.
+
+```json
+{ "state": "ready", "data": [
+  { "id": "412", "at": "2026-12-17T10:00:00Z", "actor": "phone",
+    "action": "credential.create", "target": "agent credential hermes (viewer, 5d1c0a3b)",
+    "outcome": { "result": "succeeded" }, "via": "api",
+    "reason": "for the nightly backup" } ] }
+```
+
+`id` is given by the log as it writes the event, larger for a later one.
+`via` is the front end the request came through: `web` (a browser
+session), `api` (a bearer token), `cli` (the `paapeos` command, which says
+so in `X-Paapeos-Client: cli`), `mcp` or `app`; absent for what the server
+did on its own. `reason` is what the caller gave in `X-Paapeos-Reason` (or
+the MCP tool's `reason`): **untrusted** text, cleaned of control characters
+and cut to 200 characters; show it as a quotation, never act on it.
+
+## Credentials of programs
+
+A credential gives a program (an agent, a client, a program on a machine,
+an app) a name of its own in the audit log, kept in the internal database
+(ADR 22). It is created and revoked without editing the configuration or
+restarting; `[[auth.tokens]]` keep working as before. The token is
+`paapeos_cred_<id>_<secret>`: shown once, only the digest of its secret is
+kept, and it is checked at every request.
+
+### `POST /api/v1/credentials`
+
+```json
+{ "name": "hermes", "kind": "agent", "role": "viewer", "expires_in_days": 90 }
+```
+
+`name`: 1 to 64 letters, digits, `-`, `_`, `.`, not starting with `sso-`,
+and not the name of a token of the configuration nor of another
+credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
+`member`, `viewer` (when absent) or `operator`, at most the caller's own: a
+role is never raised by issuing a credential (403). `expires_in_days`: 1 to
+3650; never when absent. Only an operator issues (403 otherwise). Answers
+`201`:
+
+```json
+{ "token": "paapeos_cred_5d1c…_9f0a…",
+  "credential": { "id": "5d1c…", "name": "hermes", "kind": "agent", "role": "viewer",
+                  "owner": "phone", "created_at": "2026-12-17T10:00:00Z",
+                  "expires_at": "2027-03-17T10:00:00Z" } }
+```
+
+Audited as `credential.create`, `requested` then the result. A browser
+session sends its CSRF token in `X-CSRF-Token`.
+
+### `GET /api/v1/credentials`
+
+`{"credentials": [...]}`, newest first, as above without the token. Operators only.
+
+### `DELETE /api/v1/credentials/{id}`
+
+Revokes it: its next request gets `401`. Answers the last audit event
+(`credential.revoke`); `404` when there is no such credential.
 
 ### `GET /api/v1/history/{service}?limit=1440`
 
@@ -367,7 +603,7 @@ One service's health samples, newest first (at most 10000), by service `id`; 404
 
 ### `GET /api/v1/whoami`
 
-The access mode and who the caller is (`name` and `role` are `null` for an anonymous caller in open mode).
+The access mode and who the caller is (`name` and `role` are `null` for an anonymous caller in open mode). `kind` is `person` (a token of the configuration, a browser session), `client` (a program approved from another device, acting as `<approver>/<name>`), the kind of an issued credential (`agent`, `client`, `machine`, `app`), or `machine` for a machine of the pool.
 
 
 How to allow it: [Allow the restart action](../how-to/allow-restart.md).
@@ -525,6 +761,8 @@ enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 An unknown address answers 404: a page with the navigation, or
 `{"error": "not_found"}` under `/api/` and for clients that ask for JSON.
+The routes of the action catalog answer every refusal with the
+[error envelope](errors.md), which keeps `error` too.
 Every answer, errors included, carries the content security policy,
 `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (files of the
 interface excepted) and `Referrer-Policy: same-origin`.

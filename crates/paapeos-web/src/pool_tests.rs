@@ -812,3 +812,63 @@ async fn any_front_end_opens_the_places_screens_lead_to() {
     .await;
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn the_catalog_dry_runs_a_task_through_the_scheduler_and_keeps_machines_out() {
+    let lab = lab("token");
+    let mut agent = Agent::join(&lab, "builder").await;
+    assert_eq!(agent.beat(&lab, &[]).await.status, StatusCode::OK);
+    let dry = json!({ "arguments": task_request("compile"), "dry_run": true });
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/pool_submit",
+        Some(OPERATOR),
+        &dry,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let body: Value = answer.read();
+    assert_eq!(body["dry_run"], true);
+    assert!(body["plan"]["machine"].is_u64(), "{body}");
+    assert!(body["plan"]["verdicts"].is_array());
+    assert!(!answer.body.contains(SECRET));
+    let tasks: Value = call(&lab, "GET", "/api/v1/tasks", Some(VIEWER), &Value::Null)
+        .await
+        .read();
+    assert_eq!(tasks["tasks"], json!([]), "a dry run stores nothing");
+    // A viewer may not, even to look.
+    let refused = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/pool_submit",
+        Some(VIEWER),
+        &dry,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    // A machine reaches nothing of the catalog.
+    for (method, path) in [
+        ("GET", "/api/v1/actions"),
+        ("POST", "/api/v1/actions/pool_cancel"),
+        ("GET", "/api/v1/operations/op-0000000000000000"),
+    ] {
+        let answer = call(&lab, method, path, Some(&agent.credential), &json!({})).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    // The submission itself, through the catalog, answers its operation.
+    let run = json!({ "arguments": task_request("compile") });
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/pool_submit",
+        Some(OPERATOR),
+        &run,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let body: Value = answer.read();
+    assert_eq!(body["operation"]["state"], "succeeded");
+    assert!(body["operation"]["result"]["task"]["id"].is_u64());
+    assert!(!answer.body.contains(SECRET));
+}

@@ -57,6 +57,9 @@ const NOTIFICATIONS: &str = "a person's own list, with the command";
 /// Why a route has no command: only an installed app calls it.
 const APP_SECRET: &str = "called by an installed app, with its own secret";
 
+/// Why the action catalog is a command only.
+const ACTIONS: &str = "the interface runs the restart with its own dialog; any action of the catalog runs with paapeos actions run";
+
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
@@ -67,6 +70,9 @@ const STUDIO_ACTS: &str = "the tab only reads the Studio; the command acts";
 /// Why an image is a command only.
 const STUDIO_IMAGE: &str =
     "a terminal draws no images; paapeos studio thumbnail writes it to a file";
+/// Why the network services act from the command only.
+const NETWORK: &str =
+    "the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first";
 
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
@@ -78,6 +84,24 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/infra", "infra", Tui::Module("infra")),
     entry("GET", "/storage", "storage", Tui::Module("storage")),
     entry("GET", "/network", "dns", Tui::Module("network")),
+    entry(
+        "GET",
+        "/network/filters/{id}",
+        "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/network/access/{id}",
+        "net access",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/network/firewalls/{id}",
+        "net firewall",
+        Tui::Gap(NETWORK),
+    ),
     entry(
         "GET",
         "/monitoring",
@@ -139,6 +163,24 @@ pub const ROUTES: &[Entry] = &[
         "/sessions/revoke",
         "sessions revoke",
         Tui::Gap("a list to act on once; paapeos sessions"),
+    ),
+    entry(
+        "GET",
+        "/credentials",
+        "agents list",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/credentials",
+        "agents new",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/credentials/revoke",
+        "agents revoke",
+        Tui::Gap("a token is shown once; paapeos agents"),
     ),
     entry(
         "POST",
@@ -208,6 +250,24 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state"),
     ),
     entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry(
+        "GET",
+        "/api/v1/schema",
+        "schema",
+        Tui::Gap("a reference, not a state"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/docs/{slug}",
+        "docs",
+        Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
+    ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",
@@ -241,6 +301,24 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/api/v1/credentials",
+        "agents list",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/credentials",
+        "agents new",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/credentials/{id}",
+        "agents revoke",
+        Tui::Gap("a token is shown once; paapeos agents"),
+    ),
+    entry(
+        "GET",
         "/api/v1/history/{service}",
         "history",
         Tui::Gap("no screen yet; paapeos history"),
@@ -250,6 +328,14 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/actions/restart",
         "restart",
         Tui::RestartDialog,
+    ),
+    entry("GET", "/api/v1/actions", "actions list", Tui::Gap(ACTIONS)),
+    entry("POST", "/api/v1/actions/{id}", "actions run", Tui::Gap(ACTIONS)),
+    entry(
+        "GET",
+        "/api/v1/operations/{id}",
+        "actions operation",
+        Tui::Gap(ACTIONS),
     ),
     entry("GET", "/api/v1/overview", "status", Tui::Module("overview")),
     entry("GET", "/api/v1/apps", "apps", Tui::Module("apps")),
@@ -418,6 +504,31 @@ pub const ROUTES: &[Entry] = &[
         "command",
         Tui::Gap("the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command"),
     ),
+    entry(
+        "GET",
+        "/api/v1/network/filters/{id}",
+        "net filter",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/firewalls/{id}",
+        "net firewall",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/access/{id}",
+        "net access",
+        Tui::Gap(NETWORK),
+    ),
+    entry(
+        "GET",
+        "/api/v1/network/filters/{id}/queries",
+        "net queries",
+        Tui::Gap(NETWORK),
+    ),
+    entry("POST", "/api/v1/network/actions", "net pause", Tui::Gap(NETWORK)),
     entry(
         "GET",
         "/api/v1/comms/channels",

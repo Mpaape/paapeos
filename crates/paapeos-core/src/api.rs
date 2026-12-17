@@ -20,6 +20,7 @@ use crate::service::ServiceStatus;
 use crate::Section;
 use serde::{Deserialize, Serialize};
 
+pub mod actions;
 pub mod apps;
 pub mod commands;
 pub mod comms;
@@ -129,6 +130,18 @@ pub struct Network {
     pub load_balancers: Section<Vec<LoadBalancer>>,
     /// HTTP routes into the cluster.
     pub ingresses: Section<Vec<IngressRoute>>,
+    /// Every DNS filter (ad blocking) and whether it blocks; empty when none
+    /// is configured. Details on demand: `GET /api/v1/network/filters/{id}`.
+    #[serde(default)]
+    pub filters: Vec<crate::network::FilterView>,
+    /// Every way into the lab from outside, with its devices and whether
+    /// it can work; empty when none is configured.
+    #[serde(default)]
+    pub access: Vec<crate::network::AccessView>,
+    /// Every firewall, with what it leaves open to the outside; empty when
+    /// none is configured.
+    #[serde(default)]
+    pub firewalls: Vec<crate::network::FirewallView>,
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.

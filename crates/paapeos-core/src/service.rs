@@ -48,6 +48,12 @@ pub enum Capability {
     Photos,
     /// An image generator: its models, jobs and results (ADR 29).
     Images,
+    /// A DNS filter (ad blocking): its state, local records and lists.
+    DnsFilter,
+    /// A way into the lab from outside (a mesh, a tunnel): its devices.
+    Access,
+    /// A firewall's zones, rules and port forwards, read only.
+    Firewall,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -56,7 +62,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 14] = [
+    pub const ALL: [Capability; 17] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -71,6 +77,9 @@ impl Capability {
         Capability::Requests,
         Capability::Photos,
         Capability::Images,
+        Capability::DnsFilter,
+        Capability::Access,
+        Capability::Firewall,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -91,6 +100,9 @@ impl Capability {
             Capability::Requests => "requests",
             Capability::Photos => "photos",
             Capability::Images => "images",
+            Capability::DnsFilter => "dns_filter",
+            Capability::Access => "access",
+            Capability::Firewall => "firewall",
             Capability::Unknown => "unknown",
         }
     }
@@ -122,6 +134,7 @@ impl Capability {
             // The Studio's section shows it (ADR 29); its screen, as every
             // declared section's, is under the apps.
             Capability::Photos | Capability::Images => &[Module::Apps],
+            Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
             Capability::Unknown => &[],
         }
     }
@@ -142,6 +155,9 @@ impl Capability {
                 | Capability::Requests
                 | Capability::Photos
                 | Capability::Images
+                | Capability::DnsFilter
+                | Capability::Access
+                | Capability::Firewall
         )
     }
 

@@ -15,6 +15,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 const ALICE: &str = "paapeos_alice-token-0123456789abcdef";
+const CHILD: &str = "paapeos_child-token-0123456789abcdef";
 const ROOT: &str = "paapeos_root-token-0123456789abcdef";
 
 struct Library;
@@ -59,9 +60,11 @@ fn lab() -> Router {
     let raw = format!(
         "mode = \"token\"\n\
          [[tokens]]\nname = \"alice\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\
-         [[tokens]]\nname = \"root\"\nrole = \"operator\"\nsha256 = \"{}\"\n",
+         [[tokens]]\nname = \"root\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"child\"\nrole = \"member\"\nsha256 = \"{}\"\n",
         auth::hash_token(ALICE),
-        auth::hash_token(ROOT)
+        auth::hash_token(ROOT),
+        auth::hash_token(CHILD)
     );
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
     let store = Arc::new(MemoryStore::default());
@@ -255,4 +258,35 @@ async fn the_studio_section_is_calm_and_each_part_has_its_own_page() {
         .await
         .unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains("private-birthday.jpg"));
+}
+
+#[tokio::test]
+async fn a_member_sees_no_studio_unless_the_owner_shows_its_section() {
+    let lab = lab();
+    for path in ["/api/v1/sections/studio/apps", "/sections/studio"] {
+        let (status, _, _) = get(&lab, path, CHILD).await;
+        assert!(
+            matches!(status, StatusCode::NOT_FOUND | StatusCode::CONFLICT),
+            "{path}: {status}"
+        );
+    }
+    for path in [
+        "/api/v1/studio/ui",
+        "/api/v1/studio/images",
+        "/studio/games",
+    ] {
+        let (status, _, _) = get(&lab, path, CHILD).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/ui/open")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {CHILD}"))
+        .body(Body::from(
+            json!({ "kind": "studio", "part": "images" }).to_string(),
+        ))
+        .unwrap();
+    let response = lab.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }

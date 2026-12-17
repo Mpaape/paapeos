@@ -24,6 +24,11 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
 | `comfyui` | images | required | refused (ComfyUI has none) | – |
+| `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
+| `pihole` | dns_filter | required | optional, the password or an application password | – |
+| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
+| `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` |
+| `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -198,6 +203,66 @@ An image generator on a ComfyUI server, written from its server routes ([docs.co
 | Writes | `POST /prompt` with the filled workflow, `client_id: "paapeos"` and `extra_data.paapeos` (who asked and the workflow's id) |
 | Results | `GET /view?filename=&subfolder=&type=output`, only for a file the job's own `outputs` name (never a temporary preview, never a name with `..`), at most 32 MiB, only `image/*` |
 | Content | paapeOS adds no filter; what the generator makes is the operator's policy |
+
+## adguard-home
+
+A DNS filter served by AdGuard Home ([ADR 28](../adr/0028-network-services.md)). Written from the API's OpenAPI description, `openapi/openapi.yaml` of the AdGuard Home repository as released with **v1.0.2**; every call used has been the same since v0.107.79.
+
+| | |
+|---|---|
+| Reads | `GET /control/status` (`protection_enabled`, `protection_disabled_duration` in milliseconds), `GET /control/stats` (`num_dns_queries`, `num_blocked_filtering`, `top_blocked_domains`), `GET /control/rewrite/list`, `GET /control/filtering/status` (`user_rules`), `GET /control/dhcp/status` |
+| Changes | `POST /control/protection` `{enabled, duration}`, `POST /control/rewrite/add` and `/delete` `{domain, answer}`, `POST /control/filtering/set_rules` `{rules}` |
+| Lists | A name is allowed with the user rule `@@\|\|name^` and blocked with `\|\|name^`. Only those two forms are read or written; every other user rule is kept as it is, in its place. The API replaces the whole list, so paapeOS changes it one call at a time |
+| `username` | With `token_file` (its password), sent as HTTP Basic on every request. Both or neither |
+| Query log | `GET /control/querylog?limit=N`, only through the opt-in query route (`[network] query_log`) |
+
+## pihole
+
+A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/api.php` is not supported). Written from the OpenAPI description in the FTL repository (`src/api/docs/content/specs`, API 6.0 as shipped with **FTL v6.9**) and docs.pi-hole.net/api.
+
+| | |
+|---|---|
+| Session | `POST /api/auth` `{password}` gives a `sid`, sent as `X-FTL-SID`; every operation signs in and out (`DELETE /api/auth`), because sessions are few (16 by default). Without `token_file` no session is opened, for a Pi-hole without a password |
+| Reads | `GET /api/dns/blocking` (`blocking`, `timer` in seconds), `GET /api/stats/summary` (`queries.total`, `queries.blocked`), `GET /api/stats/top_domains?blocked=true&count=N`, `GET /api/config/dns/hosts`, `GET /api/domains` (exact names only), `GET /api/config/dhcp/active` and `GET /api/dhcp/leases` |
+| Changes | `POST /api/dns/blocking` `{blocking, timer}`, `PUT` and `DELETE /api/config/dns/hosts/{IP NAME}`, `POST /api/domains/{allow\|deny}/exact` and `DELETE /api/domains/{allow\|deny}/exact/{name}` |
+| `token_file` | The web password, or better an application password (Settings → Web interface / API). Changing records and lists with an application password needs `webserver.api.app_sudo = true` on the Pi-hole |
+| Query log | `GET /api/queries?length=N`, only through the opt-in query route |
+
+## headscale
+
+A mesh way in served by Headscale, the coordination server for Tailscale clients ([ADR 28](../adr/0028-network-services.md)). Written from `gen/openapiv2/headscale/v1/headscale.swagger.json` at **v0.29.8** and headscale.net/stable/ref/api. It speaks `/api/v1`, which Headscale freezes in 0.30 and plans to remove in 0.33 (replaced by `/api/headscale/v0`).
+
+| | |
+|---|---|
+| `token_file` | An API key (`headscale apikeys create`), sent as `Authorization: Bearer` |
+| Reads | `GET /api/v1/node`: name (`givenName`), user, addresses, `online`, `lastSeen`; a node whose `expiry` has passed cannot come in (the year 1 means never) |
+| Enrol | `GET /api/v1/user?name=` for the id of `options.user`, then `POST /api/v1/preauthkey` `{user, reusable: false, ephemeral: false, expiration: one hour}`. The answer is the command `tailscale up --login-server <public_url> --authkey <key> --hostname <device>`, shown once |
+| Revoke | `DELETE /api/v1/node/{id}` |
+| `user` | The Headscale user new devices belong to; without it, enrolling is refused |
+| `public_url` | The address devices use (`https://vpn.example.org`); `url` when absent. The probe resolves it and says when it is a private address, behind carrier-grade NAT or not routable |
+
+## wg-easy
+
+A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet stable nor documented; this adapter was written from its server's routes at **v15.5.0** (`src/server/api/client`) and wg-easy.github.io/wg-easy/latest/advanced/api. wg-easy 14's API is not supported.
+
+| | |
+|---|---|
+| `username` | A user of the web interface; `token_file` holds its password, sent as HTTP Basic. A user with two-factor sign-in cannot use the API |
+| Reads | `GET /api/client`: name, addresses, `enabled`, `latestHandshakeAt` (connected when the last handshake is under three minutes old) |
+| Enrol | `POST /api/client` `{name, expiresAt: null}`, then `GET /api/client/{id}/configuration`: the WireGuard file with the device's private key, shown once as text and QR code. When the file cannot be read, the new client is deleted again |
+| Revoke | `DELETE /api/client/{id}` |
+| `endpoint` | `host:port` devices dial (the server's WireGuard port); the host of `url` when absent |
+
+## opnsense
+
+An OPNsense firewall, **read only** ([ADR 28](../adr/0028-network-services.md)). Written from docs.opnsense.org/development/api (core, the 26.7 series; checked against the controllers of 26.7.11).
+
+| | |
+|---|---|
+| `token_file` | The API key and secret, as the file OPNsense offers to download (`key=...` and `secret=...` lines) or as `key:secret`; sent as HTTP Basic |
+| Reads | `GET /api/firewall/filter/get_interface_list` (zones), `GET /api/firewall/filter/search_rule` (rules), `GET /api/firewall/d_nat/search_rule` (port forwards, since 26.1; older releases say they have none), `GET /api/kea/leases4/search` (DHCP leases with Kea) and `GET /api/trust/cert/search` (certificates and when they end) |
+| `outside` | The zone ids that face the internet (`["wan"]` when absent). What is open to the outside is every enabled port forward on such a zone and every enabled rule that lets traffic in through it |
+| Changes | None. OPNsense 26.7 removed the filter's savepoint and automatic rollback from its API (`savepoint`, `apply/{revision}`, `cancel_rollback`), so a change paapeOS made would stay even if it cut you off. ADR 28 allows firewall changes only with such a rollback, so this adapter reads and never writes |
 
 ## web
 

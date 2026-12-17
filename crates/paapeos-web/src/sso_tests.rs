@@ -833,7 +833,8 @@ async fn a_session_opened_with_the_provider_approves_paapeos_login() {
     let browser = sign_in(&server, &fake, json!(["lab-admins"])).await;
     let collected = approve_device(&server, &browser).await;
     assert_eq!(collected.status, StatusCode::OK, "{}", collected.body);
-    assert_eq!(collected.json()["name"], "alex");
+    let name = collected.json()["name"].as_str().unwrap().to_string();
+    assert!(name.starts_with("alex/program-"), "{name}");
     assert_eq!(collected.json()["role"], "operator");
     let bearer = format!(
         "Bearer {}",
@@ -847,7 +848,7 @@ async fn a_session_opened_with_the_provider_approves_paapeos_login() {
         "",
     )
     .await;
-    assert_eq!(me.json()["name"], "alex");
+    assert_eq!(me.json()["name"], name.as_str());
 
     // The device carries the browser's origin, and so the time of that one
     // sign-in with the provider: approving a device, or a device approving
@@ -1297,12 +1298,18 @@ async fn every_credential_is_one_kind_of_caller_under_single_sign_on() {
     // secret does.
     for (credential, name, via) in [
         (("cookie", browser.as_str()), "alex", "session"),
-        (("authorization", device.as_str()), "alex", "token"),
+        (("authorization", device.as_str()), "alex/program-", "token"),
         (("authorization", kiosk.as_str()), "kiosk", "token"),
     ] {
         let me = call(&server, "GET", "/api/v1/whoami", &[credential], "").await;
         assert_eq!(me.status, StatusCode::OK, "{name}: {}", me.body);
-        assert_eq!(me.json()["name"], name, "{}", me.body);
+        let said = me.json()["name"].as_str().unwrap().to_string();
+        // A device approved acts as a program of its approver's (ADR 22).
+        assert!(
+            said == name || (name.ends_with('/') || name.ends_with('-')) && said.starts_with(name),
+            "{}",
+            me.body
+        );
         assert_eq!(me.json()["via"], via, "{}", me.body);
     }
 }

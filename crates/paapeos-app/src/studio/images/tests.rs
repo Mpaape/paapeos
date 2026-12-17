@@ -180,3 +180,55 @@ async fn without_an_audit_log_nothing_is_generated() {
         StudioErrorKind::NotFound
     );
 }
+
+#[tokio::test]
+async fn the_catalog_runs_a_workflow_in_an_operation_that_never_holds_the_prompt() {
+    use crate::actions::{catalog, Called};
+    use paapeos_core::api::actions::{CallRequest, ErrorKind, OperationState};
+    let (service, _, store) = lab();
+    let offered = service.catalog().await;
+    assert!(offered.iter().any(|spec| spec.id == catalog::STUDIO_IMAGE));
+    assert!(
+        !offered.iter().any(|spec| spec.id == catalog::STUDIO_BUILD),
+        "a part that is not configured offers nothing"
+    );
+    let call = |role| {
+        let service = &service;
+        async move {
+            let arguments = json!({ "workflow": "portrait", "prompt": "a secret birthday cake" });
+            let request = CallRequest {
+                arguments: arguments.as_object().unwrap().clone(),
+                ..CallRequest::default()
+            };
+            service
+                .call(
+                    &who(role),
+                    catalog::STUDIO_IMAGE,
+                    request,
+                    Some("cake-1"),
+                    "en",
+                )
+                .await
+        }
+    };
+    let refused = call(Role::Viewer).await.unwrap_err();
+    assert_eq!(refused.body.kind, ErrorKind::Forbidden);
+    let Called::Ran(answer) = call(Role::Operator).await.unwrap() else {
+        panic!("it ran");
+    };
+    assert_eq!(answer.operation.state, OperationState::Succeeded);
+    assert_eq!(answer.operation.result.as_ref().unwrap()["job"], "job-1");
+    assert!(!serde_json::to_string(&answer.operation)
+        .unwrap()
+        .contains("secret birthday"));
+    let events = store.recent(10).await.unwrap();
+    assert!(events.iter().all(|event| event.operation.is_some()));
+    assert!(!serde_json::to_string(&events)
+        .unwrap()
+        .contains("secret birthday"));
+    // The same key again asks the generator nothing.
+    let Called::Ran(again) = call(Role::Operator).await.unwrap() else {
+        panic!("it was answered");
+    };
+    assert!(again.replayed);
+}

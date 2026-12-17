@@ -238,6 +238,10 @@ impl Service {
                 .take(300)
                 .collect(),
             outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
         };
         audit.record(event.clone()).await.map_err(|error| {
             StudioError::new(

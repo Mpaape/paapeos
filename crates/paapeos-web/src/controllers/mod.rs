@@ -4,9 +4,13 @@
 pub(crate) mod actions;
 pub(crate) mod api;
 pub(crate) mod apps;
+pub(crate) mod catalog;
 pub(crate) mod comms;
+pub(crate) mod contract;
+pub(crate) mod credentials;
 pub(crate) mod device;
 pub(crate) mod mcp;
+pub(crate) mod network;
 pub(crate) mod pages;
 pub(crate) mod pool;
 pub(crate) mod session;

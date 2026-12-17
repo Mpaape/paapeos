@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = [
+    "crates/*",
+    # The adapter of the native widget guide, compiled so the guide cannot rot.
+    "examples/widgets/rss-reader",
+    "examples/widgets/rss-reader/kernel",
+]
 
 [workspace.package]
 version = "0.10.0"
@@ -31,6 +36,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_ignored = "0.1"
+# The JSON Schema of the public contract, derived from the core's types
+# (ADR 21). MIT.
+schemars = { version = "1", default-features = false, features = ["derive", "std"] }
 # The agent checks the digest of a task's inputs before running it.
 sha2 = "0.11"
 # Capacity and live load of the machine the agent runs on (and the free space
@@ -53,6 +61,10 @@ paapeos-web = { path = "crates/paapeos-web" }
 paapeos-store = { path = "crates/paapeos-store" }
 paapeos-client = { path = "crates/paapeos-client" }
 paapeos-agent = { path = "crates/paapeos-agent" }
+paapeos-docs = { path = "crates/paapeos-docs" }
+paapeos-app-sdk = { path = "crates/paapeos-app-sdk", default-features = false }
+paapeos-cli = { path = "crates/paapeos-cli" }
+paapeos-service = { path = "crates/paapeos-service" }
 
 # Lints shared by every crate (each manifest has `lints.workspace = true`).
 # Every public item is documented, and no crate opts out.

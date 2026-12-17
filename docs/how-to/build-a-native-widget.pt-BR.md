@@ -73,13 +73,23 @@ Os feeds vão na tela de **Mídia** (Media). Um módulo próprio mudaria também
 comandos da CLI e os ícones. Veja [Um módulo próprio](#um-módulo-próprio) no
 fim.
 
-A mudança de código, como um único patch sobre o branch `v0.9` (commit
-`6a9a6be`; ainda não existe a tag `v0.9`), está em
-[`examples/widgets/rss-reader/rss-reader.patch`](../../examples/widgets/rss-reader/rss-reader.patch).
-Ele cobre os passos 2 a 12; as edições de documentação e do changelog do
-passo 15 não estão no patch. Todo trecho de código dos passos 2 a 12 vem dele.
-Com o patch aplicado, `cargo fmt --all -- --check`, `cargo clippy -D warnings`
-e `cargo test --workspace` passam.
+Os arquivos novos deste guia são código que o `cargo test` compila e testa
+na CI, então o guia não fica para trás do núcleo: o adaptador do passo 5 e
+os fixtures do passo 6 estão em
+[`examples/widgets/rss-reader`](../../examples/widgets/rss-reader), e os
+tipos do passo 2 e a porta do passo 4 estão no seu
+[`kernel`](../../examples/widgets/rss-reader/kernel/src/lib.rs), o núcleo
+com esses acréscimos. Cada trecho marcado `<!-- compiled: ... -->` no fonte
+desta página é conferido, palavra por palavra, com esses arquivos
+(`examples/widgets/rss-reader/tests/how_to.rs`), e o adaptador é testado
+contra um leitor que responde com os fixtures. As edições nas listas do
+próprio núcleo (passos 3 e 7 a 12) só existem num build que traz a
+capacidade nova: elas são um único patch sobre o branch `v0.9` (commit
+`6a9a6be`),
+[`examples/widgets/rss-reader/rss-reader.patch`](../../examples/widgets/rss-reader/rss-reader.patch),
+que não é compilado. Com o patch aplicado nesse branch,
+`cargo fmt --all -- --check`, `cargo clippy -D warnings` e
+`cargo test --workspace` passam.
 
 Os trechos mostram o código como o `rustfmt` o deixa, mas uma linha que você
 acrescenta à mão dentro de uma lista que já existe (uma lista `use`, por
@@ -122,6 +132,7 @@ adaptador junta os dois.
 
 Em `crates/paapeos-core/src/model.rs`, depois de `Requests`:
 
+<!-- compiled: examples/widgets/rss-reader/kernel/src/lib.rs -->
 ```rust
 /// One feed of an RSS reader and how many of its entries are unread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +242,7 @@ use crate::model::{
 
 Depois acrescente o trait após `RequestProvider`:
 
+<!-- compiled: examples/widgets/rss-reader/kernel/src/lib.rs -->
 ```rust
 /// An RSS reader: how many entries of each feed are unread.
 #[async_trait]
@@ -264,6 +276,7 @@ transforma o erro numa seção com falha, e a tela diz o que deu errado.
 
 Crie `crates/paapeos-providers/src/rss_reader.rs`:
 
+<!-- compiled: examples/widgets/rss-reader/src/rss_reader.rs -->
 ```rust
 //! Unread entries of an RSS reader that speaks the Miniflux API v1, with an
 //! API token sent as `X-Auth-Token`.
@@ -472,6 +485,7 @@ pub mod seerr;
 Fixtures são respostas da API real, reduzidas e anonimizadas. Crie
 `crates/paapeos-providers/tests/fixtures/rss-reader/counters.json`:
 
+<!-- compiled: examples/widgets/rss-reader/tests/fixtures/rss-reader/counters.json -->
 ```json
 {
   "reads": { "1": 40, "2": 3, "3": 18 },
@@ -481,6 +495,7 @@ Fixtures são respostas da API real, reduzidas e anonimizadas. Crie
 
 E `crates/paapeos-providers/tests/fixtures/rss-reader/feeds.json`:
 
+<!-- compiled: examples/widgets/rss-reader/tests/fixtures/rss-reader/feeds.json -->
 ```json
 [
   {

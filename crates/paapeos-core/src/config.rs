@@ -435,6 +435,16 @@ pub struct Network {
     pub names: Vec<String>,
     /// Resolve the host of every app on every DNS server.
     pub check_app_hosts: bool,
+    /// Whether operators may read the query logs of the DNS filters: what
+    /// each device asked for. `false` (the default) refuses the query
+    /// route. Even when on, queries never reach the context for agents, the
+    /// MCP tools, the logs or the audit log (ADR 28).
+    pub query_log: bool,
+    /// Whether operators may enrol devices through a way into the lab
+    /// (a mesh, a tunnel). A new device can reach the lab from outside, so
+    /// `false` (the default) refuses every enrolment; revoking a device is
+    /// always allowed (ADR 28).
+    pub remote_access: bool,
 }
 
 impl Default for Network {
@@ -443,6 +453,8 @@ impl Default for Network {
             resolvers: Vec::new(),
             names: Vec::new(),
             check_app_hosts: true,
+            query_log: false,
+            remote_access: false,
         }
     }
 }

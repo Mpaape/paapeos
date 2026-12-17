@@ -253,6 +253,7 @@ fn config() -> SsoConfig {
             claim: "groups".into(),
             operator: vec!["lab-admins".into()],
             viewer: vec!["family".into()],
+            member: Vec::new(),
         },
         userinfo: false,
         logout: true,
@@ -614,6 +615,7 @@ fn a_nested_claim_is_read_by_its_path_and_a_dotted_name_first() {
         claim: "realm_access.roles".into(),
         operator: vec!["admin".into()],
         viewer: vec![],
+        member: vec![],
     };
     let nested: Claims =
         serde_json::from_value(json!({"realm_access": {"roles": ["admin"]}})).unwrap();
@@ -622,6 +624,7 @@ fn a_nested_claim_is_read_by_its_path_and_a_dotted_name_first() {
         claim: "https://example.com/groups".into(),
         operator: vec![],
         viewer: vec!["family".into()],
+        member: vec![],
     };
     let namespaced: Claims =
         serde_json::from_value(json!({"https://example.com/groups": ["family"]})).unwrap();
@@ -1591,4 +1594,59 @@ fn the_configuration_never_shows_its_secret() {
         token_type: None,
     };
     assert!(!format!("{tokens:?}").contains("secret"));
+}
+
+#[test]
+fn member_groups_make_members_and_leave_older_sessions_alone() {
+    let mut mapping = RoleMapping {
+        claim: "groups".into(),
+        operator: vec!["lab-admins".into()],
+        viewer: vec!["family".into()],
+        member: vec!["kids".into()],
+    };
+    let kid: Claims = serde_json::from_value(json!({"groups": ["kids"]})).unwrap();
+    assert_eq!(mapping.role(&kid), Some(Role::Member));
+    let both: Claims = serde_json::from_value(json!({"groups": ["kids", "family"]})).unwrap();
+    assert_eq!(
+        mapping.role(&both),
+        Some(Role::Viewer),
+        "the highest role wins"
+    );
+    mapping.member.clear();
+    assert_eq!(mapping.role(&kid), None);
+
+    // A server from before members signs nobody out by upgrading: without
+    // member_groups the fingerprint is what it was.
+    let before = config();
+    let old = fingerprint(&format!(
+        "{}\n{}\n{}\n{}",
+        before.roles.claim, "lab-admins", "family", before.name_claim
+    ));
+    assert_eq!(before.policy_fingerprint(), old);
+    let mut with_members = config();
+    with_members.roles.member = vec!["kids".into()];
+    assert_ne!(with_members.policy_fingerprint(), old);
+}
+
+#[tokio::test]
+async fn a_person_never_signs_in_as_a_programs_credential() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    // A program holds a credential named "hermes" (ADR 22).
+    paapeos_core::ports::StateStore::put(
+        lab.audit.as_ref(),
+        "credential-names/hermes",
+        b"0123".to_vec(),
+    )
+    .await
+    .unwrap();
+    let signed = round_trip(&lab, 1, |nonce: &str| {
+        let mut claims = good_claims(nonce);
+        claims["sub"] = json!("subject-of-hermes");
+        claims["preferred_username"] = json!("hermes");
+        key.sign(&claims)
+    })
+    .await
+    .unwrap();
+    assert_eq!(signed.principal.name, fallback_name("subject-of-hermes"));
 }

@@ -144,9 +144,21 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 Only the alerts firing now, by severity. `--json` prints the `alerts` section of `/api/v1/monitoring`.
 
-### `paapeos audit [--limit N]`
+### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
-The audit log, newest first: who did what, to what, when, and how it ended (50 events by default; the server allows at most 1000). `--json`: `/api/v1/audit`.
+The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
+
+### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reason TEXT]`
+
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+
+### `paapeos agents list`
+
+Every credential of a program: id, name and role, kind, who issued it, when it ends. Never a token. Operators only. `--json`: `GET /api/v1/credentials`.
+
+### `paapeos agents revoke <id> [--reason TEXT]`
+
+Revokes a credential: the program's next request is refused, without a restart. Audited, with the reason given. Exit code 4 for no such credential. `--json`: `DELETE /api/v1/credentials/{id}`.
 
 ### `paapeos history <service> [--limit N]`
 
@@ -172,6 +184,14 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
 
+### `paapeos schema`
+
+The JSON Schema (draft 2020-12) of the public JSON types: screens and their blocks, events, sections, the error envelope. Always JSON. The server must announce the `schema` feature; an older one is reported as incompatible (exit code 1, `--json` kind `incompatible`) instead of answering 404. See [compatibility](compatibility.md).
+
+### `paapeos docs [<page>]`
+
+The reference pages, compiled into this program: no server, no token. Without a page, their slugs and titles; with one, its Markdown, such as `paapeos docs compatibility`. A server serves the same pages at `/api/v1/docs/{slug}` and as MCP resources. Exit code 2 for a page that does not exist. `--json`: `{"pages": [{"slug", "title"}]}`, or `{"slug", "title", "text"}`.
+
 ### `paapeos ping`
 
 The liveness probe (`/healthz`), which needs no token. Use it to check the address and the certificate.
@@ -192,6 +212,43 @@ paapeos call restart_workload '{"namespace":"web","kind":"Deployment","name":"si
 ```
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
+
+### `paapeos actions [list|run|operation]`
+
+The [action catalog](api.md#action-catalog) of the server: every action it
+offers now, native and granted to apps, from the server itself, so an action
+created tomorrow runs with this build.
+
+```sh
+paapeos actions                                   # the list: id, role, what it takes
+paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
+paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
+paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
+```
+
+- `run <id> [NAME=VALUE]...` reads each value by the type the catalog gives
+  it (a whole number, `true` or `false`, JSON for a structured value, text);
+  `--arguments` takes them as one JSON object first. An action with a
+  confirmation question asks it `[y/N]`; `--yes` (`-y`) skips it, and
+  without a terminal it is required.
+- `--dry-run` only checks and says what would happen, for the actions that
+  can (`restart_workload`, and `pool_submit`, which names the machine the
+  scheduler would choose); nothing changes and nothing is recorded.
+- `--idempotency-key KEY` runs the action once however often the command is
+  sent again with the same key: the second time prints the first
+  operation.
+- `--wait` asks for the operation until it ends: a restart ends when every
+  replica is ready again. `operation <id>` prints where one of your
+  operations stands.
+
+It prints the operation (`op-... restart_workload: running · ...`), or the
+operation as JSON with `--json`. An operation that failed, was refused or
+ended uncertain exits with code 6. A refusal prints `kind: message` and the
+hint on standard error; with `--json` it prints `{"error": {...}}`, the
+[error envelope](errors.md) as the server sent it. Its exit code follows
+the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
+`not_found` and `unknown_action`, 1 for `unavailable`, 6 for the others.
 
 ### `paapeos login [--device | --prompt]`
 
@@ -275,6 +332,14 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
 
+### `paapeos app [new|validate|check]`
+
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+
+- `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
+- `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
+- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
+
 ### `paapeos sections [<id>]`
 
 Every section of the navigation, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the apps placed in that section and the widgets they put there. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/apps`.
@@ -319,6 +384,20 @@ The Studio, where a person creates things with the lab's machines ([ADR 29](../a
 - `paapeos studio video <preset> --bundle SHA256 --file PATH [--start S --end S | --at S]`: applies a preset to a file of a bundle of the pool (times in seconds, for a cut or a thumbnail). A task of the machine pool, placed by the scheduler: operator token only, audited. Its output with `paapeos tasks logs`, its result with `paapeos tasks artifacts`.
 - `paapeos studio games`: the game projects the operator declared, each with its engine, its exports and its newest builds: who started each, how it stands and the files it left.
 - `paapeos studio build <project> --export NAME --commit SHA`: builds a project at a commit (its full id, `git rev-parse HEAD`) with one of the exports it lists. A task of the machine pool: operator token only, audited. Its log with `paapeos tasks logs`, its build with `paapeos tasks artifacts`.
+
+### `paapeos net [filter|queries|pause|resume|add-record|remove-record|allow|block|unlist|access|enrol|revoke|firewall]`
+
+The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SOURCE` and `ID` are a service's id from `[[services]]`. Reading needs a viewer's token (or none in open mode); every action needs an operator's, asks first (`--yes` skips the question), is audited and limited like a restart.
+
+- `paapeos net filter <id>`: one DNS filter: whether it blocks, its counts, the names it blocks most, its local records, its allow and block lists and its DHCP leases.
+- `paapeos net queries <id> [--limit N]`: what each device asked for. Operators only, and only when the server has `[network] query_log = true`; the read is audited. Off by default.
+- `paapeos net pause <source> <minutes>` and `paapeos net resume <source>`: stop blocking for 1 to 1440 minutes (it comes back by itself), or block again now.
+- `paapeos net add-record <source> <name> <address>` and `paapeos net remove-record <source> <name> <address>`: a name the filter answers with an address of the lab.
+- `paapeos net allow <source> <name>`, `paapeos net block <source> <name>` and `paapeos net unlist <source> <name>`: a name never blocked, always blocked, or back to what the lists say.
+- `paapeos net access <id>`: a way in from outside: whether it can work from outside (and why not: a private address, carrier-grade NAT...) and its devices with their peer ids.
+- `paapeos net enrol <source> <device>`: lets a new device in. Refused unless the server has `[network] remote_access = true`. Prints the device's configuration (a WireGuard file, or a `tailscale up` command with a single-use key) once; paapeOS keeps no copy, so save it or scan it then. The web page shows the same as a QR code.
+- `paapeos net revoke <source> <peer>`: takes a device out. Always allowed.
+- `paapeos net firewall <id>`: a firewall, read only: what is open to the outside, its certificates and its rules. paapeOS changes no firewall.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 

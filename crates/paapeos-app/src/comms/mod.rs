@@ -325,6 +325,9 @@ impl Comms {
     ) -> Result<(), CommsError> {
         self.audit
             .record(AuditEvent {
+                id: String::new(),
+                via: None,
+                reason: None,
                 at: time::rfc3339(self.clock.now_unix()),
                 actor: actor.to_string(),
                 action: action.to_string(),
@@ -343,6 +346,7 @@ impl Comms {
                     .take(300)
                     .collect(),
                 outcome,
+                operation: None,
             })
             .await
             .map_err(|error| {

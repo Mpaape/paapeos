@@ -79,7 +79,7 @@ devices](../how-to/stay-signed-in.md) and [ADR
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `name` | string | yes | Who holds the token; what the audit log records. Letters, digits, `-`, `_` and `.`, at most 64, unique. |
-| `role` | `"viewer"`, `"operator"` | yes | `viewer` reads; `operator` reads and acts. |
+| `role` | `"member"`, `"viewer"`, `"operator"` | yes | `member` sees only the sections, apps and screens shown to members ([ADR 22](../adr/0022-credentials-and-audience.md)), never the inventory, the context for agents nor the audit log; `viewer` reads; `operator` reads and acts. |
 | `sha256` | string | one of the two | The SHA-256 of the token, 64 hexadecimal digits (`paaped token new` prints it). |
 | `token_file` | path | one of the two | A file whose content is the token itself (at least 24 characters), read once at start. |
 
@@ -102,7 +102,8 @@ itself is first reached when someone signs in.
 | `scopes` | list of strings | `["profile", "email"]` | Scopes asked for besides `openid`, which is always asked for. Many providers need `groups` for the role claim. |
 | `role_claim` | string | `"groups"` | The claim that gives the role: a name, or a dotted path into nested claims (`realm_access.roles`). A name that exists as it is wins over a path. |
 | `operator_groups` | list of strings | `[]` | Values of the role claim that make someone an operator. |
-| `viewer_groups` | list of strings | `[]` | Values of the role claim that make someone a viewer. Anyone in neither list is refused. At least one of the two lists must name a group. |
+| `viewer_groups` | list of strings | `[]` | Values of the role claim that make someone a viewer. |
+| `member_groups` | list of strings | `[]` | Values of the role claim that make someone a member ([ADR 22](../adr/0022-credentials-and-audience.md)). Anyone in none of the three lists is refused; at least one list must name a group. Someone in several gets the highest role. Setting it ends the sessions opened with the provider before, as changing the other lists does. |
 | `name_claim` | string | `"preferred_username"` | The claim that names the person in paapeOS and its audit log. When it is missing, the subject is used; when it is not a plain name (letters, digits, `- _ . @`, at most 64, not starting with `sso-`), `sso-` and a fingerprint of the subject. A name belongs to the first subject that signs in with it (kept in `[state]`); another subject with the same name gets `sso-` and a fingerprint of its own subject. A name that is also an API token's is refused, and a token given a signed-in name later ends that name's sessions. |
 | `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
 | `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
@@ -245,6 +246,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 | `names` | table | yes | `{ en = "...", es = "...", pt = "..." }`, each 1 to 60 characters. |
 | `icon` | string | yes | A name of the interface's icon set (`apps`, `media`, `code`...); an unknown name is drawn as a neutral shape. |
 | `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
+| `audience` | string | no | Who sees it ([ADR 22](../adr/0022-credentials-and-audience.md)): `"member"`, `"viewer"` (when absent, as every built-in section) or `"operator"`. Who does not see a section sees none of the apps placed in it. A section for the household says `"member"`. |
 
 ## `[events]`
 
@@ -419,7 +421,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `opnsense`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr` and `seerr`. |
@@ -489,6 +491,8 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 |---|---|---|---|
 | `names` | list of strings | `[]` | Names to resolve besides the hosts of the apps. |
 | `check_app_hosts` | boolean | `true` | Resolve the host of every app on every DNS server. |
+| `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
+| `query_log` | boolean | `false` | Whether operators may read what each device asked a DNS filter for (`GET /api/v1/network/filters/{id}/queries`, `paapeos net queries`). It shows what people browse: off by default, and even when on it never reaches `/context.md`, the MCP tools, the server's log or the audit log ([ADR 28](../adr/0028-network-services.md)). |
 | `resolvers` | list of tables | `[]` | The DNS servers, as `[[network.resolvers]]`. Without any, the DNS comparison is not configured. |
 
 ### `[[network.resolvers]]`

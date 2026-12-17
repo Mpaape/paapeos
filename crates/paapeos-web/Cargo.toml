@@ -17,6 +17,8 @@ axum.workspace = true
 maud.workspace = true
 paapeos-app.workspace = true
 paapeos-core.workspace = true
+# The reference pages, served at /api/v1/docs and as MCP resources.
+paapeos-docs.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true

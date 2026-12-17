@@ -1,5 +1,7 @@
 # The paapeOS machine agent as a systemd service (Linux).
 #
+# `sudo paapeos-agent install --url https://paapeos.example.org` (with
+# PAAPEOS_ENROLMENT_TOKEN set) does all of what follows. By hand:
 # 1. Install the binary at /usr/local/bin/paapeos-agent.
 # 2. Create the user it runs as, and its directory:
 #      useradd --system --home-dir /var/lib/paapeos-agent --shell /usr/sbin/nologin paapeos-agent
