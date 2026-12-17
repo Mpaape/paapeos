@@ -78,6 +78,7 @@ fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
         Coverage::Unsupported { .. } => tx.t("updates.coverage.unsupported"),
         Coverage::TooLarge => tx.t("updates.coverage.too_large"),
         Coverage::Failed { .. } => tx.t("updates.coverage.failed"),
+        Coverage::Partial { .. } => tx.t("updates.coverage.partial"),
     }
 }
 
@@ -558,9 +559,9 @@ pub fn item(
             tone: Tone::NotConfigured,
             text: coverage_text(tx, coverage),
             detail: match coverage {
-                Coverage::Unsupported { reason } | Coverage::Failed { reason } => {
-                    Some(reason.clone())
-                }
+                Coverage::Unsupported { reason }
+                | Coverage::Failed { reason }
+                | Coverage::Partial { reason, .. } => Some(reason.clone()),
                 _ => Some(tx.t("updates.not_checked_hint")),
             },
             code: None,

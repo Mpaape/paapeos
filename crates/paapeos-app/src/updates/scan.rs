@@ -10,6 +10,15 @@ use paapeos_core::updates::view::{ItemStatus, Refusal, Scan, SourceOutcome};
 use paapeos_core::updates::{Advisory, Coverage, ImageRef, Installed, InstalledItem};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Where what an image holds is kept, by digest.
+const CONTENTS_PREFIX: &str = "updates.contents/";
+
+/// What reading an image's contents gave, as it is kept.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Kept {
+    Read(Result<PackageReport, Coverage>),
+}
+
 /// The most advisories one item keeps.
 const ADVISORIES_MAX: usize = 500;
 /// The longest outside text kept.
@@ -177,14 +186,35 @@ impl Updates {
         if let Some(found) = pass.contents.get(digest) {
             return found.clone();
         }
+        // An image's contents never change under one digest: what a scan
+        // read is kept, so the layers are downloaded once.
+        let key = format!("{CONTENTS_PREFIX}{digest}");
+        if let Ok(Some(Kept::Read(result))) = self.read::<Kept>(&key).await {
+            pass.contents.insert(digest.to_string(), result.clone());
+            return result;
+        }
         let result = contents.packages(image, digest).await;
         if let Err(Coverage::Failed { reason }) = &result {
             pass.note("image_contents", Err(reason.clone()));
         } else {
             pass.note("image_contents", Ok(()));
+            // A failure is tried again next time; anything else is kept.
+            let _ = self.write(&key, &Kept::Read(result.clone())).await;
         }
         pass.contents.insert(digest.to_string(), result.clone());
         result
+    }
+
+    /// Forgets the contents of images no item runs or could become.
+    async fn forget_contents(&self, used: &BTreeSet<String>) {
+        let Ok(keys) = self.state.keys(CONTENTS_PREFIX).await else {
+            return;
+        };
+        for key in keys {
+            if !used.contains(&key[CONTENTS_PREFIX.len()..]) {
+                let _ = self.state.delete(&key).await;
+            }
+        }
     }
 
     /// The advisories affecting the packages of `report`, or why they
@@ -193,7 +223,7 @@ impl Updates {
         &self,
         pass: &mut Pass,
         report: &PackageReport,
-    ) -> Result<Vec<Advisory>, Coverage> {
+    ) -> Result<(Vec<Advisory>, bool), Coverage> {
         if !self.settings.sources.osv {
             return Err(Coverage::NotChecked);
         }
@@ -228,19 +258,36 @@ impl Updates {
                         ),
                     });
                 }
+                let complete = answers.iter().flatten().all(|f| f.complete);
                 let mut found: Vec<Advisory> = Vec::new();
-                for advisory in answers.into_iter().flatten().flatten() {
+                for advisory in answers.into_iter().flatten().flat_map(|f| f.advisories) {
                     if !found.iter().any(|a| a.id == advisory.id) {
                         found.push(advisory);
                     }
                 }
-                Ok(found)
+                Ok((found, complete))
             }
             Err(error) => {
                 pass.note("osv", Err(error.to_string()));
                 Err(Coverage::Failed {
                     reason: clean(&error.to_string()),
                 })
+            }
+        }
+    }
+
+    /// The coverage of a check that read every advisory, or not.
+    fn checked(&self, complete: bool) -> Coverage {
+        let at = self.clock.now_unix();
+        if complete {
+            Coverage::Checked {
+                at,
+                scope: "os_packages".to_string(),
+            }
+        } else {
+            Coverage::Partial {
+                at,
+                reason: "the advisory source had more than one scan reads".to_string(),
             }
         }
     }
@@ -332,11 +379,8 @@ impl Updates {
                     Err(coverage) => Err(coverage),
                 };
                 match now {
-                    Ok(advisories) => {
-                        status.coverage = Coverage::Checked {
-                            at: self.clock.now_unix(),
-                            scope: "os_packages".to_string(),
-                        };
+                    Ok((advisories, complete)) => {
+                        status.coverage = self.checked(complete);
                         status.advisories = advisories;
                     }
                     Err(coverage) => status.coverage = coverage,
@@ -348,7 +392,7 @@ impl Updates {
                             if let Ok(report) =
                                 self.image_packages(pass, &target, &new_digest).await
                             {
-                                if let Ok(after) = self.affecting(pass, &report).await {
+                                if let Ok((after, true)) = self.affecting(pass, &report).await {
                                     status.fixes = status
                                         .advisories
                                         .iter()
@@ -363,11 +407,8 @@ impl Updates {
             }
             Installed::Packages(report) => {
                 match self.affecting(pass, report).await {
-                    Ok(advisories) => {
-                        status.coverage = Coverage::Checked {
-                            at: self.clock.now_unix(),
-                            scope: "os_packages".to_string(),
-                        };
+                    Ok((advisories, complete)) => {
+                        status.coverage = self.checked(complete);
                         status.advisories = advisories;
                     }
                     Err(coverage) => status.coverage = coverage,
@@ -494,6 +535,10 @@ impl Updates {
             self.write(SCAN_KEY, &scan).await?;
             scan
         };
+        if self.settings.sources.image_contents {
+            let used: BTreeSet<String> = pass.contents.keys().cloned().collect();
+            self.forget_contents(&used).await;
+        }
         self.alert_exploited(&scan).await;
         Ok(scan)
     }

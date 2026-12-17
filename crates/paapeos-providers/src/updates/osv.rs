@@ -5,7 +5,7 @@
 
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::updates::packages::OsRelease;
-use paapeos_core::updates::ports::PackageQuery;
+use paapeos_core::updates::ports::{Found, PackageQuery};
 use paapeos_core::updates::{Advisories, Advisory, Severity};
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -14,6 +14,12 @@ use std::sync::Mutex;
 
 /// Queries sent in one batch.
 const BATCH: usize = 500;
+/// Pages of one query read in one call.
+const PAGES_MAX: usize = 10;
+/// The largest answer to a batch.
+const BATCH_ANSWER_MAX: usize = 16 * 1024 * 1024;
+/// The largest record of one advisory.
+const RECORD_MAX: usize = 2 * 1024 * 1024;
 /// Most advisories read in detail in one call.
 const DETAILS_MAX: usize = 2000;
 
@@ -203,15 +209,26 @@ pub fn advisory_of(vuln: &Value, package: &str) -> Advisory {
     let id = text(vuln, "id");
     Advisory {
         url: Some(format!("https://osv.dev/vulnerability/{id}")),
-        aliases: vuln
-            .get("aliases")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .take(20)
-            .map(str::to_string)
-            .collect(),
+        // `aliases` name the same vulnerability; `upstream` (OSV 1.6) the
+        // vulnerabilities a distribution's record is about, CVE ids among
+        // them.
+        aliases: {
+            let mut ids: Vec<String> = Vec::new();
+            for field in ["aliases", "upstream"] {
+                for id in vuln
+                    .get(field)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if ids.len() < 40 && !ids.iter().any(|known| known == id) {
+                        ids.push(id.chars().take(100).collect());
+                    }
+                }
+            }
+            ids
+        },
         summary: {
             let summary = text(vuln, "summary");
             if summary.is_empty() {
@@ -259,9 +276,10 @@ impl Osv {
         {
             return Err(ProviderError::Invalid(format!("osv: a strange id {id}")));
         }
-        let vuln = crate::http::json(
+        let vuln = crate::http::json_capped(
             self.client.get(format!("{}/v1/vulns/{id}", self.url)),
             "osv",
+            RECORD_MAX,
         )
         .await?;
         let advisory = advisory_of(&vuln, package);
@@ -275,55 +293,157 @@ impl Osv {
 
 #[paapeos_core::async_trait]
 impl Advisories for Osv {
-    async fn affecting(
-        &self,
-        queries: &[PackageQuery],
-    ) -> ProviderResult<Vec<Option<Vec<Advisory>>>> {
-        let mut answers: Vec<Option<Vec<Advisory>>> = queries
+    async fn affecting(&self, queries: &[PackageQuery]) -> ProviderResult<Vec<Option<Found>>> {
+        let mut answers: Vec<Option<Found>> = queries
             .iter()
-            .map(|q| ecosystem(&q.os).map(|_| Vec::new()))
+            .map(|q| {
+                ecosystem(&q.os).map(|_| Found {
+                    advisories: Vec::new(),
+                    complete: true,
+                })
+            })
             .collect();
-        let covered: Vec<(usize, &PackageQuery, String)> = queries
+        // (index, query, ecosystem, page token): every query starts on its
+        // first page; one with more pages is asked again with its token.
+        let mut pending: Vec<(usize, &PackageQuery, String, Option<String>)> = queries
             .iter()
             .enumerate()
-            .filter_map(|(i, q)| ecosystem(&q.os).map(|e| (i, q, e)))
+            .filter_map(|(i, q)| ecosystem(&q.os).map(|e| (i, q, e, None)))
             .collect();
         let mut details = 0;
-        for chunk in covered.chunks(BATCH) {
-            let body = json!({
-                "queries": chunk.iter().map(|(_, q, eco)| json!({
-                    "package": {"name": q.name, "ecosystem": eco},
-                    "version": q.version,
-                })).collect::<Vec<_>>()
-            });
-            let answer = crate::http::json(
-                self.client
-                    .post(format!("{}/v1/querybatch", self.url))
-                    .json(&body),
-                "osv",
-            )
-            .await?;
-            let results = crate::http::expect(answer.get("results"), "osv", "results")?;
-            for ((index, query, _), result) in chunk.iter().zip(results) {
-                let ids: Vec<&str> = result
-                    .get("vulns")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.get("id").and_then(Value::as_str))
-                    .collect();
-                for id in ids {
-                    if details >= DETAILS_MAX {
-                        break;
+        for _ in 0..PAGES_MAX {
+            if pending.is_empty() {
+                break;
+            }
+            let mut next = Vec::new();
+            for chunk in pending.chunks(BATCH) {
+                let body = json!({
+                    "queries": chunk.iter().map(|(_, q, eco, token)| {
+                        let mut query = json!({
+                            "package": {"name": q.name, "ecosystem": eco},
+                            "version": q.version,
+                        });
+                        if let Some(token) = token {
+                            query["page_token"] = json!(token);
+                        }
+                        query
+                    }).collect::<Vec<_>>()
+                });
+                let answer = crate::http::json_capped(
+                    self.client
+                        .post(format!("{}/v1/querybatch", self.url))
+                        .json(&body),
+                    "osv",
+                    BATCH_ANSWER_MAX,
+                )
+                .await?;
+                let results = crate::http::expect(answer.get("results"), "osv", "results")?;
+                for ((index, query, eco, _), result) in chunk.iter().zip(results) {
+                    let ids: Vec<&str> = result
+                        .get("vulns")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.get("id").and_then(Value::as_str))
+                        .collect();
+                    for id in ids {
+                        let Some(Some(found)) = answers.get_mut(*index) else {
+                            continue;
+                        };
+                        if details >= DETAILS_MAX {
+                            found.complete = false;
+                            break;
+                        }
+                        details += 1;
+                        found.advisories.push(self.detail(id, &query.name).await?);
                     }
-                    details += 1;
-                    let advisory = self.detail(id, &query.name).await?;
-                    if let Some(Some(list)) = answers.get_mut(*index) {
-                        list.push(advisory);
+                    if let Some(token) = result.get("next_page_token").and_then(Value::as_str) {
+                        next.push((*index, *query, eco.clone(), Some(token.to_string())));
                     }
                 }
             }
+            pending = next;
+        }
+        // Pages left unread: what is listed is true, and there may be more.
+        for (index, ..) in pending {
+            if let Some(Some(found)) = answers.get_mut(index) {
+                found.complete = false;
+            }
         }
         Ok(answers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cve_ids_come_from_aliases_and_upstream() {
+        let record = json!({
+            "id": "DSA-5649-1",
+            "upstream": ["CVE-2024-3094"],
+            "aliases": ["DEBIAN-CVE-2024-3094"],
+            "affected": [{"package": {"name": "xz-utils"},
+                          "ranges": [{"events": [{"introduced": "0"}, {"fixed": "5.4.1-0.2"}]}]}]
+        });
+        let advisory = advisory_of(&record, "xz-utils");
+        assert_eq!(advisory.cves(), ["CVE-2024-3094"]);
+        assert_eq!(advisory.name(), "CVE-2024-3094");
+        assert_eq!(advisory.fixed, ["5.4.1-0.2"]);
+    }
+
+    /// A fake OSV that answers `pages` pages of one advisory each.
+    async fn fake(pages: usize) -> String {
+        use axum::routing::{get, post};
+        use axum::{extract::Path, Json, Router};
+        let app = Router::new()
+            .route(
+                "/v1/querybatch",
+                post(move |Json(body): Json<Value>| async move {
+                    let token = body["queries"][0]["page_token"]
+                        .as_str()
+                        .map_or(0, |t| t.parse::<usize>().unwrap());
+                    let mut result = json!({"vulns": [{"id": format!("OSV-{token}")}]});
+                    if token + 1 < pages {
+                        result["next_page_token"] = json!((token + 1).to_string());
+                    }
+                    Json(json!({"results": [result]}))
+                }),
+            )
+            .route(
+                "/v1/vulns/{id}",
+                get(|Path(id): Path<String>| async move {
+                    Json(json!({"id": id, "aliases": ["CVE-2026-0001"]}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    fn query() -> PackageQuery {
+        PackageQuery {
+            os: paapeos_core::updates::packages::parse_os_release("ID=debian\nVERSION_ID=12\n"),
+            name: "openssl".into(),
+            version: "3.0.11-1".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_page_is_read_and_what_is_left_out_is_said() {
+        let osv = Osv::new(reqwest::Client::new(), &fake(3).await);
+        let found = osv.affecting(&[query()]).await.unwrap();
+        let found = found[0].as_ref().unwrap();
+        assert_eq!(found.advisories.len(), 3);
+        assert!(found.complete);
+        let osv = Osv::new(reqwest::Client::new(), &fake(PAGES_MAX + 5).await);
+        let found = osv.affecting(&[query()]).await.unwrap();
+        let found = found[0].as_ref().unwrap();
+        assert_eq!(found.advisories.len(), PAGES_MAX);
+        assert!(!found.complete, "pages left unread are not a full check");
     }
 }

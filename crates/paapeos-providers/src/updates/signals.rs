@@ -15,6 +15,8 @@ use tokio::sync::Mutex;
 const KEV_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// CVE ids asked of EPSS in one request.
 const EPSS_BATCH: usize = 100;
+/// The largest EPSS answer read.
+const EPSS_ANSWER_MAX: usize = 1024 * 1024;
 /// The largest KEV feed read.
 const KEV_MAX: usize = 32 * 1024 * 1024;
 
@@ -86,13 +88,7 @@ impl ExploitSignals for Kev {
                     response.status()
                 )));
             }
-            let bytes = response
-                .bytes()
-                .await
-                .map_err(|e| ProviderError::Unreachable(format!("kev: {e}")))?;
-            if bytes.len() > KEV_MAX {
-                return Err(ProviderError::Invalid("kev: the feed is too large".into()));
-            }
+            let bytes = crate::http::capped_body(response, "kev", KEV_MAX).await?;
             let feed: Value = serde_json::from_slice(&bytes)
                 .map_err(|e| ProviderError::Invalid(format!("kev: {e}")))?;
             *catalogue = Some((Instant::now(), kev_ids(&feed)?));
@@ -170,9 +166,12 @@ impl ExploitSignals for Epss {
                 .map(|c| c.as_str())
                 .collect::<Vec<_>>()
                 .join(",");
-            let answer =
-                crate::http::json(self.client.get(&self.url).query(&[("cve", list)]), "epss")
-                    .await?;
+            let answer = crate::http::json_capped(
+                self.client.get(&self.url).query(&[("cve", list)]),
+                "epss",
+                EPSS_ANSWER_MAX,
+            )
+            .await?;
             for (cve, epss) in epss_scores(&answer)? {
                 signals.insert(
                     cve,

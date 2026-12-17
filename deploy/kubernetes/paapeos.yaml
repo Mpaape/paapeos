@@ -140,10 +140,18 @@ spec:
             - name: config
               mountPath: /etc/paapeos
               readOnly: true
+            # The root filesystem is read-only: updates read images' layers
+            # one at a time into /tmp ([updates.limits] layer_mib, 512 MiB
+            # by default), and only when image_contents is on.
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
             name: paapeos-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service

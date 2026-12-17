@@ -50,19 +50,26 @@ pub struct PackageQuery {
     pub version: String,
 }
 
+/// What an advisory source found for one package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The advisories that affect it.
+    pub advisories: Vec<Advisory>,
+    /// Whether that is all of them: `false` when the source had more than
+    /// this build reads in one scan.
+    pub complete: bool,
+}
+
 /// Which advisories affect packages. A **read** port, outbound.
 #[async_trait]
 pub trait Advisories: Send + Sync {
-    /// For each query, in order, the advisories that affect it; `None` for
-    /// a system the source does not cover.
+    /// For each query, in order, what was found; `None` for a system the
+    /// source does not cover.
     ///
     /// # Errors
     ///
     /// When the source cannot be read.
-    async fn affecting(
-        &self,
-        queries: &[PackageQuery],
-    ) -> ProviderResult<Vec<Option<Vec<Advisory>>>>;
+    async fn affecting(&self, queries: &[PackageQuery]) -> ProviderResult<Vec<Option<Found>>>;
 }
 
 /// What is known of a CVE's exploitation.

@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// The manifests asked for, newest kinds first.
 pub(crate) const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+/// The largest answer of a token realm.
+const TOKEN_ANSWER_MAX: usize = 64 * 1024;
 /// Most pages of tags read.
 const MAX_PAGES: usize = 20;
 /// Most tags kept of one repository.
@@ -34,6 +36,8 @@ struct Host {
 /// The registry adapter.
 pub struct OciRegistry {
     client: Client,
+    /// The limit on one whole answer that is not a blob.
+    timeout: Duration,
     hosts: HashMap<String, Host>,
     /// Bearer tokens by host and scope, with when they expire.
     tokens: Mutex<HashMap<(String, String), (String, Instant)>>,
@@ -132,8 +136,12 @@ impl OciRegistry {
                 attempt.follow()
             }
         });
+        // No limit on a whole answer, which a large layer would pass: a
+        // limit on connecting and on each read, and the requests that are
+        // not blobs get a whole limit of their own (`send`).
         let client = Client::builder()
-            .timeout(timeout)
+            .connect_timeout(timeout)
+            .read_timeout(timeout)
             .redirect(policy)
             .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")))
             .no_proxy()
@@ -141,6 +149,7 @@ impl OciRegistry {
             .map_err(|e| ProviderError::Invalid(format!("registry client: {e}")))?;
         Ok(OciRegistry {
             client,
+            timeout,
             hosts: entries
                 .iter()
                 .map(|e| {
@@ -242,7 +251,11 @@ impl OciRegistry {
                 "registry {registry}: a token realm that is not https"
             )));
         }
-        let mut request = self.client.get(realm_url).query(&[("scope", scope)]);
+        let mut request = self
+            .client
+            .get(realm_url)
+            .timeout(self.timeout)
+            .query(&[("scope", scope)]);
         if let Some(service) = params.get("service") {
             request = request.query(&[("service", service)]);
         }
@@ -261,10 +274,10 @@ impl OciRegistry {
                 response.status()
             )));
         }
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|e| unreachable(format!("registry {registry} token: {e}")))?;
+        let body: Value = serde_json::from_slice(
+            &crate::http::capped_body(response, "registry token", TOKEN_ANSWER_MAX).await?,
+        )
+        .map_err(|e| unreachable(format!("registry {registry} token: {e}")))?;
         let token = body
             .get("token")
             .or_else(|| body.get("access_token"))
@@ -301,6 +314,11 @@ impl OciRegistry {
             .client
             .request(method.clone(), url)
             .header(ACCEPT, accept);
+        // A blob is read in pieces, each under the read limit; anything
+        // else must come whole in time.
+        if !url.contains("/blobs/") {
+            request = request.timeout(self.timeout);
+        }
         if let Some(authorization) = authorization {
             let mut value = HeaderValue::from_str(authorization).map_err(|_| {
                 ProviderError::Invalid("a registry credential is not a header".into())

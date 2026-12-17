@@ -960,3 +960,55 @@ async fn a_short_name_is_the_same_image_as_its_full_one() {
     assert_eq!(run.state, RunState::Failed, "{run:?}");
     assert_eq!(world.lab.current(), "lab/site:1.0.0");
 }
+
+/// Reads images' contents, counting how often.
+#[derive(Default)]
+struct Contents {
+    reads: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl ImageContents for Contents {
+    async fn packages(
+        &self,
+        _: &ImageRef,
+        digest: &str,
+    ) -> Result<paapeos_core::updates::packages::PackageReport, paapeos_core::updates::Coverage>
+    {
+        self.reads.lock().unwrap().push(digest.to_string());
+        Ok(paapeos_core::updates::packages::PackageReport::default())
+    }
+}
+
+#[tokio::test]
+async fn an_images_contents_are_read_once_per_digest_and_forgotten_when_unused() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    let contents = Arc::new(Contents::default());
+    let mut with_contents = settings(false);
+    with_contents.sources.image_contents = true;
+    let make = || {
+        Arc::new(Updates::new(
+            with_contents.clone(),
+            Adapters {
+                inventories: vec![("cluster".into(), world.lab.clone() as Arc<dyn Inventory>)],
+                registry: Some(world.lab.clone()),
+                contents: Some(contents.clone()),
+                ..Adapters::default()
+            },
+            world.store.clone(),
+            world.store.clone(),
+            world.clock.clone(),
+        ))
+    };
+    make().scan().await.unwrap();
+    make().scan().await.unwrap();
+    assert_eq!(
+        *contents.reads.lock().unwrap(),
+        [A],
+        "a second scan, even by a restarted server, reads nothing again"
+    );
+    *world.lab.current.lock().unwrap() = image("2.0.0", Some(C));
+    make().scan().await.unwrap();
+    let kept = world.store.keys("updates.contents/").await.unwrap();
+    assert_eq!(kept, [format!("updates.contents/{C}")]);
+}

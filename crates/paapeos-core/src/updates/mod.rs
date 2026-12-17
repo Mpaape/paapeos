@@ -690,6 +690,15 @@ pub enum Coverage {
         /// What was read: `os_packages` for a system's packages only.
         scope: String,
     },
+    /// Its system packages were checked, but not every advisory could be
+    /// read (the source had more than one scan reads): what is listed is
+    /// true, and there may be more.
+    Partial {
+        /// When.
+        at: u64,
+        /// What was left out.
+        reason: String,
+    },
     /// The source that would check it is off.
     NotChecked,
     /// Nothing this build reads can tell (an image with no package database
