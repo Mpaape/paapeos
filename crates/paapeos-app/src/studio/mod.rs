@@ -2,6 +2,7 @@
 //! projects. Each part decides who may see or do what; the web layer, the
 //! command line and MCP only pass on who is asking.
 
+pub mod games;
 pub mod images;
 pub mod jobs;
 pub mod photos;
@@ -17,6 +18,8 @@ pub struct Studio {
     pub workflows: Vec<Workflow>,
     /// `[studio.videos]`.
     pub videos: paapeos_core::studio::videos::VideosSettings,
+    /// `[studio.games]`.
+    pub games: paapeos_core::studio::games::GamesSettings,
 }
 
 /// What kind of refusal a Studio action met.
@@ -84,15 +87,21 @@ impl Service {
     /// part. A declared section whose id is
     /// [`SECTION`](paapeos_core::studio::SECTION) shows them before its apps.
     pub async fn studio_blocks(&self, tx: &Texts<'_>, reader: Option<&Principal>) -> Vec<Block> {
-        let (photos, images, videos) =
-            tokio::join!(self.photos(reader), self.images(), self.videos());
+        let (photos, images, videos, games) = tokio::join!(
+            self.photos(reader),
+            self.images(),
+            self.videos(),
+            self.games()
+        );
         let videos = (videos.configured || videos.pool).then_some(videos);
+        let games = (games.configured || games.pool).then_some(games);
         crate::screens::studio::studio_blocks(
             tx,
             &crate::screens::studio::StudioView {
                 photos,
                 images,
                 videos,
+                games,
             },
         )
     }

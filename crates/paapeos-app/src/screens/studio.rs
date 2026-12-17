@@ -6,6 +6,7 @@ use paapeos_core::pool::TaskState;
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::Target;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen, Tone};
+use paapeos_core::studio::games::GamesView;
 use paapeos_core::studio::images::{ImageJob, ImagesView, JobState};
 use paapeos_core::studio::photos::{MediaKind, PhotoSearch, PhotosView};
 use paapeos_core::studio::{PoolJob, VideosView};
@@ -533,6 +534,88 @@ pub fn videos(tx: &Texts, view: &VideosView) -> Screen {
     screen(tx.t("studio.videos.title"), videos_blocks(tx, view))
 }
 
+/// What to add to the configuration for game builds.
+pub const GAMES_HINT: &str = "[pool]\nenabled = true\n\n[pool.profiles.studio]\nimages = [\"docker.io/barichello/godot-ci:4.8\"]\nrunners = [\"container\"]\n\n[studio.games]\nprofile = \"studio\"\n\n[[studio.games.engines]]\nid = \"godot-4\"\nname = \"Godot 4.8\"\nimage = \"docker.io/barichello/godot-ci:4.8\"\nprogram = \"godot\"\nargs = [\"--headless\", \"--path\", \"{project}\", \"--export-release\", \"{preset}\", \"{output}\"]\n\n[[studio.games.projects]]\nid = \"space-rocks\"\nname = \"Space Rocks\"\nengine = \"godot-4\"\nrepository = \"https://git.example.org/games/space-rocks.git\"\nexports = [{ preset = \"Linux\", file = \"space-rocks.x86_64\" }]";
+
+/// Game projects: how the last builds went first, then each project.
+#[must_use]
+pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
+    let title = tx.t("studio.games.title");
+    if !view.configured || !view.pool {
+        return vec![tx.not_configured(title, GAMES_HINT.to_string())];
+    }
+    if let Section::Failed(failure) = &view.builds {
+        return vec![tx.failed(title, failure)];
+    }
+    let all: Vec<&PoolJob> = view.projects.iter().flat_map(|p| p.builds.iter()).collect();
+    let building = all.iter().filter(|job| active(job.state)).count() as u64;
+    let failed = view
+        .projects
+        .iter()
+        .filter(|project| {
+            project.builds.first().is_some_and(|last| {
+                matches!(last.state, TaskState::Failed | TaskState::AttemptsExhausted)
+            })
+        })
+        .count() as u64;
+    let mut blocks = vec![Block::Hero {
+        eyebrow: title,
+        headline: if building > 0 {
+            tx.count("studio.games.building", building)
+        } else if failed > 0 {
+            tx.count("studio.games.failed", failed)
+        } else {
+            tx.t("studio.games.idle")
+        },
+        health: if failed > 0 {
+            Health::Down
+        } else if building > 0 {
+            Health::Degraded
+        } else {
+            Health::Up
+        },
+        facts: vec![
+            Fact {
+                value: view.projects.len().to_string(),
+                label: tx.t("studio.games.projects"),
+            },
+            Fact {
+                value: building.to_string(),
+                label: tx.t("studio.games.building_fact"),
+            },
+        ],
+    }];
+    for project in &view.projects {
+        let title = format!("{} · {}", project.name, project.engine);
+        if project.builds.is_empty() {
+            blocks.push(Block::Notice {
+                title,
+                tone: Tone::Empty,
+                text: tx.t("studio.games.no_builds"),
+                detail: Some(format!(
+                    "{}: {}",
+                    tx.t("studio.games.exports"),
+                    project.exports.join(", ")
+                )),
+                code: Some(format!(
+                    "paapeos studio build {} --export {:?} --commit <full commit id>",
+                    project.id,
+                    project.exports.first().map_or("", String::as_str)
+                )),
+            });
+        } else {
+            blocks.push(pool_jobs_table(tx, title, &project.builds));
+        }
+    }
+    blocks
+}
+
+/// Game projects as a screen (`GET /api/v1/studio/games/ui`).
+#[must_use]
+pub fn games(tx: &Texts, view: &GamesView) -> Screen {
+    screen(tx.t("studio.games.title"), games_blocks(tx, view))
+}
+
 /// Everything the Studio's first screen is drawn from.
 #[derive(Debug, Clone, Default)]
 pub struct StudioView {
@@ -542,6 +625,8 @@ pub struct StudioView {
     pub images: ImagesView,
     /// The video jobs, when the part is configured.
     pub videos: Option<VideosView>,
+    /// The game projects, when the part is configured.
+    pub games: Option<GamesView>,
 }
 
 /// Adds a fact to the Studio's hero, the first block.
@@ -615,6 +700,9 @@ pub fn studio_blocks(tx: &Texts, view: &StudioView) -> Vec<Block> {
             );
         }
         blocks.extend(videos_blocks(tx, videos));
+    }
+    if let Some(games) = &view.games {
+        blocks.extend(games_blocks(tx, games));
     }
     blocks
 }

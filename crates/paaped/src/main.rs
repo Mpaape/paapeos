@@ -607,7 +607,19 @@ fn studio_settings(
             ));
         }
     }
-    Ok(paapeos_app::studio::Studio { workflows, videos })
+    let games = config.studio.games.clone();
+    if let Some(profile) = &games.profile {
+        if !config.pool.profiles.contains_key(profile) {
+            return Err(format!(
+                "[studio.games] profile \"{profile}\" is not a [pool.profiles] profile"
+            ));
+        }
+    }
+    Ok(paapeos_app::studio::Studio {
+        workflows,
+        videos,
+        games,
+    })
 }
 
 #[cfg(test)]
