@@ -9,6 +9,7 @@ is [ADR 25](../adr/0025-personal-modules.md).
 |---|---|---|---|
 | Accounts and balances | `finance` | `firefly-iii` | yes |
 | Body weight and workouts | `fitness` | `wger` | yes |
+| Books, comics and manga in progress | `reading` | `kavita` | no |
 
 A **sensitive** section admits nobody until you name who may see it, is
 never shown to someone who did not sign in, and never reaches an agent
@@ -52,6 +53,17 @@ url = "http://health.example.internal:8000"
 token_file = "/etc/paapeos/wger-key"
 ```
 
+A library uses the auth key of a Kavita user (User settings); it shows what
+that user reads:
+
+```toml
+[[services]]
+id = "books"
+adapter = "kavita"
+url = "http://books.example.internal:5000"
+token_file = "/etc/paapeos/kavita-key"
+```
+
 ## 2. Declare the section and who may see it
 
 ```toml
@@ -75,6 +87,11 @@ people = ["alice"]
 For health, the same with `id = "health"`, `icon = "heart"` and
 `shows = "fitness"`: it shows your newest weight first, then your weighings
 and workouts (never their notes).
+
+A library section (`shows = "reading"`) shows the title you read last
+first, then what is in progress and the libraries. It is not sensitive:
+without `[sections.audience]` every reader sees it, as the built-in modules,
+and agents may read it over MCP; write the table to narrow it.
 
 Without `[sections.audience]`, a finance or health section admits nobody. When the
 table is there, it is the whole rule: what it leaves out is not granted.

@@ -24,6 +24,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
 | `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
+| `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -200,6 +201,16 @@ Body weight and workouts of a [wger Workout Manager](https://wger.de/), written 
 | Shows | The newest weight and its change since the oldest of the 30 newest weighings; the weighings; the 20 newest workouts with their impression (good, neutral, bad). A session's `date` is read when `datetime_start` is absent (wger before 2.6). |
 | Exact | Weights are read as decimal text (`"80.10"`), in the profile's unit (`kg` or `lb`), never converted; a JSON number is refused. |
 | Never | Workout notes and every other field of the profile are not read. An error names the adapter and what was wrong, never a value or a date. |
+
+## kavita
+
+Titles in progress and libraries of a [Kavita](https://www.kavitareader.com/) reading server, written from its official API description, version 0.9.1.35 (`openapi.json` in [Kareadita/Kavita](https://github.com/Kareadita/Kavita)). Not sensitive: a section that shows `reading` is seen by every reader, people and agents, unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/Library/libraries`, `POST /api/Series/on-deck?PageNumber=1&PageSize=20&libraryId=0` |
+| Token | The user's auth key (User settings), sent as `x-api-key`. A server that refuses it (one older than that scheme) is asked `POST /api/Plugin/authenticate` with the key, and the token it answers is sent as `Authorization: Bearer`. |
+| Shows | The 20 series on deck (with progress), most recently read first: name, library, pages read of pages; the libraries with what they hold (`type`: manga, comics, books, images, light novels). |
 
 ## web
 

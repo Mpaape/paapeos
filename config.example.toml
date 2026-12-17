@@ -211,6 +211,14 @@ url = "https://vault.example.internal"
 # url = "http://health.example.internal:8000"
 # token_file = "/etc/paapeos/wger-key"
 
+# Titles in progress and libraries of a Kavita reading server, shown by a
+# section with shows = "reading". The key is the user's auth key.
+# [[services]]
+# id = "books"
+# adapter = "kavita"
+# url = "http://books.example.internal:5000"
+# token_file = "/etc/paapeos/kavita-key"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
