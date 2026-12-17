@@ -3,6 +3,7 @@
 pub mod auth;
 mod context;
 mod controllers;
+mod diagram;
 mod icons;
 mod mcp;
 mod mcp_personal;

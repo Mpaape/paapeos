@@ -4,7 +4,8 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
-    network, pages, personal, pool, session, settings_pages, sso, study, system, workloads,
+    network, pages, personal, pool, session, settings_pages, sso, study, system, topology,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -464,6 +465,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Machines, cluster nodes and workloads",
             || get(pages::infra),
+        ),
+        route(
+            "GET",
+            "/infra/topology",
+            Page,
+            "Lab topology, direct neighbours and SVG download",
+            || get(topology::show),
         ),
         route(
             "GET",

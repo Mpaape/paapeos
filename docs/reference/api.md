@@ -63,6 +63,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media` | page | read | Media libraries and what is playing |
 | `GET` | `/code` | page | read | Repositories on the code host |
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
+| `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |

@@ -23,4 +23,5 @@ pub(crate) mod sso;
 pub(crate) mod studio;
 pub(crate) mod study;
 pub(crate) mod system;
+pub(crate) mod topology;
 pub(crate) mod workloads;

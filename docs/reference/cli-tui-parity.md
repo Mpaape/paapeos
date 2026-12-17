@@ -37,6 +37,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/media` | `paapeos media` | TUI | module **media** |
 | `GET` | `/code` | `paapeos code` | TUI | module **code** |
 | `GET` | `/agents` | `paapeos agents` | TUI | module **agents** |
+| `GET` | `/infra/topology` | `paapeos topology` | Gap | paapeos topology |
 | `GET` | `/infra` | `paapeos infra` | TUI | module **infra** |
 | `GET` | `/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |

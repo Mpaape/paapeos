@@ -359,7 +359,7 @@ fn notice(
     }
 }
 
-fn block(cx: &Ctx, block: &Block) -> Markup {
+pub(crate) fn block(cx: &Ctx, block: &Block) -> Markup {
     match block {
         Block::Hero {
             eyebrow,
