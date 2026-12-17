@@ -8,6 +8,7 @@ pub mod dns;
 pub mod forgejo;
 pub mod gatus;
 pub mod http;
+pub mod immich;
 pub mod kubernetes;
 pub mod kubernetes_jobs;
 pub mod legacy;

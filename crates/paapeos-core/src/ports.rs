@@ -1384,6 +1384,9 @@ pub struct Providers {
     pub wanted: Vec<Arc<dyn WantedProvider>>,
     /// Every request manager, in configuration order.
     pub requests: Vec<Arc<dyn RequestProvider>>,
+    /// Every person's photo library, in configuration order (ADR 29). The
+    /// use case shows each only to its own person.
+    pub photos: Vec<crate::studio::photos::PhotoAccount>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

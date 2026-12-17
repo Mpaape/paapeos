@@ -11,6 +11,7 @@ use crate::dns::UdpDns;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
 use crate::http::{self, HttpSettings};
+use crate::immich::Immich;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
@@ -71,6 +72,8 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// One person's photo library (ADR 29).
+    pub photos: Option<paapeos_core::studio::photos::PhotoAccount>,
 }
 
 impl Plug {
@@ -89,6 +92,7 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::Photos, self.photos.is_some()),
         ];
         present
             .into_iter()
@@ -243,6 +247,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "immich",
+        summary: "One person's photos, videos and albums in Immich, with that person's own API key; shown only to them",
+        capabilities: &[Capability::Photos],
+        needs_url: true,
+        options: &["person"],
+        token: TokenUse::Required,
+        build: immich,
     },
     Adapter {
         name: "web",
@@ -487,6 +500,30 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let person = entry
+        .string("person")
+        .map_err(|e| e.to_string())?
+        .filter(|person| !person.trim().is_empty())
+        .ok_or_else(|| {
+            "options.person is required: the name (a token's or a sign-in's) whose photos these are"
+                .to_string()
+        })?;
+    Ok(Plug {
+        photos: Some(paapeos_core::studio::photos::PhotoAccount {
+            service: entry.id.clone(),
+            name: entry.display_name().to_string(),
+            person,
+            library: Arc::new(Immich::new(
+                cx.client.clone(),
+                url(entry),
+                required_token(entry)?,
+            )),
+        }),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -649,6 +686,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.downloads.extend(plug.downloads);
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
+    providers.photos.extend(plug.photos);
     Ok(())
 }
 

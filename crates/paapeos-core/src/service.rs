@@ -43,6 +43,9 @@ pub enum Capability {
     Wanted,
     /// Requests for films and series waiting for approval.
     Requests,
+    /// A person's own photo library (ADR 29): shown only to that person,
+    /// never read by an app.
+    Photos,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -51,7 +54,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 12] = [
+    pub const ALL: [Capability; 13] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -64,6 +67,7 @@ impl Capability {
         Capability::Downloads,
         Capability::Wanted,
         Capability::Requests,
+        Capability::Photos,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -82,6 +86,7 @@ impl Capability {
             Capability::Downloads => "downloads",
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
+            Capability::Photos => "photos",
             Capability::Unknown => "unknown",
         }
     }
@@ -110,6 +115,9 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
+            // The Studio's section shows it (ADR 29); its screen, as every
+            // declared section's, is under the apps.
+            Capability::Photos => &[Module::Apps],
             Capability::Unknown => &[],
         }
     }
@@ -128,7 +136,15 @@ impl Capability {
                 | Capability::Downloads
                 | Capability::Wanted
                 | Capability::Requests
+                | Capability::Photos
         )
+    }
+
+    /// Whether an installed app may be granted it. A person's own data
+    /// (photos) never is: it belongs to its person, not to the server.
+    #[must_use]
+    pub fn grantable(self) -> bool {
+        !matches!(self, Capability::Photos | Capability::Unknown)
     }
 }
 
