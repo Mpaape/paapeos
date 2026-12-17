@@ -344,6 +344,22 @@ pub enum Command {
         #[command(subcommand)]
         command: NetCommand,
     },
+    /// Who may reach each service, and the house's certificates (ADR 33):
+    /// one service in detail, declare its reach, apply it (operators).
+    /// Alone, what to look at.
+    Security {
+        /// What to do; nothing for what to look at.
+        #[command(subcommand)]
+        command: Option<SecurityCommand>,
+    },
+    /// Trust the house's certificate authority on this machine (Linux,
+    /// macOS, Windows): status, install, remove. Installing and removing
+    /// need an administrator.
+    Trust {
+        /// What to do.
+        #[command(subcommand)]
+        command: TrustCommand,
+    },
     /// The settings changed from paapeOS over the configuration file
     /// (ADR 30): see them, change them (operators), go back. Alone, the
     /// values and where each comes from.
@@ -1105,6 +1121,77 @@ pub enum SettingsCommand {
     },
 }
 
+/// What `paapeos security` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum SecurityCommand {
+    /// One service: declared and seen reach, its routes, each finding with
+    /// its correction.
+    Show {
+        /// The service's id.
+        id: String,
+    },
+    /// Declare how far a service may be reached: house, vpn or internet.
+    /// Opening beyond the house needs a reason and sign-in in front of it.
+    Declare {
+        /// The service's id.
+        id: String,
+        /// house, vpn or internet.
+        reach: String,
+        /// Why; required to open beyond the house.
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// The opening ends after this many days.
+        #[arg(long)]
+        days: Option<u64>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Apply a service's reach to the cluster: shows the exact change, asks,
+    /// writes it, checks, and undoes it by itself when something stops
+    /// answering.
+    Apply {
+        /// The service's id.
+        id: String,
+        /// The reach to apply; the declared one when absent.
+        #[arg(long)]
+        reach: Option<String>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos trust` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum TrustCommand {
+    /// The house's authority, its fingerprint, and whether this machine
+    /// trusts it.
+    Status,
+    /// Install the house's authority into this machine's store.
+    Install {
+        /// Print every step, and do nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// The fingerprint you read on a device you trust; without it you
+        /// are asked to compare.
+        #[arg(long)]
+        fingerprint: Option<String>,
+        /// Do not ask first (needs --fingerprint).
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Remove the house's authority from this machine's store.
+    Remove {
+        /// Print every step, and do nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
 /// What `paapeos net` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum NetCommand {
@@ -1687,6 +1774,7 @@ impl Command {
             Command::Ml => Module::Ml,
             Command::Vault => Module::Vault,
             Command::Agents { command: None } => Module::Agents,
+            Command::Security { command: None } => Module::Security,
             Command::Dns => Module::Network,
             Command::Services => Module::Services,
             _ => return None,

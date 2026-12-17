@@ -465,6 +465,24 @@ The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SO
 - `paapeos net revoke <source> <peer>`: takes a device out. Always allowed.
 - `paapeos net firewall <id>`: a firewall, read only: what is open to the outside, its certificates and its rules. paapeOS changes no firewall.
 
+### `paapeos security [show|declare|apply]`
+
+Who may reach each service, and the house's certificates ([ADR 33](../adr/0033-certificates-and-reach.md)). Alone: one sentence, what to look at with the correction next to it, what is not known, and every service with its declared and seen reach.
+
+- `paapeos security show <id>`: one service: declared and seen reach, the routes that lead to it (sign-in in front, allow-list, whether the proxy sees the client's address), each finding with what to do.
+- `paapeos security declare <id> <house|vpn|internet> [--reason TEXT] [--days N]`: says how far it may be reached. Operators. Opening beyond the house asks first (`--yes` skips the question), needs `--reason` and sign-in seen in front of the service, and is recorded with your name; `--days` ends it. It changes no network.
+- `paapeos security apply <id> [--reach R]`: shows the exact change first (the objects as they are and as they would be), asks, writes it, checks that the service and paapeOS still answer, and undoes it by itself when one does not. Off unless the server has `[exposure] apply = true`; refused when the proxy in front does not see the client's own address.
+
+### `paapeos trust [status|install|remove]`
+
+The house's certificate authority in this machine's store: Debian, Ubuntu and Alpine (`/usr/local/share/ca-certificates`), Fedora and RHEL (`/etc/pki/ca-trust/source/anchors`), Arch (`/etc/ca-certificates/trust-source/anchors`), openSUSE (`/usr/share/pki/trust/anchors`), the macOS System keychain, the Windows Root store. A system with none of them says so. Installing and removing need an administrator (`sudo`, or a terminal run as administrator).
+
+The certificate comes from the public `GET /api/v1/trust`; it is installed only when its SHA-256 fingerprint matches the one the server gives and, when you are signed in, the one your session gives. The fingerprint is then shown: compare it with what a device you already trust shows (Settings, Certificates), or give it with `--fingerprint`.
+
+- `paapeos trust status`: the fingerprint, the store, and whether it is installed.
+- `paapeos trust install [--dry-run] [--fingerprint FP] [--yes]`: `--dry-run` prints every step and does nothing; a step that fails undoes the files already written. `--yes` needs `--fingerprint`.
+- `paapeos trust remove [--dry-run] [--yes]`: takes it out again.
+
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
 Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.
@@ -476,7 +494,7 @@ Your own notifications: the events of the topics you subscribed to. Nobody is su
 
 ### `paapeos ui <module>`
 
-Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
+Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `security`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 

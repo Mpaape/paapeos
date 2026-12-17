@@ -35,6 +35,10 @@ pub const COMMS_TEST: &str = "comms_test";
 pub const COMMS_RETRY: &str = "comms_retry";
 /// Act on a network service.
 pub const NETWORK_ACT: &str = "network_act";
+/// Declare how far a service may be reached (ADR 33).
+pub const EXPOSURE_DECLARE: &str = "exposure_declare";
+/// Apply a reach to what runs a service (ADR 33).
+pub const EXPOSURE_APPLY: &str = "exposure_apply";
 /// Run a workflow of an image generator.
 pub const STUDIO_IMAGE: &str = "studio_image_generate";
 /// Apply a video preset to a source.
@@ -511,6 +515,38 @@ pub fn native() -> Vec<ActionSpec> {
                 COMMS_RETRY,
                 "Send a delivery again",
                 "Send again a delivery that is dead or uncertain; an uncertain one may then arrive twice. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Declare {service} reachable from {reach}? Opening beyond the house is recorded with your name."),
+            params: vec![
+                text("service", 64, "The service's id"),
+                choice("reach", &["house", "vpn", "internet"], "house (the local network only), vpn, or internet (behind sign-in)"),
+                optional_text("reason", 200, "Why; required to open beyond the house"),
+                from(1, "days", "Ends after this many days, then counts as house again").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed; required to open beyond the house").optional(),
+            ],
+            ..Native::operator(
+                EXPOSURE_DECLARE,
+                "Declare how far a service may be reached",
+                "Declare a service house (the default), vpn or internet. Opening beyond the house needs a reason, confirm, and sign-in seen in front of the service; it can end after some days. Changes no network by itself: it changes what is compared, and what applying writes. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            confirm: Some("Write this change to {service}? It is checked afterwards and undone by itself if the service or paapeOS stops answering."),
+            params: vec![
+                text("service", 64, "The service's id"),
+                choice("reach", &["house", "vpn", "internet"], "The reach to apply; the declared one when absent").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner saw the change and agreed; without it the answer is the change, and nothing is written").optional(),
+            ],
+            destructive: true,
+            ..Native::operator(
+                EXPOSURE_APPLY,
+                "Apply a reach",
+                "Write a service's reach to the cluster: a network policy and the proxy's allow-list. Off unless [exposure] apply. Without confirm, answers the exact change; with it, writes, checks that the service and paapeOS still answer, and undoes by itself when one does not. Refused when the proxy does not see the client's own address.",
             )
         }
         .spec(),

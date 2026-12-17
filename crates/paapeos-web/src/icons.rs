@@ -31,6 +31,9 @@ fn shape(name: &str) -> &'static str {
         "network" => {
             r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/>"#
         }
+        "security" => {
+            r#"<path d="M12 2.8 4.5 5.6v5.8c0 4.6 3.1 8.5 7.5 9.8 4.4-1.3 7.5-5.2 7.5-9.8V5.6z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/>"#
+        }
         "infra" => {
             r#"<rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>"#
         }

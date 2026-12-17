@@ -519,6 +519,12 @@ async fn serve(
     ));
     let _ = runtime.settings.set(use_cases);
     let state = runtime.assemble(&effective).map_err(anyhow::Error::msg)?;
+    // A reach written and not yet checked when the server stopped is put
+    // back (ADR 33).
+    tokio::spawn({
+        let service = state.service.clone();
+        async move { service.recover_reach().await }
+    });
     // Health is sampled for the history and to publish what changed, only
     // when one of them is on: with neither, the server asks the services
     // nothing between pages, as in 0.9.

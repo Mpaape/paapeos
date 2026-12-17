@@ -32,7 +32,7 @@ const RESOURCES: [(&str, WorkloadKind); 3] = [
 
 impl Kubernetes {
     /// One object, or one page of a list, with `query`.
-    async fn get(&self, path: &str, query: &[(&str, String)]) -> ProviderResult<Value> {
+    pub(crate) async fn get(&self, path: &str, query: &[(&str, String)]) -> ProviderResult<Value> {
         let token = self.token().await?;
         let request = self
             .client

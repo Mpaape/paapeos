@@ -42,3 +42,5 @@ reqwest.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
+# ADR 33 end to end: an internal authority with name constraints.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }

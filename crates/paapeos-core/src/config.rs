@@ -108,6 +108,10 @@ pub struct Config {
     /// visibility (ADR 30).
     #[serde(default)]
     pub interface: crate::settings::Interface,
+    /// `[exposure]`: the house's names and networks, and whether a reach
+    /// may be applied (ADR 33). Nothing applied by default.
+    #[serde(default)]
+    pub exposure: crate::exposure::Settings,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an

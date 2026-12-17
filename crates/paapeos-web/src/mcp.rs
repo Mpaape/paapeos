@@ -38,7 +38,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 27] = [
+pub const TOOLS: [Tool; 28] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -73,6 +73,11 @@ pub const TOOLS: [Tool; 27] = [
         "network",
         "Network",
         "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts; every way in from outside with its devices and whether it can work.",
+    ),
+    tool(
+        "security",
+        "Security",
+        "Who may reach each service (house, vpn, internet) against what proxies, tunnels and firewalls publish, with each finding and what is not known; the house's authority, its name constraints and what each address serves. Read only; the reach actions are exposure_declare and exposure_apply.",
     ),
     tool(
         "monitoring",
@@ -700,6 +705,7 @@ async fn call_tool(
         "infra" => serde_json::to_value(service.infra().await),
         "storage" => serde_json::to_value(service.storage().await),
         "network" => serde_json::to_value(service.network().await),
+        "security" => serde_json::to_value(&*service.security().await),
         "monitoring" => serde_json::to_value(service.monitoring().await),
         "media" => serde_json::to_value(service.media().await),
         "code" => serde_json::to_value(service.code().await),
