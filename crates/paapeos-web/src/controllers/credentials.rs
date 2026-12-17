@@ -1,0 +1,287 @@
+//! Credentials of programs (ADR 22): issued, listed and revoked by an
+//! operator through `/api/v1/credentials` and the Programs page
+//! (`/credentials`). The use case decides; these only translate.
+
+use crate::auth::{Caller, Via};
+use crate::controllers::actions::CSRF_HEADER;
+use crate::views;
+use crate::{page, same_origin, Shared};
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::{Extension, Form, Json};
+use paapeos_app::credentials::CredentialError;
+use paapeos_core::credentials::{ActorKind, CredentialInfo, IssuedCredential, NewCredential};
+use paapeos_core::model::{Principal, Role};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// What `GET /api/v1/credentials` answers.
+#[derive(Debug, Serialize)]
+pub(crate) struct CredentialList {
+    credentials: Vec<CredentialInfo>,
+}
+
+fn status_of(error: &CredentialError) -> StatusCode {
+    match error {
+        CredentialError::NotAllowed(_) => StatusCode::FORBIDDEN,
+        CredentialError::Invalid(_) => StatusCode::BAD_REQUEST,
+        CredentialError::Taken(_) | CredentialError::Full => StatusCode::CONFLICT,
+        CredentialError::Store(_) | CredentialError::NotAudited(_) => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
+}
+
+fn refusal(error: &CredentialError) -> Response {
+    (
+        status_of(error),
+        Json(json!({ "error": error.to_string() })),
+    )
+        .into_response()
+}
+
+/// The caller, when it may change something through the API: a browser
+/// session must send its CSRF token in `X-CSRF-Token`.
+fn acting(caller: &Caller, headers: &HeaderMap) -> Result<Principal, Response> {
+    let Some(principal) = caller.principal.clone() else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "sign in with an API token" })),
+        )
+            .into_response());
+    };
+    if caller.via == Via::Session {
+        let sent = headers
+            .get(CSRF_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !same_origin(headers) || !caller.csrf_matches(sent) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "a browser session must send its CSRF token in X-CSRF-Token"
+                })),
+            )
+                .into_response());
+        }
+    }
+    Ok(principal)
+}
+
+/// `GET /api/v1/credentials`.
+pub(crate) async fn api_list(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let Some(principal) = caller.principal.as_ref() else {
+        return refusal(&CredentialError::NotAllowed("sign in".into()));
+    };
+    match state.auth.credentials(principal).await {
+        Ok(all) => Json(CredentialList {
+            credentials: all.iter().map(|record| record.info()).collect(),
+        })
+        .into_response(),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// `POST /api/v1/credentials`: the token is in the answer, this once.
+pub(crate) async fn api_create(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    let principal = match acting(&caller, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
+    let request: NewCredential = match paapeos_core::strict::json(&bytes) {
+        Ok(request) => request,
+        Err(error) => {
+            return refusal(&CredentialError::Invalid(format!(
+                "the body is not what this route takes: {error}"
+            )))
+        }
+    };
+    match state.auth.issue_credential(&principal, request).await {
+        Ok(issued) => (StatusCode::CREATED, Json(issued)).into_response(),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// `DELETE /api/v1/credentials/{id}`.
+pub(crate) async fn api_revoke(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let principal = match acting(&caller, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
+    match state.auth.revoke_credential(&principal, &id).await {
+        Ok(Some(event)) => Json(event).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no such credential" })),
+        )
+            .into_response(),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// The form of the Programs page.
+#[derive(Deserialize)]
+pub(crate) struct IssueForm {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    expires_in_days: String,
+    #[serde(default)]
+    csrf: String,
+}
+
+/// The revoke button of the Programs page.
+#[derive(Deserialize)]
+pub(crate) struct RevokeForm {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    csrf: String,
+}
+
+/// What the Programs page shows besides the list.
+pub(crate) enum Outcome<'a> {
+    /// Nothing happened.
+    None,
+    /// A credential was just issued: its token, this once.
+    Issued(&'a IssuedCredential),
+    /// What was asked was refused or failed.
+    Problem(String),
+}
+
+async fn render_page(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    outcome: Outcome<'_>,
+    status: StatusCode,
+) -> Response {
+    let list = match caller.principal.as_ref() {
+        Some(principal) => state.auth.credentials(principal).await,
+        None => Err(CredentialError::NotAllowed("sign in".into())),
+    };
+    let cx = state.ctx(headers, caller, None);
+    let markup = views::credentials(&cx, &list, &outcome);
+    (status, page(markup)).into_response()
+}
+
+/// `GET /credentials`: the Programs page.
+pub(crate) async fn page_list(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    render_page(&state, &caller, &headers, Outcome::None, StatusCode::OK).await
+}
+
+/// The caller of a form, when the form is genuine: a browser session, from
+/// this site, with its CSRF token.
+fn form_caller(caller: &Caller, headers: &HeaderMap, csrf: &str) -> Option<Principal> {
+    let genuine = caller.via == Via::Session && same_origin(headers) && caller.csrf_matches(csrf);
+    caller.principal.clone().filter(|_| genuine)
+}
+
+/// `POST /credentials`: issues a credential and shows its token once.
+pub(crate) async fn page_issue(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<IssueForm>,
+) -> Response {
+    let Some(principal) = form_caller(&caller, &headers, &form.csrf) else {
+        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+    };
+    let expires_in_days = match form.expires_in_days.trim() {
+        "" => None,
+        days => match days.parse::<u64>() {
+            Ok(days) => Some(days),
+            Err(_) => {
+                let problem = CredentialError::Invalid("the days must be a whole number".into());
+                return render_page(
+                    &state,
+                    &caller,
+                    &headers,
+                    Outcome::Problem(problem.to_string()),
+                    StatusCode::BAD_REQUEST,
+                )
+                .await;
+            }
+        },
+    };
+    let request = NewCredential {
+        name: form.name.trim().to_string(),
+        kind: ActorKind::parse(&form.kind).unwrap_or(ActorKind::Unknown),
+        role: match form.role.as_str() {
+            "operator" => Role::Operator,
+            "member" => Role::Member,
+            _ => Role::Viewer,
+        },
+        expires_in_days,
+    };
+    match state.auth.issue_credential(&principal, request).await {
+        Ok(issued) => {
+            render_page(
+                &state,
+                &caller,
+                &headers,
+                Outcome::Issued(&issued),
+                StatusCode::CREATED,
+            )
+            .await
+        }
+        Err(error) => {
+            render_page(
+                &state,
+                &caller,
+                &headers,
+                Outcome::Problem(error.to_string()),
+                status_of(&error),
+            )
+            .await
+        }
+    }
+}
+
+/// `POST /credentials/revoke`.
+pub(crate) async fn page_revoke(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<RevokeForm>,
+) -> Response {
+    let Some(principal) = form_caller(&caller, &headers, &form.csrf) else {
+        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+    };
+    match state.auth.revoke_credential(&principal, &form.id).await {
+        Ok(_) => Redirect::to("/credentials").into_response(),
+        Err(error) => {
+            render_page(
+                &state,
+                &caller,
+                &headers,
+                Outcome::Problem(error.to_string()),
+                status_of(&error),
+            )
+            .await
+        }
+    }
+}

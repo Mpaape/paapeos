@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod actions;
+pub mod app_dev;
 pub mod apps;
 pub mod args;
 pub mod commands;
@@ -120,6 +122,15 @@ impl CliError {
             CliError::Usage(_) => 2,
             CliError::Client(ClientError::Unauthorized(_) | ClientError::Forbidden(_)) => 3,
             CliError::Client(ClientError::NotFound(_)) => 4,
+            CliError::Client(ClientError::Action { body, .. }) => {
+                use paapeos_core::api::actions::ErrorKind;
+                match body.kind {
+                    ErrorKind::Unauthorized | ErrorKind::Forbidden | ErrorKind::NotGranted => 3,
+                    ErrorKind::NotFound | ErrorKind::UnknownAction => 4,
+                    ErrorKind::Unavailable => 1,
+                    _ => 6,
+                }
+            }
             CliError::Client(error) => match error.refusal() {
                 Some(PoolRefusalKind::Policy | PoolRefusalKind::Enrolment) => 3,
                 Some(PoolRefusalKind::NotFound) => 4,
@@ -133,6 +144,15 @@ impl CliError {
             CliError::Cancelled(_) => 130,
             CliError::OutputClosed => 0,
             _ => 1,
+        }
+    }
+
+    /// The action catalog's error envelope, when the server sent one.
+    #[must_use]
+    pub fn envelope(&self) -> Option<&paapeos_core::api::actions::ErrorBody> {
+        match self {
+            CliError::Client(error) => error.envelope(),
+            _ => None,
         }
     }
 
@@ -173,6 +193,21 @@ mod tests {
             "updated 5s ago"
         );
         assert_eq!(Texts::new(Lang::Pt).t("tui.key.quit"), "sair");
+    }
+
+    #[test]
+    fn an_envelope_gives_its_exit_code() {
+        use paapeos_core::api::actions::{ErrorBody, ErrorKind};
+        let error = |kind| {
+            CliError::Client(ClientError::Action {
+                status: 400,
+                body: Box::new(ErrorBody::new(kind, "m")),
+            })
+        };
+        assert_eq!(error(ErrorKind::Forbidden).exit_code(), 3);
+        assert_eq!(error(ErrorKind::UnknownAction).exit_code(), 4);
+        assert_eq!(error(ErrorKind::TooMany).exit_code(), 6);
+        assert!(error(ErrorKind::TooMany).envelope().is_some());
     }
 
     #[test]

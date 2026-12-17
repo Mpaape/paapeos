@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The paapeOS machine agent as a launchd daemon (macOS).
+     `paapeos-agent install` puts this file at
+     /Library/LaunchDaemons/paapeos-agent.plist (root:wheel, 0644), with the
+     hidden account _paapeos-agent and its directory. launchd sends SIGTERM
+     on stop and SIGKILL after ExitTimeOut. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>paapeos-agent</string>
+  <key>UserName</key>
+  <string>_paapeos-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/paapeos-agent</string>
+    <string>--dir</string>
+    <string>/Library/Application Support/paapeos-agent</string>
+    <string>run</string>
+    <string>--grace-seconds</string>
+    <string>10</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Library/Application Support/paapeos-agent</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>60</integer>
+  <key>StandardOutPath</key>
+  <string>/Library/Application Support/paapeos-agent/agent.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Application Support/paapeos-agent/agent.log</string>
+</dict>
+</plist>

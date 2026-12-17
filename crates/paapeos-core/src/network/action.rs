@@ -15,7 +15,7 @@ pub const PAUSE_MAX_MINUTES: u32 = 24 * 60;
 /// One action on a network service, by the id of its source.
 ///
 /// In JSON, `{"action": "pause_filtering", "source": "dns", "minutes": 15}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum NetworkAction {
@@ -150,7 +150,7 @@ impl NetworkAction {
 }
 
 /// A form of a network service, whose fields complete an action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum NetworkForm {

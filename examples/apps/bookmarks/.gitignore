@@ -1,0 +1,5 @@
+# Built in place, this app resolves its own versions; the tests build it
+# with the versions of the repository's Cargo.lock instead.
+/Cargo.lock
+/target
+bookmarks.json

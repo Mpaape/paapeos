@@ -4,6 +4,8 @@ use crate::pool::parse::{self, LabelChange};
 use crate::tui::app::Tab;
 use clap::{Args, Parser, Subcommand};
 use clap_complete::Shell;
+use paapeos_core::credentials::ActorKind;
+use paapeos_core::model::Role as CoreRole;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
@@ -103,8 +105,13 @@ pub enum Command {
     Ml,
     /// Whether the password vault answers. Never secrets.
     Vault,
-    /// AI agents and the workloads that run them.
-    Agents,
+    /// AI agents and the workloads that run them; with a subcommand, the
+    /// credentials of agents and other programs (ADR 22).
+    Agents {
+        /// What to do with credentials; nothing for the Agents module.
+        #[command(subcommand)]
+        command: Option<AgentsCommand>,
+    },
     /// Every name as each DNS server resolves it, load balancers, ingresses.
     #[command(visible_alias = "network")]
     Dns,
@@ -127,6 +134,22 @@ pub enum Command {
         /// How many events, at most.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Only what this actor did, such as `phone/hermes`.
+        #[arg(long)]
+        actor: Option<String>,
+        /// Only this action, such as `credential.create`.
+        #[arg(long)]
+        action: Option<String>,
+        /// Only targets that contain this text.
+        #[arg(long)]
+        target: Option<String>,
+        /// Only events at or after this RFC 3339 time, such as
+        /// `2026-12-17T00:00:00Z`.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only this outcome: succeeded, refused, failed or requested.
+        #[arg(long)]
+        outcome: Option<String>,
     },
     /// One service's health samples, newest first.
     History {
@@ -149,6 +172,15 @@ pub enum Command {
     Routes,
     /// The server's name and version.
     Version,
+    /// The JSON Schema of the public JSON types (screens, events,
+    /// sections, the error envelope), from the server.
+    Schema,
+    /// The reference pages, compiled into this program; no server needed.
+    /// Without a page, list them.
+    Docs {
+        /// The page, such as `compatibility` or `app-manifest`.
+        slug: Option<String>,
+    },
     /// Whether the server is alive (its liveness probe, no token needed).
     Ping,
     /// Rolling restart of a workload. Asks first; operator token only; audited.
@@ -262,6 +294,13 @@ pub enum Command {
         /// What to do.
         #[command(subcommand)]
         command: NetCommand,
+    },
+    /// The action catalog: every action the server offers, run one, or
+    /// follow what became of it. Alone, the list.
+    Actions {
+        /// What to do; nothing to list the actions.
+        #[command(subcommand)]
+        command: Option<ActionsCommand>,
     },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
@@ -392,6 +431,56 @@ pub enum ShellCommand {
     },
 }
 
+/// What `paapeos agents` does with credentials of programs.
+#[derive(Debug, Clone, Subcommand)]
+pub enum AgentsCommand {
+    /// Issue a credential for a program, with a name of its own in the
+    /// audit log; prints its token once. Operators only; audited.
+    New {
+        /// The program's name: letters, digits, - _ .
+        name: String,
+        /// agent, client, machine or app.
+        #[arg(long, default_value = "agent", value_parser = parse_kind)]
+        kind: ActorKind,
+        /// member, viewer or operator; at most your own role.
+        #[arg(long, default_value = "viewer", value_parser = parse_person_role)]
+        role: CoreRole,
+        /// How many days it works; forever when absent.
+        #[arg(long, value_name = "DAYS")]
+        expires_in_days: Option<u64>,
+        /// Why, for the audit log.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Every credential of a program: name, kind, role, who issued it,
+    /// when it ends. Never a token. Operators only.
+    #[command(visible_alias = "ls")]
+    List,
+    /// Revoke a credential: its next request is refused. Audited.
+    Revoke {
+        /// The credential's id, as `paapeos agents list` shows it.
+        id: String,
+        /// Why, for the audit log.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
+fn parse_kind(text: &str) -> Result<ActorKind, String> {
+    ActorKind::parse(text)
+        .filter(|kind| kind.for_programs())
+        .ok_or_else(|| format!("{text:?} is not one of agent, client, machine, app"))
+}
+
+fn parse_person_role(text: &str) -> Result<CoreRole, String> {
+    match text.trim() {
+        "member" => Ok(CoreRole::Member),
+        "viewer" => Ok(CoreRole::Viewer),
+        "operator" => Ok(CoreRole::Operator),
+        _ => Err(format!("{text:?} is not one of member, viewer, operator")),
+    }
+}
+
 /// What `paapeos sessions` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum SessionsAction {
@@ -472,6 +561,38 @@ pub enum PoolCommand {
 /// What `paapeos app` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum AppCommand {
+    /// Start a new app in a directory: its manifest, a Cargo project on
+    /// the app SDK, a screen. No server needed.
+    New {
+        /// The directory to create; it must not exist or be empty.
+        dir: PathBuf,
+        /// The app's id [default: the directory's name].
+        #[arg(long, value_name = "ID")]
+        id: Option<String>,
+        /// Use the SDK at this path instead of the release of this command
+        /// from git.
+        #[arg(long, value_name = "PATH")]
+        sdk_path: Option<PathBuf>,
+    },
+    /// Check an app's manifest without a server: a directory with
+    /// `paapeos-app.toml`, or the file.
+    Validate {
+        /// The app's directory or its manifest file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Ask a running app every route of the protocol and read each answer
+    /// as paapeOS would. No action is carried out. No server needed.
+    Check {
+        /// The app's address, such as `http://127.0.0.1:8080`.
+        url: String,
+        /// A file with the app's secret [default: `PAAPEOS_APP_SECRET`].
+        #[arg(long, value_name = "FILE")]
+        secret_file: Option<PathBuf>,
+        /// Seconds each call may take.
+        #[arg(long, default_value_t = 10, value_name = "SECONDS")]
+        timeout: u64,
+    },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]
     List,
@@ -819,6 +940,46 @@ pub enum NotificationsCommand {
     },
 }
 
+/// What `paapeos actions` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ActionsCommand {
+    /// Every action the server offers now, with what it takes.
+    #[command(visible_alias = "ls")]
+    List,
+    /// Run an action. Asks first when it has a confirmation question.
+    Run {
+        /// The action's id, such as `restart_workload` or
+        /// `app.finance.mark_paid`.
+        id: String,
+        /// Its arguments, as `NAME=VALUE`, typed as the catalog says.
+        #[arg(value_name = "NAME=VALUE")]
+        values: Vec<String>,
+        /// Its arguments as one JSON object; `NAME=VALUE` adds to it.
+        #[arg(long, value_name = "JSON")]
+        arguments: Option<String>,
+        /// Only check, and say what would happen; nothing changes.
+        #[arg(long)]
+        dry_run: bool,
+        /// Run it once whatever the number of times this is sent.
+        #[arg(long, value_name = "KEY")]
+        idempotency_key: Option<String>,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Wait until the operation ends (a restart: every replica ready).
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Where one of your operations stands.
+    Operation {
+        /// The operation's id (`op-...`).
+        id: String,
+        /// Wait until it ends.
+        #[arg(long)]
+        wait: bool,
+    },
+}
+
 /// What `paapeos tasks` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum TasksCommand {
@@ -1094,7 +1255,7 @@ impl Command {
             Command::Code => Module::Code,
             Command::Ml => Module::Ml,
             Command::Vault => Module::Vault,
-            Command::Agents => Module::Agents,
+            Command::Agents { command: None } => Module::Agents,
             Command::Dns => Module::Network,
             Command::Services => Module::Services,
             _ => return None,

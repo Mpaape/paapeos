@@ -1,8 +1,10 @@
-# paapeOS, as the Debian package installs it: it answers only on this machine
-# and shows nothing until you declare your services.
-# Every key, with examples: /usr/share/doc/paapeos-server/config.example.toml
-# After a change:
-#   paaped --check && sudo systemctl restart paapeos
+# paapeOS as first installed: it answers only on this machine and shows
+# nothing until you declare your services. The Debian package and
+# `paaped install` both start from this file.
+# Every key, with examples: config.example.toml (in the release, and in
+# /usr/share/doc/paapeos-server/ with the Debian package).
+# After a change, check it with `paaped --check --config <this file>`, then
+# restart the service.
 
 [server]
 listen = "127.0.0.1:8080"

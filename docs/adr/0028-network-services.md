@@ -40,7 +40,8 @@ log is a list of every site every device visited.
 4. **Every action is one `NetworkAction`**, taken by one use case
    (`Service::network_act`) whoever sends it: the JSON route
    (`POST /api/v1/network/actions`), the screen's commands (`network`,
-   `network_form`), the MCP tool `network_act` and `paapeos net`. The use
+   `network_form`), the action `network_act` of the catalog (ADR 23), from
+   which the MCP tool comes, and `paapeos net`. The use
    case throttles the caller (the restart's limit), refuses (and audits)
    anyone who is not an operator, an action the caller did not confirm
    (`"confirm": true`; on a screen, the button's confirmation or sending
@@ -76,8 +77,8 @@ log is a list of every site every device visited.
    The configuration an enrolment gives back (a private key, a
    pre-authentication key) is returned once in the answer and nowhere
    else: not stored, logged or audited (`Enrolment`'s `Debug` hides it),
-   and the MCP tool refuses to enrol so it never enters an agent's
-   context. The probe says in plain words why a way in cannot work from
+   and the catalog's action refuses to enrol, so it is never kept in an
+   operation nor enters an agent's context. The probe says in plain words why a way in cannot work from
    outside (no known address, a name that does not resolve, a private
    address, carrier-grade NAT, an address the internet does not route).
 

@@ -1962,3 +1962,47 @@ async fn a_task_that_finishes_is_published_once() {
         page.events.len()
     );
 }
+
+#[tokio::test]
+async fn a_dry_run_names_the_machine_the_scheduler_would_choose_and_stores_nothing() {
+    let lab = lab();
+    let before = lab.audit().await.len();
+    let waiting = lab
+        .pool
+        .dry_run_submit(&operator(), request("t", RetryPolicy::Never, 1000))
+        .await
+        .unwrap();
+    assert_eq!(waiting.machine, None);
+    assert!(waiting.reason.contains("wait"), "{}", waiting.reason);
+    let mut agent = Agent::enrol(&lab.pool, "builder").await;
+    agent.beat(&lab.pool, &[]).await;
+    let audited_before = lab.audit().await.len();
+    let placed = lab
+        .pool
+        .dry_run_submit(&operator(), request("t", RetryPolicy::Never, 1000))
+        .await
+        .unwrap();
+    assert_eq!(placed.machine, Some(agent.id), "{placed:?}");
+    assert!(!placed.verdicts.is_empty());
+    // Nothing was stored nor audited.
+    let tasks = lab.pool.tasks(false, None, 100).await.unwrap();
+    assert!(tasks.tasks.is_empty());
+    assert_eq!(lab.audit().await.len(), audited_before);
+    assert!(before <= audited_before);
+    // The same checks as a submission, unrecorded.
+    assert_eq!(
+        kind(
+            lab.pool
+                .dry_run_submit(&viewer(), request("t", RetryPolicy::Never, 1))
+                .await
+        ),
+        PoolRefusalKind::Policy
+    );
+    let mut outside = request("t", RetryPolicy::Never, 1);
+    outside.profile = "nope".into();
+    assert_eq!(
+        kind(lab.pool.dry_run_submit(&operator(), outside).await),
+        PoolRefusalKind::Policy
+    );
+    assert_eq!(lab.audit().await.len(), audited_before);
+}

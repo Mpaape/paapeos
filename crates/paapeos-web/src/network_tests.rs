@@ -590,6 +590,20 @@ async fn a_device_is_let_in_only_when_the_owner_allows_it_and_its_key_is_shown_o
     assert_eq!(json_of(&answer)["result"]["isError"], true);
     assert!(!answer.contains(PRIVATE_KEY));
 
+    // Nor does the catalog: an operation would keep the key.
+    let arguments = json!({ "arguments": {
+        "action": { "action": "enrol_device", "source": "vpn", "device": "agent-made" }, "confirm": true } });
+    let (status, answer) = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/network_act",
+        Some(OPERATOR),
+        &arguments,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(!answer.contains(PRIVATE_KEY));
+
     // Nowhere else afterwards.
     let audit = serde_json::to_string(&lab.store.recent(50).await.unwrap()).unwrap();
     assert!(audit.contains("network.access.enrol"));

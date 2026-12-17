@@ -57,6 +57,24 @@ enum Command {
     },
     /// Print what this machine would announce to the pool, as JSON.
     Facts,
+    /// Install this agent as a service of this system (systemd or `OpenRC`
+    /// on Linux, launchd on macOS, a Windows service), join the pool and
+    /// start it. Running it again upgrades it. As root or administrator.
+    Install(InstallArgs),
+    /// Remove the service and its binary; the credential and the account
+    /// stay unless `--purge` is given. As root or administrator.
+    Uninstall {
+        /// Also delete the agent's directory (its credential) and its
+        /// account.
+        #[arg(long)]
+        purge: bool,
+        /// Print the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Run as a Windows service (the service control manager starts this).
+    #[command(hide = true)]
+    Service(RunArgs),
     /// Write the manual pages, one per command, into a directory.
     Man {
         /// The directory; made when it does not exist.
@@ -76,6 +94,34 @@ struct JoinArgs {
     /// stays out of the shell's history.
     #[arg(long, env = "PAAPEOS_ENROLMENT_TOKEN", hide_env_values = true)]
     token: String,
+    /// How the machine describes itself.
+    #[command(flatten)]
+    describe: Describe,
+}
+
+/// Options of `install`.
+#[derive(clap::Args)]
+struct InstallArgs {
+    /// The server's address, such as `https://paapeos.example.org`; needed
+    /// to join, not to upgrade an agent that joined.
+    #[arg(long)]
+    url: Option<String>,
+    /// The enrolment token an operator created; needed to join, not to
+    /// upgrade. Prefer the environment variable. It is handed to the join
+    /// through the environment, never in an argument, a unit or a file.
+    #[arg(long, env = "PAAPEOS_ENROLMENT_TOKEN", hide_env_values = true)]
+    token: Option<String>,
+    /// How the machine describes itself, as with `join`.
+    #[command(flatten)]
+    describe: Describe,
+    /// Print the plan and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+/// How a joining machine describes itself (`join` and `install`).
+#[derive(clap::Args)]
+struct Describe {
     /// The machine's name in the pool; made from the host name when not
     /// given.
     #[arg(long)]
@@ -107,6 +153,43 @@ struct JoinArgs {
     /// declared GPU replaces a detected one of the same id.
     #[arg(long = "gpu", value_name = "SPEC")]
     gpus: Vec<String>,
+}
+
+impl Describe {
+    /// The same options as arguments of `join`, for the join an install
+    /// runs.
+    fn to_args(&self) -> anyhow::Result<Vec<String>> {
+        let mut args = Vec::new();
+        let mut push = |flag: &str, value: String| {
+            args.push(flag.to_string());
+            args.push(value);
+        };
+        if let Some(name) = &self.name {
+            push("--name", name.clone());
+        }
+        for label in &self.labels {
+            push("--label", label.clone());
+        }
+        if let Some(max) = self.max_tasks {
+            push("--max-tasks", max.to_string());
+        }
+        if let Some(group) = &self.storage_group {
+            push("--storage-group", group.clone());
+        }
+        if let Some(ca) = &self.ca {
+            let ca = ca
+                .canonicalize()
+                .with_context(|| format!("cannot read {}", ca.display()))?;
+            push("--ca", ca.to_string_lossy().into_owned());
+        }
+        if let Some(identity) = &self.identity {
+            push("--identity", identity.clone());
+        }
+        for gpu in &self.gpus {
+            push("--gpu", gpu.clone());
+        }
+        Ok(args)
+    }
 }
 
 /// Which container engine the agent offers tasks.
@@ -153,33 +236,245 @@ struct RunArgs {
 }
 
 fn main() {
+    let cli = Cli::parse();
+    let cli = match cli.command {
+        Command::Install(args) => std::process::exit(install(&args)),
+        Command::Uninstall { purge, dry_run } => std::process::exit(uninstall(purge, dry_run)),
+        Command::Service(args) => std::process::exit(service(cli.dir, args)),
+        command => Cli {
+            dir: cli.dir,
+            command,
+        },
+    };
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    let cli = Cli::parse();
+    std::process::exit(work(cli, Stop::Signals));
+}
+
+/// What tells `run` to stop.
+enum Stop {
+    /// Ctrl-C, SIGTERM, and on Windows the console's own events.
+    Signals,
+    /// The Windows service control manager.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Service(std::sync::mpsc::Receiver<()>),
+}
+
+/// Runs a command of the agent and returns its exit code.
+fn work(cli: Cli, stop: Stop) -> i32 {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("error: cannot start: {error}");
-            std::process::exit(1);
+            return 1;
         }
     };
-    let result = runtime.block_on(dispatch(cli));
+    let service = matches!(stop, Stop::Service(_));
+    let result = runtime.block_on(dispatch(cli, stop));
     // Whatever is still running (a report that cannot be delivered) is
     // abandoned: the server settles it by its lease.
     runtime.shutdown_timeout(Duration::from_secs(1));
-    if let Err(error) = result {
-        eprintln!("error: {error:#}");
-        let code = if error.downcast_ref::<AgentError>().is_some() {
-            EXIT_REVOKED
-        } else {
-            1
-        };
-        std::process::exit(code);
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            if service {
+                // A service has no terminal: its log says why it stopped.
+                tracing::error!("{error:#}");
+            } else {
+                eprintln!("error: {error:#}");
+            }
+            if error.downcast_ref::<AgentError>().is_some() {
+                EXIT_REVOKED
+            } else {
+                1
+            }
+        }
     }
 }
 
-async fn dispatch(cli: Cli) -> anyhow::Result<()> {
+/// The variable that hands the enrolment token to `join`.
+const ENROLMENT_ENV: &str = "PAAPEOS_ENROLMENT_TOKEN";
+
+/// The agent as a service of the system: the units come from `deploy/`.
+fn service_description() -> paapeos_service::Description {
+    paapeos_service::Description {
+        name: "paapeos-agent",
+        summary: "paapeOS machine agent",
+        program: "paapeos-agent",
+        systemd_unit: include_str!("../../../deploy/agent/paapeos-agent.service"),
+        openrc_script: include_str!("../../../deploy/agent/paapeos-agent.openrc"),
+        launchd_plist: include_str!("../../../deploy/agent/paapeos-agent.plist"),
+        systemd_dynamic_user: false,
+        config: None,
+        marker: Some("state.toml"),
+        stop_timeout: Duration::from_secs(60),
+        windows_args: |layout| {
+            vec![
+                "--dir".into(),
+                layout.data.to_string_lossy().into_owned(),
+                "service".into(),
+                "--grace-seconds".into(),
+                "10".into(),
+            ]
+        },
+        by_hand: |layout| {
+            format!(
+                "{} --dir {} run (after `join` with the same --dir)",
+                layout.binary.display(),
+                layout.data.display()
+            )
+        },
+    }
+}
+
+/// How to look at the installed agent.
+fn after_install(layout: &paapeos_service::Layout) -> Vec<String> {
+    let sudo = if cfg!(windows) { "" } else { "sudo " };
+    vec![format!(
+        "See what it does with: {sudo}paapeos-agent --dir \"{}\" status",
+        layout.data.display()
+    )]
+}
+
+/// `paapeos-agent install`.
+fn install(args: &InstallArgs) -> i32 {
+    use paapeos_service::cli::{self, Action, Request};
+    use paapeos_service::{Refusal, Secret, Setup};
+    let extra = match args.describe.to_args() {
+        Ok(extra) => extra,
+        Err(error) => {
+            eprintln!("error: {error:#}; nothing was changed");
+            return cli::EXIT_REFUSED;
+        }
+    };
+    let description = service_description();
+    let setup = |layout: &paapeos_service::Layout,
+                 facts: &paapeos_service::Facts|
+     -> Result<Option<Setup>, Refusal> {
+        match (&args.url, &args.token, facts.marker_exists) {
+            (Some(url), Some(_), _) => {
+                let mut join = vec![
+                    "--dir".to_string(),
+                    layout.data.to_string_lossy().into_owned(),
+                    "join".into(),
+                    "--url".into(),
+                    url.clone(),
+                ];
+                join.extend(extra.iter().cloned());
+                Ok(Some(Setup {
+                    args: join,
+                    secret_env: ENROLMENT_ENV,
+                }))
+            }
+            (None, Some(_), _) => Err(Refusal::Other(
+                "give --url with the enrolment token; nothing was changed".into(),
+            )),
+            (_, None, true) => Ok(None),
+            (_, None, false) => Err(Refusal::Other(format!(
+                "this machine has not joined a pool ({} has no state.toml): give --url and the \
+                 enrolment token in {ENROLMENT_ENV}; nothing was changed",
+                layout.data.display()
+            ))),
+        }
+    };
+    let secrets: Vec<Secret<'_>> = args
+        .token
+        .iter()
+        .map(|value| Secret {
+            env: ENROLMENT_ENV,
+            value,
+        })
+        .collect();
+    cli::run(
+        &Request {
+            command: "paapeos-agent install",
+            description: &description,
+            config: None,
+            dry_run: args.dry_run,
+            after: &after_install,
+        },
+        &Action::Install {
+            setup: &setup,
+            secrets: &secrets,
+        },
+    )
+}
+
+/// `paapeos-agent uninstall`.
+fn uninstall(purge: bool, dry_run: bool) -> i32 {
+    use paapeos_service::cli::{self, Action, Request};
+    let description = service_description();
+    let code = cli::run(
+        &Request {
+            command: "paapeos-agent uninstall",
+            description: &description,
+            config: None,
+            dry_run,
+            after: &|_| Vec::new(),
+        },
+        &Action::Uninstall { purge },
+    );
+    if code == cli::EXIT_DONE && !dry_run {
+        println!(
+            "The machine stays in the pool until an operator removes it (paapeos pool remove <id>)."
+        );
+    }
+    code
+}
+
+/// `paapeos-agent service`: what the Windows service control manager
+/// starts. The agent logs to `agent.log` in its directory, from the start
+/// of this run.
+#[cfg(windows)]
+fn service(dir: Option<PathBuf>, args: RunArgs) -> i32 {
+    use std::sync::{Mutex, OnceLock};
+    static WORK: OnceLock<Mutex<Option<(Option<PathBuf>, RunArgs)>>> = OnceLock::new();
+    fn body(stop: std::sync::mpsc::Receiver<()>) -> i32 {
+        let taken = WORK
+            .get()
+            .and_then(|work| work.lock().ok().and_then(|mut work| work.take()));
+        let Some((dir, args)) = taken else {
+            return 1;
+        };
+        work(
+            Cli {
+                dir,
+                command: Command::Run(args),
+            },
+            Stop::Service(stop),
+        )
+    }
+    if let Some(dir) = &dir {
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(log) = std::fs::File::create(dir.join("agent.log")) {
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(log))
+                .init();
+        }
+    }
+    let hint = Duration::from_secs(args.grace_seconds + 20);
+    let _ = WORK.set(Mutex::new(Some((dir, args))));
+    match paapeos_service::windows::run("paapeos-agent", hint, body) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("error: {error}");
+            1
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn service(_dir: Option<PathBuf>, _args: RunArgs) -> i32 {
+    eprintln!(
+        "error: `paapeos-agent service` is what the Windows service control manager runs; \
+         use `paapeos-agent run` here"
+    );
+    1
+}
+
+async fn dispatch(cli: Cli, stop: Stop) -> anyhow::Result<()> {
     let root = match cli.dir {
         Some(dir) => dir,
         None => AgentPaths::default_root()
@@ -188,7 +483,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<()> {
     let paths = AgentPaths::new(root);
     match cli.command {
         Command::Join(args) => join(&paths, args).await,
-        Command::Run(args) => run(&paths, args).await,
+        Command::Run(args) => run(&paths, args, stop).await,
         Command::Status { json } => status(&paths, json).await,
         Command::Leave { operator_token } => leave(&paths, operator_token).await,
         Command::Facts => {
@@ -200,11 +495,15 @@ async fn dispatch(cli: Cli) -> anyhow::Result<()> {
             std::fs::create_dir_all(&dir)?;
             Ok(clap_mangen::generate_to(Cli::command(), &dir)?)
         }
+        Command::Install(_) | Command::Uninstall { .. } | Command::Service(_) => {
+            bail!("this command does not run here")
+        }
     }
 }
 
 async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
-    let ca_pem = match &args.ca {
+    let describe = args.describe;
+    let ca_pem = match &describe.ca {
         Some(path) => Some(
             std::fs::read_to_string(path)
                 .with_context(|| format!("cannot read {}", path.display()))?,
@@ -216,13 +515,13 @@ async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
         JoinOptions {
             url: args.url,
             token: args.token,
-            name: args.name,
-            labels: args.labels,
-            max_tasks: args.max_tasks,
-            storage_group: args.storage_group,
+            name: describe.name,
+            labels: describe.labels,
+            max_tasks: describe.max_tasks,
+            storage_group: describe.storage_group,
             ca_pem,
-            identity: args.identity,
-            gpus: args.gpus,
+            identity: describe.identity,
+            gpus: describe.gpus,
         },
     )
     .await?;
@@ -264,7 +563,7 @@ fn lock(paths: &AgentPaths) -> anyhow::Result<std::fs::File> {
     Ok(file)
 }
 
-async fn run(paths: &AgentPaths, args: RunArgs) -> anyhow::Result<()> {
+async fn run(paths: &AgentPaths, args: RunArgs, stop_source: Stop) -> anyhow::Result<()> {
     let state = joined(paths)?;
     paths
         .create()
@@ -286,12 +585,21 @@ async fn run(paths: &AgentPaths, args: RunArgs) -> anyhow::Result<()> {
     );
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
-        signal().await;
-        tracing::info!("stopping: what runs gets its grace period");
-        let _ = stop.send(true);
-        signal().await;
-        tracing::warn!("stopping at once");
-        std::process::exit(130);
+        match stop_source {
+            Stop::Signals => {
+                signal().await;
+                tracing::info!("stopping: what runs gets its grace period");
+                let _ = stop.send(true);
+                signal().await;
+                tracing::warn!("stopping at once");
+                std::process::exit(130);
+            }
+            Stop::Service(asked) => {
+                let _ = tokio::task::spawn_blocking(move || asked.recv()).await;
+                tracing::info!("the service is stopping: what runs gets its grace period");
+                let _ = stop.send(true);
+            }
+        }
     });
     agent.run(shutdown).await?;
     tracing::info!("stopped");
@@ -505,8 +813,112 @@ mod tests {
         let Command::Join(args) = cli.command else {
             panic!("not join");
         };
-        assert_eq!(args.labels.len(), 2);
-        assert_eq!(args.gpus, ["id=0,name=Example GPU,vendor=amd,memory=16GiB"]);
+        assert_eq!(args.describe.labels.len(), 2);
+        assert_eq!(
+            args.describe.gpus,
+            ["id=0,name=Example GPU,vendor=amd,memory=16GiB"]
+        );
         assert_eq!(cli.dir, Some(PathBuf::from("/tmp/agent")));
+    }
+
+    #[test]
+    fn install_takes_the_options_of_join_and_hands_them_on() {
+        let cli = Cli::try_parse_from([
+            "paapeos-agent",
+            "install",
+            "--url",
+            "https://paapeos.example.org",
+            "--label",
+            "zone=attic",
+            "--max-tasks",
+            "2",
+            "--dry-run",
+        ])
+        .unwrap();
+        let Command::Install(args) = cli.command else {
+            panic!("not install");
+        };
+        assert!(args.dry_run);
+        assert_eq!(args.url.as_deref(), Some("https://paapeos.example.org"));
+        assert_eq!(
+            args.describe.to_args().unwrap(),
+            ["--label", "zone=attic", "--max-tasks", "2"]
+        );
+        // The token never becomes an argument of the join.
+        let cli =
+            Cli::try_parse_from(["paapeos-agent", "install", "--token", "pe_enrol_x"]).unwrap();
+        let Command::Install(args) = cli.command else {
+            panic!("not install");
+        };
+        assert!(!args
+            .describe
+            .to_args()
+            .unwrap()
+            .iter()
+            .any(|a| a.contains("pe_enrol_x")));
+    }
+
+    #[test]
+    fn the_installed_units_are_those_of_deploy_with_the_paths_of_each_system() {
+        use paapeos_service::{plan, Facts, Layout, Manager, Os, Step, System};
+        let description = service_description();
+        for (os, manager) in [
+            (Os::Linux, Manager::Systemd),
+            (Os::Linux, Manager::OpenRc),
+            (Os::MacOs, Manager::Launchd),
+        ] {
+            let system = System {
+                os,
+                manager: Some(manager),
+                root: PathBuf::from("/"),
+                program_files: PathBuf::new(),
+                program_data: PathBuf::new(),
+            };
+            let layout = Layout::new(&description, &system, None);
+            let facts = Facts {
+                admin: true,
+                current_exe: PathBuf::from("/tmp/paapeos-agent"),
+                account_exists: true,
+                account_tool: None,
+                nologin: PathBuf::from("/usr/sbin/nologin"),
+                taken_ids: Vec::new(),
+                binary_exists: false,
+                unit_exists: false,
+                running: false,
+                vendor_unit: None,
+                data_exists: true,
+                config_exists: false,
+                marker_exists: true,
+                ancestors: Vec::new(),
+                invoking_uid: None,
+            };
+            let plan = plan::install(&description, &system, &layout, &facts, None).unwrap();
+            let unit = plan
+                .steps
+                .iter()
+                .find_map(|step| match step {
+                    Step::File { contents, .. } => Some(contents.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            let expected = match manager {
+                Manager::Systemd => description.systemd_unit,
+                Manager::OpenRc => description.openrc_script,
+                _ => description.launchd_plist,
+            };
+            assert_eq!(unit, expected, "{manager:?}: the file of deploy/, as it is");
+            // The unit names the paths the installer makes.
+            assert!(
+                unit.contains(&*layout.binary.to_string_lossy()),
+                "{manager:?}"
+            );
+            assert!(
+                unit.contains(&*layout.data.to_string_lossy()),
+                "{manager:?}"
+            );
+            if let Some(account) = &layout.account {
+                assert!(unit.contains(account.as_str()), "{manager:?}");
+            }
+        }
     }
 }

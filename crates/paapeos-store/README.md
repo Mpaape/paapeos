@@ -46,14 +46,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     runtime.block_on(async {
         let store = open(&StateSettings::default())?;
         let event = AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: "2026-01-01T00:00:00Z".into(),
             actor: "phone".into(),
             action: "workload.restart".into(),
             target: "Deployment web/site".into(),
             outcome: AuditOutcome::Succeeded,
+            operation: None,
         };
         store.audit.record(event.clone()).await?;
-        assert_eq!(store.audit.recent(10).await?, vec![event]);
+        // The log gives each event its id as it writes it.
+        let written = AuditEvent { id: "1".into(), ..event };
+        assert_eq!(store.audit.recent(10).await?, vec![written]);
         Ok::<(), Box<dyn std::error::Error>>(())
     })
 }

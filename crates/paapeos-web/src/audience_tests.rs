@@ -1,0 +1,309 @@
+//! Members and audiences (ADR 22) over HTTP: a member walks the whole route
+//! catalog and reaches only the routes opened to members, so a new route
+//! cannot leak to members by being forgotten; what those routes answer is
+//! cut to the member's audience by the use cases.
+
+use super::*;
+use crate::routes::{catalog, Access};
+use axum::body::Body;
+use axum::http::Request;
+use paapeos_app::apps::{Apps, AppsSettings};
+use paapeos_app::{ActionLimit, Providers};
+use paapeos_core::config::AppPlatform;
+use paapeos_core::ports::ManualClock;
+use paapeos_store::MemoryStore;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
+const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/link.toml");
+
+/// Every route a member may call. Opening a route to members means adding
+/// it here, on purpose, with its use case cut to their audience.
+const FOR_MEMBERS: [(&str, &str); 17] = [
+    ("GET", "/sections/{id}"),
+    ("POST", "/logout"),
+    ("GET", "/sessions"),
+    ("POST", "/sessions/revoke"),
+    ("GET", "/device"),
+    ("POST", "/device"),
+    ("GET", "/api/v1/whoami"),
+    ("GET", "/api/v1/sessions"),
+    ("DELETE", "/api/v1/sessions/{id}"),
+    ("GET", "/api/v1/ui/{module}"),
+    ("GET", "/api/v1/sections"),
+    ("GET", "/api/v1/sections/{id}/apps"),
+    ("GET", "/api/v1/apps/installed/{id}/screens/{widget}"),
+    ("GET", "/api/v1/apps/search"),
+    ("POST", "/api/v1/ui/open"),
+    ("POST", "/api/v1/commands"),
+    ("POST", "/mcp"),
+];
+
+/// A lab in token mode with an operator, a viewer and a member, the app
+/// platform on and a `home` section shown to members.
+fn lab() -> Router {
+    let raw = format!(
+        "mode = \"token\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"kid\"\nrole = \"member\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER),
+        auth::hash_token(MEMBER),
+    );
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let home: paapeos_core::sections::SectionDeclaration = toml::from_str(
+        "id = \"home\"\nicon = \"home\"\norder = 5\naudience = \"member\"\nnames = { en = \"Home\", es = \"Casa\", pt = \"Casa\" }\n",
+    )
+    .unwrap();
+    let ops: paapeos_core::sections::SectionDeclaration = toml::from_str(
+        "id = \"ops\"\nicon = \"apps\"\norder = 6\naudience = \"operator\"\nnames = { en = \"Ops\", es = \"Ops\", pt = \"Ops\" }\n",
+    )
+    .unwrap();
+    let sections = SectionCatalog::new(vec![home, ops]).unwrap();
+    let apps = Apps::new(
+        store.clone(),
+        store.clone(),
+        Arc::new(ManualClock::new(1_000_000)),
+        AppsSettings {
+            platform: AppPlatform {
+                enabled: true,
+                allowed_hosts: vec!["wiki.example.com".into()],
+            },
+            sections: sections.clone(),
+            adapters: Vec::new(),
+            services: Vec::new(),
+            core: "0.10.0".parse().unwrap(),
+            limit: Duration::from_secs(1),
+            action_limit: ActionLimit::default(),
+        },
+    );
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_apps(Arc::new(apps));
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings)
+            .unwrap()
+            .with_sessions(store.clone(), store.clone(), false)
+            .with_credentials(store.clone(), store.clone()),
+        i18n: I18n::load().unwrap(),
+        sections,
+        version: "test",
+    })
+}
+
+async fn call(
+    router: &Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"));
+    let body = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = router
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// `path` with every `{parameter}` filled in.
+fn filled(path: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in path.chars() {
+        match c {
+            '{' => inside = true,
+            '}' => {
+                inside = false;
+                out.push_str(match out.rsplit('/').nth(1) {
+                    Some("ui") => "infra",
+                    Some("sections") => "home",
+                    _ => "1",
+                });
+            }
+            _ if inside => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_member_reaches_only_the_routes_opened_to_members() {
+    let lab = lab();
+    let opened: Vec<(&str, &str)> = catalog()
+        .iter()
+        .filter(|route| route.members)
+        .map(|route| (route.method, route.path))
+        .collect();
+    assert_eq!(
+        opened,
+        FOR_MEMBERS.to_vec(),
+        "the routes opened to members changed: list them in FOR_MEMBERS, on purpose"
+    );
+    for route in catalog() {
+        if route.members || route.access == Access::Public {
+            continue;
+        }
+        let path = filled(route.path);
+        let (status, body) = call(&lab, route.method, &path, MEMBER, None).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a member got {status} from {} {path}: {body}",
+            route.method
+        );
+    }
+    // Named in ADR 22.
+    for path in ["/api/v1/inventory", "/context.md", "/api/v1/audit"] {
+        let (status, _) = call(&lab, "GET", path, MEMBER, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        let (status, _) = call(&lab, "GET", path, VIEWER, None).await;
+        assert_eq!(status, StatusCode::OK, "{path} is still read by a viewer");
+    }
+}
+
+#[tokio::test]
+async fn what_a_member_reaches_is_cut_to_their_audience() {
+    let lab = lab();
+    let (status, me) = call(&lab, "GET", "/api/v1/whoami", MEMBER, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (me["role"].as_str(), me["kind"].as_str()),
+        (Some("member"), Some("person"))
+    );
+
+    let ids = |sections: &Value| -> Vec<String> {
+        sections["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|section| section["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, sections) = call(&lab, "GET", "/api/v1/sections", MEMBER, None).await;
+    assert_eq!(ids(&sections), vec!["home".to_string()]);
+    let (_, sections) = call(&lab, "GET", "/api/v1/sections", VIEWER, None).await;
+    assert!(ids(&sections).contains(&"infra".to_string()));
+    assert!(!ids(&sections).contains(&"ops".to_string()));
+    let (_, sections) = call(&lab, "GET", "/api/v1/sections", OPERATOR, None).await;
+    assert!(ids(&sections).contains(&"ops".to_string()));
+
+    // Two apps in the household's section: one for members, one for
+    // operators.
+    for (id, audience) in [("chores", "member"), ("router", "operator")] {
+        let manifest = LINK
+            .replace(
+                "section = \"apps\"",
+                &format!("section = \"home\"\naudience = \"{audience}\""),
+            )
+            .replace("id = \"wiki\"", &format!("id = \"{id}\""))
+            .replace("name = \"Wiki\"", &format!("name = \"{id}\""));
+        let (status, body) = call(
+            &lab,
+            "POST",
+            "/api/v1/apps/installed",
+            OPERATOR,
+            Some(json!({ "manifest": manifest })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let titles = |screen: &Value| -> Vec<String> {
+        screen["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|block| block["cards"].as_array())
+            .flatten()
+            .map(|card| card["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (status, screen) = call(&lab, "GET", "/api/v1/sections/home/apps", MEMBER, None).await;
+    assert_eq!(status, StatusCode::OK, "{screen}");
+    assert_eq!(titles(&screen), vec!["chores".to_string()]);
+    let (_, screen) = call(&lab, "GET", "/api/v1/sections/home/apps", OPERATOR, None).await;
+    assert_eq!(titles(&screen).len(), 2);
+    let (status, _) = call(&lab, "GET", "/api/v1/sections/infra/apps", MEMBER, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a section not shown is none");
+    let (status, _) = call(&lab, "GET", "/api/v1/sections/ops/apps", VIEWER, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A module's screen is for viewers, through the use case too.
+    let (status, _) = call(&lab, "GET", "/api/v1/ui/infra", MEMBER, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        MEMBER,
+        Some(json!({ "kind": "module", "module": "overview" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // A command is carried out for an operator only; a member's is refused.
+    let (status, _) = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        MEMBER,
+        Some(json!({ "command": { "kind": "restart_workload", "kind_of": "Deployment" } })),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+
+    // MCP lists and calls only the tools shown to members.
+    let (_, listed) = call(
+        &lab,
+        "POST",
+        "/mcp",
+        MEMBER,
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
+    )
+    .await;
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["sections"]);
+    let tool = |name: &str| json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": name } });
+    let (_, inventory) = call(&lab, "POST", "/mcp", MEMBER, Some(tool("inventory"))).await;
+    assert_eq!(inventory["result"]["isError"], true, "{inventory}");
+    let (_, context) = call(&lab, "POST", "/mcp", MEMBER, Some(tool("lab_context"))).await;
+    assert_eq!(context["result"]["isError"], true, "{context}");
+    let (_, sections) = call(&lab, "POST", "/mcp", MEMBER, Some(tool("sections"))).await;
+    assert_eq!(
+        ids(&sections["result"]["structuredContent"]),
+        vec!["home".to_string()]
+    );
+}

@@ -20,6 +20,7 @@ use crate::service::ServiceStatus;
 use crate::Section;
 use serde::{Deserialize, Serialize};
 
+pub mod actions;
 pub mod apps;
 pub mod commands;
 pub mod comms;

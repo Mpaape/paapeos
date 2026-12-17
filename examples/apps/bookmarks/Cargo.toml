@@ -1,0 +1,16 @@
+# An app for paapeOS in a Cargo workspace of its own, as an app outside this
+# repository would be: it depends on the app SDK alone. The path below is
+# for this repository; elsewhere, use the SDK from git (`paapeos app new`
+# writes it):
+#   paapeos-app-sdk = { git = "https://github.com/Mpaape/paapeos", tag = "v0.10.0" }
+[workspace]
+
+[package]
+name = "bookmarks"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+paapeos-app-sdk = { path = "../../../crates/paapeos-app-sdk" }

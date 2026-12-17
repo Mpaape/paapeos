@@ -291,6 +291,10 @@ impl Service {
             action: QUERIES_ACTION.to_string(),
             target: clipped(source.id.escape_default().to_string()),
             outcome: AuditOutcome::Succeeded,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
         };
         audit.record(event).await.map_err(|error| {
             QueryLogError::NotAudited(format!(
@@ -335,6 +339,10 @@ impl Service {
             action: action.audit_name().to_string(),
             target: target.clone(),
             outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
         };
         let record = |event: AuditEvent, what: &'static str| async move {
             audit.record(event.clone()).await.map_err(|error| {
