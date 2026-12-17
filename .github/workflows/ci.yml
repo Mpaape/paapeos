@@ -53,6 +53,10 @@ jobs:
       - name: Lint
         if: success() || failure()   # a formatting slip must not hide compile errors
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Programs the end-to-end tests start
+        if: success() || failure()
+        # --all-targets builds an example as a test, not as the program.
+        run: cargo build --locked -p paaped --examples
       - name: Test
         if: success() || failure()
         run: cargo test --workspace --all-targets --locked
