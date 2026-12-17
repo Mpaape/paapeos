@@ -296,7 +296,7 @@ The machine pool: machines of any architecture and system that joined to run tas
 - `paapeos pool label <id> KEY=VALUE... KEY-...`: sets or removes operator labels; the others stay. The server refuses `self.*` keys, which only the machine sets.
 - `paapeos pool remove <id> [--yes]`: removes the machine and revokes its credential. What it had reserved goes back to the queue, since it never ran; what it was running becomes uncertain and follows its lease, after which a task whose policy is `never` waits for an operator. The machine may join again with a new token. Asks `[y/N]` first, like `restart`; `--json` prints the machine and the attempts left uncertain.
 
-### `paapeos tasks [list|run|show|logs|cancel|retry]`
+### `paapeos tasks [list|run|show|logs|artifacts|cancel|retry]`
 
 Tasks of the machine pool. A task says what it needs; it never names a machine. The scheduler places it on a machine that has the room, the architecture, the system, the GPUs, the labels and the runner it asks for, and that can enforce its limits when it asks for isolation. Step by step: [run a task](../how-to/run-a-task.md) and [build with the pool](../how-to/build-with-the-pool.md); how the scheduler decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
 
@@ -314,6 +314,7 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
   ```
 - `paapeos tasks show <id>`: what it runs and needs, its policy, its current attempt, why it waits or why it ended, every attempt (machine, state, exit code, score), and what the scheduler thought of every machine at the last placement: the parts of each score (slack, spread, GPU, locality) or why the machine was left out. Sensitive values show as `[redacted]`. `--json`: `/api/v1/tasks/{id}`.
 - `paapeos tasks logs <id> [--follow]`: its output, attempt by attempt, with the agent's own lines marked `[agent]`. The server keeps a bounded amount of it per task, and redacts the sensitive values it knows of on a best-effort basis; control characters are removed before printing. `--follow` (`-f`) waits for more until the task ends or waits for an operator, and exits like `tasks run --follow`. `--json`: `{"chunks", "next"}`, or, with `--follow`, one JSON object per chunk.
+- `paapeos tasks artifacts <id> [GENERATION/NAME] [--out FILE]`: the files the task's attempts left ([ADR 29](../adr/0029-studio.md)), with their size and SHA-256; with a file, saves it (to its own name here, or `--out`).
 - `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
 
 ### `paapeos app [list|show|install|update|remove|enable|disable|screen|run|search]`
@@ -360,6 +361,37 @@ paapeos ui pool --json                                   # find a command in the
 paapeos command '{"action": "create_enrolment"}' --field ttl=900 --field note=laptop
 ```
 
+### `paapeos home [act]`
+
+The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). Reading needs a viewer's token (or none in open mode); acting needs an operator's, and every attempt is audited.
+
+- `paapeos home`: how the house is, what needs you (a lock that jammed, an alarm that went off, a device the server lost, a low battery), then every device by area, with what you may do on each. `--json` prints `GET /api/v1/home`.
+- `paapeos home act <device> <action> [value] [--yes]`: `action` is `on`, `off`, `dim` (a value from 1 to 100), `set_temperature` (a value, in the thermostat's unit) or `run_scene`. Only devices `[home] allow` names. A lock, an alarm, a door, a gate, a garage door or a window is read-only unless `[home] allow` names its exact id, and then the command asks first (`--yes` confirms without asking). Exits with 6 when refused or failed.
+
+### `paapeos games`
+
+The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
+
+### `paapeos study [new|add|cards|due|review|answer|delete-deck|delete-card]`
+
+Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), kept in paapeOS's database and scheduled with SM-2 (the algorithm is documented in `paapeos_core::study`). Nobody else's are ever shown. Needs your own token or `paapeos login`.
+
+- `paapeos study`: how many cards are due, then each deck with its cards, due, new and next review, and its id.
+- `paapeos study new <name>`, `paapeos study add <deck> --front TEXT --back TEXT`: make a deck, add a card.
+- `paapeos study cards <deck>`, `paapeos study due <deck>`: every card with its answer; the questions due now.
+- `paapeos study review <deck>`: in a terminal, each due card's question, Enter for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
+- `paapeos study answer <card> <grade>`: the same for one card, for scripts.
+- `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
+
+### `paapeos messages [show|read|reply]`
+
+Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): the inboxes whose `options.person` is your name. Nobody else's are ever shown, whatever their role. Needs your own token or `paapeos login`.
+
+- `paapeos messages`: how much is unread, then each inbox's conversations, with the newest message and the conversation's id. An end-to-end encrypted conversation says so: paapeOS does not decrypt.
+- `paapeos messages show <inbox> <conversation>`: its newest messages, oldest first.
+- `paapeos messages read <inbox> <conversation> [--message ID]`: marks it read, up to that message or its newest.
+- `paapeos messages reply <inbox> <conversation> (--text TEXT | --text-file FILE) [--yes]`: sends as you; asks first. Refused in an encrypted conversation.
+
 ### `paapeos comms [channels|outbox|send|test|retry]`
 
 The communications layer ([ADR 18](../adr/0018-communications.md)). Reading needs a viewer's token (or none in open mode); sending needs an operator's, and every send is audited.
@@ -369,6 +401,34 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms send --to <user|address> --subject TEXT (--text TEXT | --text-file FILE) [--kind KIND] [--priority PRIORITY] [--html-file FILE] [--dedup-key KEY] [--yes]`: a message routed by the server's `[comms]` routes. `KIND` is `alert`, `notice` (the default), `transactional` or `digest`; `PRIORITY` is `low`, `normal` (the default), `high` or `urgent`. Asks first.
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
+
+### `paapeos studio [photos|thumbnail|images|generate|image|videos|video|games|build]`
+
+The Studio, where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). `paapeos studio` alone shows what each part holds; the terminal interface has it as the **studio** tab. `--json` prints the data as the server sent it.
+
+- `paapeos studio photos [--search TEXT]`: your own photo libraries: how many photos and videos, the newest, the albums; with `--search`, what matches. Only yours: a library is shown only to the person its service names, never to anyone else, operators included.
+- `paapeos studio thumbnail <service> <id> --out FILE`: writes the thumbnail of one of your own photos to `FILE`.
+- `paapeos studio images`: the image generators, what they are making, their jobs and the workflows the operator offers, with the parameters each takes.
+- `paapeos studio generate <workflow> --prompt TEXT [--negative TEXT] [--seed N] [--width PX] [--height PX] [--steps N] [--model NAME]`: runs a workflow; only the parameters its slots take are accepted. Operator token only, audited without the prompt. paapeOS adds no content filter.
+- `paapeos studio image <service> <job> [--index N] [--out FILE]`: where a job stands; with `--out`, writes its image `N` (from 0).
+- `paapeos studio videos`: the video presets the operator declared, and the newest jobs with their state, progress, who started them and the files they left.
+- `paapeos studio video <preset> --bundle SHA256 --file PATH [--start S --end S | --at S]`: applies a preset to a file of a bundle of the pool (times in seconds, for a cut or a thumbnail). A task of the machine pool, placed by the scheduler: operator token only, audited. Its output with `paapeos tasks logs`, its result with `paapeos tasks artifacts`.
+- `paapeos studio games`: the game projects the operator declared, each with its engine, its exports and its newest builds: who started each, how it stands and the files it left.
+- `paapeos studio build <project> --export NAME --commit SHA`: builds a project at a commit (its full id, `git rev-parse HEAD`) with one of the exports it lists. A task of the machine pool: operator token only, audited. Its log with `paapeos tasks logs`, its build with `paapeos tasks artifacts`.
+
+### `paapeos net [filter|queries|pause|resume|add-record|remove-record|allow|block|unlist|access|enrol|revoke|firewall]`
+
+The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SOURCE` and `ID` are a service's id from `[[services]]`. Reading needs a viewer's token (or none in open mode); every action needs an operator's, asks first (`--yes` skips the question), is audited and limited like a restart.
+
+- `paapeos net filter <id>`: one DNS filter: whether it blocks, its counts, the names it blocks most, its local records, its allow and block lists and its DHCP leases.
+- `paapeos net queries <id> [--limit N]`: what each device asked for. Operators only, and only when the server has `[network] query_log = true`; the read is audited. Off by default.
+- `paapeos net pause <source> <minutes>` and `paapeos net resume <source>`: stop blocking for 1 to 1440 minutes (it comes back by itself), or block again now.
+- `paapeos net add-record <source> <name> <address>` and `paapeos net remove-record <source> <name> <address>`: a name the filter answers with an address of the lab.
+- `paapeos net allow <source> <name>`, `paapeos net block <source> <name>` and `paapeos net unlist <source> <name>`: a name never blocked, always blocked, or back to what the lists say.
+- `paapeos net access <id>`: a way in from outside: whether it can work from outside (and why not: a private address, carrier-grade NAT...) and its devices with their peer ids.
+- `paapeos net enrol <source> <device>`: lets a new device in. Refused unless the server has `[network] remote_access = true`. Prints the device's configuration (a WireGuard file, or a `tailscale up` command with a single-use key) once; paapeOS keeps no copy, so save it or scan it then. The web page shows the same as a QR code.
+- `paapeos net revoke <source> <peer>`: takes a device out. Always allowed.
+- `paapeos net firewall <id>`: a firewall, read only: what is open to the outside, its certificates and its rules. paapeOS changes no firewall.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 

@@ -401,6 +401,39 @@
           "type": "object"
         },
         {
+          "description": "Something shown once and never kept, such as a new device's\nconfiguration with its private key. A front end shows the text,\noffers to copy it, draws it as a QR code when `qr` is set, and never\nstores it (no cache, no history).",
+          "properties": {
+            "note": {
+              "description": "A sentence that says what it is and that it is shown once.",
+              "type": "string"
+            },
+            "qr": {
+              "description": "Whether a phone may read it as a QR code.",
+              "type": "boolean"
+            },
+            "text": {
+              "description": "The text itself.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The heading.",
+              "type": "string"
+            },
+            "type": {
+              "const": "secret",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "note",
+            "text",
+            "qr"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind of block this build does not know, sent by a newer server.\nIts fields are dropped when it is read; a front end draws it as\nnothing. The kernel never builds one.",
           "properties": {
             "type": {
@@ -496,6 +529,46 @@
         {
           "const": "news",
           "description": "Unread entries of a feed reader.",
+          "type": "string"
+        },
+        {
+          "const": "home",
+          "description": "The devices of a smart home, and the few actions on them (ADR 26).",
+          "type": "string"
+        },
+        {
+          "const": "messages",
+          "description": "A person's own inbox (ADR 26): never shown to anyone else, and never\ngranted to an app.",
+          "type": "string"
+        },
+        {
+          "const": "games",
+          "description": "A game library: platforms and games.",
+          "type": "string"
+        },
+        {
+          "const": "photos",
+          "description": "A person's own photo library (ADR 29): shown only to that person,\nnever read by an app.",
+          "type": "string"
+        },
+        {
+          "const": "images",
+          "description": "An image generator: its models, jobs and results (ADR 29).",
+          "type": "string"
+        },
+        {
+          "const": "dns_filter",
+          "description": "A DNS filter (ad blocking): its state, local records and lists.",
+          "type": "string"
+        },
+        {
+          "const": "access",
+          "description": "A way into the lab from outside (a mesh, a tunnel): its devices.",
+          "type": "string"
+        },
+        {
+          "const": "firewall",
+          "description": "A firewall's zones, rules and port forwards, read only.",
           "type": "string"
         },
         {
@@ -1033,6 +1106,47 @@
             "action",
             "machine",
             "drain"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An action on a network service, complete as it is (ADR 28). The\nbutton's confirmation is the person's confirmation.",
+          "properties": {
+            "act": {
+              "$ref": "#/$defs/NetworkAction",
+              "description": "The action."
+            },
+            "action": {
+              "const": "network",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "act"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A form of a network service; its fields complete the action.",
+          "properties": {
+            "action": {
+              "const": "network_form",
+              "type": "string"
+            },
+            "form": {
+              "$ref": "#/$defs/NetworkForm",
+              "description": "Which form."
+            },
+            "source": {
+              "description": "The service's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "form"
           ],
           "type": "object"
         },
@@ -1676,6 +1790,26 @@
       "description": "The name of an icon from the front end's own set, such as `media`. A\n[slug](is_slug).",
       "type": "string"
     },
+    "ListKind": {
+      "description": "Which list a name is on.",
+      "oneOf": [
+        {
+          "const": "allow",
+          "description": "Never blocked, whatever the block lists say.",
+          "type": "string"
+        },
+        {
+          "const": "block",
+          "description": "Always blocked.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A list this build does not know, read from a newer server. Refused\nas an action.",
+          "type": "string"
+        }
+      ]
+    },
     "LocalId": {
       "description": "An id that is only unique inside one manifest (a widget, an action, a\nparameter, an event, a screen, a choice, a kind of search result): a\nlowercase letter, then lowercase letters, digits and `_`, at most 32\ncharacters.",
       "type": "string"
@@ -1847,6 +1981,240 @@
         "pt"
       ],
       "type": "object"
+    },
+    "NetworkAction": {
+      "description": "One action on a network service, by the id of its source.\n\nIn JSON, `{\"action\": \"pause_filtering\", \"source\": \"dns\", \"minutes\": 15}`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Stop blocking for a while; it comes back by itself.",
+          "properties": {
+            "action": {
+              "const": "pause_filtering",
+              "type": "string"
+            },
+            "minutes": {
+              "description": "For how long, from 1 to 1440 minutes.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "description": "The filter.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "minutes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Block again now.",
+          "properties": {
+            "action": {
+              "const": "resume_filtering",
+              "type": "string"
+            },
+            "source": {
+              "description": "The filter.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Answer a name with an address of the lab.",
+          "properties": {
+            "action": {
+              "const": "add_record",
+              "type": "string"
+            },
+            "answer": {
+              "description": "The IP address it answers.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The name.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The filter.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "name",
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Stop answering a name the filter answered itself.",
+          "properties": {
+            "action": {
+              "const": "remove_record",
+              "type": "string"
+            },
+            "answer": {
+              "description": "The IP address it answered.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The name.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The filter.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "name",
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Allow or block a name, whatever the lists say.",
+          "properties": {
+            "action": {
+              "const": "list_name",
+              "type": "string"
+            },
+            "list": {
+              "$ref": "#/$defs/ListKind",
+              "description": "`allow` or `block`."
+            },
+            "name": {
+              "description": "The name.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The filter.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "name",
+            "list"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Take a name off the allow and block lists.",
+          "properties": {
+            "action": {
+              "const": "unlist_name",
+              "type": "string"
+            },
+            "name": {
+              "description": "The name.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The filter.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Let a new device in through a way into the lab. Gives back a\none-time configuration; refused unless `[network] remote_access`.",
+          "properties": {
+            "action": {
+              "const": "enrol_device",
+              "type": "string"
+            },
+            "device": {
+              "description": "The device's name.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The way in.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "device"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Take a device out: it cannot come in any more.",
+          "properties": {
+            "action": {
+              "const": "revoke_peer",
+              "type": "string"
+            },
+            "peer": {
+              "description": "The peer's id.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The way in.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "peer"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NetworkForm": {
+      "description": "A form of a network service, whose fields complete an action.",
+      "oneOf": [
+        {
+          "const": "add_record",
+          "description": "Fields `name` and `answer`: [`NetworkAction::AddRecord`].",
+          "type": "string"
+        },
+        {
+          "const": "list_name",
+          "description": "Fields `name` and `list`: [`NetworkAction::ListName`].",
+          "type": "string"
+        },
+        {
+          "const": "enrol_device",
+          "description": "Field `device`: [`NetworkAction::EnrolDevice`].",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A form this build does not know. Refused.",
+          "type": "string"
+        }
+      ]
     },
     "Notification": {
       "description": "One notification of one person: an event they subscribed to, and\nwhether they read it.",
@@ -2053,6 +2421,36 @@
         }
       ]
     },
+    "StudioPart": {
+      "description": "A part of the Studio, as a place a screen leads to\n([`Target::Studio`](crate::presentation::ui::Target::Studio)).",
+      "oneOf": [
+        {
+          "const": "photos",
+          "description": "The reader's own photos.",
+          "type": "string"
+        },
+        {
+          "const": "images",
+          "description": "Image generation.",
+          "type": "string"
+        },
+        {
+          "const": "videos",
+          "description": "Video jobs.",
+          "type": "string"
+        },
+        {
+          "const": "games",
+          "description": "Game projects and their builds.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A part this build does not know, sent by a newer server.",
+          "type": "string"
+        }
+      ]
+    },
     "Target": {
       "description": "A place inside paapeOS that a [`Cell::Open`] or a [`Card`] leads to.\nEach front end turns it into its own kind of link (a page, a panel of a\nterminal); the kernel never writes a route.",
       "oneOf": [
@@ -2115,6 +2513,78 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One part of the Studio (ADR 29): its own screen, with its details.",
+          "properties": {
+            "kind": {
+              "const": "studio",
+              "type": "string"
+            },
+            "part": {
+              "$ref": "#/$defs/StudioPart",
+              "description": "The part."
+            }
+          },
+          "required": [
+            "kind",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One DNS filter in detail, with its lists and forms (ADR 28).",
+          "properties": {
+            "kind": {
+              "const": "network_filter",
+              "type": "string"
+            },
+            "source": {
+              "description": "The filter's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One way into the lab from outside: its devices, whether it can\nwork, and enrolling (ADR 28).",
+          "properties": {
+            "kind": {
+              "const": "network_access",
+              "type": "string"
+            },
+            "source": {
+              "description": "The service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One firewall, read only: what is open to the outside, its rules,\nforwards, leases and certificates (ADR 28).",
+          "properties": {
+            "kind": {
+              "const": "network_firewall",
+              "type": "string"
+            },
+            "source": {
+              "description": "The service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source"
           ],
           "type": "object"
         },

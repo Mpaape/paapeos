@@ -79,7 +79,8 @@ not end up in a log line or in the audit log. Money must be exact.
    - is **never** seen by a reader who did not sign in, even on a server in
      open mode and even if its readers say `viewer`;
    - is read by an agent only when `agents = true` **and** through a token
-     of someone it admits; the context for agents (`/api/v1/context`,
+     of someone it admits; a credential issued for an agent (ADR 22)
+     reads as an agent on every route, not only through MCP; the context for agents (`/api/v1/context`,
      `/context.md`, `lab_context`) never carries any personal section;
    - is no section to whom it does not admit, as ADR 22 says of an
      audience: left out of the navigation and of `GET /api/v1/sections`,

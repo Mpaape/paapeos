@@ -134,6 +134,19 @@ private by default and never reach the context for agents
 ([ADR 25](../adr/0025-personal-modules.md),
 [how-to](../how-to/set-up-personal-sections.md)).
 
+### Sections that show data of their own (ADR 26)
+
+Four domains need data paapeOS reads itself, with no app to serve it: the
+smart home, a person's messages, game libraries and study decks. They are
+not modules (ADR 3 keeps that list closed). Each has a neutral port in the
+core (`home`, `messages`, `games`, `study`), an adapter or the internal
+database behind it, routes, MCP tools, a command and a tab in the terminal
+interface, and a **declared section** whose id is the domain's shows its
+screen before the apps placed there. Messages and study decks are their
+person's alone, whatever the reader's role; what opens the house is
+read-only unless the owner names it, and then each action is confirmed
+([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+
 The screen contract does not change: a screen an app returns is the same
 `Screen` the core builds, described in the [blocks reference](../reference/blocks.md).
 

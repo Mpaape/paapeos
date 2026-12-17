@@ -53,6 +53,24 @@ pub enum Capability {
     Reading,
     /// Unread entries of a feed reader.
     News,
+    /// The devices of a smart home, and the few actions on them (ADR 26).
+    Home,
+    /// A person's own inbox (ADR 26): never shown to anyone else, and never
+    /// granted to an app.
+    Messages,
+    /// A game library: platforms and games.
+    Games,
+    /// A person's own photo library (ADR 29): shown only to that person,
+    /// never read by an app.
+    Photos,
+    /// An image generator: its models, jobs and results (ADR 29).
+    Images,
+    /// A DNS filter (ad blocking): its state, local records and lists.
+    DnsFilter,
+    /// A way into the lab from outside (a mesh, a tunnel): its devices.
+    Access,
+    /// A firewall's zones, rules and port forwards, read only.
+    Firewall,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -60,9 +78,10 @@ pub enum Capability {
 }
 
 impl Capability {
-    /// Every capability that feeds a built-in module, in the order the API
-    /// lists them. The personal ones are in [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 12] = [
+    /// Every capability that feeds a built-in module or a section of the
+    /// system, in the order the API lists them. The personal ones are in
+    /// [`Capability::PERSONAL`].
+    pub const ALL: [Capability; 20] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -75,6 +94,14 @@ impl Capability {
         Capability::Downloads,
         Capability::Wanted,
         Capability::Requests,
+        Capability::Home,
+        Capability::Messages,
+        Capability::Games,
+        Capability::Photos,
+        Capability::Images,
+        Capability::DnsFilter,
+        Capability::Access,
+        Capability::Firewall,
     ];
 
     /// Every personal capability: each feeds no module, and a declared
@@ -106,6 +133,14 @@ impl Capability {
             Capability::Fitness => "fitness",
             Capability::Reading => "reading",
             Capability::News => "news",
+            Capability::Home => "home",
+            Capability::Messages => "messages",
+            Capability::Games => "games",
+            Capability::Photos => "photos",
+            Capability::Images => "images",
+            Capability::DnsFilter => "dns_filter",
+            Capability::Access => "access",
+            Capability::Firewall => "firewall",
             Capability::Unknown => "unknown",
         }
     }
@@ -136,11 +171,17 @@ impl Capability {
             | Capability::Requests => &[Module::Media],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
-            Capability::Finance
-            | Capability::Fitness
-            | Capability::Reading
-            | Capability::News
-            | Capability::Unknown => &[],
+            Capability::Finance | Capability::Fitness | Capability::Reading | Capability::News => {
+                &[]
+            }
+            // A declared section shows it (ADR 26); its screen, as every
+            // declared section's, is under the apps.
+            Capability::Home | Capability::Messages | Capability::Games => &[Module::Apps],
+            // The Studio's section shows it (ADR 29); its screen, as every
+            // declared section's, is under the apps.
+            Capability::Photos | Capability::Images => &[Module::Apps],
+            Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
+            Capability::Unknown => &[],
         }
     }
 
@@ -162,7 +203,30 @@ impl Capability {
                 | Capability::Fitness
                 | Capability::Reading
                 | Capability::News
+                | Capability::Messages
+                | Capability::Games
+                | Capability::Photos
+                | Capability::Images
+                | Capability::DnsFilter
+                | Capability::Access
+                | Capability::Firewall
         )
+    }
+
+    /// Whether an installed app may be granted it. A person's own data
+    /// (photos, messages, money, health, reading) never is: it belongs to its person,
+    /// not to the server.
+    #[must_use]
+    pub fn grantable(self) -> bool {
+        // A generator's jobs carry people's prompts; it is not an app's.
+        !self.personal()
+            && !matches!(
+                self,
+                Capability::Photos
+                    | Capability::Images
+                    | Capability::Messages
+                    | Capability::Unknown
+            )
     }
 
     /// Whether it is personal: it feeds no built-in module, and only a

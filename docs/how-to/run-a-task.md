@@ -4,7 +4,7 @@ A task is a command or a container that runs on one machine of the pool.
 You say what it needs; the scheduler picks the machine. This guide covers
 allowing it, submitting it, following it, and what to do when it waits or
 its outcome is not known. Every option is in the
-[command line reference](../reference/cli.md#paapeos-tasks-listrunshowlogscancelretry);
+[command line reference](../reference/cli.md#paapeos-tasks-listrunshowlogsartifactscancelretry);
 the API is in the [machine pool API](../reference/pool-api.md).
 
 ## Before you start

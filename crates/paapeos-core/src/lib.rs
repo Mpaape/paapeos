@@ -7,8 +7,12 @@ pub mod config;
 pub mod contract;
 pub mod credentials;
 pub mod events;
+pub mod games;
+pub mod home;
 pub mod identity;
+pub mod messages;
 pub mod model;
+pub mod network;
 pub mod personal;
 pub mod pool;
 pub mod ports;
@@ -18,6 +22,8 @@ pub mod sections;
 pub mod service;
 pub mod session;
 pub mod strict;
+pub mod studio;
+pub mod study;
 
 pub use section::Section;
 

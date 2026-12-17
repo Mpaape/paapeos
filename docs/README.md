@@ -27,6 +27,7 @@ crate documentation.
 - [Give a program its own credential](how-to/give-a-program-its-own-credential.md): a name in the audit log, revoked at once
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
+- [See and run the lab's network services](how-to/see-and-run-network-services.md): DNS filters, ways in from outside, firewalls
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
 - [Run a task on the pool](how-to/run-a-task.md)
 - [Build Rust code with the pool](how-to/build-with-the-pool.md), with a shared compiler cache
@@ -38,6 +39,7 @@ crate documentation.
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
+- [Set up the Studio](how-to/set-up-the-studio.md): each person's photos, image generation, video jobs and game builds on the machine pool
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh

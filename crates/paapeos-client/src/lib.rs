@@ -5,13 +5,21 @@ mod apps;
 mod commands;
 mod comms;
 mod error;
+mod games;
+mod home;
+mod messages;
+mod network;
 mod personal;
 mod pool;
+mod studio;
+mod study;
 mod types;
 
 pub use actions::Called;
 pub use commands::{Opened, Ran};
 pub use error::ClientError;
+pub use home::HomeActed;
+pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
@@ -351,6 +359,40 @@ impl Client {
             })
         } else {
             Err(ClientError::from_status(status.as_u16(), path, &text))
+        }
+    }
+
+    /// `GET` a path and return its body as bytes, with its media type.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`] for a status that is not a success.
+    pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>), ClientError> {
+        let response = self
+            .http
+            .get(self.url(path)?)
+            .send()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        if status.is_success() {
+            Ok((content_type, body.to_vec()))
+        } else {
+            Err(ClientError::from_status(
+                status.as_u16(),
+                path,
+                &String::from_utf8_lossy(&body),
+            ))
         }
     }
 

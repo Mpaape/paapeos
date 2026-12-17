@@ -1452,6 +1452,25 @@ pub struct Providers {
     pub reading: Vec<Arc<dyn ReadingProvider>>,
     /// Every feed reader, in configuration order.
     pub news: Vec<Arc<dyn NewsProvider>>,
+    /// The smart home (ADR 26). A write port too: the use case acts only
+    /// on what `[home]` allows, audited.
+    pub home: Option<Arc<dyn crate::home::HomeProvider>>,
+    /// Every person's inbox, in configuration order (ADR 26). The use case
+    /// shows each only to its own person.
+    pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
+    /// Every game library, in configuration order.
+    pub games: Vec<Arc<dyn crate::games::GameLibrary>>,
+    /// Every person's photo library, in configuration order (ADR 29). The
+    /// use case shows each only to its own person.
+    pub photos: Vec<crate::studio::photos::PhotoAccount>,
+    /// Every image generator, in configuration order (ADR 29).
+    pub images: Vec<crate::studio::images::GeneratorEntry>,
+    /// Every DNS filter, in configuration order, by its service id.
+    pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
+    /// Every way into the lab from outside, in configuration order.
+    pub access: Vec<crate::network::Source<dyn crate::network::AccessPath>>,
+    /// Every firewall, in configuration order. Read only.
+    pub firewalls: Vec<crate::network::Source<dyn crate::network::Firewall>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

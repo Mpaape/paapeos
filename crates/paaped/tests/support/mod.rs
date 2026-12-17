@@ -149,6 +149,25 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// The test-only container engine, built with the examples of this crate
+/// (`cargo test` builds them).
+///
+/// # Panics
+///
+/// When it was not built: run `cargo build -p paaped --examples`.
+pub fn fake_engine() -> PathBuf {
+    // Examples are built beside the binaries, under `examples/`.
+    let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
+    let name = format!("fake_container_engine{}", std::env::consts::EXE_SUFFIX);
+    let program = server.parent().unwrap().join("examples").join(name);
+    assert!(
+        program.is_file(),
+        "{} is missing: build it with cargo build -p paaped --examples",
+        program.display()
+    );
+    program
+}
+
 /// The program tasks run: this test binary.
 pub fn program_path() -> String {
     std::env::current_exe().unwrap().display().to_string()
@@ -517,8 +536,18 @@ pub struct Program {
     pub secret: Option<String>,
     /// A file of the scratch directory whose content is printed.
     pub read: Option<String>,
+    /// Files to write in the scratch directory, by relative path, each of
+    /// this many bytes of a known pattern ([`pattern`]): what a task leaves
+    /// as artifacts.
+    pub write: Vec<(String, usize)>,
     /// Its exit code.
     pub exit: i32,
+}
+
+/// The content of a file of `size` bytes a task writes: a pattern that
+/// changes with every byte, so a piece out of place shows.
+pub fn pattern(size: usize) -> Vec<u8> {
+    (0..size).map(|index| (index % 251) as u8).collect()
 }
 
 impl Program {
@@ -541,6 +570,14 @@ impl Program {
         }
         if let Some(read) = &self.read {
             put("E2E_READ", read.clone());
+        }
+        if !self.write.is_empty() {
+            let files: Vec<String> = self
+                .write
+                .iter()
+                .map(|(path, size)| format!("{path}={size}"))
+                .collect();
+            put("E2E_WRITE", files.join(","));
         }
         put("E2E_EXIT", self.exit.to_string());
         if let Some(secret) = &self.secret {
@@ -607,6 +644,15 @@ pub fn task_program() {
             std::process::exit(2)
         });
         println!("read {file}: {content}");
+    }
+    if let Some(files) = var("E2E_WRITE") {
+        let scratch = PathBuf::from(var("PAAPEOS_SCRATCH").unwrap_or_default());
+        for file in files.split(',') {
+            let (path, size) = file.split_once('=').unwrap();
+            let path = scratch.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, pattern(size.parse().unwrap())).unwrap();
+        }
     }
     let mut sleep_ms: u64 = var("E2E_SLEEP_MS")
         .and_then(|ms| ms.parse().ok())
@@ -717,6 +763,50 @@ impl RealAgent {
         options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
         let state = setup::join(&paths, options).await.expect("the agent joins");
         RealAgent::run(dir, paths, state, registration).await
+    }
+
+    /// Like [`RealAgent::join`], with a container runner whose engine is
+    /// the test-only fake engine (`examples/fake_container_engine.rs`),
+    /// which does to the scratch directory what the Studio's images would.
+    pub async fn join_with_fake_engine(lab: &Lab, name: &str) -> RealAgent {
+        let program = fake_engine();
+        let dir = Arc::new(TempDir::new(&format!("agent-{name}")));
+        let paths = AgentPaths::new(dir.path());
+        let mut options = JoinOptions::new(&lab.url(), &lab.enrolment().await);
+        options.name = Some(name.to_string());
+        options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
+        let state = setup::join(&paths, options).await.expect("the agent joins");
+        let run = RunOptions {
+            grace: Duration::from_secs(2),
+            engines: Vec::new(),
+            ..RunOptions::default()
+        };
+        let mut agent = setup::agent(&paths, &state, run)
+            .await
+            .expect("the agent is built");
+        let engine = paapeos_agent::exec::Engine {
+            kind: paapeos_agent::exec::EngineKind::Docker,
+            program,
+            platform: None,
+        };
+        let executors = paapeos_agent::exec::Executors::new(vec![
+            Arc::new(paapeos_agent::exec::ProcessExecutor::default()),
+            Arc::new(paapeos_agent::exec::ContainerExecutor::new(
+                engine,
+                Duration::from_secs(2),
+            )),
+        ]);
+        agent.registration.runners = executors.runners();
+        agent.executors = executors;
+        let (stop, shutdown) = watch::channel(false);
+        let run = tokio::spawn(Arc::new(agent).run(shutdown));
+        RealAgent {
+            paths,
+            state,
+            stop,
+            run,
+            _dir: dir,
+        }
     }
 
     async fn run(

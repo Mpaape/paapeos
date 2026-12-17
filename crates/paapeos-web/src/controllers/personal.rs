@@ -9,11 +9,29 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::personal::PersonalRefusal;
+use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::Module;
 use paapeos_core::personal::readers::Reader;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{Block, Screen, Tone};
+use paapeos_core::sections::SectionDeclaration;
 use serde_json::json;
+
+/// How `caller` reads: a credential issued for an agent (ADR 22) reads as
+/// one on every route, not only through MCP.
+pub(crate) fn reader_of(caller: &Caller) -> Reader {
+    if caller.kind == Some(ActorKind::Agent) {
+        Reader::Agent
+    } else {
+        Reader::Person
+    }
+}
+
+/// Whether `caller` sees `section`: its audience and its readers admit them
+/// as what they are, a person or an agent.
+pub(crate) fn seen_by(section: &SectionDeclaration, caller: &Caller) -> bool {
+    section.admits(caller.principal.as_ref(), reader_of(caller))
+}
 
 /// The status of a refusal.
 pub(crate) fn status_of(refusal: PersonalRefusal) -> StatusCode {
@@ -39,13 +57,13 @@ pub(crate) async fn data(
     let Some(section) = state
         .sections
         .get(&id)
-        .filter(|section| section.shown_to(caller.principal.as_ref()))
+        .filter(|section| seen_by(section, &caller))
     else {
         return error(StatusCode::NOT_FOUND, "no such section");
     };
     match state
         .service
-        .section_data(section, caller.principal.as_ref(), Reader::Person)
+        .section_data(section, caller.principal.as_ref(), reader_of(&caller))
         .await
     {
         Ok(data) => Json(data).into_response(),
@@ -66,10 +84,17 @@ pub(crate) async fn section_screen(
     let section = state
         .sections
         .get(id)
-        .filter(|section| section.shown_to(caller.principal.as_ref()))?;
+        .filter(|section| seen_by(section, caller))?;
     let texts = state.texts(lang, caller.principal.as_ref());
     let module = section.module.unwrap_or(Module::Apps);
     let title = section.names.get(lang.code()).to_string();
+    if id == paapeos_core::studio::SECTION && section.shows.is_none() {
+        let screen = crate::controllers::apps::studio_section(state, caller, &texts, id).await;
+        return Some((StatusCode::OK, screen));
+    }
+    // What a section of the system shows of its own (ADR 26), such as the
+    // smart home in a section `home`.
+    let lead = state.service.section_lead(id, &texts).await;
     let failed = |detail: Option<String>| Block::Notice {
         title: String::new(),
         tone: Tone::Failed,
@@ -78,40 +103,32 @@ pub(crate) async fn section_screen(
         code: None,
     };
     if section.shows.is_none() {
-        // A section of apps only: as it was before ADR 25.
+        let failing = |detail: Option<String>| {
+            let mut blocks = lead.clone();
+            blocks.push(failed(detail));
+            Screen {
+                module,
+                title: title.clone(),
+                blocks,
+            }
+        };
         let (status, screen) = match state.service.installed_apps() {
-            Some(apps) => match apps.section_screen(id, &texts).await {
+            Some(apps) => match apps.section_screen_led(id, &texts, lead.clone()).await {
                 Ok(screen) => (StatusCode::OK, screen),
                 Err(paapeos_app::apps::AppError::Refused(refusal))
                     if refusal.kind == paapeos_core::api::apps::AppRefusalKind::NotFound =>
                 {
                     return None;
                 }
-                Err(paapeos_app::apps::AppError::Unavailable(error)) => (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Screen {
-                        module,
-                        title,
-                        blocks: vec![failed(Some(error))],
-                    },
-                ),
+                Err(paapeos_app::apps::AppError::Unavailable(error)) => {
+                    (StatusCode::SERVICE_UNAVAILABLE, failing(Some(error)))
+                }
                 Err(paapeos_app::apps::AppError::Refused(refusal)) => (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    Screen {
-                        module,
-                        title,
-                        blocks: vec![failed(Some(refusal.message))],
-                    },
+                    failing(Some(refusal.message)),
                 ),
             },
-            None => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Screen {
-                    module,
-                    title,
-                    blocks: vec![failed(None)],
-                },
-            ),
+            None => (StatusCode::SERVICE_UNAVAILABLE, failing(None)),
         };
         return Some((status, screen));
     }
@@ -119,6 +136,7 @@ pub(crate) async fn section_screen(
         Ok(screen) => screen,
         Err((refusal, screen)) => return Some((status_of(refusal), screen)),
     };
+    screen.blocks.extend(lead);
     if let Some(apps) = state.service.installed_apps().filter(|apps| apps.enabled()) {
         match apps.section_blocks(section, &texts).await {
             Ok(blocks) => screen.blocks.extend(blocks),
@@ -141,5 +159,31 @@ pub(crate) async fn screen(
     match section_screen(&state, &caller, lang, &id).await {
         Some((status, screen)) => (status, Json(screen)).into_response(),
         None => error(StatusCode::NOT_FOUND, "no such section"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::AuthMode;
+    use paapeos_core::model::{Principal, Role};
+
+    #[test]
+    fn an_agents_own_credential_reads_as_an_agent_on_every_route() {
+        let section = |readers: &str| -> SectionDeclaration {
+            toml::from_str(&format!(
+                "id = \"money\"\nicon = \"wallet\"\norder = 35\nnames = {{ en = \"M\", es = \"M\", pt = \"M\" }}\nshows = \"finance\"\n[readers]\nroles = [\"viewer\"]\n{readers}"
+            ))
+            .unwrap()
+        };
+        let mut caller = Caller::nobody(AuthMode::Token);
+        caller.principal = Some(Principal {
+            name: "helper".into(),
+            role: Role::Viewer,
+        });
+        assert!(seen_by(&section(""), &caller));
+        caller.kind = Some(ActorKind::Agent);
+        assert!(!seen_by(&section(""), &caller));
+        assert!(seen_by(&section("agents = true\n"), &caller));
     }
 }

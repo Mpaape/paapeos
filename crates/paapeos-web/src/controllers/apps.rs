@@ -22,6 +22,7 @@ use paapeos_core::api::apps::{
 };
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Principal;
+use paapeos_core::presentation::ui::{Block, Screen, Tone};
 use paapeos_core::service::Capability;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -114,7 +115,12 @@ pub(crate) async fn sections(
     Extension(caller): Extension<Caller>,
 ) -> Json<Sections> {
     Json(Sections {
-        sections: state.sections.shown_to(caller.principal.as_ref()),
+        sections: state
+            .sections
+            .shown_to(caller.principal.as_ref())
+            .into_iter()
+            .filter(|section| crate::controllers::personal::seen_by(section, &caller))
+            .collect(),
     })
 }
 
@@ -128,20 +134,55 @@ pub(crate) async fn section_apps(
     // A personal section's readers (ADR 25) narrow who sees its apps too:
     // to anyone else it is no section (ADR 22).
     if let Some(section) = state.sections.get(&id) {
-        if !section.shown_to(caller.principal.as_ref()) {
+        if !crate::controllers::personal::seen_by(section, &caller) {
             return Err(refusal(AppRefusal::new(
                 AppRefusalKind::NotFound,
                 "no such section",
             )));
         }
     }
-    let apps = apps(&state)?;
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
-    apps.section_screen(&id, &texts)
+    if id == paapeos_core::studio::SECTION && state.sections.get(&id).is_some() {
+        return Ok(ok(studio_section(&state, &caller, &texts, &id).await));
+    }
+    let apps = apps(&state)?;
+    let lead = state.service.section_lead(&id, &texts).await;
+    apps.section_screen_led(&id, &texts, lead)
         .await
         .map(ok)
         .map_err(failure)
+}
+
+/// The declared section `studio` (ADR 29): the Studio first, then the apps
+/// placed in it, when apps are on.
+pub(crate) async fn studio_section(
+    state: &Shared,
+    caller: &Caller,
+    texts: &paapeos_app::screens::Texts<'_>,
+    id: &str,
+) -> Screen {
+    let reader = caller.principal.as_ref().filter(|_| caller.is_person());
+    let mut screen = state.service.studio_screen(texts, reader).await;
+    if let Some(section) = state.sections.get(id) {
+        screen.title = section.names.get(texts.lang.code()).to_string();
+    }
+    if let Some(apps) = state.service.installed_apps() {
+        if let Ok(placed) = apps.section_screen(id, texts).await {
+            screen
+                .blocks
+                .extend(placed.blocks.into_iter().filter(|block| {
+                    !matches!(
+                        block,
+                        Block::Notice {
+                            tone: Tone::Empty,
+                            ..
+                        }
+                    )
+                }));
+        }
+    }
+    screen
 }
 
 /// `GET /sections/{id}`: the page of a section: what it shows first, when
@@ -158,7 +199,7 @@ pub(crate) async fn section_page(
     let shown = state
         .sections
         .get(&id)
-        .filter(|section| section.shown_to(caller.principal.as_ref()));
+        .filter(|section| crate::controllers::personal::seen_by(section, &caller));
     let module = shown.and_then(|section| section.module);
     let cx = state.ctx(&headers, &caller, module);
     // A section the caller does not see is `None` here too.

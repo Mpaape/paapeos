@@ -6,6 +6,7 @@
 
 use paapeos_core::api::actions::{Operation, OperationId, OperationState};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
@@ -45,10 +46,14 @@ pub struct Operations {
 #[must_use]
 pub fn fingerprint(action: &str, arguments: &Map<String, Value>) -> String {
     let sorted: BTreeMap<&String, &Value> = arguments.iter().collect();
-    format!(
+    let text = format!(
         "{action} {}",
         serde_json::to_string(&sorted).unwrap_or_default()
-    )
+    );
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Whether `key` may be an `Idempotency-Key`: 1 to [`KEY_MAX`] visible

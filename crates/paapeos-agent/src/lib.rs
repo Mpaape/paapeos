@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod agent;
+pub mod artifacts;
 pub mod exec;
 pub mod facts;
 pub mod gpu;

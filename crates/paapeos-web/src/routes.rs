@@ -3,8 +3,8 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, mcp, pages, personal, pool,
-    session, sso, system,
+    actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
+    network, pages, personal, pool, session, sso, study, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -235,8 +235,31 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Task { task } => Some(format!("/pool/tasks/{task}")),
         Target::TaskForm => Some("/pool/tasks/new".to_string()),
         Target::EnrolmentForm => Some("/pool/enrol".to_string()),
+        Target::Studio { part } if paapeos_core::studio::StudioPart::ALL.contains(part) => {
+            Some(format!("/studio/{}", part.slug()))
+        }
+        // A service id is lowercase letters, digits and hyphens; anything
+        // else is no place of this server.
+        Target::NetworkFilter { source } => {
+            service_id(source).then(|| format!("/network/filters/{source}"))
+        }
+        Target::NetworkAccess { source } => {
+            service_id(source).then(|| format!("/network/access/{source}"))
+        }
+        Target::NetworkFirewall { source } => {
+            service_id(source).then(|| format!("/network/firewalls/{source}"))
+        }
         _ => None,
     }
+}
+
+/// Whether `id` can be a service's id: lowercase letters, digits and
+/// hyphens. Anything else is no place of this server.
+fn service_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// Every route the server answers, in the order they are listed.
@@ -251,6 +274,136 @@ pub fn target_path(target: &Target) -> Option<String> {
 /// assert_eq!(health.access, Access::Public);
 /// ```
 pub fn catalog() -> Vec<Route> {
+    let mut catalog = core_catalog();
+    catalog.extend(studio_catalog());
+    catalog
+}
+
+/// The Studio's routes (ADR 29).
+fn studio_catalog() -> Vec<Route> {
+    use crate::controllers::studio;
+    use Kind::Api;
+    vec![
+        route(
+            "GET",
+            "/api/v1/studio/ui",
+            Api,
+            "The Studio as a screen of generic blocks: what each part holds, then the parts",
+            || get(studio::studio_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos",
+            Api,
+            "The caller's own photo libraries: counts, the newest items, albums (never another person's)",
+            || get(studio::photos),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos/ui",
+            Api,
+            "The caller's own photos as a screen of generic blocks, translated",
+            || get(studio::photos_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos/search",
+            Api,
+            "Search the caller's own photos (q=...; view=ui for a screen)",
+            || get(studio::photo_search),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos/{service}/{id}/thumbnail",
+            Api,
+            "A small image of one of the caller's own photos, through the server",
+            || get(studio::photo_thumbnail),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/images",
+            Api,
+            "The image generators: their workflows, models and jobs",
+            || get(studio::images),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/images/ui",
+            Api,
+            "The image generators as a screen of generic blocks, translated",
+            || get(studio::images_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/studio/images",
+            Api,
+            "Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited",
+            || post(studio::generate),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/studio/images/{service}/{job}",
+            Api,
+            "One image job: where it stands, who asked, how many images it made",
+            || get(studio::image_job),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/images/{service}/{job}/{index}",
+            Api,
+            "One image a job made, through the server, as the job's result names it",
+            || get(studio::image_result),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/videos",
+            Api,
+            "Video jobs: the presets, and the newest jobs with their progress and results",
+            || get(studio::videos),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/videos/ui",
+            Api,
+            "Video jobs as a screen of generic blocks, translated",
+            || get(studio::videos_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/studio/videos",
+            Api,
+            "Apply a preset to a source ({preset, source: {bundle, file}, start_ms?, end_ms?, at_ms?}): a task of the pool; operator only, audited",
+            || post(studio::submit_video),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/studio/games",
+            Api,
+            "Game projects, each with its exports and its newest builds: state, who started it, what it left",
+            || get(studio::games),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/games/ui",
+            Api,
+            "Game projects as a screen of generic blocks, translated",
+            || get(studio::games_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/studio/games/{project}/builds",
+            Api,
+            "Build a project at a commit ({export, commit}): a task of the pool; operator only, audited",
+            || post(studio::build_game),
+        )
+        .with(Access::Act),
+    ]
+}
+
+/// Every route but the Studio's.
+fn core_catalog() -> Vec<Route> {
     use Kind::{Api, Mcp, Page, System};
     vec![
         route(
@@ -311,6 +464,27 @@ pub fn catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/network/filters/{id}",
+            Page,
+            "One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators",
+            || get(pages::network_filter),
+        ),
+        route(
+            "GET",
+            "/network/firewalls/{id}",
+            Page,
+            "One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases",
+            || get(pages::network_firewall),
+        ),
+        route(
+            "GET",
+            "/network/access/{id}",
+            Page,
+            "One way into the lab from outside: whether it can work, its devices, and letting one in (operators)",
+            || get(pages::network_access),
+        ),
+        route(
+            "GET",
             "/monitoring",
             Page,
             "Firing alerts and health checks",
@@ -353,6 +527,13 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "Form that submits a task to the pool (operators)",
             || get(pages::pool_task_form),
+        ),
+        route(
+            "GET",
+            "/studio/{part}",
+            Page,
+            "One part of the Studio (photos, images, videos, games), with its details (ADR 29)",
+            || get(pages::studio_part),
         ),
         route(
             "GET",
@@ -1020,6 +1201,207 @@ pub fn catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "GET",
+            "/api/v1/home",
+            Api,
+            "The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26)",
+            || get(home::home),
+        ),
+        route(
+            "GET",
+            "/api/v1/home/ui",
+            Api,
+            "The smart home as a screen of generic blocks, translated",
+            || get(home::home_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/home/actions",
+            Api,
+            "Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited",
+            || post(home::act),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/games",
+            Api,
+            "The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26)",
+            || get(games::games),
+        ),
+        route(
+            "GET",
+            "/api/v1/games/ui",
+            Api,
+            "The game libraries as a screen of generic blocks, translated",
+            || get(games::games_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/messages",
+            Api,
+            "The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26)",
+            || get(messages::list),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/ui",
+            Api,
+            "The caller's own messages as a screen of generic blocks, translated",
+            || get(messages::list_ui),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/{inbox}/thread",
+            Api,
+            "One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one",
+            || get(messages::thread),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/{inbox}/thread/ui",
+            Api,
+            "One conversation of the caller's inbox (?conversation=) as a screen",
+            || get(messages::thread_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/messages/{inbox}/read",
+            Api,
+            "Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content",
+            || post(messages::read),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/messages/{inbox}/reply",
+            Api,
+            "Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content",
+            || post(messages::reply),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study",
+            Api,
+            "The caller's own study decks: cards, how many are due and new, the next review (ADR 26)",
+            || get(study::study),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/ui",
+            Api,
+            "The caller's study decks as a screen of generic blocks, translated",
+            || get(study::study_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/decks",
+            Api,
+            "Make a study deck ({name}) for the caller",
+            || post(study::create_deck),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/study/decks/{id}",
+            Api,
+            "Remove one of the caller's decks and its cards",
+            || delete(study::delete_deck),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/cards",
+            Api,
+            "Every card of one of the caller's decks, with its schedule",
+            || get(study::cards),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/decks/{id}/cards",
+            Api,
+            "Add a card ({front, back}) to one of the caller's decks",
+            || post(study::add_card),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/due",
+            Api,
+            "The cards of one of the caller's decks due now, longest overdue first, at most 50",
+            || get(study::due),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/due/ui",
+            Api,
+            "The due cards of one of the caller's decks as a screen, fronts only",
+            || get(study::due_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/cards/{id}/review",
+            Api,
+            "Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back",
+            || post(study::review),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/study/cards/{id}",
+            Api,
+            "Remove one of the caller's cards",
+            || delete(study::delete_card),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/network/filters/{id}",
+            Api,
+            "One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases",
+            || get(network::filter),
+        ),
+        route(
+            "GET",
+            "/api/v1/network/firewalls/{id}",
+            Api,
+            "One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates",
+            || get(network::firewall),
+        ),
+        route(
+            "GET",
+            "/api/v1/network/access/{id}",
+            Api,
+            "One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not",
+            || get(network::access),
+        ),
+        route(
+            "GET",
+            "/api/v1/network/filters/{id}/queries",
+            Api,
+            "What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited",
+            || get(network::queries),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/network/actions",
+            Api,
+            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited",
+            || post(network::act),
+        )
+        .with(Access::Act),
+        route(
             "POST",
             "/api/v1/pool/enrolments",
             Api,
@@ -1095,6 +1477,20 @@ pub fn catalog() -> Vec<Route> {
             || get(pool::task_logs),
         ),
         route(
+            "GET",
+            "/api/v1/tasks/{id}/artifacts",
+            Api,
+            "The files a task's attempts left, oldest attempt first, with their size and SHA-256 (ADR 29)",
+            || get(pool::artifacts),
+        ),
+        route(
+            "GET",
+            "/api/v1/tasks/{id}/artifacts/{generation}/{*name}",
+            Api,
+            "One complete artifact, as a download",
+            || get(pool::artifact),
+        ),
+        route(
             "POST",
             "/api/v1/tasks/{id}/cancel",
             Api,
@@ -1156,6 +1552,14 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "Output of the machine's current attempt, in numbered pieces",
             || post(pool::logs),
+        )
+        .with(Access::Machine),
+        route(
+            "PUT",
+            "/api/v1/pool/attempts/artifacts",
+            Api,
+            "A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB",
+            || put(pool::put_artifact),
         )
         .with(Access::Machine),
         route(

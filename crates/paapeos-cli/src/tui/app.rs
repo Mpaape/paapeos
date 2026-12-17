@@ -36,6 +36,62 @@ pub enum Tab {
     /// A declared section, as an index of [`App::sections`]: what it
     /// shows (finance...), then its apps.
     Section(u8),
+    /// A place with a screen of its own that is not a module (ADR 26).
+    Place(Place),
+    /// The Studio (ADR 29): the caller's photos, images, videos and builds.
+    Studio,
+}
+
+/// A place with a screen of its own that is not a module: what a declared
+/// section shows (ADR 26). Each reads its screen from the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// The smart home.
+    Home,
+    /// The reader's own messages.
+    Messages,
+    /// The game libraries.
+    Games,
+    /// The reader's own study decks.
+    Study,
+}
+
+impl Place {
+    /// Every place, in sidebar order, after the modules.
+    pub const ALL: [Place; 4] = [Place::Home, Place::Messages, Place::Games, Place::Study];
+
+    /// Its slug, as `paapeos tui` takes it, and its command.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Place::Home => "home",
+            Place::Messages => "messages",
+            Place::Games => "games",
+            Place::Study => "study",
+        }
+    }
+
+    /// The text key of its name.
+    #[must_use]
+    pub fn name_key(self) -> &'static str {
+        match self {
+            Place::Home => "home.title",
+            Place::Messages => "messages.title",
+            Place::Games => "games.title",
+            Place::Study => "study.title",
+        }
+    }
+
+    /// Where the server serves its screen.
+    #[must_use]
+    pub fn ui_path(self) -> &'static str {
+        match self {
+            Place::Home => "api/v1/home/ui",
+            Place::Messages => "api/v1/messages/ui",
+            Place::Games => "api/v1/games/ui",
+            Place::Study => "api/v1/study/ui",
+        }
+    }
 }
 
 impl Tab {
@@ -47,6 +103,8 @@ impl Tab {
         if !tabs.contains(&Tab::Pool) {
             tabs.push(Tab::Pool);
         }
+        tabs.extend(Place::ALL.iter().map(|place| Tab::Place(*place)));
+        tabs.push(Tab::Studio);
         tabs
     }
 
@@ -67,6 +125,10 @@ impl Tab {
     pub fn from_slug(slug: &str) -> Option<Tab> {
         if slug == POOL {
             Some(Tab::Pool)
+        } else if let Some(place) = Place::ALL.iter().find(|place| place.slug() == slug) {
+            Some(Tab::Place(*place))
+        } else if slug == STUDIO {
+            Some(Tab::Studio)
         } else {
             Module::from_slug(slug).map(Tab::of)
         }
@@ -79,6 +141,8 @@ impl Tab {
             Tab::Module(module) => module.slug(),
             Tab::Pool => POOL,
             Tab::Section(_) => "sections",
+            Tab::Place(place) => place.slug(),
+            Tab::Studio => STUDIO,
         }
     }
 
@@ -89,6 +153,8 @@ impl Tab {
             Tab::Module(module) => format!("nav.{}", module.slug()),
             Tab::Pool => "tui.pool".into(),
             Tab::Section(_) => "cli.sections.title".into(),
+            Tab::Place(place) => place.name_key().into(),
+            Tab::Studio => "studio.title".into(),
         }
     }
 
@@ -99,12 +165,16 @@ impl Tab {
             Tab::Module(module) => View::Module(module),
             Tab::Pool => View::Pool,
             Tab::Section(index) => View::Section(index),
+            Tab::Place(place) => View::Place(place),
+            Tab::Studio => View::Studio,
         }
     }
 }
 
 /// The slug of the pool's tab.
 const POOL: &str = "pool";
+/// The slug of the Studio's tab.
+const STUDIO: &str = "studio";
 
 /// What the panel shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,12 +183,16 @@ pub enum View {
     Module(Module),
     /// The pool: machines and the newest tasks.
     Pool,
+    /// The Studio's screen.
+    Studio,
     /// One task, its attempts, why, and the end of its output.
     Task(TaskId),
     /// One machine of the pool.
     Machine(MachineId),
     /// A declared section, as an index of [`App::sections`].
     Section(u8),
+    /// A place's screen.
+    Place(Place),
 }
 
 impl View {
@@ -128,9 +202,11 @@ impl View {
         match self {
             View::Module(module) => format!("paapeos {}", module_command(module)),
             View::Pool => "paapeos pool".into(),
+            View::Studio => "paapeos studio".into(),
             View::Task(id) => format!("paapeos tasks show {id}"),
             View::Machine(id) => format!("paapeos pool show {id}"),
             View::Section(_) => "paapeos sections".into(),
+            View::Place(place) => format!("paapeos {}", place.slug()),
         }
     }
 }
@@ -198,8 +274,12 @@ pub enum Msg {
     Refresh,
     /// A module's screen arrived, or failed.
     Screen(Module, Result<Screen, String>),
+    /// A place's screen arrived, or failed.
+    Place(Place, Result<Screen, String>),
     /// The pool's machines and tasks arrived, or failed.
     Pool(Result<PoolData, String>),
+    /// The Studio's screen arrived, or failed.
+    Studio(Result<Screen, String>),
     /// A task arrived, or failed.
     Task(TaskId, Result<Box<TaskData>, String>),
     /// A machine arrived, with when it was read (seconds since 1970, by
@@ -528,7 +608,12 @@ impl App {
                 Vec::new()
             }
             Msg::Sections(Ok(sections)) => {
-                for (id, name) in sections.into_iter().take(usize::from(u8::MAX)) {
+                // A section with a tab of its own (the home, the Studio) does
+                // not get a second one.
+                let others = sections
+                    .into_iter()
+                    .filter(|(id, _)| Tab::from_slug(id).is_none());
+                for (id, name) in others.take(usize::from(u8::MAX)) {
                     if let Ok(index) = u8::try_from(self.sections.len()) {
                         self.sections.push((id, name));
                         self.tabs.push(Tab::Section(index));
@@ -543,6 +628,18 @@ impl App {
                 let result =
                     result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
                 self.loaded(View::Section(index), result);
+                Vec::new()
+            }
+            Msg::Place(place, result) => {
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Place(place), result);
+                Vec::new()
+            }
+            Msg::Studio(result) => {
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Studio, result);
                 Vec::new()
             }
             Msg::Pool(result) => {

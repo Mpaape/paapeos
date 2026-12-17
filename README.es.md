@@ -24,7 +24,7 @@ paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertman
 | Agentes | Tus agentes de IA y la carga que ejecuta cada uno | archivo de configuración, Kubernetes |
 | Infraestructura | Máquinas, nodos del clúster, cargas de trabajo (DaemonSets incluidos), tareas programadas y ejecuciones fallidas | Prometheus (node_exporter), Kubernetes |
 | Almacenamiento | Sistemas de archivos, pools ZFS, salud SMART de los discos, solicitudes de almacenamiento (PVCs), volúmenes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
-| Red | Cada nombre, como lo resuelve cada servidor DNS; direcciones de balanceadores y rutas de entrada | cliente DNS integrado, Kubernetes |
+| Red | Filtrado DNS con sus listas (pausa, registros locales, permitir y bloquear); accesos desde fuera y sus dispositivos (alta una vez, baja); lo que un cortafuegos deja abierto, solo lectura; préstamos DHCP y certificados que terminan pronto; cada nombre, como lo resuelve cada servidor DNS; direcciones de balanceadores y rutas de entrada | AdGuard Home, Pi-hole 6, Headscale, wg-easy 15, OPNsense, cliente DNS integrado, Kubernetes |
 | Monitoreo | Alertas activas, comprobaciones de salud | Alertmanager, Gatus |
 | Aprendizaje automático | Modelos que sirves y publicas | servidores compatibles con OpenAI, hubs compatibles con Hugging Face, Hangar |
 | Bóveda | Si la bóveda de contraseñas responde | Vaultwarden |

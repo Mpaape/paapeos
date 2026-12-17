@@ -210,6 +210,16 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Games => crate::games::run(&client, &mut ctx).await,
+        Command::Study { command } => crate::study::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Home { command } => crate::home::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Messages { command } => {
+            crate::messages::run(&client, command.as_ref(), &mut ctx).await
+        }
+        Command::Studio { command } => {
+            crate::studio::run(&client, command.as_ref(), &mut ctx).await
+        }
+        Command::Net { command } => crate::network::run(&client, command, &mut ctx).await,
         Command::Actions { command } => {
             crate::actions::run(&client, command.as_ref(), &mut ctx).await
         }
