@@ -169,6 +169,12 @@ pub(crate) async fn place_screen(
             state.service.studio_part_screen(tx, reader, *part).await,
         ));
     }
+    if let Target::UpdatesItem { item } = target {
+        return Some(match state.service.updates_item_screen(item, tx).await {
+            Some(screen) => (StatusCode::OK, screen),
+            None => return None,
+        });
+    }
     if let Target::NetworkFirewall { source } = target {
         return Some(
             match state.service.network_firewall_screen(source, tx).await {
@@ -288,6 +294,29 @@ pub(crate) async fn network_filter(
         false,
     )
     .await
+}
+
+/// `GET /updates`: updates of the lab (ADR 32).
+pub(crate) async fn updates(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let screen = state.service.updates_screen(&tx).await;
+    page(render::screen(&cx, &screen)).into_response()
+}
+
+/// `GET /updates/items/{item}`: one item of updates.
+pub(crate) async fn updates_item(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(item): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    place_page(&state, &caller, &cx, &Target::UpdatesItem { item }, false).await
 }
 
 /// `GET /network/firewalls/{id}`: one firewall, read only.

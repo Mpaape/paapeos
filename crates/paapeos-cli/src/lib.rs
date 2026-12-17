@@ -20,6 +20,7 @@ pub mod study;
 pub mod text;
 pub mod themes;
 pub mod tui;
+pub mod updates;
 pub mod workload;
 
 use paapeos_client::ClientError;

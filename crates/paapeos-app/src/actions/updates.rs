@@ -1,0 +1,190 @@
+//! The actions of updates (ADR 32), run through the catalog.
+
+use super::{json_of, off, read, Ran, Refused};
+use crate::actions::catalog::{
+    UPDATES_APPLY, UPDATES_AUTO, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
+    UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
+};
+use crate::Service;
+use paapeos_core::api::actions::{ErrorBody, ErrorKind};
+use paapeos_core::model::Principal;
+use paapeos_core::updates::settings::{Nights, Weekday, Window};
+use paapeos_core::updates::view::{Refusal, RefusalKind};
+use paapeos_core::updates::ItemRef;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+/// A refusal of updates in the catalog's words.
+pub(super) fn updates_error(refusal: Refusal) -> ErrorBody {
+    let body = |kind| ErrorBody::new(kind, refusal.message.clone());
+    match refusal.kind {
+        RefusalKind::Disabled => body(ErrorKind::Disabled).needs("[updates] enabled"),
+        RefusalKind::ReadOnly => body(ErrorKind::Disabled).needs("[updates] apply"),
+        RefusalKind::Forbidden => body(ErrorKind::Forbidden).needs("role operator"),
+        RefusalKind::TooMany => body(ErrorKind::TooMany),
+        RefusalKind::NotFound => body(ErrorKind::NotFound),
+        RefusalKind::Invalid => body(ErrorKind::Invalid),
+        RefusalKind::Conflict => body(ErrorKind::Conflict),
+        RefusalKind::Unavailable | RefusalKind::Unknown => body(ErrorKind::Unavailable),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemArgument {
+    item: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PostponeArguments {
+    item: String,
+    days: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinArguments {
+    item: String,
+    pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutoArguments {
+    item: String,
+    auto: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleArguments {
+    week: Option<u8>,
+    weekday: Option<Weekday>,
+    start: Option<String>,
+    hours: Option<u8>,
+    night_start: Option<String>,
+    night_end: Option<String>,
+}
+
+fn item(text: &str) -> Result<ItemRef, ErrorBody> {
+    text.parse()
+        .map_err(|error: paapeos_core::updates::ItemRefError| {
+            ErrorBody::new(ErrorKind::Invalid, error.to_string())
+        })
+}
+
+impl Service {
+    pub(super) async fn run_updates(
+        &self,
+        actor: &Principal,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let Some(updates) = self.updates() else {
+            return Err(off("[updates] enabled", "updates").into());
+        };
+        let result: Value = match id {
+            UPDATES_SCAN => {
+                let scan = updates.scan_now(actor).await.map_err(updates_error)?;
+                serde_json::json!({"at": scan.at, "items": scan.items.len(), "sources": scan.sources})
+            }
+            UPDATES_APPLY | UPDATES_RESTORE => {
+                let which: ItemArgument = read(&arguments)?;
+                let which = item(&which.item)?;
+                let run = if id == UPDATES_APPLY {
+                    updates.apply_now(actor, &which).await
+                } else {
+                    updates.restore_now(actor, &which).await
+                };
+                json_of(&run.map_err(updates_error)?)
+            }
+            UPDATES_POSTPONE => {
+                let args: PostponeArguments = read(&arguments)?;
+                let which = item(&args.item)?;
+                json_of(
+                    &updates
+                        .postpone(actor, &which, args.days)
+                        .await
+                        .map_err(updates_error)?,
+                )
+            }
+            UPDATES_SKIP => {
+                let which: ItemArgument = read(&arguments)?;
+                let which = item(&which.item)?;
+                json_of(&updates.skip(actor, &which).await.map_err(updates_error)?)
+            }
+            UPDATES_PIN => {
+                let args: PinArguments = read(&arguments)?;
+                let which = item(&args.item)?;
+                json_of(
+                    &updates
+                        .pin(actor, &which, args.pinned)
+                        .await
+                        .map_err(updates_error)?,
+                )
+            }
+            UPDATES_AUTO => {
+                let args: AutoArguments = read(&arguments)?;
+                let which = item(&args.item)?;
+                let auto = match args.auto.as_str() {
+                    "on" => Some(true),
+                    "off" => Some(false),
+                    "rules" => None,
+                    _ => {
+                        return Err(
+                            ErrorBody::new(ErrorKind::Invalid, "auto is on, off or rules").into(),
+                        )
+                    }
+                };
+                json_of(
+                    &updates
+                        .auto(actor, &which, auto)
+                        .await
+                        .map_err(updates_error)?,
+                )
+            }
+            UPDATES_SCHEDULE => {
+                let args: ScheduleArguments = read(&arguments)?;
+                let settings = updates.settings();
+                let window = (args.week.is_some()
+                    || args.weekday.is_some()
+                    || args.start.is_some()
+                    || args.hours.is_some())
+                .then(|| Window {
+                    week: args.week.unwrap_or(settings.window.week),
+                    weekday: args.weekday.unwrap_or(settings.window.weekday),
+                    start: args
+                        .start
+                        .clone()
+                        .unwrap_or_else(|| settings.window.start.clone()),
+                    hours: args.hours.unwrap_or(settings.window.hours),
+                });
+                let nights =
+                    (args.night_start.is_some() || args.night_end.is_some()).then(|| Nights {
+                        start: args
+                            .night_start
+                            .clone()
+                            .unwrap_or_else(|| settings.nights.start.clone()),
+                        end: args
+                            .night_end
+                            .clone()
+                            .unwrap_or_else(|| settings.nights.end.clone()),
+                    });
+                json_of(
+                    &updates
+                        .set_schedule(actor, window, nights)
+                        .await
+                        .map_err(updates_error)?,
+                )
+            }
+            UPDATES_RESUME => json_of(&updates.resume(actor).await.map_err(updates_error)?),
+            _ => {
+                return Err(
+                    ErrorBody::new(ErrorKind::UnknownAction, format!("no action {id}")).into(),
+                )
+            }
+        };
+        Ok(super::done(result))
+    }
+}

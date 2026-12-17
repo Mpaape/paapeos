@@ -80,6 +80,12 @@ const MESSAGES: &str = "the interface lists your conversations; paapeos messages
 /// Why changing decks is a command only.
 const STUDY: &str =
     "the interface shows your decks and what is due; paapeos study adds, reviews and removes";
+/// Why acting on updates is a command only.
+const UPDATES: &str =
+    "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
+/// Why one item's page is a command only.
+const UPDATES_ITEM: &str = "the tab lists the items; paapeos updates show opens one";
+
 /// Why a search is a command only.
 const STUDIO_SEARCH: &str = "the tab shows the Studio; paapeos studio photos --search";
 /// Why the Studio's actions are commands only.
@@ -125,6 +131,8 @@ pub const ROUTES: &[Entry] = &[
         "net firewall",
         Tui::Gap(NETWORK),
     ),
+    entry("GET", "/updates", "updates", Tui::Module("updates")),
+    entry("GET", "/updates/items/{*item}", "updates show", Tui::Gap(UPDATES_ITEM)),
     entry(
         "GET",
         "/monitoring",
@@ -591,6 +599,9 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
+    entry("GET", "/api/v1/updates", "updates list", Tui::Module("updates")),
+    entry("GET", "/api/v1/updates/ui", "updates", Tui::Module("updates")),
+    entry("GET", "/api/v1/updates/runs", "updates runs", Tui::Gap(UPDATES)),
     entry("GET", "/api/v1/study", "study", Tui::Module("study")),
     entry("GET", "/api/v1/study/ui", "study", Tui::Module("study")),
     entry("POST", "/api/v1/study/decks", "study new", Tui::Gap(STUDY)),

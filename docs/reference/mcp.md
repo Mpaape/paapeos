@@ -1,3 +1,4 @@
+| `updates` | Updates | `GET /api/v1/updates`: every item, what it could become, its advisories (marked untrusted) and whether it was checked at all, the next window and night. `{"enabled": false}` when `[updates]` is off. |
 # MCP reference
 
 `POST /mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io)
@@ -164,6 +165,15 @@ something is no action of the catalog.
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
 | `study_delete_card` | Remove a card | `DELETE /api/v1/study/cards/{id}`: `card`. |
 | `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
+| `updates_scan` | Look for updates | `POST /api/v1/actions/updates_scan`. Calls only the sources `[updates.sources]` turns on. Operators; audited. |
+| `updates_apply` | Update one item now | `POST /api/v1/actions/updates_apply`: `item`. Needs `[updates] apply`; checked after and put back when worse. Operators; audited step by step. |
+| `updates_postpone` | Postpone an update | `POST /api/v1/actions/updates_postpone`: `item`, `days` (0 lifts it). Operators; audited. |
+| `updates_skip` | Skip a version | `POST /api/v1/actions/updates_skip`: `item`. Operators; audited. |
+| `updates_pin` | Pin an item | `POST /api/v1/actions/updates_pin`: `item`, `pinned`. Operators; audited. |
+| `updates_restore` | Return to the previous version | `POST /api/v1/actions/updates_restore`: `item`. Needs `[updates] apply`. Operators; audited. |
+| `updates_auto` | Automatic updates of an item | `POST /api/v1/actions/updates_auto`: `item`, `auto` (`on`, `off`, `rules`). Operators; audited. |
+| `updates_schedule` | Choose when updates happen | `POST /api/v1/actions/updates_schedule`: `week`, `weekday`, `start`, `hours`, `night_start`, `night_end` (UTC). Operators; audited. |
+| `updates_resume` | Resume updates | `POST /api/v1/actions/updates_resume`. Needs `[updates] apply`. Operators; audited. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
 | `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reason`. Answers the token once. Operators; audited. |

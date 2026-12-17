@@ -316,6 +316,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<StudyCommand>,
     },
+    /// Updates of the lab (ADR 32): what is old or vulnerable, when it is
+    /// fixed, and the actions (operators; audited).
+    Updates {
+        /// What to do; nothing to show where updates stand.
+        #[command(subcommand)]
+        command: Option<UpdatesCommand>,
+    },
     /// The smart home: how the house is, what needs you, every device; or
     /// an action on one device (operators; audited).
     Home {
@@ -787,6 +794,96 @@ pub enum MessagesCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+}
+
+/// What `paapeos updates` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum UpdatesCommand {
+    /// Every item, what it could become, its vulnerabilities and when.
+    List,
+    /// One item in detail: what changes, what it fixes, its history.
+    Show {
+        /// The item, `kind:source/scope/name[/part]`.
+        item: String,
+    },
+    /// The runs, newest first.
+    Runs {
+        /// Only this item's.
+        #[arg(long)]
+        item: Option<String>,
+    },
+    /// Look for updates and vulnerabilities now.
+    Scan,
+    /// Update one item now; it is checked after and put back when worse.
+    Apply {
+        /// The item.
+        item: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Hold one item for some days (0 lifts it).
+    Postpone {
+        /// The item.
+        item: String,
+        /// How many days.
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+    },
+    /// Never offer the version an item is offered now again.
+    Skip {
+        /// The item.
+        item: String,
+    },
+    /// Keep an item at what it runs.
+    Pin {
+        /// The item.
+        item: String,
+    },
+    /// Let a pinned item move again.
+    Unpin {
+        /// The item.
+        item: String,
+    },
+    /// Put back the version an item ran before its last update.
+    Restore {
+        /// The item.
+        item: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Automatic updates of an item: on, off, or as the rules say.
+    Auto {
+        /// The item.
+        item: String,
+        /// on, off or rules.
+        #[arg(value_parser = ["on", "off", "rules"])]
+        mode: String,
+    },
+    /// Choose the monthly window and the quiet nights (UTC).
+    Schedule {
+        /// Week of the month, 1 to 4, or 5 for the last.
+        #[arg(long)]
+        week: Option<u8>,
+        /// The day: mon, tue, wed, thu, fri, sat or sun.
+        #[arg(long)]
+        weekday: Option<String>,
+        /// When the window starts, HH:MM.
+        #[arg(long)]
+        start: Option<String>,
+        /// How many hours it lasts.
+        #[arg(long)]
+        hours: Option<u8>,
+        /// When the quiet nights start, HH:MM.
+        #[arg(long)]
+        night_start: Option<String>,
+        /// When they end, HH:MM.
+        #[arg(long)]
+        night_end: Option<String>,
+    },
+    /// Let updates be applied again after a failure stopped them.
+    Resume,
 }
 
 /// What `paapeos study` does.

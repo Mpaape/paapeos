@@ -59,6 +59,24 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// Look for updates and vulnerabilities now (ADR 32).
+pub const UPDATES_SCAN: &str = "updates_scan";
+/// Update one item now.
+pub const UPDATES_APPLY: &str = "updates_apply";
+/// Hold one item for some days.
+pub const UPDATES_POSTPONE: &str = "updates_postpone";
+/// Never offer the version an item is offered now again.
+pub const UPDATES_SKIP: &str = "updates_skip";
+/// Keep one item at what it runs, or let it move again.
+pub const UPDATES_PIN: &str = "updates_pin";
+/// Put back the version an item ran before its last update.
+pub const UPDATES_RESTORE: &str = "updates_restore";
+/// Automatic updates of one item on, off, or as the rules say.
+pub const UPDATES_AUTO: &str = "updates_auto";
+/// Choose the monthly window and the quiet nights.
+pub const UPDATES_SCHEDULE: &str = "updates_schedule";
+/// Let updates be applied again after a failure stopped them.
+pub const UPDATES_RESUME: &str = "updates_resume";
 
 fn text(name: &str, max: u32, description: &str) -> ActionParam {
     let mut param = ActionParam::new(name, ParamKind::String, description);
@@ -541,6 +559,112 @@ pub fn native() -> Vec<ActionSpec> {
                 "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
             )
         }
+        .spec(),
+        Native::operator(
+            UPDATES_SCAN,
+            "Look for updates",
+            "Ask the inventories, registries and advisory sources now, and decide each item again. Calls only the sources [updates.sources] turns on. Audited.",
+        )
+        .spec(),
+        Native {
+            confirm: Some("Update {item} now? It is checked after, and put back if it gets worse."),
+            follows: true,
+            params: vec![text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_APPLY,
+                "Update one item now",
+                "Change one item to its offered version, pinned to a digest, now: the lab and the item must be healthy, and it is put back if its health gets worse. Needs [updates] apply. Audited, step by step.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it"),
+                ActionParam {
+                    maximum: Some(366),
+                    ..from(0, "days", "Days to hold it; 0 lifts the hold")
+                },
+            ],
+            ..Native::operator(
+                UPDATES_POSTPONE,
+                "Postpone an update",
+                "Hold one item: nothing is applied to it for these days. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_SKIP,
+                "Skip a version",
+                "Never offer again the version this item is offered now. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it"),
+                ActionParam::new("pinned", ParamKind::Boolean, "true keeps it at what it runs; false lets it move"),
+            ],
+            ..Native::operator(
+                UPDATES_PIN,
+                "Pin an item",
+                "Keep one item at what it runs, or let it move again. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Return {item} to the version it ran before its last update?"),
+            follows: true,
+            params: vec![text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_RESTORE,
+                "Return to the previous version",
+                "Put back the version an item ran before its last successful update, checked the same way. Needs [updates] apply. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it"),
+                choice("auto", &["on", "off", "rules"], "on, off, or as the rules say"),
+            ],
+            ..Native::operator(
+                UPDATES_AUTO,
+                "Automatic updates of an item",
+                "Turn automatic updates of one item on or off, or back to what the rules say. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                ActionParam {
+                    maximum: Some(5),
+                    ..number("week", "Which week of the month, 1 to 4, or 5 for the last")
+                }
+                .optional(),
+                choice("weekday", &["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "The day of the window").optional(),
+                text("start", 5, "When the window starts, HH:MM in UTC").optional(),
+                ActionParam {
+                    maximum: Some(24),
+                    ..number("hours", "How long the window lasts")
+                }
+                .optional(),
+                text("night_start", 5, "When the quiet nights start, HH:MM in UTC").optional(),
+                text("night_end", 5, "When the quiet nights end, HH:MM in UTC").optional(),
+            ],
+            ..Native::operator(
+                UPDATES_SCHEDULE,
+                "Choose when updates happen",
+                "Set the monthly window and the quiet nights for urgent fixes; what is not given is kept. Audited.",
+            )
+        }
+        .spec(),
+        Native::operator(
+            UPDATES_RESUME,
+            "Resume updates",
+            "Let updates be applied again after a failure stopped them. Audited.",
+        )
         .spec(),
     ]
 }

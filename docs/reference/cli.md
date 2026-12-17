@@ -387,6 +387,19 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
+### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
+
+Updates of the lab ([ADR 32](../adr/0032-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
+
+- `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
+- `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.
+- `paapeos updates runs [--item <item>]`: what was applied, put back, proposed or not started, newest first.
+- `paapeos updates scan`: look now, with the sources `[updates.sources]` turns on.
+- `paapeos updates apply <item> [--yes]`, `paapeos updates restore <item> [--yes]`: update now, or return to the version before the last update; ask first. Need `[updates] apply`.
+- `paapeos updates postpone <item> [--days N]`, `skip <item>`, `pin <item>`, `unpin <item>`, `auto <item> on|off|rules`: a person's choices about one item.
+- `paapeos updates schedule [--week N] [--weekday sun] [--start HH:MM] [--hours N] [--night-start HH:MM] [--night-end HH:MM]`: the monthly window and the quiet nights, in UTC.
+- `paapeos updates resume`: apply again after a failure stopped updates.
+
 ### `paapeos messages [show|read|reply]`
 
 Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): the inboxes whose `options.person` is your name. Nobody else's are ever shown, whatever their role. Needs your own token or `paapeos login`.
