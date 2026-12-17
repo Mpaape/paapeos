@@ -820,11 +820,14 @@ mod tests {
     async fn mcp_lists_every_tool_and_each_one_answers() {
         let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#).await;
         let tools = json["result"]["tools"].as_array().expect("tools");
-        // The reads, the caller's own reads, and one tool per action of the
-        // catalog (none of an app here).
+        // The reads, the caller's own reads, the credentials of programs,
+        // and one tool per action of the catalog (none of an app here).
         assert_eq!(
             tools.len(),
-            mcp::TOOLS.len() + mcp::PERSON_READS.len() + mcp::action_tools(&[]).len()
+            mcp::TOOLS.len()
+                + mcp::PERSON_READS.len()
+                + mcp::CREDENTIAL_TOOLS.len()
+                + mcp::action_tools(&[]).len()
         );
         let restart = tools
             .iter()

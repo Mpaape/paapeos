@@ -41,6 +41,9 @@ and a test fails when one has no spec; another fails when an action is
 neither an MCP tool nor in the MCP's explicit list of exceptions
 (`pool_enrol`: it hands out a secret meant for a machine), or a tool that
 changes something is no action. Every tool name of 0.9 still answers.
+The one exception is the pair that issues and revokes the credentials of
+programs (ADR 22): they belong to authentication, which the catalog does
+not reach, and are written by hand beside the generated tools.
 
 **One execution path.** `Service::call` runs every action, whoever asks
 (`POST /api/v1/actions/{id}`, the old `POST /api/v1/actions/restart` and
