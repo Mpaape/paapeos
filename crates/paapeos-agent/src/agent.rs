@@ -775,6 +775,13 @@ impl Session {
         if let Err(refusal) = placed {
             return refuse(refusal.kind, refusal.reason);
         }
+        // The directory the task leaves its artifacts in is there when it
+        // starts, as programs that write a file expect its directory to be.
+        if let Some(dir) = &dispatch.artifacts {
+            if let Err(refusal) = exec::directory_inside(scratch, dir) {
+                return refuse(refusal.kind, refusal.reason);
+            }
+        }
         let job = Job {
             attempt: reference,
             spec: dispatch.spec.clone(),

@@ -13,6 +13,7 @@
 
 pub mod images;
 pub mod photos;
+pub mod videos;
 
 /// The id of the declared section that shows the Studio.
 pub const SECTION: &str = "studio";
@@ -25,6 +26,10 @@ pub struct StudioSettings {
     /// `[studio.images]`: the workflows people may run.
     #[serde(default)]
     pub images: images::ImagesSettings,
+    /// `[studio.videos]`: the image, the profile and the presets of video
+    /// jobs.
+    #[serde(default)]
+    pub videos: videos::VideosSettings,
 }
 
 impl StudioSettings {
@@ -34,6 +39,7 @@ impl StudioSettings {
     ///
     /// A sentence that names the key at fault.
     pub fn validate(&self) -> Result<(), String> {
-        self.images.validate()
+        self.images.validate()?;
+        self.videos.validate()
     }
 }
