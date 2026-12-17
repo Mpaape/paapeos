@@ -149,11 +149,9 @@ impl Updater for Lab {
     }
 
     async fn current(&self, _: &ItemRef) -> ProviderResult<String> {
-        if self
-            .fail_current
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-        {
+        let left = self.fail_current.load(Ordering::SeqCst);
+        if left > 0 {
+            self.fail_current.store(left - 1, Ordering::SeqCst);
             return Err(ProviderError::Unreachable(
                 "the API server is not up yet".into(),
             ));
