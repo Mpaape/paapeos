@@ -34,6 +34,9 @@ pub struct UpdatesSettings {
     pub scan_hours: u64,
     /// Minutes an item has to be healthy again after a change.
     pub health_minutes: u64,
+    /// Seconds a changed item must then stay healthy, with no container
+    /// restarting, before the change counts as done.
+    pub settle_seconds: u64,
     /// The monthly window.
     pub window: Window,
     /// The quiet nights, for what cannot wait.
@@ -66,6 +69,7 @@ impl Default for UpdatesSettings {
             apply: false,
             scan_hours: 6,
             health_minutes: 10,
+            settle_seconds: 120,
             window: Window::default(),
             nights: Nights::default(),
             sources: Sources::default(),
@@ -365,6 +369,9 @@ impl UpdatesSettings {
         }
         if !(1..=120).contains(&self.health_minutes) {
             return Err("[updates] health_minutes must be 1 to 120".to_string());
+        }
+        if self.settle_seconds > 3600 {
+            return Err("[updates] settle_seconds must be 0 to 3600".to_string());
         }
         if self.apply && !self.enabled {
             return Err("[updates] apply needs enabled = true".to_string());

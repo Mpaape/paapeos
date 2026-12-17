@@ -1852,6 +1852,8 @@
 "updates.why.auto_off" = "O automático está desligado"
 "updates.why.no_updater" = "Nada aqui pode aplicar"
 "updates.why.managed" = "Proposta no git"
+"updates.why.runs_paapeos" = "Roda o próprio paapeOS: você decide"
+"updates.why.ordered_start" = "Suas instâncias sobem uma após a outra: atualize à mão"
 "updates.why.pinned" = "Fixada"
 "updates.why.skipped" = "Versão pulada"
 "updates.why.postponed" = "Adiada"

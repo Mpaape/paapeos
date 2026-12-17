@@ -178,6 +178,7 @@ impl Inventory for PoolPackages {
                     stateful: true,
                     database: false,
                     exposed: None,
+                    caution: None,
                 },
                 health: None,
             });

@@ -1852,6 +1852,8 @@
 "updates.why.auto_off" = "Automatic is off"
 "updates.why.no_updater" = "Nothing here can apply it"
 "updates.why.managed" = "Proposed in git"
+"updates.why.runs_paapeos" = "It runs paapeOS itself: you decide"
+"updates.why.ordered_start" = "Its instances start one after the other: update it by hand"
 "updates.why.pinned" = "Pinned"
 "updates.why.skipped" = "Version skipped"
 "updates.why.postponed" = "Postponed"

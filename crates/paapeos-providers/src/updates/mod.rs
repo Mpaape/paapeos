@@ -63,7 +63,10 @@ pub fn build(
             .map_err(|e| format!("[updates] cluster {}: {e}", service.id))?;
         built.inventories.push((
             service.id.clone(),
-            Arc::new(kubernetes::KubernetesImages::new(&service.id, api)),
+            Arc::new(
+                kubernetes::KubernetesImages::new(&service.id, api)
+                    .knowing(kubernetes::Myself::detect(settings.self_image.as_deref())),
+            ),
         ));
     }
     if settings.apply {

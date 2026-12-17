@@ -97,6 +97,10 @@ pub enum Why {
     NoUpdater,
     /// Changed in git, through a change request.
     Managed,
+    /// It runs paapeOS itself.
+    RunsPaapeos,
+    /// Its instances start one after the other: paapeOS does not update it.
+    OrderedStart,
     /// A person pinned it.
     Pinned,
     /// A person skipped this version.
@@ -122,6 +126,8 @@ impl Why {
             Why::AutoOff => "auto_off",
             Why::NoUpdater => "no_updater",
             Why::Managed => "managed",
+            Why::RunsPaapeos => "runs_paapeos",
+            Why::OrderedStart => "ordered_start",
             Why::Pinned => "pinned",
             Why::Skipped => "skipped",
             Why::Postponed => "postponed",
@@ -245,6 +251,11 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
     let explicit_auto = prefs.auto.or(rule.auto);
     if !facts.appliable {
         return decision(When::Manual, Why::NoUpdater);
+    }
+    match facts.item.traits.caution {
+        Some(super::Caution::RunsPaapeos) => return decision(When::Manual, Why::RunsPaapeos),
+        Some(super::Caution::OrderedStart) => return decision(When::Manual, Why::OrderedStart),
+        None => {}
     }
     if candidate.class == ChangeClass::Pin {
         return decision(When::Manual, Why::Floating);
@@ -407,6 +418,7 @@ mod tests {
             database: true,
             stateful: true,
             exposed: None,
+            caution: None,
         });
         let patch = candidate(ChangeClass::Patch);
         let urgent = [advisory(Severity::Critical, Some(true), None)];
@@ -495,6 +507,28 @@ mod tests {
             "the person's choice beats the rule"
         );
         assert_eq!(run(&it, None, &[], &rule, &on, false).when, When::UpToDate);
+    }
+
+    #[test]
+    fn what_its_adapter_cautions_against_waits_for_a_person() {
+        let none = ItemPrefs::default();
+        let auto = Rule {
+            auto: Some(true),
+            ..Rule::default()
+        };
+        let c = candidate(ChangeClass::Patch);
+        let urgent = [advisory(Severity::Critical, Some(true), None)];
+        for (caution, why) in [
+            (crate::updates::Caution::RunsPaapeos, Why::RunsPaapeos),
+            (crate::updates::Caution::OrderedStart, Why::OrderedStart),
+        ] {
+            let it = item(Traits {
+                caution: Some(caution),
+                ..Traits::default()
+            });
+            let decision = run(&it, Some(&c), &urgent, &auto, &none, true);
+            assert_eq!((decision.when, decision.why), (When::Manual, why));
+        }
     }
 
     #[test]

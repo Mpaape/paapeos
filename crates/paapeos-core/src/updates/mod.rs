@@ -419,6 +419,40 @@ pub struct Traits {
     /// cannot tell, which the policy reads as exposed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exposed: Option<bool>,
+    /// Why its adapter will not let it be updated alone, when it will not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caution: Option<Caution>,
+}
+
+/// Why an adapter keeps an item from being updated alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Caution {
+    /// It runs paapeOS itself: if the update broke it, nothing would be
+    /// left to put it back. Only a person updates it.
+    RunsPaapeos,
+    /// Its instances start one after the other, each waiting for the one
+    /// before to be ready: a broken version blocks putting the previous
+    /// one back until a person removes the stuck instance. Never updated by
+    /// paapeOS, not even when a person asks.
+    OrderedStart,
+}
+
+impl Caution {
+    /// Whether a person may still ask for it.
+    #[must_use]
+    pub fn person_may(self) -> bool {
+        matches!(self, Caution::RunsPaapeos)
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Caution::RunsPaapeos => "runs_paapeos",
+            Caution::OrderedStart => "ordered_start",
+        }
+    }
 }
 
 /// How an item is doing, as the source of its workload says.
@@ -436,6 +470,10 @@ pub struct ItemHealth {
     /// need to wait for the deadline to know it got worse.
     #[serde(default)]
     pub failing: bool,
+    /// How many times the containers of its current version restarted, in
+    /// all: a count that grows after a change means it crashes.
+    #[serde(default)]
+    pub restarts: u64,
 }
 
 impl ItemHealth {
@@ -454,10 +492,10 @@ impl ItemHealth {
     /// ```
     /// use paapeos_core::updates::ItemHealth;
     ///
-    /// let before = ItemHealth { ready: 2, desired: 2, rolled_out: true, failing: false };
-    /// assert!(ItemHealth { ready: 2, desired: 2, rolled_out: true, failing: false }.no_worse_than(&before));
-    /// assert!(!ItemHealth { ready: 1, desired: 2, rolled_out: true, failing: false }.no_worse_than(&before));
-    /// assert!(!ItemHealth { ready: 2, desired: 2, rolled_out: false, failing: false }.no_worse_than(&before));
+    /// let before = ItemHealth { ready: 2, desired: 2, rolled_out: true, failing: false, restarts: 0 };
+    /// assert!(ItemHealth { ready: 2, desired: 2, rolled_out: true, failing: false, restarts: 0 }.no_worse_than(&before));
+    /// assert!(!ItemHealth { ready: 1, desired: 2, rolled_out: true, failing: false, restarts: 0 }.no_worse_than(&before));
+    /// assert!(!ItemHealth { ready: 2, desired: 2, rolled_out: false, failing: false, restarts: 0 }.no_worse_than(&before));
     /// ```
     #[must_use]
     pub fn no_worse_than(&self, before: &ItemHealth) -> bool {

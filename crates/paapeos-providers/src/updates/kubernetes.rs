@@ -9,7 +9,8 @@ use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::WorkloadRef;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::updates::{
-    ImageRef, Installed, InstalledItem, Inventory, ItemHealth, ItemKind, ItemRef, Traits, Updater,
+    Caution, ImageRef, Installed, InstalledItem, Inventory, ItemHealth, ItemKind, ItemRef, Traits,
+    Updater,
 };
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 const IN_CLUSTER_URL: &str = "https://kubernetes.default.svc";
 const IN_CLUSTER_TOKEN: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 const IN_CLUSTER_CA: &str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
+const IN_CLUSTER_NAMESPACE: &str = "/var/run/secrets/kubernetes.io/serviceaccount/namespace";
 const RESOURCES: [&str; 3] = ["deployments", "statefulsets", "daemonsets"];
 /// Images recognised as databases: never updated without a person.
 const DATABASES: [&str; 16] = [
@@ -212,27 +214,94 @@ fn number(value: &Value, pointer: &str) -> u64 {
     value.pointer(pointer).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// The health of a workload object of `resource`, and of its pods.
+/// Whether two image references name the same image and tag (a digest on
+/// one side only does not tell them apart; engines write the default
+/// registry out in full).
+#[must_use]
+pub fn same_image(a: &str, b: &str) -> bool {
+    match (a.parse::<ImageRef>(), b.parse::<ImageRef>()) {
+        (Ok(a), Ok(b)) => {
+            a.registry == b.registry
+                && a.repository == b.repository
+                && a.tag_or_latest() == b.tag_or_latest()
+                && (a.digest.is_none() || b.digest.is_none() || a.digest == b.digest)
+        }
+        _ => a == b,
+    }
+}
+
+/// The containers' statuses of `pods` that run `image`.
+fn statuses_of<'a>(pods: &'a [Value], image: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
+    pods.iter()
+        .flat_map(|pod| {
+            pod.pointer("/status/containerStatuses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter(move |status| {
+            status
+                .get("image")
+                .and_then(Value::as_str)
+                .is_some_and(|i| same_image(i, image))
+        })
+}
+
+/// The health of a workload object of `resource`, and of its pods, as
+/// `kubectl rollout status` judges a rollout: the new definition observed,
+/// every wanted instance updated, no instance of the old version left, and
+/// every wanted instance available. Ready instances of the old version
+/// count for nothing.
 #[must_use]
 pub fn health_of(resource: &str, workload: &Value, pods: &[Value], image: &str) -> ItemHealth {
-    let (ready, desired, updated) = if resource == "daemonsets" {
-        (
-            number(workload, "/status/numberReady"),
-            number(workload, "/status/desiredNumberScheduled"),
-            number(workload, "/status/updatedNumberScheduled"),
-        )
-    } else {
-        (
-            number(workload, "/status/readyReplicas"),
-            workload
-                .pointer("/spec/replicas")
-                .and_then(Value::as_u64)
-                .unwrap_or(1),
-            number(workload, "/status/updatedReplicas"),
-        )
-    };
     let observed =
         number(workload, "/status/observedGeneration") >= number(workload, "/metadata/generation");
+    let replicas = || {
+        workload
+            .pointer("/spec/replicas")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+    };
+    let (ready, desired, rolled_out) = match resource {
+        "daemonsets" => {
+            let desired = number(workload, "/status/desiredNumberScheduled");
+            let updated = number(workload, "/status/updatedNumberScheduled");
+            let available = number(workload, "/status/numberAvailable");
+            (
+                available,
+                desired,
+                observed && updated >= desired && available >= desired,
+            )
+        }
+        "statefulsets" => {
+            let desired = replicas();
+            let updated = number(workload, "/status/updatedReplicas");
+            let ready = number(workload, "/status/readyReplicas");
+            let current = workload
+                .pointer("/status/currentRevision")
+                .and_then(Value::as_str);
+            let update = workload
+                .pointer("/status/updateRevision")
+                .and_then(Value::as_str);
+            let revised = current.is_none() || update.is_none() || current == update;
+            (
+                ready,
+                desired,
+                observed && updated >= desired && ready >= desired && revised,
+            )
+        }
+        _ => {
+            let desired = replicas();
+            let updated = number(workload, "/status/updatedReplicas");
+            let total = number(workload, "/status/replicas");
+            let available = number(workload, "/status/availableReplicas");
+            (
+                available,
+                desired,
+                observed && updated >= desired && total <= updated && available >= desired,
+            )
+        }
+    };
     let gave_up = workload
         .pointer("/status/conditions")
         .and_then(Value::as_array)
@@ -242,29 +311,82 @@ pub fn health_of(resource: &str, workload: &Value, pods: &[Value], image: &str) 
             c.get("type").and_then(Value::as_str) == Some("Progressing")
                 && c.get("reason").and_then(Value::as_str) == Some("ProgressDeadlineExceeded")
         });
-    let stuck = pods.iter().any(|pod| {
-        pod.pointer("/status/containerStatuses")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|status| {
-                status
-                    .get("image")
-                    .and_then(Value::as_str)
-                    .is_some_and(|i| {
-                        i == image || image.starts_with(&format!("{i}@")) || i.ends_with(image)
-                    })
-                    && status
-                        .pointer("/state/waiting/reason")
-                        .and_then(Value::as_str)
-                        .is_some_and(|reason| FAILING.contains(&reason))
-            })
+    let stuck = statuses_of(pods, image).any(|status| {
+        status
+            .pointer("/state/waiting/reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| FAILING.contains(&reason))
     });
+    let restarts = statuses_of(pods, image)
+        .filter_map(|status| status.get("restartCount").and_then(Value::as_u64))
+        .sum();
     ItemHealth {
         ready,
         desired,
-        rolled_out: observed && updated >= desired && ready >= desired,
+        rolled_out,
         failing: gave_up || stuck,
+        restarts,
+    }
+}
+
+/// Volumes that hold no data of the workload's own: what Kubernetes
+/// writes from the cluster's objects, and scratch space.
+const NOT_DATA: [&str; 5] = [
+    "configMap",
+    "secret",
+    "projected",
+    "downwardAPI",
+    "emptyDir",
+];
+
+/// Whether `workload` keeps data: a claim template, or any volume but the
+/// kinds of [`NOT_DATA`] (a claim, a host path, NFS, iSCSI, CSI...).
+#[must_use]
+pub fn keeps_data(workload: &Value) -> bool {
+    workload
+        .pointer("/spec/volumeClaimTemplates")
+        .and_then(Value::as_array)
+        .is_some_and(|v| !v.is_empty())
+        || workload
+            .pointer("/spec/template/spec/volumes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .any(|volume| {
+                volume
+                    .keys()
+                    .any(|kind| kind != "name" && !NOT_DATA.contains(&kind.as_str()))
+            })
+}
+
+/// Who paapeOS is in the cluster, to keep it from updating itself alone:
+/// its own pod (namespace, name), and the repository it is published as.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Myself {
+    /// The pod paapeOS runs in, when it runs in one.
+    pub pod: Option<(String, String)>,
+    /// `registry/repository` of `[updates] self_image`.
+    pub repository: Option<String>,
+}
+
+impl Myself {
+    /// paapeOS as this process sees itself: in a pod, the service account's
+    /// namespace and the host name; and `self_image`'s repository.
+    #[must_use]
+    pub fn detect(self_image: Option<&str>) -> Myself {
+        let namespace = std::fs::read_to_string(IN_CLUSTER_NAMESPACE)
+            .ok()
+            .map(|n| n.trim().to_string());
+        let pod = std::env::var("HOSTNAME").ok();
+        Myself {
+            pod: namespace
+                .zip(pod)
+                .filter(|(n, p)| !n.is_empty() && !p.is_empty()),
+            repository: self_image
+                .and_then(|i| i.parse::<ImageRef>().ok())
+                .map(|i| format!("{}/{}", i.registry, i.repository)),
+        }
     }
 }
 
@@ -275,6 +397,7 @@ pub fn items_of(
     resource: &str,
     workloads: &[Value],
     pods: &[Value],
+    myself: &Myself,
 ) -> Vec<InstalledItem> {
     let mut items = Vec::new();
     for workload in workloads {
@@ -294,16 +417,18 @@ pub fn items_of(
                     && pod_matches(p, &selector)
             })
             .collect();
-        let claims = workload
-            .pointer("/spec/volumeClaimTemplates")
-            .and_then(Value::as_array)
-            .is_some_and(|v| !v.is_empty())
-            || workload
-                .pointer("/spec/template/spec/volumes")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .any(|v| v.get("persistentVolumeClaim").is_some());
+        let keeps_data = resource == "statefulsets" || keeps_data(workload);
+        let is_me = myself.pod.as_ref().is_some_and(|(namespace, pod)| {
+            own_pods.iter().any(|p| {
+                p.pointer("/metadata/namespace").and_then(Value::as_str) == Some(namespace)
+                    && p.pointer("/metadata/name").and_then(Value::as_str) == Some(pod)
+            })
+        });
+        let ordered = resource == "statefulsets"
+            && workload
+                .pointer("/spec/podManagementPolicy")
+                .and_then(Value::as_str)
+                != Some("Parallel");
         let containers = workload
             .pointer("/spec/template/spec/containers")
             .and_then(Value::as_array)
@@ -336,9 +461,19 @@ pub fn items_of(
             items.push(InstalledItem {
                 item,
                 traits: Traits {
-                    stateful: resource == "statefulsets" || claims,
+                    stateful: keeps_data,
                     database: is_database(&image),
                     exposed: None,
+                    caution: if is_me
+                        || myself.repository.as_deref()
+                            == Some(&format!("{}/{}", image.registry, image.repository))
+                    {
+                        Some(Caution::RunsPaapeos)
+                    } else if ordered {
+                        Some(Caution::OrderedStart)
+                    } else {
+                        None
+                    },
                 },
                 health: Some(health_of(resource, workload, &pods, text)),
                 installed: Installed::Image { image, running },
@@ -352,6 +487,7 @@ pub fn items_of(
 pub struct KubernetesImages {
     source: String,
     api: KubeApi,
+    myself: Myself,
 }
 
 impl KubernetesImages {
@@ -361,7 +497,15 @@ impl KubernetesImages {
         KubernetesImages {
             source: source.to_string(),
             api,
+            myself: Myself::default(),
         }
+    }
+
+    /// Marks the items that run paapeOS itself.
+    #[must_use]
+    pub fn knowing(mut self, myself: Myself) -> KubernetesImages {
+        self.myself = myself;
+        self
     }
 }
 
@@ -372,7 +516,13 @@ impl Inventory for KubernetesImages {
         let mut items = Vec::new();
         for resource in RESOURCES {
             let workloads = self.api.list(&format!("/apis/apps/v1/{resource}")).await?;
-            items.extend(items_of(&self.source, resource, &workloads, &pods));
+            items.extend(items_of(
+                &self.source,
+                resource,
+                &workloads,
+                &pods,
+                &self.myself,
+            ));
         }
         Ok(items)
     }
@@ -522,17 +672,20 @@ mod tests {
                 "selector": {"matchLabels": {"app": "site"}},
                 "template": {"spec": {"containers": [{"name": "app", "image": image}]}}
             },
-            "status": {"readyReplicas": ready, "updatedReplicas": ready, "observedGeneration": observed}
+            "status": {
+                "replicas": 2, "readyReplicas": ready, "availableReplicas": ready,
+                "updatedReplicas": ready, "observedGeneration": observed
+            }
         })
     }
 
     fn pod(image: &str, digest: &str, waiting: Option<&str>) -> Value {
-        let mut status = json!({"name": "app", "image": image, "imageID": format!("docker-pullable://x@{digest}")});
+        let mut status = json!({"name": "app", "image": image, "imageID": format!("docker-pullable://x@{digest}"), "restartCount": 0});
         if let Some(reason) = waiting {
             status["state"] = json!({"waiting": {"reason": reason}});
         }
         json!({
-            "metadata": {"namespace": "web", "labels": {"app": "site"}},
+            "metadata": {"namespace": "web", "name": "site-1", "labels": {"app": "site"}},
             "status": {"containerStatuses": [status]}
         })
     }
@@ -547,6 +700,7 @@ mod tests {
             "deployments",
             &[deployment(image, 2, 3, 3)],
             &[pod(image, D, None)],
+            &Myself::default(),
         );
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].item.to_string(), "image:cluster/web/site/app");
@@ -556,6 +710,7 @@ mod tests {
         assert_eq!(running.as_deref(), Some(D));
         assert!(items[0].health.unwrap().healthy());
         assert!(!items[0].traits.stateful);
+        assert_eq!(items[0].traits.caution, None);
     }
 
     #[test]
@@ -570,6 +725,109 @@ mod tests {
             image,
         );
         assert!(failing.failing);
+    }
+
+    #[test]
+    fn one_replica_is_not_rolled_out_while_its_old_pod_is_the_ready_one() {
+        // Right after the patch of a one-replica Deployment: the new pod
+        // pulls its image (counted as updated), the old one is still ready
+        // and available.
+        let image = "registry.example.org/lab/site:1.0.1@sha256:00";
+        let mut site = deployment(image, 1, 2, 2);
+        site["spec"]["replicas"] = json!(1);
+        site["status"] = json!({
+            "replicas": 2, "updatedReplicas": 1, "readyReplicas": 1,
+            "availableReplicas": 1, "observedGeneration": 2
+        });
+        let health = health_of("deployments", &site, &[], image);
+        assert!(!health.rolled_out, "an old pod is still there");
+        // Once the old pod is gone but the new one is not available yet.
+        site["status"] = json!({
+            "replicas": 1, "updatedReplicas": 1, "readyReplicas": 0,
+            "availableReplicas": 0, "observedGeneration": 2
+        });
+        assert!(!health_of("deployments", &site, &[], image).rolled_out);
+        site["status"]["availableReplicas"] = json!(1);
+        site["status"]["readyReplicas"] = json!(1);
+        assert!(health_of("deployments", &site, &[], image).rolled_out);
+    }
+
+    #[test]
+    fn restarts_of_the_current_version_are_counted() {
+        let image = "registry.example.org/lab/site:1.0.1";
+        let mut crashing = pod(image, D, None);
+        crashing["status"]["containerStatuses"][0]["restartCount"] = json!(3);
+        let mut old = pod("registry.example.org/lab/site:1.0.0", D, None);
+        old["status"]["containerStatuses"][0]["restartCount"] = json!(50);
+        let health = health_of(
+            "deployments",
+            &deployment(image, 2, 1, 1),
+            &[crashing, old],
+            image,
+        );
+        assert_eq!(health.restarts, 3);
+        assert!(same_image("docker.io/library/nginx:1.25", "nginx:1.25"));
+        assert!(!same_image("nginx:1.25", "nginx:1.26"));
+    }
+
+    #[test]
+    fn every_volume_is_data_but_the_clusters_own_objects_and_scratch() {
+        let with = |volume: Value| json!({"spec": {"template": {"spec": {"volumes": [volume]}}}});
+        for kind in [
+            "persistentVolumeClaim",
+            "hostPath",
+            "nfs",
+            "iscsi",
+            "csi",
+            "cephfs",
+        ] {
+            assert!(keeps_data(&with(json!({"name": "v", kind: {}}))), "{kind}");
+        }
+        for kind in NOT_DATA {
+            assert!(!keeps_data(&with(json!({"name": "v", kind: {}}))), "{kind}");
+        }
+    }
+
+    #[test]
+    fn ordered_stateful_sets_and_paapeos_itself_are_cautioned() {
+        let image = "registry.example.org/lab/site:1.0.0";
+        let mut set = deployment(image, 2, 1, 1);
+        let ordered = items_of(
+            "cluster",
+            "statefulsets",
+            &[set.clone()],
+            &[],
+            &Myself::default(),
+        );
+        assert_eq!(ordered[0].traits.caution, Some(Caution::OrderedStart));
+        assert!(ordered[0].traits.stateful);
+        set["spec"]["podManagementPolicy"] = json!("Parallel");
+        let parallel = items_of("cluster", "statefulsets", &[set], &[], &Myself::default());
+        assert_eq!(parallel[0].traits.caution, None);
+        let by_pod = Myself {
+            pod: Some(("web".into(), "site-1".into())),
+            repository: None,
+        };
+        let me = items_of(
+            "cluster",
+            "deployments",
+            &[deployment(image, 2, 1, 1)],
+            &[pod(image, D, None)],
+            &by_pod,
+        );
+        assert_eq!(me[0].traits.caution, Some(Caution::RunsPaapeos));
+        let by_image = Myself {
+            pod: None,
+            repository: Some("registry.example.org/lab/site".into()),
+        };
+        let me = items_of(
+            "cluster",
+            "deployments",
+            &[deployment(image, 2, 1, 1)],
+            &[],
+            &by_image,
+        );
+        assert_eq!(me[0].traits.caution, Some(Caution::RunsPaapeos));
     }
 
     #[test]

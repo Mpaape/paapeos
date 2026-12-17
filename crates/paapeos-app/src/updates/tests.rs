@@ -11,6 +11,7 @@ use paapeos_core::updates::run::{RunState, Trigger};
 use paapeos_core::updates::version::ChangeClass;
 use paapeos_core::updates::{ImageRef, Installed, InstalledItem, ItemHealth, Traits};
 use paapeos_store::MemoryStore;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -45,6 +46,9 @@ struct Lab {
     hang_after_apply: AtomicBool,
     reached: AtomicUsize,
     tags: Mutex<Vec<String>>,
+    /// Images whose containers restart again and again once they run.
+    crashing: Mutex<BTreeSet<String>>,
+    health_calls: AtomicUsize,
 }
 
 fn healthy() -> ItemHealth {
@@ -53,6 +57,7 @@ fn healthy() -> ItemHealth {
         desired: 2,
         rolled_out: true,
         failing: false,
+        restarts: 0,
     }
 }
 
@@ -67,6 +72,8 @@ impl Lab {
             hang_after_apply: AtomicBool::new(false),
             reached: AtomicUsize::new(0),
             tags: Mutex::new(vec!["1.0.0".into(), "1.0.1".into(), "2.0.0".into()]),
+            crashing: Mutex::new(BTreeSet::new()),
+            health_calls: AtomicUsize::new(0),
         })
     }
 
@@ -135,13 +142,19 @@ impl Updater for Lab {
     }
 
     async fn health(&self, _: &ItemRef) -> ProviderResult<ItemHealth> {
-        Ok(self
+        let calls = self.health_calls.fetch_add(1, Ordering::SeqCst) as u64;
+        let current = self.current();
+        let mut health = self
             .health
             .lock()
             .unwrap()
-            .get(&self.current())
+            .get(&current)
             .copied()
-            .unwrap_or_else(healthy))
+            .unwrap_or_else(healthy);
+        if self.crashing.lock().unwrap().contains(&current) {
+            health.restarts = calls;
+        }
+        Ok(health)
     }
 }
 
@@ -206,7 +219,8 @@ impl World {
                 self.store.clone(),
                 self.clock.clone(),
             )
-            .with_poll(Duration::from_millis(5)),
+            .with_poll(Duration::from_millis(5))
+            .with_settle(Duration::from_millis(30)),
         )
     }
 
@@ -371,6 +385,7 @@ async fn what_got_worse_is_put_back_and_the_window_stops() {
             desired: 2,
             rolled_out: false,
             failing: true,
+            restarts: 0,
         },
     );
     let updates = world.updates(settings(true), None);
@@ -401,6 +416,7 @@ async fn what_cannot_be_put_back_is_broken() {
         desired: 2,
         rolled_out: false,
         failing: true,
+        restarts: 0,
     };
     {
         let mut health = world.lab.health.lock().unwrap();
@@ -463,6 +479,7 @@ async fn an_unhealthy_item_is_not_touched() {
             desired: 2,
             rolled_out: true,
             failing: false,
+            restarts: 0,
         },
     );
     let updates = world.updates(settings(true), None);
@@ -656,6 +673,7 @@ async fn a_crash_after_a_bad_change_puts_it_back() {
             desired: 2,
             rolled_out: false,
             failing: true,
+            restarts: 0,
         },
     );
     let restarted = crash_at(&world, &world.lab.hang_after_apply).await;
@@ -675,6 +693,7 @@ async fn a_crash_while_putting_back_puts_back_again() {
             desired: 2,
             rolled_out: false,
             failing: true,
+            restarts: 0,
         },
     );
     let updates = world.updates(settings(true), None);
@@ -711,4 +730,50 @@ async fn a_change_made_by_someone_else_meanwhile_is_put_back_to_what_the_run_fou
     restarted.recover().await.unwrap();
     assert_eq!(until_ended(&restarted).await.state, RunState::Restored);
     assert_eq!(world.lab.current(), image("1.0.0", Some(A)));
+}
+
+#[tokio::test]
+async fn healthy_once_is_not_enough_when_its_containers_keep_restarting() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    world
+        .lab
+        .crashing
+        .lock()
+        .unwrap()
+        .insert(image("1.0.1", Some(B)));
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Restored, "{run:?}");
+    assert!(run.detail.unwrap().contains("restarted"));
+    assert_eq!(world.lab.current(), image("1.0.0", Some(A)));
+}
+
+#[tokio::test]
+async fn an_ordered_start_is_refused_and_paapeos_itself_only_for_a_person() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    world.lab.traits.lock().unwrap().caution = Some(paapeos_core::updates::Caution::OrderedStart);
+    let updates = world.updates(settings(true), None);
+    let scan = updates.scan().await.unwrap();
+    assert_eq!(scan.items[0].decision.why, Why::OrderedStart);
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Skipped);
+    assert!(run.detail.unwrap().contains("one after the other"));
+    assert!(world.lab.applied.lock().unwrap().is_empty());
+    // paapeOS's own workload: never at night or in the window.
+    world.lab.traits.lock().unwrap().caution = Some(paapeos_core::updates::Caution::RunsPaapeos);
+    let status = {
+        updates.scan().await.unwrap();
+        updates.item(&site()).await.unwrap()
+    };
+    assert_eq!(status.decision.why, Why::RunsPaapeos);
+    let run = updates.update(&status, Trigger::Window).await.unwrap();
+    assert_eq!(run.state, RunState::Skipped);
+    assert!(world.lab.applied.lock().unwrap().is_empty());
+    // A person may.
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Succeeded, "{run:?}");
 }

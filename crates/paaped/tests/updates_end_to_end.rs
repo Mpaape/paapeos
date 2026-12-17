@@ -290,11 +290,13 @@ async fn kev() -> Json<Value> {
 fn workload(world: &World, kind: &str, name: &str) -> Option<Value> {
     let image = world.declared.lock().unwrap().get(name)?.clone();
     let behaviour = world.behaviour(&image);
-    let (ready, updated, observed) = match (name, behaviour) {
-        ("other", _) if !*world.other_ready.lock().unwrap() => (0, 1, 1),
-        (_, Behaviour::Healthy) => (2, 2, 1),
-        (_, Behaviour::Failing) => (1, 1, 1),
-        (_, Behaviour::Slow) => (2, 1, 1),
+    // (old pods left, updated, available) as the controller reports them.
+    let (total, updated, available) = match (name, behaviour) {
+        ("other", _) if !*world.other_ready.lock().unwrap() => (2, 2, 0),
+        (_, Behaviour::Healthy) => (2, 2, 2),
+        (_, Behaviour::Failing) => (3, 1, 2),
+        // The new pod is updated but not available; the old ones still are.
+        (_, Behaviour::Slow) => (3, 1, 2),
     };
     let container = if name == "db" { "db" } else { "app" };
     let mut value = json!({
@@ -304,10 +306,13 @@ fn workload(world: &World, kind: &str, name: &str) -> Option<Value> {
             "selector": {"matchLabels": {"app": name}},
             "template": {"spec": {"containers": [{"name": container, "image": image}]}}
         },
-        "status": {"readyReplicas": ready, "updatedReplicas": updated, "observedGeneration": observed, "replicas": 2, "availableReplicas": ready}
+        "status": {"readyReplicas": available, "updatedReplicas": updated, "observedGeneration": 1, "replicas": total, "availableReplicas": available}
     });
     if kind == "statefulsets" {
         value["spec"]["volumeClaimTemplates"] = json!([{"metadata": {"name": "data"}}]);
+        // Instances that start together: not cautioned, refused only for
+        // the snapshot it lacks.
+        value["spec"]["podManagementPolicy"] = json!("Parallel");
     }
     Some(value)
 }
@@ -341,6 +346,7 @@ fn pods_of(world: &World) -> Vec<Value> {
                 "image": image,
                 "imageID": format!("docker-pullable://lab/site@{}", world.digest_of(image).unwrap_or_default()),
                 "ready": true,
+                "restartCount": 0,
             });
             if world.behaviour(image) == Behaviour::Failing {
                 status["state"] = json!({"waiting": {"reason": "ImagePullBackOff"}});
@@ -471,6 +477,7 @@ options = {{ discover_ingresses = false }}
 enabled = true
 apply = {apply}
 health_minutes = 1
+settle_seconds = 2
 
 [updates.sources]
 registries = true

@@ -112,12 +112,31 @@ impl Updates {
         before: &ItemHealth,
         deadline: u64,
     ) -> Result<(), String> {
+        // Healthy once is not enough: it must stay so for the settling time,
+        // with no container of the new version restarting.
+        let mut settling: Option<(tokio::time::Instant, u64)> = None;
         loop {
             tokio::time::sleep(self.poll).await;
             match updater.health(item).await {
-                Ok(health) if health.no_worse_than(before) => return Ok(()),
                 Ok(health) if health.failing => {
                     return Err("an instance of the new version cannot start".to_string())
+                }
+                Ok(health) if health.no_worse_than(before) => match settling {
+                    None => settling = Some((tokio::time::Instant::now(), health.restarts)),
+                    Some((_, restarts)) if health.restarts > restarts => {
+                        return Err(format!(
+                            "its containers restarted {} time(s) after it looked healthy",
+                            health.restarts - restarts
+                        ))
+                    }
+                    Some((since, _)) if since.elapsed() >= self.settle => return Ok(()),
+                    Some(_) => {}
+                },
+                Ok(health) if settling.is_some() => {
+                    return Err(format!(
+                        "it stopped being healthy while settling: {} of {} ready",
+                        health.ready, health.desired
+                    ))
                 }
                 Ok(health) if self.clock.now_unix() >= deadline => {
                     return Err(format!(
@@ -167,6 +186,7 @@ impl Updates {
             desired: 0,
             rolled_out: true,
             failing: false,
+            restarts: 0,
         });
         match self
             .watch(updater, &run.item, &before, run.deadline.unwrap_or(0))
@@ -193,6 +213,7 @@ impl Updates {
             desired: 0,
             rolled_out: true,
             failing: false,
+            restarts: 0,
         });
         match self
             .watch(updater, &run.item, &before, run.deadline.unwrap_or(0))
@@ -272,6 +293,20 @@ impl Updates {
                 .await?;
             return Ok(run);
         };
+        // What its adapter cautions against: an ordered start is never
+        // changed here; paapeOS itself only when a person asks.
+        if let Some(caution) = status.installed.traits.caution {
+            let person = matches!(run.trigger, Trigger::Person { .. } | Trigger::Return { .. });
+            if !(caution.person_may() && person) {
+                let why = match caution {
+                    paapeos_core::updates::Caution::OrderedStart => "its instances start one after the other, so a broken version would block putting the previous one back: update it by hand",
+                    paapeos_core::updates::Caution::RunsPaapeos => "it runs paapeOS itself, and nothing would be left to put it back: only a person updates it",
+                };
+                self.end(&mut run, RunState::Skipped, format!("refused: {why}"))
+                    .await?;
+                return Ok(run);
+            }
+        }
         // Nothing starts when the lab is unhealthy.
         if let Some(lab) = &self.adapters.lab {
             if let Some(trouble) = lab.trouble(&item).await {

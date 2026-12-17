@@ -143,6 +143,8 @@ pub struct Updates {
     running: std::sync::Mutex<Option<Run>>,
     /// How often a change's health is looked at.
     poll: Duration,
+    /// How long a change must stay healthy, with no restart, to succeed.
+    settle: Duration,
 }
 
 pub(crate) fn refused(kind: RefusalKind, message: impl Into<String>) -> Refusal {
@@ -163,6 +165,7 @@ impl Updates {
         audit: Arc<dyn AuditLog>,
         clock: Arc<dyn Clock>,
     ) -> Updates {
+        let settle = Duration::from_secs(settings.settle_seconds);
         Updates {
             settings,
             adapters,
@@ -176,6 +179,7 @@ impl Updates {
             write_lock: tokio::sync::Mutex::new(()),
             running: std::sync::Mutex::new(None),
             poll: Duration::from_secs(3),
+            settle,
         }
     }
 
@@ -190,6 +194,14 @@ impl Updates {
     #[must_use]
     pub fn with_poll(mut self, poll: Duration) -> Updates {
         self.poll = poll;
+        self
+    }
+
+    /// Requires a change to stay healthy this long (`[updates]
+    /// settle_seconds` by default).
+    #[must_use]
+    pub fn with_settle(mut self, settle: Duration) -> Updates {
+        self.settle = settle;
         self
     }
 
