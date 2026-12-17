@@ -592,6 +592,15 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<String>,
     },
+    /// One service's reach in detail: what is declared, what is observed,
+    /// each finding with its correction (ADR 33).
+    SecurityService {
+        /// The service's id.
+        service: String,
+    },
+    /// Trust this device: the house's authority and the one right step for
+    /// the reader's system (ADR 33).
+    Trust,
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

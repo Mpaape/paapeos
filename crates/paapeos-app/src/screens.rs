@@ -30,6 +30,7 @@ pub mod messages;
 pub mod network;
 pub mod personal;
 pub mod pool;
+pub mod security;
 pub mod settings;
 pub mod studio;
 pub mod study;
@@ -1961,6 +1962,7 @@ mod tests {
                 ),
                 services(tx, &[], &HashMap::new()),
                 pool::overview(tx, &pool::PoolOverview::off(0)),
+                security::overview(tx, &paapeos_core::exposure::View::default()),
             ]
         })
     }

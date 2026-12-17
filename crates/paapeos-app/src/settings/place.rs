@@ -223,6 +223,30 @@ impl Service {
     }
 
     async fn certificates_place(&self, tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
+        let mut screen = self.watched_certificates(tx, basis).await;
+        // ADR 33: the state, the authority, what was issued, what each
+        // address serves and "Trust this device", before what ADR 30 lists.
+        let view = self.security().await;
+        let added = crate::screens::security::certificate_blocks(
+            tx,
+            &view.certificates,
+            paapeos_core::model::time::now_unix(),
+        );
+        let hosts = tx.t("settings.cert_hosts");
+        let at = screen
+            .blocks
+            .iter()
+            .position(|block| match block {
+                paapeos_core::presentation::ui::Block::Table { title, .. }
+                | paapeos_core::presentation::ui::Block::Notice { title, .. } => *title == hosts,
+                _ => false,
+            })
+            .unwrap_or(screen.blocks.len());
+        screen.blocks.splice(at..at, added);
+        screen
+    }
+
+    async fn watched_certificates(&self, tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
         let Some(watch) = &self.certificates else {
             return screens::certificates(tx, basis, &[], &[]);
         };

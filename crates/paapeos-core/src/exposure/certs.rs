@@ -617,3 +617,76 @@ fn xml(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+
+/// A device's system, for the one right step to trust the house.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum System {
+    /// iPhone, iPad and Mac: a configuration profile.
+    Apple,
+    /// Android: the certificate, installed from Settings.
+    Android,
+    /// Windows: the certificate, or `paapeos trust install`.
+    Windows,
+    /// Linux: `paapeos trust install`.
+    Linux,
+}
+
+impl System {
+    /// Every system, in the order the page lists them.
+    pub const ALL: [System; 4] = [
+        System::Apple,
+        System::Android,
+        System::Windows,
+        System::Linux,
+    ];
+
+    /// Its name in the API and the screens.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            System::Apple => "apple",
+            System::Android => "android",
+            System::Windows => "windows",
+            System::Linux => "linux",
+        }
+    }
+
+    /// The system of `slug`.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<System> {
+        System::ALL.into_iter().find(|s| s.slug() == slug)
+    }
+
+    /// The system a browser's `User-Agent` names, when it names one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::exposure::certs::System;
+    ///
+    /// let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)";
+    /// assert_eq!(System::from_user_agent(phone), Some(System::Apple));
+    /// let android = "Mozilla/5.0 (Linux; Android 15; Pixel)";
+    /// assert_eq!(System::from_user_agent(android), Some(System::Android));
+    /// assert_eq!(System::from_user_agent("curl/8"), None);
+    /// ```
+    #[must_use]
+    pub fn from_user_agent(agent: &str) -> Option<System> {
+        let agent = agent.to_ascii_lowercase();
+        if agent.contains("android") {
+            Some(System::Android)
+        } else if ["iphone", "ipad", "macintosh", "mac os x"]
+            .iter()
+            .any(|w| agent.contains(w))
+        {
+            Some(System::Apple)
+        } else if agent.contains("windows") {
+            Some(System::Windows)
+        } else if agent.contains("linux") || agent.contains("x11") {
+            Some(System::Linux)
+        } else {
+            None
+        }
+    }
+}

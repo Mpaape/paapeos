@@ -301,3 +301,147 @@ impl Settings {
         }
     }
 }
+
+/// One issuer source and what it reported.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssuerSource {
+    /// The service's id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it reported.
+    pub view: crate::Section<certs::IssuerView>,
+}
+
+/// The house's certificates as paapeOS sees them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Certificates {
+    /// Every issuer source; empty when none is configured.
+    #[serde(default)]
+    pub sources: Vec<IssuerSource>,
+    /// The house's internal authority: the first internal issuer's
+    /// certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority: Option<certs::Authority>,
+    /// What its name constraints say, when there is an authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraint: Option<certs::Constraint>,
+    /// What each `https` address of the registry serves.
+    #[serde(default)]
+    pub served: Vec<certs::Served>,
+}
+
+impl Certificates {
+    /// Every certificate issued, with its source's id.
+    pub fn issued(&self) -> impl Iterator<Item = (&str, &certs::Issued)> {
+        self.sources.iter().flat_map(|source| {
+            source
+                .view
+                .ready()
+                .into_iter()
+                .flat_map(|view| view.issued.iter().map(|i| (source.id.as_str(), i)))
+        })
+    }
+
+    /// Every issuer, with its source's id.
+    pub fn issuers(&self) -> impl Iterator<Item = (&str, &certs::Issuer)> {
+        self.sources.iter().flat_map(|source| {
+            source
+                .view
+                .ready()
+                .into_iter()
+                .flat_map(|view| view.issuers.iter().map(|i| (source.id.as_str(), i)))
+        })
+    }
+}
+
+/// Something to look at, as the Security screen lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "concern", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Concern {
+    /// A service reached further than declared, or open without sign-in.
+    Reach {
+        /// The service's id.
+        service: String,
+        /// What differs.
+        finding: reach::Finding,
+    },
+    /// The internal authority could speak for more than the house.
+    Authority {
+        /// What its constraints say.
+        constraint: certs::Constraint,
+    },
+    /// An address serves something a browser warns about.
+    Served {
+        /// The address.
+        address: String,
+        /// What it serves.
+        state: certs::ServedState,
+    },
+    /// An issued certificate that ended, ends soon or was not renewed.
+    Issued {
+        /// Its name.
+        name: String,
+        /// How it stands.
+        state: certs::IssuedState,
+    },
+}
+
+/// Everything the Security screen shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    /// The house's names and networks, as declared.
+    pub house: House,
+    /// Whether a reach may be applied (`[exposure] apply`).
+    pub apply: bool,
+    /// Each service: declared, observed, the difference.
+    pub reach: reach::Comparison,
+    /// The house's certificates.
+    pub certificates: Certificates,
+    /// What to look at, most serious first.
+    pub concerns: Vec<Concern>,
+}
+
+/// What to look at in `reach` and `certificates` at `now`, most serious
+/// first: what reaches beyond the house, then the authority, then what
+/// browsers warn about, then certificates that end.
+#[must_use]
+pub fn concerns(reach: &reach::Comparison, certificates: &Certificates, now: u64) -> Vec<Concern> {
+    let mut out: Vec<Concern> = reach
+        .services
+        .iter()
+        .flat_map(|s| {
+            s.findings.iter().map(|finding| Concern::Reach {
+                service: s.service.id.clone(),
+                finding: finding.clone(),
+            })
+        })
+        .collect();
+    if let Some(constraint) = certificates.constraint.as_ref().filter(|c| c.is_risk()) {
+        out.push(Concern::Authority {
+            constraint: constraint.clone(),
+        });
+    }
+    for served in &certificates.served {
+        if served.state.warns() {
+            out.push(Concern::Served {
+                address: served.address.clone(),
+                state: served.state,
+            });
+        }
+    }
+    for (_, issued) in certificates.issued() {
+        let state = issued.state(now);
+        if !matches!(
+            state,
+            certs::IssuedState::Fine | certs::IssuedState::NotKnown
+        ) {
+            out.push(Concern::Issued {
+                name: issued.name.clone(),
+                state,
+            });
+        }
+    }
+    out
+}

@@ -66,7 +66,7 @@ impl std::fmt::Display for QueryLogError {
 
 impl std::error::Error for QueryLogError {}
 
-fn clipped(mut text: String) -> String {
+pub(crate) fn clipped(mut text: String) -> String {
     if text.len() > TARGET_LIMIT {
         let mut end = TARGET_LIMIT;
         while !text.is_char_boundary(end) {

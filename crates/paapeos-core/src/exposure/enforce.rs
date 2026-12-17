@@ -162,3 +162,61 @@ pub trait ReachEnforcer: Send + Sync {
     /// Puts every object of `plan` back as it was (`before`).
     async fn undo(&self, plan: &Plan) -> ProviderResult<()>;
 }
+
+/// Asks to apply a reach to one service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyRequest {
+    /// The service's id.
+    pub service: String,
+    /// The reach to apply; the declared one when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
+    /// `true` once the person saw the change and agreed; without it the
+    /// answer is the change, and nothing is written.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// What became of an apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ApplyOutcome {
+    /// Shown, not written: send it again with `confirm`.
+    Planned,
+    /// Nothing would change.
+    Nothing,
+    /// Refused before anything was written.
+    Refused {
+        /// Why.
+        refusal: Refusal,
+    },
+    /// Written, and everything that had to keep working answers.
+    Applied,
+    /// Written, then put back because something stopped answering.
+    Undone {
+        /// The address that stopped answering.
+        check: String,
+        /// Whether putting it back worked.
+        restored: bool,
+    },
+    /// Writing failed; what was written was put back.
+    Failed {
+        /// The error.
+        detail: String,
+    },
+}
+
+/// The answer to an [`ApplyRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyAnswer {
+    /// The change.
+    pub plan: Plan,
+    /// What became of it.
+    #[serde(flatten)]
+    pub outcome: ApplyOutcome,
+    /// The addresses checked after writing.
+    #[serde(default)]
+    pub checked: Vec<String>,
+}

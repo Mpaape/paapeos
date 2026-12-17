@@ -694,3 +694,23 @@ pub fn signs_in(reach: &ServiceReach) -> bool {
             .as_ref()
             .is_some_and(|p| p.asks_sign_in == Some(true))
 }
+
+/// Asks to declare how far one service may be reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclareRequest {
+    /// The service's id.
+    pub service: String,
+    /// How far.
+    pub reach: Reach,
+    /// Why, in the owner's words; required to open beyond the house.
+    #[serde(default)]
+    pub reason: String,
+    /// When an opening ends (Unix seconds); after it the service counts as
+    /// `house` again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+    /// `true` once the person agreed; required to open beyond the house.
+    #[serde(default)]
+    pub confirm: bool,
+}
