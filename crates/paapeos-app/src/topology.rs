@@ -81,7 +81,7 @@ impl Service {
                 }
             }
         );
-        let mut graph = Graph::base(config, self.registry(), infra);
+        let mut graph = Graph::base(config, infra);
         graph.storage(storage);
         for batch in extra {
             graph.batch(batch);
@@ -132,6 +132,7 @@ impl Service {
                 Err(_) => graph.failure("pool", "machines", "pool unavailable".into()),
             }
         }
+        graph.services(self.registry());
         match apps {
             Section::Ready(apps) => {
                 for app in apps {
@@ -336,8 +337,14 @@ impl Graph {
         }
     }
 
-    fn base(config: &Config, services: &[ServiceInfo], infra: Infra) -> Self {
+    fn base(config: &Config, infra: Infra) -> Self {
         let mut g = Self::default();
+        for l in &config.topology.links {
+            for endpoint in [&l.from, &l.to] {
+                g.node("inventory", l.layer, &Entity::host(endpoint));
+            }
+            g.links.push(l.clone());
+        }
         for host in &config.inventory {
             let id = &host.name;
             let d = g.node("inventory", Layer::Physical, &Entity::host(id));
@@ -362,12 +369,6 @@ impl Graph {
                 );
             }
         }
-        for l in &config.topology.links {
-            for endpoint in [&l.from, &l.to] {
-                g.node("inventory", l.layer, &Entity::host(endpoint));
-            }
-            g.links.push(l.clone());
-        }
         for (source, m) in tagged(&infra.machines, &infra.sources, "machines") {
             let host = Entity::host(&m.name).state(if m.up { Health::Up } else { Health::Down });
             g.node(source, Layer::Physical, &host);
@@ -389,10 +390,18 @@ impl Graph {
         }
         g.sources
             .extend(infra.sources.into_iter().filter(|s| s.part != "jobs"));
+        g
+    }
+
+    fn services(&mut self, services: &[ServiceInfo]) {
         for service in services {
             let item = Entity::new("registered", "", &service.name);
             if let Some(location) = service.runs_on.as_ref() {
-                let from = if let Some(d) = g.devices.get_mut(location) {
+                let from = if let Some(d) = self
+                    .devices
+                    .get_mut(location)
+                    .filter(|d| d.kind == "machine")
+                {
                     if !d.runs.contains(&service.name) {
                         d.runs.push(service.name.clone());
                     }
@@ -400,19 +409,18 @@ impl Graph {
                 } else {
                     Entity::new("location", "", location)
                 };
-                g.edge(
+                self.edge(
                     &service.id,
                     Relation::new(Layer::Applications, from, item.clone(), "runs"),
                 );
             }
             if let Some(target) = service.url.as_deref().and_then(endpoint) {
-                g.edge(
+                self.edge(
                     &service.id,
                     Relation::new(Layer::Applications, item, target, "endpoint"),
                 );
             }
         }
-        g
     }
 
     fn application(&mut self, app: &App) {
@@ -700,7 +708,7 @@ mod tests {
                 section: Section::Failed("offline".into()),
             }],
         };
-        let mut map = Graph::base(&config, &[], infra).finish();
+        let mut map = Graph::base(&config, infra).finish();
         assert_eq!(map.sources[0].section.error(), Some("offline"));
         assert_eq!(map.devices.len(), 3);
         assert_eq!(map.devices[0].health, Health::Unknown);
