@@ -407,11 +407,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
 }
 
 /// The section a module's data shows in, by name.
-fn section_name<'a>(
-    sections: &'a SectionCatalog,
+fn section_name(
+    sections: &SectionCatalog,
     module: paapeos_core::model::Module,
     lang: Lang,
-) -> Option<(&'a str, &'a str)> {
+) -> Option<(&str, &str)> {
     sections
         .all()
         .iter()
