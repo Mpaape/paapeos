@@ -265,6 +265,11 @@ pub struct Settings {
     /// Networks of the house's VPN, let in for a service declared `vpn`.
     #[serde(default)]
     pub vpn_networks: Vec<Network>,
+    /// Namespaces let in to a service's pods besides the ingress
+    /// controller's, when a reach is applied (metrics, a tunnel's
+    /// connector).
+    #[serde(default)]
+    pub allow_namespaces: Vec<String>,
     /// Whether an operator may apply a reach (write network policies and
     /// allow-lists). Off by default.
     #[serde(default)]
@@ -285,6 +290,7 @@ impl Default for Settings {
             house_domains: Vec::new(),
             house_networks: Vec::new(),
             vpn_networks: Vec::new(),
+            allow_namespaces: Vec::new(),
             apply: false,
             probe: true,
         }

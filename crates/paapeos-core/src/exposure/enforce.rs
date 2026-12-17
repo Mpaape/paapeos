@@ -45,6 +45,43 @@ pub enum Refusal {
     NotFound,
     /// Applying is off (`[exposure] apply = false`).
     Off,
+    /// The proxy in front is not one whose allow-list paapeOS can write
+    /// (only ingress-nginx in this version).
+    ProxyNotSupported {
+        /// The route.
+        route: String,
+    },
+    /// The reach asked for is wider than the one declared: declare it first.
+    WiderThanDeclared {
+        /// The declared reach.
+        declared: Reach,
+    },
+    /// An allow-list or a network policy is there that paapeOS did not
+    /// write: it is never changed or removed.
+    NotOurs {
+        /// The object.
+        object: String,
+    },
+    /// An ingress leads to several services, or a service is behind
+    /// several ingresses: a change for one would change the others.
+    Shared {
+        /// The object.
+        object: String,
+    },
+    /// The service's pods use the machine's network: a network policy
+    /// does not apply to them.
+    HostNetwork {
+        /// The pod.
+        pod: String,
+    },
+    /// What leads to the service could not be read, so nothing is known
+    /// about the client's address.
+    RoutesNotKnown,
+    /// paapeOS's own address is not known (`[server] public_url`), so it
+    /// cannot check afterwards that it still answers.
+    NoOwnAddress,
+    /// The declarations could not be read.
+    DeclarationsNotKnown,
 }
 
 impl Refusal {
@@ -58,6 +95,14 @@ impl Refusal {
             Refusal::NoVpnNetworks => "no_vpn_networks",
             Refusal::NotFound => "not_found",
             Refusal::Off => "off",
+            Refusal::ProxyNotSupported { .. } => "proxy_not_supported",
+            Refusal::WiderThanDeclared { .. } => "wider_than_declared",
+            Refusal::NotOurs { .. } => "not_ours",
+            Refusal::Shared { .. } => "shared",
+            Refusal::HostNetwork { .. } => "host_network",
+            Refusal::RoutesNotKnown => "routes_not_known",
+            Refusal::NoOwnAddress => "no_own_address",
+            Refusal::DeclarationsNotKnown => "declarations_not_known",
         }
     }
 }
@@ -80,6 +125,10 @@ pub struct Target {
     /// The routes that lead to it, as observed.
     #[serde(default)]
     pub routes: Vec<Route>,
+    /// More namespaces the owner lets in besides the ingress controller's
+    /// (`[exposure] allow_namespaces`: metrics, a tunnel's connector).
+    #[serde(default)]
+    pub namespaces: Vec<String>,
 }
 
 impl Target {
@@ -120,10 +169,13 @@ impl Target {
 ///     allow_list_refusal(&[route]),
 ///     Some(Refusal::ClientAddressNotPreserved { route: "media/player".into() }),
 /// );
-/// assert_eq!(allow_list_refusal(&[]), None);
+/// assert_eq!(allow_list_refusal(&[]), Some(Refusal::RoutesNotKnown));
 /// ```
 #[must_use]
 pub fn allow_list_refusal(routes: &[Route]) -> Option<Refusal> {
+    if routes.is_empty() {
+        return Some(Refusal::RoutesNotKnown);
+    }
     routes.iter().find_map(|route| match route.client_address {
         Some(true) => None,
         Some(false) => Some(Refusal::ClientAddressNotPreserved {
@@ -148,6 +200,10 @@ pub struct Plan {
     /// Why it cannot be applied, when it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<Refusal>,
+    /// Who loses access when it is applied: namespaces and networks no
+    /// longer let in, in words.
+    #[serde(default)]
+    pub cut_off: Vec<String>,
 }
 
 /// Applies a reach to what runs a service. Each call writes only what its

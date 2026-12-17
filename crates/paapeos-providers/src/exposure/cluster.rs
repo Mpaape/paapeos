@@ -42,6 +42,11 @@ const SIGN_IN: [&str; 4] = [
 /// On the ingress controller's service: the proxy protocol carries the
 /// client's address even through a load balancer that rewrites it.
 pub const PROXY_PROTOCOL: &str = "paapeos.org/proxy-protocol";
+/// Beside the allow-list paapeOS writes: says it is paapeOS's, so a list
+/// the owner wrote is never changed or removed.
+pub const OWNER: &str = "paapeos.org/allow-list";
+/// The label of the network policies paapeOS writes.
+const MANAGED_BY: &str = "app.kubernetes.io/managed-by";
 /// The prefix of the network policies paapeOS writes.
 pub const POLICY_PREFIX: &str = "paapeos-reach-";
 
@@ -98,6 +103,41 @@ fn keeps_client_address(service: &Value) -> bool {
         || text(service, "/spec/externalTrafficPolicy").as_deref() == Some("Local")
 }
 
+/// Whether an ingress class is ingress-nginx's.
+fn nginx(class: &str) -> bool {
+    class.contains("nginx")
+}
+
+fn class_of(ingress: &Value) -> String {
+    text(ingress, "/spec/ingressClassName")
+        .or_else(|| annotation(ingress, "kubernetes.io/ingress.class"))
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// The ports a service sends to on its pods, as a network policy names
+/// them: `targetPort` (a number or a name), else `port`, with the protocol.
+fn target_ports(service: &Value) -> Vec<Value> {
+    service
+        .pointer("/spec/ports")
+        .and_then(Value::as_array)
+        .map(|ports| {
+            ports
+                .iter()
+                .filter_map(|p| {
+                    let port = p
+                        .get("targetPort")
+                        .filter(|t| t.is_u64() || t.is_string())
+                        .or_else(|| p.get("port"))?
+                        .clone();
+                    let protocol = text(p, "/protocol").unwrap_or_else(|| "TCP".into());
+                    Some(json!({ "port": port, "protocol": protocol }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Routes and listeners from lists of ingresses and services.
 #[must_use]
 pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
@@ -119,10 +159,16 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
             if let Some(found) = front.and_then(full_name) {
                 controllers.push(found);
             }
-            let allow_list: Vec<Network> = annotation(ingress, ALLOW_LIST)
-                .or_else(|| annotation(ingress, ALLOW_LIST_NEW))
-                .map(|list| list.split(',').filter_map(Network::parse).collect())
-                .unwrap_or_default();
+            // The annotation means something to ingress-nginx only: on
+            // any other proxy it narrows nothing, so it is not read.
+            let allow_list: Vec<Network> = if nginx(&class) {
+                annotation(ingress, ALLOW_LIST)
+                    .or_else(|| annotation(ingress, ALLOW_LIST_NEW))
+                    .map(|list| list.split(',').filter_map(Network::parse).collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let sign_in = if SIGN_IN.iter().any(|key| annotation(ingress, key).is_some())
                 || annotation(ingress, "traefik.ingress.kubernetes.io/router.middlewares")
                     .is_some_and(|m| m.to_ascii_lowercase().contains("auth"))
@@ -248,18 +294,21 @@ pub fn policy(
     namespace: &str,
     service: &str,
     selector: &Value,
+    ports: &[Value],
     allowed: &[Network],
-    controller_namespace: &str,
+    namespaces: &[String],
 ) -> Value {
     let mut from: Vec<Value> = allowed
         .iter()
         .map(|network| json!({ "ipBlock": { "cidr": network.to_string() } }))
         .collect();
-    from.push(json!({
-        "namespaceSelector": {
-            "matchLabels": { "kubernetes.io/metadata.name": controller_namespace }
-        }
-    }));
+    for each in namespaces {
+        from.push(json!({
+            "namespaceSelector": {
+                "matchLabels": { "kubernetes.io/metadata.name": each }
+            }
+        }));
+    }
     from.push(json!({ "podSelector": {} }));
     json!({
         "apiVersion": "networking.k8s.io/v1",
@@ -272,7 +321,11 @@ pub fn policy(
         "spec": {
             "podSelector": { "matchLabels": selector },
             "policyTypes": ["Ingress"],
-            "ingress": [{ "from": from }]
+            "ingress": [if ports.is_empty() {
+                json!({ "from": from })
+            } else {
+                json!({ "from": from, "ports": ports })
+            }]
         }
     })
 }
@@ -306,6 +359,15 @@ fn found<T>(result: ProviderResult<T>) -> ProviderResult<Option<T>> {
     }
 }
 
+/// Whether paapeOS wrote the network policy `object`.
+fn ours(object: &Value) -> bool {
+    object
+        .pointer("/metadata/labels")
+        .and_then(|l| l.get(MANAGED_BY))
+        .and_then(Value::as_str)
+        == Some("paapeos")
+}
+
 /// `Ingress <namespace>/<name>` or `NetworkPolicy <namespace>/<name>`.
 fn parse_object(object: &str) -> Option<(&str, &str, &str)> {
     let (kind, rest) = object.split_once(' ')?;
@@ -314,24 +376,69 @@ fn parse_object(object: &str) -> Option<(&str, &str, &str)> {
 }
 
 impl ClusterReach {
+    /// The first pod `selector` picks in `namespace` that uses the
+    /// machine's network.
+    async fn host_network(
+        &self,
+        namespace: &str,
+        selector: &Value,
+    ) -> ProviderResult<Option<String>> {
+        let labels: Vec<String> = selector
+            .as_object()
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(k, v)| Some(format!("{k}={}", v.as_str()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let pods = self
+            .cluster
+            .get(
+                &format!("/api/v1/namespaces/{namespace}/pods"),
+                &[("labelSelector", labels.join(","))],
+            )
+            .await?;
+        Ok(pods
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|pod| pod.pointer("/spec/hostNetwork").and_then(Value::as_bool) == Some(true))
+            .and_then(|pod| text(pod, "/metadata/name")))
+    }
+
     async fn write(&self, object: &str, to: Option<&str>) -> ProviderResult<()> {
         let (kind, namespace, name) = parse_object(object)
             .ok_or_else(|| ProviderError::Invalid(format!("not an object: {object}")))?;
         match kind {
             "Ingress" => {
+                let path =
+                    format!("/apis/networking.k8s.io/v1/namespaces/{namespace}/ingresses/{name}");
+                // Checked again at the moment of writing: a list the owner
+                // wrote since the plan is never changed.
+                let now = self.cluster.get(&path, &[]).await?;
+                if annotation(&now, ALLOW_LIST).is_some() && annotation(&now, OWNER).is_none() {
+                    return Err(ProviderError::Invalid(format!(
+                        "{object} has an allow-list paapeOS did not write"
+                    )));
+                }
                 let value = to
                     .map(serde_json::from_str::<Value>)
                     .transpose()
                     .map_err(|e| ProviderError::Invalid(e.to_string()))?
                     .and_then(|v| v.get(ALLOW_LIST).cloned())
                     .unwrap_or(Value::Null);
-                let patch = json!({ "metadata": { "annotations": { ALLOW_LIST: value } } });
+                let owner = if value.is_null() {
+                    Value::Null
+                } else {
+                    json!("managed")
+                };
+                let patch =
+                    json!({ "metadata": { "annotations": { ALLOW_LIST: value, OWNER: owner } } });
                 self.cluster
                     .write(
                         Method::PATCH,
-                        &format!(
-                            "/apis/networking.k8s.io/v1/namespaces/{namespace}/ingresses/{name}"
-                        ),
+                        &path,
                         "application/merge-patch+json",
                         Some(&patch),
                     )
@@ -347,6 +454,11 @@ impl ClusterReach {
                     format!("/apis/networking.k8s.io/v1/namespaces/{namespace}/networkpolicies");
                 let path = format!("{collection}/{name}");
                 let now = found(self.cluster.get(&path, &[]).await)?;
+                if now.as_ref().is_some_and(|p| !ours(p)) {
+                    return Err(ProviderError::Invalid(format!(
+                        "{object} was not written by paapeOS"
+                    )));
+                }
                 match (to, now) {
                     (None, None) => Ok(()),
                     (None, Some(_)) => self.cluster.write(Method::DELETE, &path, "", None).await,
@@ -392,6 +504,7 @@ impl ReachEnforcer for ClusterReach {
             reach: target.reach,
             changes: Vec::new(),
             refusal: None,
+            cut_off: Vec::new(),
         };
         if target.reach != Reach::Internet && target.house.networks.is_empty() {
             plan.refusal = Some(Refusal::NoHouseNetworks);
@@ -432,18 +545,57 @@ impl ReachEnforcer for ClusterReach {
                 .collect::<Vec<_>>()
                 .join(",")
         });
+        let refuse = |mut plan: Plan, refusal: Refusal| {
+            plan.refusal = Some(refusal);
+            plan.changes.clear();
+            Ok(plan)
+        };
         let mut policies: Vec<(String, String, Option<String>)> = Vec::new();
-        for ingress in leading {
+        for ingress in &leading {
             let Some((namespace, name)) = full_name(ingress) else {
                 continue;
             };
+            let object = format!("Ingress {namespace}/{name}");
             let now = annotation(ingress, ALLOW_LIST);
+            if !nginx(&class_of(ingress)) {
+                if wanted.is_some() {
+                    return refuse(
+                        plan,
+                        Refusal::ProxyNotSupported {
+                            route: format!("{namespace}/{name}"),
+                        },
+                    );
+                }
+                continue;
+            }
+            if now.is_some() && annotation(ingress, OWNER).is_none() {
+                return refuse(plan, Refusal::NotOurs { object });
+            }
+            let own = backends(ingress);
+            if own.len() > 1 {
+                return refuse(plan, Refusal::Shared { object });
+            }
+            for backend in &own {
+                let shared = ingresses.iter().any(|other| {
+                    full_name(other).is_some_and(|(ns, n)| ns == namespace && n != name)
+                        && backends(other).contains(backend)
+                        && !hosts(other).iter().any(|h| normal(h) == host)
+                });
+                if shared {
+                    return refuse(
+                        plan,
+                        Refusal::Shared {
+                            object: format!("Service {namespace}/{backend}"),
+                        },
+                    );
+                }
+            }
             if now != wanted {
                 let fragment = |value: &Option<String>| {
                     value.as_ref().map(|v| json!({ ALLOW_LIST: v }).to_string())
                 };
                 plan.changes.push(Change {
-                    object: format!("Ingress {namespace}/{name}"),
+                    object,
                     before: fragment(&now),
                     after: fragment(&wanted),
                 });
@@ -451,17 +603,23 @@ impl ReachEnforcer for ClusterReach {
             let controller_namespace = controller(ingress, &services)
                 .and_then(full_name)
                 .map(|(ns, _)| ns);
-            for backend in backends(ingress) {
+            for backend in own {
                 policies.push((namespace.clone(), backend, controller_namespace.clone()));
             }
         }
         policies.sort();
         policies.dedup();
+        let mut let_in: Vec<String> = Vec::new();
         for (namespace, backend, controller_namespace) in policies {
+            let object = format!("NetworkPolicy {namespace}/{POLICY_PREFIX}{backend}");
             let path = format!(
                 "/apis/networking.k8s.io/v1/namespaces/{namespace}/networkpolicies/{POLICY_PREFIX}{backend}"
             );
-            let before = found(self.cluster.get(&path, &[]).await)?.map(|p| as_written(&p));
+            let before = found(self.cluster.get(&path, &[]).await)?;
+            if before.as_ref().is_some_and(|p| !ours(p)) {
+                return refuse(plan, Refusal::NotOurs { object });
+            }
+            let before = before.map(|p| as_written(&p));
             let after = match (&wanted, &controller_namespace) {
                 (Some(_), Some(controller_namespace)) => {
                     let service = found(
@@ -472,14 +630,28 @@ impl ReachEnforcer for ClusterReach {
                             )
                             .await,
                     )?;
-                    match service.and_then(|s| s.pointer("/spec/selector").cloned()) {
-                        Some(selector) if selector.as_object().is_some_and(|s| !s.is_empty()) => {
+                    let selector = service
+                        .as_ref()
+                        .and_then(|s| s.pointer("/spec/selector").cloned())
+                        .filter(|s| s.as_object().is_some_and(|s| !s.is_empty()));
+                    match (service, selector) {
+                        (Some(service), Some(selector)) => {
+                            if let Some(pod) = self.host_network(&namespace, &selector).await? {
+                                return refuse(plan, Refusal::HostNetwork { pod });
+                            }
+                            let mut namespaces = vec![controller_namespace.clone()];
+                            namespaces.extend(target.namespaces.iter().cloned());
+                            namespaces.sort();
+                            namespaces.dedup();
+                            let_in.extend(namespaces.iter().cloned());
+                            let_in.push(namespace.clone());
                             Some(policy(
                                 &namespace,
                                 &backend,
                                 &selector,
+                                &target_ports(&service),
                                 &allowed,
-                                controller_namespace,
+                                &namespaces,
                             ))
                         }
                         _ => None,
@@ -491,10 +663,30 @@ impl ReachEnforcer for ClusterReach {
             };
             if before != after {
                 plan.changes.push(Change {
-                    object: format!("NetworkPolicy {namespace}/{POLICY_PREFIX}{backend}"),
+                    object,
                     before: before.map(|v| v.to_string()),
                     after: after.map(|v| v.to_string()),
                 });
+            }
+        }
+        if wanted.is_some() {
+            plan.cut_off.push(format!(
+                "addresses outside {}",
+                wanted.clone().unwrap_or_default()
+            ));
+            if !let_in.is_empty() {
+                let_in.sort();
+                let_in.dedup();
+                if let Ok(all) = self.cluster.list("/api/v1/namespaces").await {
+                    for each in all.iter().filter_map(|n| text(n, "/metadata/name")) {
+                        if !let_in.contains(&each) {
+                            plan.cut_off.push(format!("namespace {each}"));
+                        }
+                    }
+                } else {
+                    plan.cut_off
+                        .push(format!("every namespace but {}", let_in.join(", ")));
+                }
             }
         }
         Ok(plan)

@@ -360,6 +360,9 @@ pub enum Unknown {
     },
     /// It has no address to ask.
     NoAddress,
+    /// The owner's declarations could not be read, so what is declared
+    /// is not known.
+    DeclarationsUnreadable,
     /// Its page could not be asked.
     NotProbed {
         /// Why.
@@ -376,6 +379,7 @@ impl Unknown {
             Unknown::RoutesUnreadable { .. } => "routes_unreadable",
             Unknown::RouteReach { .. } => "route_reach",
             Unknown::NoAddress => "no_address",
+            Unknown::DeclarationsUnreadable => "declarations_unreadable",
             Unknown::NotProbed { .. } => "not_probed",
         }
     }
