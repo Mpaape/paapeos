@@ -25,7 +25,18 @@ use std::collections::BTreeMap;
 /// assert_eq!(serde_json::to_string(&id).unwrap(), "7");
 /// ```
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    Default,
+    schemars::JsonSchema,
 )]
 #[serde(transparent)]
 pub struct MachineId(pub u64);
@@ -343,11 +354,12 @@ impl RunnerKind {
     }
 
     /// Whether this runner can carry out `task`: its spec, and its inputs.
-    /// The cluster runner fetches no inputs (a Job only gets its image),
-    /// so it takes only a task without any.
+    /// The cluster runner fetches no inputs (a Job only gets its image)
+    /// and collects no artifacts, so it takes only a task without either.
     #[must_use]
     pub fn takes(self, task: &Task) -> bool {
-        self.runs(&task.spec) && (self != RunnerKind::Cluster || task.inputs.is_empty())
+        self.runs(&task.spec)
+            && (self != RunnerKind::Cluster || (task.inputs.is_empty() && task.artifacts.is_none()))
     }
 }
 

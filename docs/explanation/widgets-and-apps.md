@@ -149,5 +149,6 @@ The screen contract does not change: a screen an app returns is the same
 | Know every block and cell | [Blocks reference](../reference/blocks.md) |
 | Install an app | [Install your first app](../tutorials/install-an-app.md) |
 | Build an app served over HTTP | [Build an app served over HTTP](../how-to/build-an-http-app.md) |
+| Write an app in Rust from zero, on the SDK | [Write an app from zero](../how-to/write-an-app-from-zero.md) |
 | Know the manifest and protocol | [App manifest and app protocol](../reference/app-manifest.md) |
 | Understand capabilities and the registry | [Services and adapters](services-and-adapters.md) |

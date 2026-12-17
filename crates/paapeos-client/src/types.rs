@@ -4,14 +4,9 @@ use paapeos_core::model::AuditEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `GET /api/v1/version`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Version {
-    /// Always `paapeos`.
-    pub name: String,
-    /// The server's version.
-    pub version: String,
-}
+/// `GET /api/v1/version`: the server's version, the contract's major
+/// version, the oldest client it serves in full and its features (ADR 21).
+pub use paapeos_core::contract::ApiVersion as Version;
 
 /// `GET /api/v1/whoami`: who the server thinks the caller is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,8 +17,12 @@ pub struct WhoAmI {
     pub signed_in: bool,
     /// The token's or session's name.
     pub name: Option<String>,
-    /// `viewer` or `operator`.
+    /// `member`, `viewer` or `operator`.
     pub role: Option<String>,
+    /// What kind of caller: `person`, `agent`, `client`, `machine` or
+    /// `app` (ADR 22); absent from a server before 0.10.
+    #[serde(default)]
+    pub kind: Option<String>,
     /// How the caller proved it: `token`, `session` or `nothing`.
     #[serde(default)]
     pub via: Option<String>,

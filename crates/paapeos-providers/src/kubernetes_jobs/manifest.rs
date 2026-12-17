@@ -232,6 +232,13 @@ pub(crate) fn prepare(
                 .into(),
         ));
     }
+    if task.artifacts.is_some() {
+        return Err(ProviderError::Unsupported(
+            "kubernetes jobs: the cluster runner does not collect artifacts; \
+             let a profile whose tasks keep artifacts accept only the agent's runners"
+                .into(),
+        ));
+    }
     let name = job_name(reference.key());
     let mut env: Vec<Value> = Vec::new();
     let mut sensitive = BTreeMap::new();
@@ -530,6 +537,12 @@ mod tests {
         assert!(matches!(
             prepare(&with_inputs, &attempt(), "node-a", &[], &settings(), 45),
             Err(ProviderError::Unsupported(_))
+        ));
+        let mut keeping = task(TaskSpec::Container(ContainerSpec::new("img")));
+        keeping.artifacts = Some("out".into());
+        assert!(matches!(
+            prepare(&keeping, &attempt(), "node-a", &[], &settings(), 45),
+            Err(ProviderError::Unsupported(message)) if message.contains("artifacts")
         ));
         let unconfigured = JobRunnerSettings {
             secret: None,

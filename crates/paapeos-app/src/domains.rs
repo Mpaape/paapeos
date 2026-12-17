@@ -21,7 +21,7 @@ impl Service {
             "messages" => {
                 crate::screens::messages::messages_blocks(tx, &self.messages(tx.caller).await)
             }
-            "games" => crate::screens::games::games_blocks(tx, &self.games().await),
+            "games" => crate::screens::games::games_blocks(tx, &self.game_libraries().await),
             "study" => crate::screens::study::study_blocks(tx, &self.study(tx.caller).await),
             _ => Vec::new(),
         }

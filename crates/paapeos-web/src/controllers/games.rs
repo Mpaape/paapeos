@@ -11,7 +11,7 @@ use paapeos_core::presentation::ui::Screen;
 
 /// `GET /api/v1/games`.
 pub(crate) async fn games(State(state): State<Shared>) -> Json<GamesView> {
-    Json(state.service.games().await)
+    Json(state.service.game_libraries().await)
 }
 
 /// `GET /api/v1/games/ui`.
@@ -22,5 +22,5 @@ pub(crate) async fn games_ui(
 ) -> Json<Screen> {
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
-    Json(games_screen(&texts, &state.service.games().await))
+    Json(games_screen(&texts, &state.service.game_libraries().await))
 }

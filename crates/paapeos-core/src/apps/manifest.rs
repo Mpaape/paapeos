@@ -156,6 +156,11 @@ pub struct AppInfo {
     /// Its authors' names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    /// Who sees it (ADR 22): `viewer` when absent. An app for the
+    /// household says `member`; who is not in its audience finds it in no
+    /// section, no search and no screen.
+    #[serde(default)]
+    pub audience: crate::model::Audience,
 }
 
 /// `[entry]`: how the core reaches the app — the service it talks to.
@@ -320,6 +325,9 @@ pub enum ParamKind {
     Boolean,
     /// One of `choices`.
     Choice,
+    /// A JSON object, described by its schema. Only the native actions of
+    /// the catalog take one (ADR 23); refused in a manifest.
+    Object,
     /// One this build does not know, read from a newer server; refused in
     /// a manifest.
     #[serde(other)]
@@ -408,10 +416,18 @@ pub struct ActionDeclaration {
     /// Its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
+    /// Who sees it (ADR 22): `operator` when absent. It only narrows: an
+    /// action is only ever carried out for an operator ([`Self::role`]).
+    #[serde(default = "operators")]
+    pub audience: crate::model::Audience,
+}
+
+fn operators() -> crate::model::Audience {
+    crate::model::Audience::Operator
 }
 
 /// How serious an event is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// Worth knowing.
@@ -951,7 +967,7 @@ impl Manifest {
             if let Some(param) = action
                 .params
                 .iter()
-                .position(|p| p.kind == ParamKind::Unknown)
+                .position(|p| matches!(p.kind, ParamKind::Unknown | ParamKind::Object))
             {
                 return unknown(format!("actions[{index}].params[{param}].type"));
             }
@@ -1107,6 +1123,12 @@ impl Manifest {
                     ManifestRule::OneOf("a capability of this build (see GET /api/v1/adapters)"),
                 ));
             }
+        }
+        if let Some(index) = permissions.reads.iter().position(|c| !c.grantable()) {
+            return Err(ManifestError::new(
+                format!("permissions.reads[{index}]"),
+                ManifestRule::OneOf("a capability an app may read; a person's photos are theirs"),
+            ));
         }
         let kind = self.entry.kind();
         if !matches!(self.entry, Entry::Native { .. }) && !permissions.provides.is_empty() {

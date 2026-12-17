@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod artifacts;
 mod comms;
 mod memory;
 mod platform;
@@ -8,6 +9,7 @@ mod redb_store;
 mod settings;
 mod study;
 
+pub use artifacts::{DirArtifacts, MemoryArtifacts};
 pub use memory::{MemoryStore, MEMORY_AUDIT_LIMIT};
 pub use redb_store::RedbStore;
 pub use settings::StateSettings;
@@ -45,6 +47,9 @@ pub struct Stores {
     pub outbox: Arc<dyn OutboxStore>,
     /// Study decks and cards, per person (ADR 26).
     pub study: Arc<dyn paapeos_core::study::StudyStore>,
+    /// The pool's artifacts (ADR 29): a directory beside the state file
+    /// (`<path>.artifacts`), or memory.
+    pub artifacts: Arc<dyn paapeos_core::pool::ArtifactStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
@@ -65,6 +70,7 @@ impl Stores {
     >(
         store: T,
         persistent: bool,
+        artifacts: Arc<dyn paapeos_core::pool::ArtifactStore>,
     ) -> Stores {
         let store = Arc::new(store);
         Stores {
@@ -78,6 +84,7 @@ impl Stores {
             notifications: store.clone(),
             outbox: store.clone(),
             study: store,
+            artifacts,
             persistent,
         }
     }
@@ -96,8 +103,20 @@ fn next_version(expected: Option<u64>) -> u64 {
 /// When the file cannot be created or opened, or is not a redb database.
 pub fn open(settings: &StateSettings) -> ProviderResult<Stores> {
     match &settings.path {
-        Some(path) => Ok(Stores::of(RedbStore::open(path)?, true)),
-        None => Ok(Stores::of(MemoryStore::default(), false)),
+        Some(path) => {
+            let mut root = path.clone().into_os_string();
+            root.push(".artifacts");
+            Ok(Stores::of(
+                RedbStore::open(path)?,
+                true,
+                Arc::new(DirArtifacts::new(root.into())),
+            ))
+        }
+        None => Ok(Stores::of(
+            MemoryStore::default(),
+            false,
+            Arc::new(MemoryArtifacts::default()),
+        )),
     }
 }
 
@@ -134,11 +153,15 @@ pub(crate) mod contract {
 
     pub(crate) fn event(actor: &str, outcome: AuditOutcome) -> AuditEvent {
         AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: "2026-01-01T00:00:00Z".to_string(),
             actor: actor.to_string(),
             action: "workload.restart".to_string(),
             target: "Deployment web/site".to_string(),
             outcome,
+            operation: None,
         }
     }
 
@@ -176,6 +199,15 @@ pub(crate) mod contract {
         assert_eq!(recent[1].outcome, AuditOutcome::Succeeded);
         assert_eq!(log.recent(100).await.unwrap().len(), 3);
         assert!(log.recent(0).await.unwrap().is_empty());
+        // Every event gets an id when written, larger for a later one.
+        let ids: Vec<u64> = log
+            .recent(100)
+            .await
+            .unwrap()
+            .iter()
+            .map(|event| event.id.parse().expect("a number"))
+            .collect();
+        assert!(ids.windows(2).all(|pair| pair[0] > pair[1]), "{ids:?}");
     }
 
     pub(crate) async fn history(history: &dyn HealthHistory) {

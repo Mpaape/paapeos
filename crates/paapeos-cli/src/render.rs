@@ -476,6 +476,15 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
                     }
                 }
             }
+            Block::Secret {
+                title, note, text, ..
+            } => {
+                heading(title, &mut out);
+                out.push(Line::of(clean(note), Role::Warn));
+                for line in text.lines() {
+                    out.push(Line::of(format!("    {}", clean(line)), Role::Code));
+                }
+            }
             _ => {}
         }
         if separated && out.len() == before {

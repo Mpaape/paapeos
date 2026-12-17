@@ -73,6 +73,25 @@ pub enum ClientError {
         /// The server's refusal.
         refusal: paapeos_core::api::comms::CommsRefusal,
     },
+    /// The action catalog refused the call, with its error envelope
+    /// (`kind`, `message`, `hint`, `retry_after`, `needs`, `docs`).
+    #[error("{}: {}", body.kind.slug(), body.message)]
+    Action {
+        /// The HTTP status code.
+        status: u16,
+        /// The envelope.
+        body: Box<paapeos_core::api::actions::ErrorBody>,
+    },
+    /// The server speaks another major version of the contract, serves
+    /// only newer clients, or lacks a feature this call needs (ADR 21).
+    /// Upgrade the client, or the server, as the reason says.
+    #[error("incompatible with the server: {reason}")]
+    Incompatible {
+        /// The server's version, as it announced it.
+        server: String,
+        /// What does not match, as a sentence.
+        reason: String,
+    },
     /// The MCP endpoint answered with a JSON-RPC error.
     #[error("MCP error {code}: {message}")]
     Mcp {
@@ -86,7 +105,8 @@ pub enum ClientError {
 impl ClientError {
     /// A short, stable name for the kind of error, for `--json` output and
     /// exit codes: `config`, `unreachable`, `timeout`, `unauthorized`,
-    /// `forbidden`, `not_found`, `status`, `decode`, `refused` or `mcp`.
+    /// `forbidden`, `not_found`, `status`, `decode`, `refused`,
+    /// `incompatible` or `mcp`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -101,7 +121,18 @@ impl ClientError {
             ClientError::Refused { .. }
             | ClientError::AppRefused { .. }
             | ClientError::CommsRefused { .. } => "refused",
+            ClientError::Action { .. } => "action",
+            ClientError::Incompatible { .. } => "incompatible",
             ClientError::Mcp { .. } => "mcp",
+        }
+    }
+
+    /// The action catalog's error envelope, when the call was one of its.
+    #[must_use]
+    pub fn envelope(&self) -> Option<&paapeos_core::api::actions::ErrorBody> {
+        match self {
+            ClientError::Action { body, .. } => Some(body),
+            _ => None,
         }
     }
 
@@ -119,6 +150,16 @@ impl ClientError {
     /// (`{"kind": ..., "message": ...}`) gives [`ClientError::Refused`]
     /// whatever the status, because its kind says more than the status.
     pub(crate) fn from_status(status: u16, path: &str, body: &str) -> ClientError {
+        let about_actions = path.contains("api/v1/operations/")
+            || (path.contains("api/v1/actions") && !path.ends_with("actions/restart"));
+        if about_actions {
+            if let Ok(body) = serde_json::from_str::<paapeos_core::api::actions::ErrorBody>(body) {
+                return ClientError::Action {
+                    status,
+                    body: Box::new(body),
+                };
+            }
+        }
         if path.contains("/comms/") {
             if let Ok(refusal) =
                 serde_json::from_str::<paapeos_core::api::comms::CommsRefusal>(body)
@@ -208,6 +249,18 @@ mod tests {
         let newer = ClientError::from_status(429, "/x", r#"{"kind": "slow_down", "message": "m"}"#);
         assert_eq!(newer.refusal(), Some(PoolRefusalKind::Unknown));
         assert_eq!(ClientError::Unauthorized("x".into()).refusal(), None);
+    }
+
+    #[test]
+    fn a_refusal_of_the_catalog_keeps_its_envelope() {
+        let body = r#"{"kind": "too_many", "message": "slow down", "hint": "wait", "retry_after": 30, "error": "slow down"}"#;
+        let error = ClientError::from_status(429, "api/v1/actions/restart_workload", body);
+        let envelope = error.envelope().expect("an envelope");
+        assert_eq!(envelope.retry_after, Some(30));
+        assert_eq!(error.kind(), "action");
+        assert_eq!(error.to_string(), "too_many: slow down");
+        let legacy = ClientError::from_status(403, "api/v1/actions/restart", r#"{"error":"no"}"#);
+        assert_eq!(legacy, ClientError::Forbidden("no".into()));
     }
 
     #[test]

@@ -144,9 +144,21 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 Only the alerts firing now, by severity. `--json` prints the `alerts` section of `/api/v1/monitoring`.
 
-### `paapeos audit [--limit N]`
+### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
-The audit log, newest first: who did what, to what, when, and how it ended (50 events by default; the server allows at most 1000). `--json`: `/api/v1/audit`.
+The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
+
+### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reason TEXT]`
+
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+
+### `paapeos agents list`
+
+Every credential of a program: id, name and role, kind, who issued it, when it ends. Never a token. Operators only. `--json`: `GET /api/v1/credentials`.
+
+### `paapeos agents revoke <id> [--reason TEXT]`
+
+Revokes a credential: the program's next request is refused, without a restart. Audited, with the reason given. Exit code 4 for no such credential. `--json`: `DELETE /api/v1/credentials/{id}`.
 
 ### `paapeos history <service> [--limit N]`
 
@@ -172,6 +184,14 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
 
+### `paapeos schema`
+
+The JSON Schema (draft 2020-12) of the public JSON types: screens and their blocks, events, sections, the error envelope. Always JSON. The server must announce the `schema` feature; an older one is reported as incompatible (exit code 1, `--json` kind `incompatible`) instead of answering 404. See [compatibility](compatibility.md).
+
+### `paapeos docs [<page>]`
+
+The reference pages, compiled into this program: no server, no token. Without a page, their slugs and titles; with one, its Markdown, such as `paapeos docs compatibility`. A server serves the same pages at `/api/v1/docs/{slug}` and as MCP resources. Exit code 2 for a page that does not exist. `--json`: `{"pages": [{"slug", "title"}]}`, or `{"slug", "title", "text"}`.
+
 ### `paapeos ping`
 
 The liveness probe (`/healthz`), which needs no token. Use it to check the address and the certificate.
@@ -192,6 +212,43 @@ paapeos call restart_workload '{"namespace":"web","kind":"Deployment","name":"si
 ```
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
+
+### `paapeos actions [list|run|operation]`
+
+The [action catalog](api.md#action-catalog) of the server: every action it
+offers now, native and granted to apps, from the server itself, so an action
+created tomorrow runs with this build.
+
+```sh
+paapeos actions                                   # the list: id, role, what it takes
+paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
+paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
+paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
+```
+
+- `run <id> [NAME=VALUE]...` reads each value by the type the catalog gives
+  it (a whole number, `true` or `false`, JSON for a structured value, text);
+  `--arguments` takes them as one JSON object first. An action with a
+  confirmation question asks it `[y/N]`; `--yes` (`-y`) skips it, and
+  without a terminal it is required.
+- `--dry-run` only checks and says what would happen, for the actions that
+  can (`restart_workload`, and `pool_submit`, which names the machine the
+  scheduler would choose); nothing changes and nothing is recorded.
+- `--idempotency-key KEY` runs the action once however often the command is
+  sent again with the same key: the second time prints the first
+  operation.
+- `--wait` asks for the operation until it ends: a restart ends when every
+  replica is ready again. `operation <id>` prints where one of your
+  operations stands.
+
+It prints the operation (`op-... restart_workload: running · ...`), or the
+operation as JSON with `--json`. An operation that failed, was refused or
+ended uncertain exits with code 6. A refusal prints `kind: message` and the
+hint on standard error; with `--json` it prints `{"error": {...}}`, the
+[error envelope](errors.md) as the server sent it. Its exit code follows
+the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
+`not_found` and `unknown_action`, 1 for `unavailable`, 6 for the others.
 
 ### `paapeos login [--device | --prompt]`
 
@@ -239,7 +296,7 @@ The machine pool: machines of any architecture and system that joined to run tas
 - `paapeos pool label <id> KEY=VALUE... KEY-...`: sets or removes operator labels; the others stay. The server refuses `self.*` keys, which only the machine sets.
 - `paapeos pool remove <id> [--yes]`: removes the machine and revokes its credential. What it had reserved goes back to the queue, since it never ran; what it was running becomes uncertain and follows its lease, after which a task whose policy is `never` waits for an operator. The machine may join again with a new token. Asks `[y/N]` first, like `restart`; `--json` prints the machine and the attempts left uncertain.
 
-### `paapeos tasks [list|run|show|logs|cancel|retry]`
+### `paapeos tasks [list|run|show|logs|artifacts|cancel|retry]`
 
 Tasks of the machine pool. A task says what it needs; it never names a machine. The scheduler places it on a machine that has the room, the architecture, the system, the GPUs, the labels and the runner it asks for, and that can enforce its limits when it asks for isolation. Step by step: [run a task](../how-to/run-a-task.md) and [build with the pool](../how-to/build-with-the-pool.md); how the scheduler decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
 
@@ -257,6 +314,7 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
   ```
 - `paapeos tasks show <id>`: what it runs and needs, its policy, its current attempt, why it waits or why it ended, every attempt (machine, state, exit code, score), and what the scheduler thought of every machine at the last placement: the parts of each score (slack, spread, GPU, locality) or why the machine was left out. Sensitive values show as `[redacted]`. `--json`: `/api/v1/tasks/{id}`.
 - `paapeos tasks logs <id> [--follow]`: its output, attempt by attempt, with the agent's own lines marked `[agent]`. The server keeps a bounded amount of it per task, and redacts the sensitive values it knows of on a best-effort basis; control characters are removed before printing. `--follow` (`-f`) waits for more until the task ends or waits for an operator, and exits like `tasks run --follow`. `--json`: `{"chunks", "next"}`, or, with `--follow`, one JSON object per chunk.
+- `paapeos tasks artifacts <id> [GENERATION/NAME] [--out FILE]`: the files the task's attempts left ([ADR 29](../adr/0029-studio.md)), with their size and SHA-256; with a file, saves it (to its own name here, or `--out`).
 - `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
 
 ### `paapeos app [list|show|install|update|remove|enable|disable|screen|run|search]`
@@ -273,6 +331,14 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 - `paapeos app search <query>`: asks every app that offers search; the apps that could not answer are listed after the results.
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
+
+### `paapeos app [new|validate|check]`
+
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+
+- `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
+- `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
+- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 
 ### `paapeos sections [<id>]`
 
@@ -335,6 +401,34 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms send --to <user|address> --subject TEXT (--text TEXT | --text-file FILE) [--kind KIND] [--priority PRIORITY] [--html-file FILE] [--dedup-key KEY] [--yes]`: a message routed by the server's `[comms]` routes. `KIND` is `alert`, `notice` (the default), `transactional` or `digest`; `PRIORITY` is `low`, `normal` (the default), `high` or `urgent`. Asks first.
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
+
+### `paapeos studio [photos|thumbnail|images|generate|image|videos|video|games|build]`
+
+The Studio, where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). `paapeos studio` alone shows what each part holds; the terminal interface has it as the **studio** tab. `--json` prints the data as the server sent it.
+
+- `paapeos studio photos [--search TEXT]`: your own photo libraries: how many photos and videos, the newest, the albums; with `--search`, what matches. Only yours: a library is shown only to the person its service names, never to anyone else, operators included.
+- `paapeos studio thumbnail <service> <id> --out FILE`: writes the thumbnail of one of your own photos to `FILE`.
+- `paapeos studio images`: the image generators, what they are making, their jobs and the workflows the operator offers, with the parameters each takes.
+- `paapeos studio generate <workflow> --prompt TEXT [--negative TEXT] [--seed N] [--width PX] [--height PX] [--steps N] [--model NAME]`: runs a workflow; only the parameters its slots take are accepted. Operator token only, audited without the prompt. paapeOS adds no content filter.
+- `paapeos studio image <service> <job> [--index N] [--out FILE]`: where a job stands; with `--out`, writes its image `N` (from 0).
+- `paapeos studio videos`: the video presets the operator declared, and the newest jobs with their state, progress, who started them and the files they left.
+- `paapeos studio video <preset> --bundle SHA256 --file PATH [--start S --end S | --at S]`: applies a preset to a file of a bundle of the pool (times in seconds, for a cut or a thumbnail). A task of the machine pool, placed by the scheduler: operator token only, audited. Its output with `paapeos tasks logs`, its result with `paapeos tasks artifacts`.
+- `paapeos studio games`: the game projects the operator declared, each with its engine, its exports and its newest builds: who started each, how it stands and the files it left.
+- `paapeos studio build <project> --export NAME --commit SHA`: builds a project at a commit (its full id, `git rev-parse HEAD`) with one of the exports it lists. A task of the machine pool: operator token only, audited. Its log with `paapeos tasks logs`, its build with `paapeos tasks artifacts`.
+
+### `paapeos net [filter|queries|pause|resume|add-record|remove-record|allow|block|unlist|access|enrol|revoke|firewall]`
+
+The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SOURCE` and `ID` are a service's id from `[[services]]`. Reading needs a viewer's token (or none in open mode); every action needs an operator's, asks first (`--yes` skips the question), is audited and limited like a restart.
+
+- `paapeos net filter <id>`: one DNS filter: whether it blocks, its counts, the names it blocks most, its local records, its allow and block lists and its DHCP leases.
+- `paapeos net queries <id> [--limit N]`: what each device asked for. Operators only, and only when the server has `[network] query_log = true`; the read is audited. Off by default.
+- `paapeos net pause <source> <minutes>` and `paapeos net resume <source>`: stop blocking for 1 to 1440 minutes (it comes back by itself), or block again now.
+- `paapeos net add-record <source> <name> <address>` and `paapeos net remove-record <source> <name> <address>`: a name the filter answers with an address of the lab.
+- `paapeos net allow <source> <name>`, `paapeos net block <source> <name>` and `paapeos net unlist <source> <name>`: a name never blocked, always blocked, or back to what the lists say.
+- `paapeos net access <id>`: a way in from outside: whether it can work from outside (and why not: a private address, carrier-grade NAT...) and its devices with their peer ids.
+- `paapeos net enrol <source> <device>`: lets a new device in. Refused unless the server has `[network] remote_access = true`. Prints the device's configuration (a WireGuard file, or a `tailscale up` command with a single-use key) once; paapeOS keeps no copy, so save it or scan it then. The web page shows the same as a QR code.
+- `paapeos net revoke <source> <peer>`: takes a device out. Always allowed.
+- `paapeos net firewall <id>`: a firewall, read only: what is open to the outside, its certificates and its rules. paapeOS changes no firewall.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 

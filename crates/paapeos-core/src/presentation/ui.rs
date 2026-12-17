@@ -60,7 +60,7 @@ use crate::pool::{MachineId, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// Everything one module shows, in one language.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Screen {
     /// The module this is the screen of.
     pub module: Module,
@@ -71,7 +71,7 @@ pub struct Screen {
 }
 
 /// One piece of a screen. A block with an empty `title` has no heading.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Block {
@@ -148,6 +148,20 @@ pub enum Block {
         /// The lines, oldest first.
         lines: Vec<LogLine>,
     },
+    /// Something shown once and never kept, such as a new device's
+    /// configuration with its private key. A front end shows the text,
+    /// offers to copy it, draws it as a QR code when `qr` is set, and never
+    /// stores it (no cache, no history).
+    Secret {
+        /// The heading.
+        title: String,
+        /// A sentence that says what it is and that it is shown once.
+        note: String,
+        /// The text itself.
+        text: String,
+        /// Whether a phone may read it as a QR code.
+        qr: bool,
+    },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
     /// nothing. The kernel never builds one.
@@ -156,7 +170,7 @@ pub enum Block {
 }
 
 /// A number and what it counts, as in "3 machines".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Fact {
     /// The number, already formatted.
     pub value: String,
@@ -165,7 +179,7 @@ pub struct Fact {
 }
 
 /// The heading of a table column.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Column {
     /// The heading text.
     pub label: String,
@@ -194,7 +208,7 @@ impl Column {
 }
 
 /// One cell of a table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Cell {
@@ -274,7 +288,7 @@ pub enum Cell {
 
 /// An action a [`Cell::Command`] asks for. Each front end knows how to send
 /// it (the web pages post a form, a native client calls the JSON API).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Command {
@@ -312,11 +326,55 @@ pub enum Command {
         /// `true` to drain it, `false` to let it take work again.
         drain: bool,
     },
+    /// An action on a network service, complete as it is (ADR 28). The
+    /// button's confirmation is the person's confirmation.
+    Network {
+        /// The action.
+        act: crate::network::NetworkAction,
+    },
+    /// A form of a network service; its fields complete the action.
+    NetworkForm {
+        /// The service's id.
+        source: String,
+        /// Which form.
+        form: crate::network::action::NetworkForm,
+    },
+    /// Run an action of the catalog (`GET /api/v1/actions`) by its id,
+    /// with these arguments and a form's fields (ADR 23). Every action a
+    /// server offers tomorrow reaches a front end built today this way.
+    Call {
+        /// The action's id; `id` in JSON, since `action` names the command.
+        #[serde(rename = "id")]
+        action: String,
+        /// Arguments fixed by the screen; a form's fields are added.
+        #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+        arguments: serde_json::Map<String, serde_json::Value>,
+    },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
     /// one.
     #[serde(other)]
     Unknown,
+}
+
+impl Command {
+    /// The id of the action of the catalog this command runs (ADR 23):
+    /// every command is one, so a test checks that each has a spec.
+    /// `None` for one this build does not know.
+    #[must_use]
+    pub fn action_id(&self) -> Option<&str> {
+        match self {
+            Command::RestartWorkload { .. } => Some("restart_workload"),
+            Command::CreateEnrolment => Some("pool_enrol"),
+            Command::SubmitTask => Some("pool_submit"),
+            Command::CancelTask { .. } => Some("pool_cancel"),
+            Command::RetryTask { .. } => Some("pool_retry"),
+            Command::DrainMachine { .. } => Some("pool_drain"),
+            Command::Network { .. } | Command::NetworkForm { .. } => Some("network_act"),
+            Command::Call { action, .. } => Some(action),
+            Command::Unknown => None,
+        }
+    }
 }
 
 impl Cell {
@@ -364,7 +422,7 @@ impl Cell {
 }
 
 /// How the cards of a [`Block::Cards`] look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CardStyle {
@@ -381,7 +439,7 @@ pub enum CardStyle {
 }
 
 /// One card. Only the title is required; a front end leaves out what is `None`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Card {
     /// What the card is about.
     pub title: String,
@@ -412,7 +470,7 @@ pub struct Card {
 }
 
 /// A state with its name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Status {
     /// The state.
     pub health: Health,
@@ -421,7 +479,7 @@ pub struct Status {
 }
 
 /// A bar in a card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Meter {
     /// What the bar measures.
     pub label: String,
@@ -430,7 +488,7 @@ pub struct Meter {
 }
 
 /// A button: something a person can open from a card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Action {
     /// The button's text.
     pub label: String,
@@ -441,7 +499,7 @@ pub struct Action {
 /// A place inside paapeOS that a [`Cell::Open`] or a [`Card`] leads to.
 /// Each front end turns it into its own kind of link (a page, a panel of a
 /// terminal); the kernel never writes a route.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Target {
@@ -459,14 +517,48 @@ pub enum Target {
     TaskForm,
     /// The form that creates an enrolment token for a machine.
     EnrolmentForm,
+    /// One part of the Studio (ADR 29): its own screen, with its details.
+    Studio {
+        /// The part.
+        part: crate::studio::StudioPart,
+    },
+    /// One DNS filter in detail, with its lists and forms (ADR 28).
+    NetworkFilter {
+        /// The filter's service id.
+        source: String,
+    },
+    /// One way into the lab from outside: its devices, whether it can
+    /// work, and enrolling (ADR 28).
+    NetworkAccess {
+        /// The service id.
+        source: String,
+    },
+    /// One firewall, read only: what is open to the outside, its rules,
+    /// forwards, leases and certificates (ADR 28).
+    NetworkFirewall {
+        /// The service id.
+        source: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]
     Unknown,
 }
 
+impl Target {
+    /// Who may open it (ADR 22): a module's audience; viewers for the
+    /// pool's task and forms, and for a place this build does not know.
+    #[must_use]
+    pub fn audience(&self) -> crate::model::Audience {
+        match self {
+            Target::Module { module } => module.audience(),
+            _ => crate::model::Audience::Viewer,
+        }
+    }
+}
+
 /// One field of a [`Block::Form`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Field {
     /// The name it is sent under. `command` and `csrf` are never used.
     pub name: String,
@@ -505,7 +597,7 @@ impl Field {
 }
 
 /// What kind of value a [`Field`] takes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FieldKind {
@@ -534,7 +626,7 @@ pub enum FieldKind {
 }
 
 /// One of the values of a [`FieldKind::Choice`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Choice {
     /// What is sent.
     pub value: String,
@@ -554,7 +646,7 @@ impl Choice {
 }
 
 /// One line of a [`Block::Log`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogLine {
     /// Where it came from.
     pub stream: Stream,
@@ -563,7 +655,7 @@ pub struct LogLine {
 }
 
 /// Where a [`LogLine`] came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Stream {
@@ -580,7 +672,7 @@ pub enum Stream {
 }
 
 /// What a [`Block::Notice`] stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Tone {

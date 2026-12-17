@@ -6,7 +6,9 @@ manifest, its screens, its events and its search results, and asks it to
 carry out actions it has already checked and audited. This guide builds
 one step by step. The contract is the
 [app manifest and protocol reference](../reference/app-manifest.md); why it
-works this way is [ADR 14](../adr/0014-app-protocol.md).
+works this way is [ADR 14](../adr/0014-app-protocol.md). In Rust, the
+app SDK does steps 1 to 5 for you: see
+[write an app from zero](write-an-app-from-zero.md).
 
 ## 1. Serve the manifest
 

@@ -27,7 +27,9 @@ use std::collections::HashMap;
 pub mod games;
 pub mod home;
 pub mod messages;
+pub mod network;
 pub mod pool;
+pub mod studio;
 pub mod study;
 
 /// Who a screen is written for: the language, and what this installation is.
@@ -1857,6 +1859,9 @@ mod tests {
                         dns: Section::<Dns>::NotConfigured,
                         load_balancers: Section::NotConfigured,
                         ingresses: Section::NotConfigured,
+                        filters: Vec::new(),
+                        access: Vec::new(),
+                        firewalls: Vec::new(),
                     },
                 ),
                 infra(
@@ -2228,6 +2233,9 @@ mod tests {
                         ports: vec!["53/UDP".to_string()],
                     }]),
                     ingresses: Section::Failed("kubernetes: HTTP 403".into()),
+                    filters: Vec::new(),
+                    access: Vec::new(),
+                    firewalls: Vec::new(),
                 },
             )
         });

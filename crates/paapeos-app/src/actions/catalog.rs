@@ -1,0 +1,592 @@
+//! The native actions of the catalog, and the apps' granted ones.
+
+use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
+use paapeos_core::apps::{InstalledApp, ParamKind};
+use paapeos_core::model::Role;
+use serde_json::json;
+
+/// Restart a workload.
+pub const RESTART: &str = "restart_workload";
+/// Create a token for a machine to join the pool.
+pub const POOL_ENROL: &str = "pool_enrol";
+/// Submit a task to the pool.
+pub const POOL_SUBMIT: &str = "pool_submit";
+/// Cancel a task.
+pub const POOL_CANCEL: &str = "pool_cancel";
+/// Run again a task whose last attempt is uncertain.
+pub const POOL_RETRY: &str = "pool_retry";
+/// Drain a machine, or let it take work again.
+pub const POOL_DRAIN: &str = "pool_drain";
+/// Install an app.
+pub const APP_INSTALL: &str = "app_install";
+/// Update an app.
+pub const APP_UPDATE: &str = "app_update";
+/// Remove an app.
+pub const APP_REMOVE: &str = "app_remove";
+/// Enable an app.
+pub const APP_ENABLE: &str = "app_enable";
+/// Disable an app.
+pub const APP_DISABLE: &str = "app_disable";
+/// Send a message.
+pub const COMMS_SEND: &str = "comms_send";
+/// Send a test message.
+pub const COMMS_TEST: &str = "comms_test";
+/// Send a delivery again.
+pub const COMMS_RETRY: &str = "comms_retry";
+/// Act on a network service.
+pub const NETWORK_ACT: &str = "network_act";
+/// Run a workflow of an image generator.
+pub const STUDIO_IMAGE: &str = "studio_image_generate";
+/// Apply a video preset to a source.
+pub const STUDIO_VIDEO: &str = "studio_video_submit";
+/// Build a game project.
+pub const STUDIO_BUILD: &str = "studio_build";
+/// Act on a device of the smart home.
+pub const HOME_ACT: &str = "home_act";
+/// Mark a conversation of the caller's inbox read.
+pub const MESSAGES_READ: &str = "messages_read";
+/// Reply in a conversation of the caller's inbox.
+pub const MESSAGES_REPLY: &str = "messages_reply";
+/// Make a study deck.
+pub const STUDY_NEW_DECK: &str = "study_new_deck";
+/// Add a study card.
+pub const STUDY_ADD: &str = "study_add";
+/// Answer a study card.
+pub const STUDY_REVIEW: &str = "study_review";
+/// Remove a study deck.
+pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
+/// Remove a study card.
+pub const STUDY_DELETE_CARD: &str = "study_delete_card";
+/// Mark the caller's notifications read.
+pub const NOTIFICATIONS_READ: &str = "notifications_read";
+
+fn text(name: &str, max: u32, description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::String, description);
+    param.max_length = Some(max);
+    param
+}
+
+fn number(name: &str, description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::Integer, description);
+    param.minimum = Some(1);
+    param
+}
+
+/// A whole number from `least`, for a size, a seed or a time.
+fn from(least: i64, name: &str, description: &str) -> ActionParam {
+    let mut param = number(name, description);
+    param.minimum = Some(least);
+    param
+}
+
+fn choice(name: &str, choices: &[&str], description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::Choice, description);
+    param.choices = choices.iter().map(|c| (*c).to_string()).collect();
+    param
+}
+
+fn object(name: &str, schema: serde_json::Value, description: &str) -> ActionParam {
+    let mut param = ActionParam::new(name, ParamKind::Object, description);
+    param.schema = Some(schema);
+    param
+}
+
+fn grants() -> ActionParam {
+    object(
+        "grants",
+        json!({
+            "type": "object",
+            "properties": {
+                "reads": { "type": "array", "items": { "type": "string" } },
+                "actions": { "type": "array", "items": { "type": "string" } },
+                "notify": { "type": "boolean" },
+            },
+            "additionalProperties": false,
+        }),
+        "What the operator grants: nothing when absent",
+    )
+    .optional()
+}
+
+fn recipient() -> ActionParam {
+    object(
+        "recipient",
+        json!({
+            "type": "object",
+            "properties": { "user": { "type": "string" }, "address": { "type": "string" } },
+            "additionalProperties": false,
+        }),
+        "{\"user\": name} or {\"address\": e-mail address}",
+    )
+}
+
+struct Native {
+    id: &'static str,
+    title: &'static str,
+    description: &'static str,
+    role: Role,
+    confirm: Option<&'static str>,
+    destructive: bool,
+    dry_run: bool,
+    follows: bool,
+    params: Vec<ActionParam>,
+}
+
+impl Native {
+    fn operator(id: &'static str, title: &'static str, description: &'static str) -> Native {
+        Native {
+            id,
+            title,
+            description,
+            role: Role::Operator,
+            confirm: None,
+            destructive: false,
+            dry_run: false,
+            follows: false,
+            params: Vec::new(),
+        }
+    }
+
+    /// An action on the caller's own things: any person's.
+    fn own(id: &'static str, title: &'static str, description: &'static str) -> Native {
+        Native {
+            role: Role::Viewer,
+            ..Native::operator(id, title, description)
+        }
+    }
+
+    fn spec(self) -> ActionSpec {
+        ActionSpec {
+            id: self.id.to_string(),
+            title: self.title.to_string(),
+            description: self.description.to_string(),
+            params: self.params,
+            role: self.role,
+            confirm: self.confirm.map(str::to_string),
+            destructive: self.destructive,
+            dry_run: self.dry_run,
+            follows: self.follows,
+            source: ActionSource::Native,
+        }
+    }
+}
+
+/// Every native action, in a stable order.
+#[must_use]
+pub fn native() -> Vec<ActionSpec> {
+    let id = || text("id", 32, "The app's id");
+    vec![
+        Native {
+            confirm: Some("Restart {kind} {namespace}/{name}? Every replica is replaced, one at a time."),
+            destructive: true,
+            dry_run: true,
+            follows: true,
+            params: vec![
+                // The use case checks the names and audits a bad one: no limit here.
+                ActionParam::new("namespace", ParamKind::String, "The workload's namespace"),
+                choice("kind", &["Deployment", "StatefulSet", "DaemonSet"], "The workload's kind"),
+                ActionParam::new("name", ParamKind::String, "The workload's name"),
+            ],
+            ..Native::operator(
+                RESTART,
+                "Restart a workload",
+                "Rolling restart of a cluster workload: every replica is replaced, one at a time. Only namespaces the owner allowed; audited. The operation succeeds once every replica is ready again.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("ttl_seconds", "How long the token can be used").optional(),
+                text("note", 128, "What the token is for").optional(),
+                number("machine", "Join again as this machine").optional(),
+            ],
+            ..Native::operator(
+                POOL_ENROL,
+                "Create an enrolment token",
+                "A single-use token for a machine to join the pool; answered once. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                text("name", 64, "The task's name"),
+                text("kind", 64, "What kind of work it is"),
+                text("profile", 64, "The [pool.profiles] entry it runs under"),
+                object("spec", json!({ "type": "object" }), "What it runs: a command or an image, as POST /api/v1/tasks takes it"),
+                object("inputs", json!({ "type": "array" }), "What it needs before it runs").optional(),
+                object("requirements", json!({ "type": "object" }), "What it needs from the machine").optional(),
+                choice("retry", &["never", "idempotent"], "Whether it may run again on its own").optional(),
+                number("max_attempts", "How many attempts may start").optional(),
+                choice("priority", &["interactive", "normal", "batch"], "How soon it should run").optional(),
+            ],
+            ..Native::operator(
+                POOL_SUBMIT,
+                "Submit a task",
+                "Submit a task to the machine pool; the scheduler chooses the machine. dry_run answers the machine it would choose now and why, storing nothing. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Cancel task {task}?"),
+            params: vec![number("task", "The task")],
+            ..Native::operator(
+                POOL_CANCEL,
+                "Cancel a task",
+                "Cancel a task. One that runs stops when its machine confirms. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Run task {task} again? Its last attempt may have run, so it may run twice."),
+            params: vec![number("task", "The task")],
+            ..Native::operator(
+                POOL_RETRY,
+                "Retry a task",
+                "Run again a task whose last attempt's outcome is not known; it may then have run twice. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("machine", "The machine"),
+                ActionParam::new("drain", ParamKind::Boolean, "true to drain it, false to let it take work again"),
+            ],
+            ..Native::operator(
+                POOL_DRAIN,
+                "Drain a machine",
+                "Drain a machine of the pool (it finishes what it runs and takes nothing new), or let it take work again. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("endpoint", 512, "The address of an http app").optional(),
+                text("manifest", 65_536, "The manifest of a link or native app, as TOML").optional(),
+                grants(),
+                text("service", 64, "For a native app: the [[services]] id it talks to").optional(),
+                ActionParam::new("disabled", ParamKind::Boolean, "Install it disabled").optional(),
+            ],
+            ..Native::operator(
+                APP_INSTALL,
+                "Install an app",
+                "Install an app: an http app from its address (endpoint), a link or native app from its manifest (TOML). Grants nothing that is not in grants. Audited. Answers the app's secret once.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                id(),
+                text("manifest", 65_536, "The newer manifest, as TOML").optional(),
+                grants(),
+            ],
+            ..Native::operator(
+                APP_UPDATE,
+                "Update an app",
+                "Update an app to a newer manifest (read again from an http app; given as TOML for the others), or change its grants. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove the app {id} and its manifests?"),
+            params: vec![id()],
+            ..Native::operator(APP_REMOVE, "Remove an app", "Remove an installed app and its manifests. Audited.")
+        }
+        .spec(),
+        Native {
+            params: vec![id()],
+            ..Native::operator(APP_ENABLE, "Enable an app", "Enable an installed app. Audited.")
+        }
+        .spec(),
+        Native {
+            params: vec![id()],
+            ..Native::operator(
+                APP_DISABLE,
+                "Disable an app",
+                "Disable an installed app: kept, but never contacted nor shown. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                choice("kind", &["alert", "notice", "transactional", "digest"], "The kind of message"),
+                choice("priority", &["low", "normal", "high", "urgent"], "How urgent").optional(),
+                recipient(),
+                text("subject", 200, "The subject"),
+                text("text", 65_536, "The text"),
+                text("html", 262_144, "The same as HTML").optional(),
+                text("dedup_key", 128, "Sends once per key").optional(),
+            ],
+            ..Native::operator(
+                COMMS_SEND,
+                "Send a message",
+                "Send a message through the communications layer; the owner's routes choose the channels by kind and priority. Use it only when the owner asked. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("channel", 64, "The channel"),
+                ActionParam {
+                    required: false,
+                    ..recipient()
+                },
+            ],
+            ..Native::operator(
+                COMMS_TEST,
+                "Send a test message",
+                "Send a test message through one channel, to a recipient or to the caller. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Send delivery {id} again? An uncertain one may then arrive twice."),
+            params: vec![number("id", "The delivery")],
+            ..Native::operator(
+                COMMS_RETRY,
+                "Send a delivery again",
+                "Send again a delivery that is dead or uncertain; an uncertain one may then arrive twice. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                object(
+                    "action",
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "action": { "type": "string", "enum": ["pause_filtering", "resume_filtering", "add_record", "remove_record", "list_name", "unlist_name", "revoke_peer"] },
+                            "source": { "type": "string" },
+                            "minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+                            "name": { "type": "string" },
+                            "answer": { "type": "string" },
+                            "list": { "type": "string", "enum": ["allow", "block"] },
+                            "peer": { "type": "string" },
+                        },
+                        "required": ["action", "source"],
+                        "additionalProperties": false,
+                    }),
+                    "{\"action\": \"pause_filtering\", \"source\", \"minutes\"} | resume_filtering {source} | add_record / remove_record {source, name, answer} | list_name {source, name, list: allow|block} | unlist_name {source, name} | revoke_peer {source, peer}",
+                ),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed to this exact action"),
+            ],
+            destructive: true,
+            ..Native::operator(
+                NETWORK_ACT,
+                "Act on a network service",
+                "Pause or resume filtering, add or remove a local record, allow, block or unlist a name, take a device out of a way in (revoke_peer). Never enrols a device: its key is shown once to a person, never kept nor given to an agent. Use it only when the owner asked, and set confirm only once they agreed. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("workflow", 64, "The workflow's id, as the image generators list it"),
+                text("prompt", 2000, "What to make"),
+                text("negative", 2000, "What to avoid").optional(),
+                from(0, "seed", "The same seed makes the same image again").optional(),
+                from(64, "width", "In pixels, a multiple of 8").optional(),
+                from(64, "height", "In pixels, a multiple of 8").optional(),
+                number("steps", "How many steps").optional(),
+                text("model", 256, "A model the generator lists").optional(),
+            ],
+            ..Native::operator(
+                STUDIO_IMAGE,
+                "Generate an image",
+                "Run one of the operator's workflows with typed parameters only; each workflow says which it takes. Answers the generator's service and the job's id: the operation succeeds once the generator took the job. Audited as studio.images.generate, without the prompt. paapeOS adds no content filter.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("preset", 64, "The preset's id, as the video jobs list it"),
+                object(
+                    "source",
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "bundle": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                            "file": { "type": "string" },
+                        },
+                        "required": ["bundle", "file"],
+                        "additionalProperties": false,
+                    }),
+                    "{\"bundle\": the SHA-256 of a bundle of the pool, \"file\": a file in it}",
+                ),
+                from(0, "start_ms", "For a cut: where it starts, in milliseconds").optional(),
+                from(0, "end_ms", "For a cut: where it ends, in milliseconds").optional(),
+                from(0, "at_ms", "For a thumbnail: the moment, in milliseconds").optional(),
+            ],
+            ..Native::operator(
+                STUDIO_VIDEO,
+                "Start a video job",
+                "Apply one of the operator's presets to a file of a bundle of the pool, never a command line. A task of the machine pool, under the Studio's profile: the scheduler chooses the machine. The operation succeeds once the task is accepted; follow it with tasks. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("project", 64, "The project's id, as the game projects list it"),
+                text("export", 128, "One of the project's exports"),
+                text("commit", 64, "The commit, by its full id"),
+            ],
+            ..Native::operator(
+                STUDIO_BUILD,
+                "Build a game project",
+                "Build a project at a commit with one of the exports it lists, never a command line. A task of the machine pool, under the Studio's profile: the scheduler chooses the machine. The operation succeeds once the task is accepted; follow it with tasks. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            params: vec![
+                text("device", 255, "The device's id, such as light.kitchen"),
+                choice("action", &["on", "off", "dim", "set_temperature", "run_scene"], "What to do"),
+                object("value", json!({ "type": "number" }), "The brightness from 1 to 100, or the temperature").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed to this exact action: what opens the house needs it").optional(),
+            ],
+            ..Native::operator(
+                HOME_ACT,
+                "Act on a smart-home device",
+                "Turn a device on or off, dim a light, set a thermostat or run a scene. Only devices the owner allowed in [home] allow; what opens the house (locks, alarms, doors, garage doors, windows) only by its exact id there, and with confirm: true, only when the owner asked for exactly that. Use it only when the owner asked. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("inbox", 64, "The inbox's id, as the caller's messages list it"),
+                text("conversation", 255, "The conversation's id"),
+                text("message", 255, "The newest message read; the conversation's newest when absent").optional(),
+            ],
+            ..Native::own(
+                MESSAGES_READ,
+                "Mark a conversation read",
+                "Mark a conversation of the caller's own inbox read, up to a message or its newest. Use it only when the person asked. Audited without content.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Send this reply as you?"),
+            params: vec![
+                text("inbox", 64, "The inbox's id, as the caller's messages list it"),
+                text("conversation", 255, "The conversation's id"),
+                text("text", 4000, "What to send"),
+            ],
+            ..Native::own(
+                MESSAGES_REPLY,
+                "Reply in a conversation",
+                "Send text as the caller, in a conversation of their own inbox. Refused in an encrypted conversation. Send only what the person asked to send. Audited without the text.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("name", 100, "The deck's name")],
+            ..Native::own(STUDY_NEW_DECK, "Make a study deck", "Make a study deck for the caller.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("deck", "The deck, one of the caller's"),
+                text("front", 2000, "What is asked"),
+                text("back", 2000, "The answer"),
+            ],
+            ..Native::own(STUDY_ADD, "Add a card", "Add a card to one of the caller's study decks.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("card", "The card, one of the caller's"),
+                choice("grade", &["again", "hard", "good", "easy"], "How well the person remembered it"),
+            ],
+            ..Native::own(
+                STUDY_REVIEW,
+                "Answer a card",
+                "Record how well the person remembered a card; SM-2 sets when it comes back. Only the person's own answer, never a guess.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove deck {deck} and every card in it?"),
+            params: vec![number("deck", "The deck, one of the caller's")],
+            ..Native::own(STUDY_DELETE_DECK, "Remove a study deck", "Remove one of the caller's study decks and its cards; they cannot be brought back. Use it only when the person asked.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove card {card}?"),
+            params: vec![number("card", "The card, one of the caller's")],
+            ..Native::own(STUDY_DELETE_CARD, "Remove a card", "Remove one of the caller's study cards; it cannot be brought back. Use it only when the person asked.")
+        }
+        .spec(),
+        Native {
+            role: Role::Viewer,
+            params: vec![number("id", "One notification; every one when absent").optional()],
+            ..Native::operator(
+                NOTIFICATIONS_READ,
+                "Mark notifications read",
+                "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
+            )
+        }
+        .spec(),
+    ]
+}
+
+/// The catalog id of the action `action` of the app `app`.
+#[must_use]
+pub fn app_action_id(app: &str, action: &str) -> String {
+    format!("app.{app}.{action}")
+}
+
+/// The actions an operator granted to `app`, while it is enabled. Its
+/// texts are the app's own: untrusted.
+#[must_use]
+pub fn app_actions(app: &InstalledApp) -> Vec<ActionSpec> {
+    if app.state != paapeos_core::apps::AppState::Enabled {
+        return Vec::new();
+    }
+    let id = app.id().as_str();
+    app.manifest
+        .actions
+        .iter()
+        .filter(|action| app.grants.may_run(action.id.as_str()))
+        .map(|action| ActionSpec {
+            id: app_action_id(id, action.id.as_str()),
+            title: action.label.clone(),
+            description: format!(
+                "An action of the app {id}, granted by an operator. Audited as app.{id}.{}.",
+                action.audit.verb
+            ),
+            params: action
+                .params
+                .iter()
+                .map(|param| ActionParam {
+                    name: param.name.as_str().to_string(),
+                    kind: param.kind,
+                    description: param.label.clone().unwrap_or_default(),
+                    required: param.required,
+                    max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
+                    minimum: param.minimum,
+                    maximum: param.maximum,
+                    choices: param
+                        .choices
+                        .iter()
+                        .map(|c| c.as_str().to_string())
+                        .collect(),
+                    schema: None,
+                })
+                .collect(),
+            role: Role::Operator,
+            confirm: Some(action.confirm.clone()),
+            destructive: action.danger,
+            dry_run: false,
+            follows: false,
+            source: ActionSource::App {
+                app: id.to_string(),
+            },
+        })
+        .collect()
+}

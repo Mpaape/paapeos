@@ -117,6 +117,10 @@ impl Service {
             action: audit_action(request.action),
             target: target.clone(),
             outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
         };
         let refuse = |reason: String, needs_confirmation: bool| async move {
             let refused = event(AuditOutcome::Refused(reason));
@@ -479,5 +483,39 @@ mod tests {
         }
         // Two actions of two events each, and one recorded refusal.
         assert_eq!(store.recent(20).await.unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn the_catalog_opens_the_house_only_when_confirmed() {
+        use crate::actions::{catalog, Called};
+        use paapeos_core::api::actions::{CallRequest, ErrorKind, OperationState};
+        let (service, home, store) = service(&["lock.front", "light.*"]);
+        let call = |arguments: serde_json::Value| {
+            let service = &service;
+            async move {
+                let request = CallRequest {
+                    arguments: arguments.as_object().unwrap().clone(),
+                    ..CallRequest::default()
+                };
+                service
+                    .call(&operator(), catalog::HOME_ACT, request, None, "en")
+                    .await
+            }
+        };
+        let open = serde_json::json!({ "device": "lock.front", "action": "off" });
+        let refused = call(open).await.unwrap_err();
+        assert_eq!(refused.body.kind, ErrorKind::Invalid);
+        assert_eq!(refused.body.needs.as_deref(), Some("confirm"));
+        assert!(home.acted.lock().unwrap().is_empty());
+        let dim = serde_json::json!({ "device": "light.hall", "action": "dim", "value": 40 });
+        let Called::Ran(answer) = call(dim).await.unwrap() else {
+            panic!("it ran");
+        };
+        assert_eq!(answer.operation.state, OperationState::Succeeded);
+        let wrong = serde_json::json!({ "device": "light.hall", "action": "dim", "value": "40" });
+        assert_eq!(call(wrong).await.unwrap_err().body.kind, ErrorKind::Invalid);
+        let events = store.recent(10).await.unwrap();
+        assert_eq!(events.len(), 3, "the refusal, the request and its outcome");
+        assert!(events.iter().all(|event| event.operation.is_some()));
     }
 }

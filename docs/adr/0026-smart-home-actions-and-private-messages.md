@@ -39,8 +39,10 @@ Two of them are unlike everything paapeOS did so far:
    `/api/v1/games`, `/api/v1/study`), a screen at `.../ui`, a command
    (`paapeos home`...) and a tab in the terminal interface after the
    modules. Screens are read-only blocks: actions go through the API, the
-   command line and MCP, which check and audit them. Buttons on these
-   screens wait for the action catalog.
+   command line and MCP, which check and audit them. Each is an action of
+   the catalog ([ADR 23](0023-action-catalog.md)): `home_act`,
+   `messages_read`, `messages_reply` and the `study_*` ones. Buttons on
+   these screens come with the shell.
 3. **Ports are named by domain, not product.** `HomeProvider`,
    `InboxProvider` and `GameLibrary` live in their own modules of the core
    (`paapeos_core::home`, `messages`, `games`); each is a capability

@@ -1,7 +1,8 @@
 # An app manifest (manifest_version 1, read by paapeOS 0.10 and later).
 #
 # A native app: the `rss-reader` adapter is compiled into paapeOS (see
-# docs/how-to/build-a-native-widget.md and rss-reader.patch). Its data shows
+# docs/how-to/build-a-native-widget.md; the adapter itself is src/ here,
+# compiled and tested, and the kernel edits are rss-reader.patch). Its data shows
 # in the Media module, as every adapter's does; the manifest places the app
 # in a section, names it and gives it an icon. A build without the patch
 # refuses it: `entry.adapter` must name an adapter of this build, and

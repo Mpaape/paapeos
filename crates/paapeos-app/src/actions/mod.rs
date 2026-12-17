@@ -1,0 +1,1290 @@
+//! The action catalog and its one execution path (ADR 23).
+//!
+//! [`Service::catalog`] lists every action the server offers: the native
+//! ones ([`catalog::native`]) of the modules that are on, and the actions
+//! an operator granted to enabled apps. [`Service::call`] runs one, the
+//! same way whoever asks (the JSON API, MCP, the command line, a screen's
+//! button):
+//!
+//! 1. the action is looked up and its arguments checked against its spec;
+//! 2. a dry run checks the caller's role and says what would happen,
+//!    storing nothing;
+//! 3. otherwise an [`Operation`] is written down (`requested`), or the one
+//!    the caller's `Idempotency-Key` started is answered, and nothing runs
+//!    again;
+//! 4. the use case runs inside the operation, so every audit event it
+//!    writes (its own role check, refusal, `requested` and outcome) carries
+//!    the operation's id;
+//! 5. an action that goes on after it returned is followed: a restart is
+//!    `running` until every replica of the workload is ready again.
+//!
+//! The use cases keep their role checks, throttles and audit: the catalog
+//! adds none of its own on top of a run, and takes none away.
+
+// An envelope is a few strings; refusals are the rare path, and boxing
+// them would only add noise to every `?`.
+#![allow(clippy::result_large_err)]
+
+pub mod catalog;
+pub mod operations;
+mod tagging;
+#[cfg(test)]
+mod tests;
+
+pub use operations::{Begun, Operations};
+pub use tagging::{tagged, within};
+
+use crate::{ActionError, Service};
+use catalog::*;
+use paapeos_core::api::actions::{
+    ActionSource, ActionSpec, CallAnswer, CallRequest, DryRun, ErrorBody, ErrorKind, Operation,
+    OperationId, OperationState,
+};
+use paapeos_core::apps::ParamKind;
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, WorkloadKind, WorkloadRef};
+use paapeos_core::ports::{AuditLog, ClusterProvider};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How a restart is followed until every replica is ready again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Follow {
+    /// Time between two looks at the cluster; the first look waits too,
+    /// so the restart has begun.
+    pub interval: Duration,
+    /// How long it may take before the operation fails.
+    pub deadline: Duration,
+}
+
+impl Default for Follow {
+    /// A look every 3 s, for at most 10 minutes.
+    fn default() -> Follow {
+        Follow {
+            interval: Duration::from_secs(3),
+            deadline: Duration::from_secs(600),
+        }
+    }
+}
+
+/// What a call gave.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Called {
+    /// It ran (or the key's earlier run is answered).
+    Ran(CallAnswer),
+    /// A dry run: what would happen, nothing stored.
+    DryRun(DryRun),
+}
+
+/// Why a call came back without running: the envelope, and the operation
+/// when one was written down before the refusal (its `result` holds what
+/// the use case answered, such as the audit event of a refused restart).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallError {
+    /// The envelope.
+    pub body: ErrorBody,
+    /// The operation, refused, failed or uncertain.
+    pub operation: Option<Operation>,
+}
+
+impl From<ErrorBody> for CallError {
+    fn from(body: ErrorBody) -> CallError {
+        CallError {
+            body,
+            operation: None,
+        }
+    }
+}
+
+/// What a use case gave, before it is an operation.
+struct Ran {
+    state: OperationState,
+    detail: Option<String>,
+    result: Option<Value>,
+}
+
+/// Why a use case refused or could not run, with what it answered.
+struct Refused {
+    body: ErrorBody,
+    result: Option<Value>,
+}
+
+impl From<ErrorBody> for Refused {
+    fn from(body: ErrorBody) -> Refused {
+        Refused { body, result: None }
+    }
+}
+
+fn done(result: Value) -> Ran {
+    Ran {
+        state: OperationState::Succeeded,
+        detail: None,
+        result: Some(result),
+    }
+}
+
+fn json_of<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// `text` cut to `max` characters, without control characters, to quote
+/// what a caller sent in a message.
+fn quoted(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+fn pool_error(error: crate::pool::PoolError) -> ErrorBody {
+    match error {
+        crate::pool::PoolError::Refused(refusal) => {
+            let kind = ErrorKind::from(refusal.kind);
+            let body = ErrorBody::new(kind, refusal.message);
+            if kind == ErrorKind::Forbidden {
+                body.needs("role operator")
+            } else {
+                body
+            }
+        }
+        crate::pool::PoolError::Unavailable(message) => {
+            ErrorBody::new(ErrorKind::Unavailable, message)
+        }
+    }
+}
+
+fn app_error(error: crate::apps::AppError) -> ErrorBody {
+    match error {
+        crate::apps::AppError::Refused(refusal) => {
+            let body = ErrorBody::new(ErrorKind::from(refusal.kind), refusal.message);
+            match refusal.field {
+                Some(field) => body.needs(field),
+                None => body,
+            }
+        }
+        crate::apps::AppError::Unavailable(message) => {
+            ErrorBody::new(ErrorKind::Unavailable, message)
+        }
+    }
+}
+
+fn comms_error(error: crate::comms::CommsError) -> ErrorBody {
+    match error {
+        crate::comms::CommsError::Refused(refusal) => {
+            ErrorBody::new(ErrorKind::from(refusal.kind), refusal.message)
+        }
+        crate::comms::CommsError::Unavailable(message) => {
+            ErrorBody::new(ErrorKind::Unavailable, message)
+        }
+    }
+}
+
+fn studio_error(error: crate::studio::StudioError) -> ErrorBody {
+    use crate::studio::StudioErrorKind;
+    let body = |kind| ErrorBody::new(kind, error.message.clone());
+    match error.kind {
+        StudioErrorKind::Forbidden => body(ErrorKind::Forbidden).needs("role operator"),
+        StudioErrorKind::NotFound => body(ErrorKind::NotFound),
+        StudioErrorKind::Invalid => body(ErrorKind::Invalid),
+        StudioErrorKind::NotConfigured => body(ErrorKind::NotConfigured).needs("[studio]"),
+        StudioErrorKind::TooMany => body(ErrorKind::TooMany),
+        StudioErrorKind::Failed => body(ErrorKind::Failed),
+        StudioErrorKind::NotAudited => body(ErrorKind::Unavailable),
+    }
+}
+
+fn messages_error(refusal: paapeos_core::messages::MessagesRefusal) -> ErrorBody {
+    use paapeos_core::messages::MessagesRefusalKind as Kind;
+    let kind = match refusal.kind {
+        Kind::Anonymous => ErrorKind::Unauthorized,
+        Kind::NotFound => ErrorKind::NotFound,
+        Kind::Invalid => ErrorKind::Invalid,
+        Kind::Encrypted => ErrorKind::State,
+        Kind::TooMany => ErrorKind::TooMany,
+        _ => ErrorKind::Failed,
+    };
+    ErrorBody::new(kind, refusal.message)
+}
+
+fn study_error(refusal: paapeos_core::study::StudyRefusal) -> ErrorBody {
+    use paapeos_core::study::StudyRefusalKind as Kind;
+    let kind = match refusal.kind {
+        Kind::Anonymous => ErrorKind::Unauthorized,
+        Kind::NotFound => ErrorKind::NotFound,
+        Kind::Invalid => ErrorKind::Invalid,
+        Kind::Full => ErrorKind::State,
+        _ => ErrorKind::Unavailable,
+    };
+    ErrorBody::new(kind, refusal.message)
+}
+
+fn off(setting: &str, what: &str) -> ErrorBody {
+    ErrorBody::new(ErrorKind::Disabled, format!("{what} is off on this server")).needs(setting)
+}
+
+/// The arguments as `T`, or why not.
+fn read<T: serde::de::DeserializeOwned>(arguments: &Map<String, Value>) -> Result<T, ErrorBody> {
+    paapeos_core::strict::json_value(Value::Object(arguments.clone())).map_err(|error| {
+        ErrorBody::new(
+            ErrorKind::Invalid,
+            format!("the arguments are not valid: {error}"),
+        )
+    })
+}
+
+/// Checks `arguments` against the parameters of `spec`: no unknown name,
+/// every required one, each of its type and within its limits. `null` is
+/// taken as absent, and dropped.
+fn check(
+    spec: &ActionSpec,
+    arguments: Map<String, Value>,
+) -> Result<Map<String, Value>, ErrorBody> {
+    let bad = |name: &str, message: String| ErrorBody::new(ErrorKind::Invalid, message).needs(name);
+    let mut arguments = arguments;
+    arguments.retain(|_, value| !value.is_null());
+    if let Some(unknown) = arguments
+        .keys()
+        .find(|name| !spec.params.iter().any(|param| param.name == **name))
+    {
+        let unknown = quoted(unknown, 64);
+        return Err(bad(
+            &unknown,
+            format!("{} has no parameter \"{unknown}\"", spec.id),
+        ));
+    }
+    let mut checked = Map::new();
+    for param in &spec.params {
+        let name = param.name.as_str();
+        let Some(value) = arguments.remove(name).filter(|value| !value.is_null()) else {
+            if param.required {
+                return Err(bad(name, format!("{name} is required")));
+            }
+            continue;
+        };
+        let valid = match param.kind {
+            ParamKind::String => value.as_str().is_some_and(|text| {
+                param
+                    .max_length
+                    .is_none_or(|max| text.chars().count() <= max as usize)
+            }),
+            ParamKind::Integer => value.as_i64().is_some_and(|number| {
+                param.minimum.is_none_or(|min| number >= min)
+                    && param.maximum.is_none_or(|max| number <= max)
+            }),
+            ParamKind::Boolean => value.is_boolean(),
+            ParamKind::Choice => value
+                .as_str()
+                .is_some_and(|text| param.choices.iter().any(|choice| choice == text)),
+            ParamKind::Object => {
+                let wanted = param
+                    .schema
+                    .as_ref()
+                    .and_then(|schema| schema.get("type"))
+                    .and_then(Value::as_str);
+                match wanted {
+                    Some("array") => value.is_array(),
+                    Some("number") => value.is_number(),
+                    _ => value.is_object(),
+                }
+            }
+            ParamKind::Unknown => false,
+        };
+        if !valid {
+            return Err(bad(
+                name,
+                format!("{name} is not a valid value for its type"),
+            ));
+        }
+        checked.insert(name.to_string(), value);
+    }
+    Ok(checked)
+}
+
+/// What an action answered, without the secret it hands out once: the
+/// operation keeps this, the first answer has the whole.
+fn kept(result: &Value) -> Value {
+    let mut kept = result.clone();
+    if let Value::Object(fields) = &mut kept {
+        for secret in ["secret", "token"] {
+            if fields.contains_key(secret) {
+                fields.insert(secret.to_string(), Value::from("(answered once, not kept)"));
+            }
+        }
+    }
+    kept
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestartArguments {
+    namespace: String,
+    kind: String,
+    name: String,
+}
+
+impl RestartArguments {
+    fn parts(self) -> Result<(WorkloadKind, WorkloadRef), ErrorBody> {
+        let kind = self
+            .kind
+            .parse::<WorkloadKind>()
+            .map_err(|error| ErrorBody::new(ErrorKind::Invalid, error.to_string()).needs("kind"))?;
+        Ok((
+            kind,
+            WorkloadRef {
+                namespace: self.namespace,
+                name: self.name,
+            },
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskArgument {
+    task: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrainArguments {
+    machine: u64,
+    drain: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdArgument {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateArguments {
+    id: String,
+    #[serde(default)]
+    manifest: Option<String>,
+    #[serde(default)]
+    grants: Option<paapeos_core::apps::Grants>,
+}
+
+/// A conversation of an inbox, with what the action on it takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConversationArguments {
+    inbox: String,
+    conversation: String,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameArgument {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewCardArguments {
+    deck: u64,
+    front: String,
+    back: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewArguments {
+    card: u64,
+    grade: paapeos_core::study::Grade,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeckArgument {
+    deck: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardArgument {
+    card: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildArguments {
+    project: String,
+    export: String,
+    commit: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryArgument {
+    id: u64,
+}
+
+impl Service {
+    /// With `follow` for restarts, instead of [`Follow::default`].
+    #[must_use]
+    pub fn with_follow(mut self, follow: Follow) -> Service {
+        self.follow = follow;
+        self
+    }
+
+    /// Every action this server offers now: the native ones of the modules
+    /// that are on, then the actions operators granted to enabled apps.
+    pub async fn catalog(&self) -> Vec<ActionSpec> {
+        let mut specs: Vec<ActionSpec> = native()
+            .into_iter()
+            .filter(|spec| self.offers(&spec.id))
+            .collect();
+        if let Some(apps) = self.installed_apps().filter(|apps| apps.enabled()) {
+            if let Ok(list) = apps.list().await {
+                let mut list = list;
+                list.sort_by(|a, b| a.id().as_str().cmp(b.id().as_str()));
+                specs.extend(list.iter().flat_map(app_actions));
+            }
+        }
+        specs
+    }
+
+    /// Whether the native action `id` belongs to a module that is on.
+    fn offers(&self, id: &str) -> bool {
+        if id.starts_with("pool_") {
+            self.pool().is_some()
+        } else if id.starts_with("app_") {
+            self.installed_apps().is_some_and(|apps| apps.enabled())
+        } else if id.starts_with("comms_") {
+            self.comms().is_some()
+        } else if id == NETWORK_ACT {
+            !self.providers.filters.is_empty() || !self.providers.access.is_empty()
+        } else if id == HOME_ACT {
+            self.providers.home.is_some()
+        } else if id.starts_with("messages_") {
+            !self.providers.inboxes.is_empty()
+        } else if id.starts_with("study_") {
+            self.study.is_some()
+        } else if id == STUDIO_IMAGE {
+            !self.studio.workflows.is_empty()
+        } else if id == STUDIO_VIDEO {
+            self.studio.videos.configured() && self.pool().is_some()
+        } else if id == STUDIO_BUILD {
+            self.studio.games.configured() && self.pool().is_some()
+        } else if id == NOTIFICATIONS_READ {
+            self.notifier().is_some()
+        } else {
+            true
+        }
+    }
+
+    /// The action `id`: a native one, whether or not its module is on, or
+    /// an app's while the catalog offers it.
+    pub async fn action(&self, id: &str) -> Option<ActionSpec> {
+        if id.starts_with("app.") {
+            return self.catalog().await.into_iter().find(|spec| spec.id == id);
+        }
+        // A native action of a module that is off is still found: running
+        // it says which setting turns the module on.
+        native().into_iter().find(|spec| spec.id == id)
+    }
+
+    /// The operation `id`, for the caller who started it. Another caller
+    /// gets `None`, as for an id that does not exist: an operation may
+    /// hold what an action answered for its caller alone.
+    pub fn operation(&self, caller: &Principal, id: &str) -> Option<Operation> {
+        let id = OperationId::parse(id)?;
+        self.operations
+            .get(&id)
+            .filter(|operation| operation.actor == caller.name)
+    }
+
+    /// The newest `limit` operations `caller` started, newest first.
+    pub fn operations_of(&self, caller: &Principal, limit: usize) -> Vec<Operation> {
+        self.operations.of(&caller.name, limit)
+    }
+
+    /// Runs the action `id` for `actor`. See the [module](self) for the
+    /// steps. `key` is the caller's `Idempotency-Key`; `lang` the language
+    /// an app answers in.
+    ///
+    /// # Errors
+    ///
+    /// A [`CallError`] whose envelope says why it did not run (or why the
+    /// run could not be recorded), with the operation when one was
+    /// written down.
+    pub async fn call(
+        &self,
+        actor: &Principal,
+        id: &str,
+        request: CallRequest,
+        key: Option<&str>,
+        lang: &str,
+    ) -> Result<Called, CallError> {
+        let Some(spec) = self.action(id).await else {
+            return Err(ErrorBody::new(
+                ErrorKind::UnknownAction,
+                format!("this server offers no action \"{}\"", quoted(id, 128)),
+            )
+            .into());
+        };
+        // An app's action checks its parameters itself, and audits a
+        // refusal; a native one is checked here, before anything is
+        // written, as its own route always did.
+        let arguments = match spec.source {
+            ActionSource::Native => check(&spec, request.arguments)?,
+            _ => request.arguments,
+        };
+        if request.dry_run {
+            if !spec.dry_run {
+                return Err(ErrorBody::new(
+                    ErrorKind::DryRunUnsupported,
+                    format!("{} cannot be tried without running it", spec.id),
+                )
+                .into());
+            }
+            if actor.role < spec.role || !actor.role.may_read() {
+                return Err(ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    format!("{} needs the role {}", spec.id, json_of(&spec.role)),
+                )
+                .needs(format!(
+                    "role {}",
+                    json_of(&spec.role).as_str().unwrap_or("operator")
+                ))
+                .into());
+            }
+            return self
+                .dry_run(actor, &spec, arguments)
+                .await
+                .map(Called::DryRun)
+                .map_err(CallError::from);
+        }
+        if let Some(key) = key {
+            if !operations::valid_key(key) {
+                return Err(ErrorBody::new(
+                    ErrorKind::Invalid,
+                    "the Idempotency-Key must be 1 to 128 visible ASCII characters",
+                )
+                .needs("Idempotency-Key")
+                .into());
+            }
+        }
+        let operation =
+            match self
+                .operations
+                .begin(&actor.name, &spec.id, &arguments, key, time::now_unix())
+            {
+                Begun::New(operation) => operation,
+                Begun::Replayed(operation) => {
+                    return Ok(Called::Ran(CallAnswer {
+                        operation,
+                        replayed: true,
+                    }))
+                }
+                Begun::Conflict => {
+                    return Err(ErrorBody::new(
+                        ErrorKind::IdempotencyConflict,
+                        "this Idempotency-Key was used for another call",
+                    )
+                    .needs("Idempotency-Key")
+                    .into())
+                }
+            };
+        let ran = within(
+            &operation.id.0,
+            self.run(actor, &spec, arguments, key, lang),
+        )
+        .await;
+        let now = time::now_unix();
+        match ran {
+            Ok(ran) => {
+                let stored = ran.result.as_ref().map(kept);
+                let updated = self
+                    .operations
+                    .set(&operation.id, ran.state, ran.detail, stored, now)
+                    .unwrap_or(operation);
+                if spec.follows && ran.state == OperationState::Running {
+                    self.follow_restart(&updated);
+                }
+                let mut answer = updated;
+                if ran.result.is_some() {
+                    answer.result = ran.result;
+                }
+                Ok(Called::Ran(CallAnswer {
+                    operation: answer,
+                    replayed: false,
+                }))
+            }
+            Err(refused) => {
+                let state = match refused.body.kind {
+                    ErrorKind::Failed => OperationState::Failed,
+                    // The request may have been carried out before its
+                    // result could not be written.
+                    ErrorKind::Unavailable => OperationState::Uncertain,
+                    _ => OperationState::Refused,
+                };
+                if state == OperationState::Refused {
+                    if let Some(key) = key {
+                        self.operations.release(&actor.name, key);
+                    }
+                }
+                let updated = self.operations.set(
+                    &operation.id,
+                    state,
+                    Some(refused.body.message.clone()),
+                    refused.result,
+                    now,
+                );
+                Err(CallError {
+                    body: refused.body,
+                    operation: updated,
+                })
+            }
+        }
+    }
+
+    /// Runs the use case of `spec`, inside its operation.
+    async fn run(
+        &self,
+        actor: &Principal,
+        spec: &ActionSpec,
+        arguments: Map<String, Value>,
+        key: Option<&str>,
+        lang: &str,
+    ) -> Result<Ran, Refused> {
+        if let ActionSource::App { app } = &spec.source {
+            let action = spec
+                .id
+                .strip_prefix(&format!("app.{app}."))
+                .unwrap_or_default();
+            let Some(apps) = self.installed_apps() else {
+                return Err(off("[app_platform] enabled", "installing apps").into());
+            };
+            let done = apps
+                .run_action(actor, app, action, arguments, lang)
+                .await
+                .map_err(app_error)?;
+            let state = match done.event.outcome {
+                AuditOutcome::Succeeded => OperationState::Succeeded,
+                _ => OperationState::Failed,
+            };
+            return Ok(Ran {
+                state,
+                detail: done.message.clone(),
+                result: Some(json_of(&done)),
+            });
+        }
+        match spec.id.as_str() {
+            RESTART => self.run_restart(actor, arguments).await,
+            NETWORK_ACT => self.run_network(actor, arguments).await,
+            HOME_ACT => self.run_home(actor, arguments).await,
+            id if id.starts_with("messages_") => self.run_messages(actor, id, arguments).await,
+            id if id.starts_with("study_") => self.run_study(actor, id, arguments).await,
+            STUDIO_IMAGE => {
+                let request = read(&arguments)?;
+                let generated = self.generate_image(actor, &request).await;
+                Ok(done(json_of(&generated.map_err(studio_error)?)))
+            }
+            STUDIO_VIDEO => {
+                let request = read(&arguments)?;
+                let submitted = self.submit_video(actor, &request).await;
+                Ok(done(json_of(&submitted.map_err(studio_error)?)))
+            }
+            STUDIO_BUILD => {
+                let build: BuildArguments = read(&arguments)?;
+                let request = paapeos_core::studio::games::BuildRequest {
+                    export: build.export,
+                    commit: build.commit,
+                };
+                let submitted = self.build_game(actor, &build.project, &request).await;
+                Ok(done(json_of(&submitted.map_err(studio_error)?)))
+            }
+            id if id.starts_with("pool_") => {
+                let Some(pool) = self.pool() else {
+                    return Err(off("[pool] enabled", "the machine pool").into());
+                };
+                let result = match id {
+                    POOL_ENROL => {
+                        let request = read(&arguments)?;
+                        json_of(
+                            &pool
+                                .create_enrolment(actor, request)
+                                .await
+                                .map_err(pool_error)?,
+                        )
+                    }
+                    POOL_SUBMIT => {
+                        let mut request: paapeos_core::pool::TaskRequest = read(&arguments)?;
+                        if request.idempotency_key.is_none() {
+                            request.idempotency_key = key.map(str::to_string);
+                        }
+                        json_of(&pool.submit(actor, request).await.map_err(pool_error)?)
+                    }
+                    POOL_CANCEL => {
+                        let task: TaskArgument = read(&arguments)?;
+                        let task = paapeos_core::pool::TaskId(task.task);
+                        json_of(&pool.cancel(actor, task).await.map_err(pool_error)?)
+                    }
+                    POOL_RETRY => {
+                        let task: TaskArgument = read(&arguments)?;
+                        let task = paapeos_core::pool::TaskId(task.task);
+                        json_of(&pool.retry(actor, task).await.map_err(pool_error)?)
+                    }
+                    _ => {
+                        let drain: DrainArguments = read(&arguments)?;
+                        let machine = paapeos_core::pool::MachineId(drain.machine);
+                        let request = paapeos_core::api::pool::DrainRequest { drain: drain.drain };
+                        json_of(
+                            &pool
+                                .drain(actor, machine, request)
+                                .await
+                                .map_err(pool_error)?,
+                        )
+                    }
+                };
+                Ok(done(result))
+            }
+            id if id.starts_with("app_") => {
+                let Some(apps) = self.installed_apps() else {
+                    return Err(off("[app_platform] enabled", "installing apps").into());
+                };
+                let result = match id {
+                    APP_INSTALL => {
+                        let request = read(&arguments)?;
+                        json_of(&apps.install(actor, request).await.map_err(app_error)?)
+                    }
+                    APP_UPDATE => {
+                        let update: UpdateArguments = read(&arguments)?;
+                        let request = paapeos_core::api::apps::UpdateRequest {
+                            manifest: update.manifest,
+                            grants: update.grants,
+                        };
+                        json_of(
+                            &apps
+                                .update(actor, &update.id, request)
+                                .await
+                                .map_err(app_error)?,
+                        )
+                    }
+                    APP_REMOVE => {
+                        let app: IdArgument = read(&arguments)?;
+                        apps.remove(actor, &app.id).await.map_err(app_error)?;
+                        json!({ "removed": app.id })
+                    }
+                    _ => {
+                        let app: IdArgument = read(&arguments)?;
+                        let enable = id == APP_ENABLE;
+                        json_of(
+                            &apps
+                                .set_enabled(actor, &app.id, enable)
+                                .await
+                                .map_err(app_error)?,
+                        )
+                    }
+                };
+                Ok(done(result))
+            }
+            id if id.starts_with("comms_") => {
+                let Some(comms) = self.comms() else {
+                    return Err(off("[comms] enabled", "the communications layer").into());
+                };
+                let result = match id {
+                    COMMS_SEND => {
+                        let message = read(&arguments)?;
+                        json_of(&comms.send(actor, message).await.map_err(comms_error)?)
+                    }
+                    COMMS_TEST => {
+                        let request: paapeos_core::api::comms::TestRequest = read(&arguments)?;
+                        json_of(
+                            &comms
+                                .test(actor, &request.channel, request.recipient)
+                                .await
+                                .map_err(comms_error)?,
+                        )
+                    }
+                    _ => {
+                        let id: DeliveryArgument = read(&arguments)?;
+                        let id = paapeos_core::comms::DeliveryId(id.id);
+                        json_of(&comms.retry(actor, id).await.map_err(comms_error)?)
+                    }
+                };
+                Ok(done(result))
+            }
+            NOTIFICATIONS_READ => {
+                let Some(notifier) = self.notifier() else {
+                    return Err(off("[events]", "the notification centre").into());
+                };
+                let mark: paapeos_core::api::apps::MarkRead = read(&arguments)?;
+                if !actor.role.may_read() {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Forbidden,
+                        "only a person reads notifications",
+                    )
+                    .into());
+                }
+                let marked = notifier
+                    .mark_read(&actor.name, mark.id)
+                    .await
+                    .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
+                Ok(done(json!({ "marked": marked })))
+            }
+            other => Err(ErrorBody::new(
+                ErrorKind::UnknownAction,
+                format!("this server offers no action \"{other}\""),
+            )
+            .into()),
+        }
+    }
+
+    async fn run_restart(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let restart: RestartArguments = read(&arguments)?;
+        let (kind, workload) = restart.parts()?;
+        // Why it would be refused, decided before the use case decides the
+        // same and audits it: only to name the kind of the refusal.
+        let refusal = self.restart_refusal(actor, kind, &workload);
+        match self.restart(actor, kind, workload).await {
+            Ok(event) => {
+                let result = Some(json_of(&event));
+                match &event.outcome {
+                    AuditOutcome::Succeeded => Ok(Ran {
+                        state: OperationState::Running,
+                        detail: Some(
+                            "the cluster accepted the restart: waiting for every replica to be ready"
+                                .to_string(),
+                        ),
+                        result,
+                    }),
+                    AuditOutcome::Refused(reason) => Err(Refused {
+                        body: refusal.unwrap_or_else(|| {
+                            ErrorBody::new(ErrorKind::Forbidden, reason.clone())
+                        }),
+                        result,
+                    }),
+                    AuditOutcome::Failed(reason) => Ok(Ran {
+                        state: OperationState::Failed,
+                        detail: Some(reason.clone()),
+                        result,
+                    }),
+                    _ => Ok(Ran {
+                        state: OperationState::Uncertain,
+                        detail: None,
+                        result,
+                    }),
+                }
+            }
+            Err(error) => Err(self.not_carried_out(error).into()),
+        }
+    }
+
+    /// Why an action was neither refused nor carried out, as an envelope.
+    fn not_carried_out(&self, error: ActionError) -> ErrorBody {
+        match error {
+            ActionError::TooMany { retry_after } => ErrorBody::new(
+                ErrorKind::TooMany,
+                ActionError::TooMany { retry_after }.to_string(),
+            )
+            .retry_after(retry_after.as_secs()),
+            ActionError::NotAudited(message) if self.audit_log.is_none() => {
+                ErrorBody::new(ErrorKind::NotConfigured, message).needs("an audit log")
+            }
+            ActionError::NotAudited(message) => ErrorBody::new(ErrorKind::Unavailable, message),
+        }
+    }
+
+    /// Acts on a network service (ADR 28). Enrolling a device is refused
+    /// here, before its use case: the answer would hold the device's private
+    /// key, which an operation must not keep nor an agent read.
+    async fn run_network(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use paapeos_core::network::{ActionRequest, NetworkAction};
+        let request: ActionRequest = read(&arguments)?;
+        if matches!(request.action, NetworkAction::EnrolDevice { .. }) {
+            return Err(ErrorBody::new(
+                ErrorKind::Invalid,
+                "enrolling a device gives back its private key, which is neither kept in an operation nor given to an agent: enrol it from the Network page, POST /api/v1/network/actions or paapeos net enrol",
+            )
+            .needs("action")
+            .into());
+        }
+        let confirmed = request.confirm;
+        let event = self
+            .network_act(actor, request)
+            .await
+            .map_err(|error| self.not_carried_out(error))?
+            .event;
+        // The audit event, under `event` as the route answers it.
+        let result = Some(json!({ "event": event }));
+        let ran = |state, detail| {
+            Ok(Ran {
+                state,
+                detail,
+                result: result.clone(),
+            })
+        };
+        match &event.outcome {
+            AuditOutcome::Succeeded => ran(OperationState::Succeeded, None),
+            AuditOutcome::Failed(reason) => ran(OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let body = if !actor.role.may_act() {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
+                } else if !confirmed {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("action")
+                };
+                Err(Refused { body, result })
+            }
+            _ => ran(OperationState::Uncertain, None),
+        }
+    }
+
+    /// Acts on a device of the smart home (ADR 26): the use case decides
+    /// what is allowed and what must be confirmed, and audits every attempt.
+    async fn run_home(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let request: paapeos_core::home::HomeActionRequest = read(&arguments)?;
+        let answer = self
+            .home_act(actor, &request)
+            .await
+            .map_err(|error| self.not_carried_out(error))?;
+        let result = Some(json_of(&answer));
+        let (state, detail) = match &answer.event.outcome {
+            AuditOutcome::Succeeded => (OperationState::Succeeded, None),
+            AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let body = if !actor.role.may_act() {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
+                } else if answer.needs_confirmation {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else {
+                    ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("device")
+                };
+                return Err(Refused { body, result });
+            }
+            _ => (OperationState::Uncertain, None),
+        };
+        Ok(Ran {
+            state,
+            detail,
+            result,
+        })
+    }
+
+    /// Acts on the caller's own inbox (ADR 26).
+    async fn run_messages(
+        &self,
+        actor: &Principal,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let which: ConversationArguments = read(&arguments)?;
+        let result = if id == MESSAGES_READ {
+            let request = paapeos_core::messages::ReadRequest {
+                conversation: which.conversation,
+                message: which.message,
+            };
+            self.mark_read(Some(actor), &which.inbox, &request)
+                .await
+                .map_err(messages_error)?;
+            json!({ "read": true })
+        } else {
+            let request = paapeos_core::messages::ReplyRequest {
+                conversation: which.conversation,
+                text: which.text,
+            };
+            json_of(
+                &self
+                    .reply(Some(actor), &which.inbox, &request)
+                    .await
+                    .map_err(messages_error)?,
+            )
+        };
+        Ok(done(result))
+    }
+
+    /// Acts on the caller's own study decks (ADR 26).
+    async fn run_study(
+        &self,
+        actor: &Principal,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use paapeos_core::study::{CardId, DeckId};
+        let who = Some(actor);
+        let result = match id {
+            STUDY_NEW_DECK => {
+                let deck: NameArgument = read(&arguments)?;
+                let made = self.create_deck(who, &deck.name).await;
+                json_of(&made.map_err(study_error)?)
+            }
+            STUDY_ADD => {
+                let card: NewCardArguments = read(&arguments)?;
+                let added = self
+                    .add_card(who, DeckId(card.deck), &card.front, &card.back)
+                    .await;
+                json_of(&added.map_err(study_error)?)
+            }
+            STUDY_REVIEW => {
+                let answer: ReviewArguments = read(&arguments)?;
+                let reviewed = self
+                    .review_card(who, CardId(answer.card), answer.grade)
+                    .await;
+                json_of(&reviewed.map_err(study_error)?)
+            }
+            STUDY_DELETE_DECK => {
+                let which: DeckArgument = read(&arguments)?;
+                self.delete_deck(who, DeckId(which.deck))
+                    .await
+                    .map_err(study_error)?;
+                json!({ "removed": which.deck })
+            }
+            _ => {
+                let which: CardArgument = read(&arguments)?;
+                self.delete_card(who, CardId(which.card))
+                    .await
+                    .map_err(study_error)?;
+                json!({ "removed": which.card })
+            }
+        };
+        Ok(done(result))
+    }
+
+    /// What `spec` would do with `arguments`, changing nothing.
+    async fn dry_run(
+        &self,
+        actor: &Principal,
+        spec: &ActionSpec,
+        arguments: Map<String, Value>,
+    ) -> Result<DryRun, ErrorBody> {
+        match spec.id.as_str() {
+            RESTART => {
+                let restart: RestartArguments = read(&arguments)?;
+                let (kind, workload) = restart.parts()?;
+                if let Some(refusal) = self.restart_refusal(actor, kind, &workload) {
+                    return Err(refusal);
+                }
+                let replicas = self.replicas(kind, &workload).await;
+                let reason = match &replicas {
+                    Some((ready, desired)) => format!(
+                        "it would replace every replica of {kind} {workload}, one at a time ({ready} of {desired} ready now)"
+                    ),
+                    None => format!("it would replace every replica of {kind} {workload}, one at a time"),
+                };
+                Ok(DryRun {
+                    action: spec.id.clone(),
+                    dry_run: true,
+                    would_run: true,
+                    reason,
+                    plan: replicas
+                        .map(|(ready, desired)| json!({ "ready": ready, "desired": desired })),
+                })
+            }
+            POOL_SUBMIT => {
+                let Some(pool) = self.pool() else {
+                    return Err(off("[pool] enabled", "the machine pool"));
+                };
+                let request: paapeos_core::pool::TaskRequest = read(&arguments)?;
+                let plan = pool
+                    .dry_run_submit(actor, request)
+                    .await
+                    .map_err(pool_error)?;
+                Ok(DryRun {
+                    action: spec.id.clone(),
+                    dry_run: true,
+                    would_run: true,
+                    reason: plan.reason.clone(),
+                    plan: Some(json_of(&plan)),
+                })
+            }
+            _ => Err(ErrorBody::new(
+                ErrorKind::DryRunUnsupported,
+                format!("{} cannot be tried without running it", spec.id),
+            )),
+        }
+    }
+
+    /// The ready and desired replicas of a workload, as the cluster says.
+    async fn replicas(&self, kind: WorkloadKind, workload: &WorkloadRef) -> Option<(u64, u64)> {
+        let cluster = self.providers.cluster.as_ref()?;
+        let list = tokio::time::timeout(self.limit, cluster.workloads())
+            .await
+            .ok()?
+            .ok()?;
+        find(&list, kind, workload).map(|w| (w.ready, w.desired))
+    }
+
+    /// Follows the restart of `operation` in the background until every
+    /// replica is ready, the deadline passes, or nothing can tell.
+    fn follow_restart(&self, operation: &Operation) {
+        let Some(event) = operation
+            .result
+            .clone()
+            .and_then(|value| serde_json::from_value::<AuditEvent>(value).ok())
+        else {
+            return;
+        };
+        let Some((kind, workload)) = parse_target(&event.target) else {
+            return;
+        };
+        let follower = Follower {
+            operation: operation.id.clone(),
+            actor: operation.actor.clone(),
+            target: event.target,
+            kind,
+            workload,
+            cluster: self.providers.cluster.clone(),
+            operations: self.operations.clone(),
+            audit: self.audit_log.clone(),
+            follow: self.follow,
+            limit: self.limit,
+        };
+        let id = operation.id.0.clone();
+        // The end of the restart is audited as the request that asked for
+        // it: the same front end and the same reason (ADR 22).
+        let context = crate::audit::current();
+        tokio::spawn(async move {
+            let follow = within(&id, follower.run());
+            match context {
+                Some(context) => crate::audit::within(context, follow).await,
+                None => follow.await,
+            }
+        });
+    }
+}
+
+fn find<'a>(
+    list: &'a [paapeos_core::model::Workload],
+    kind: WorkloadKind,
+    workload: &WorkloadRef,
+) -> Option<&'a paapeos_core::model::Workload> {
+    let kind = kind.to_string();
+    list.iter()
+        .find(|w| w.namespace == workload.namespace && w.name == workload.name && w.kind == kind)
+}
+
+/// `Deployment ai/assistant` back into its parts.
+fn parse_target(target: &str) -> Option<(WorkloadKind, WorkloadRef)> {
+    let (kind, rest) = target.split_once(' ')?;
+    let (namespace, name) = rest.split_once('/')?;
+    Some((
+        kind.parse().ok()?,
+        WorkloadRef {
+            namespace: namespace.to_string(),
+            name: name.to_string(),
+        },
+    ))
+}
+
+/// What follows one restart.
+struct Follower {
+    operation: OperationId,
+    actor: String,
+    target: String,
+    kind: WorkloadKind,
+    workload: WorkloadRef,
+    cluster: Option<Arc<dyn ClusterProvider>>,
+    operations: Arc<Operations>,
+    audit: Option<Arc<dyn AuditLog>>,
+    follow: Follow,
+    limit: Duration,
+}
+
+impl Follower {
+    async fn run(self) {
+        let Some(cluster) = self.cluster.clone() else {
+            self.end(
+                OperationState::Uncertain,
+                "nothing reads the cluster on this server, so whether every replica is ready again cannot be seen".to_string(),
+            )
+            .await;
+            return;
+        };
+        let started = Instant::now();
+        let mut seen = None;
+        loop {
+            tokio::time::sleep(self.follow.interval).await;
+            if let Ok(Ok(list)) = tokio::time::timeout(self.limit, cluster.workloads()).await {
+                if let Some(workload) = find(&list, self.kind, &self.workload) {
+                    seen = Some((workload.ready, workload.desired));
+                    if workload.ready == workload.desired {
+                        let detail = format!(
+                            "every replica is ready again ({} of {})",
+                            workload.ready, workload.desired
+                        );
+                        self.end(OperationState::Succeeded, detail).await;
+                        return;
+                    }
+                    self.operations.set(
+                        &self.operation,
+                        OperationState::Running,
+                        Some(format!(
+                            "{} of {} replicas ready",
+                            workload.ready, workload.desired
+                        )),
+                        None,
+                        time::now_unix(),
+                    );
+                }
+            }
+            if started.elapsed() >= self.follow.deadline {
+                let seconds = self.follow.deadline.as_secs();
+                match seen {
+                    Some((ready, desired)) => {
+                        self.end(
+                            OperationState::Failed,
+                            format!("not every replica was ready after {seconds} s: {ready} of {desired}"),
+                        )
+                        .await;
+                    }
+                    None => {
+                        self.end(
+                            OperationState::Uncertain,
+                            format!("the workload could not be read in {seconds} s, so whether it is ready again is not known"),
+                        )
+                        .await;
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    /// Ends the operation, and audits a seen end with the operation's id.
+    async fn end(&self, state: OperationState, detail: String) {
+        let mut detail = detail;
+        let outcome = match state {
+            OperationState::Succeeded => Some(AuditOutcome::Succeeded),
+            OperationState::Failed => Some(AuditOutcome::Failed(detail.clone())),
+            _ => None,
+        };
+        if let (Some(outcome), Some(audit)) = (outcome, &self.audit) {
+            let event = AuditEvent {
+                at: time::rfc3339(time::now_unix()),
+                actor: self.actor.clone(),
+                action: crate::RESTART_READY_ACTION.to_string(),
+                target: self.target.clone(),
+                outcome,
+                operation: None,
+                id: String::new(),
+                via: None,
+                reason: None,
+            };
+            if let Err(error) = audit.record(event).await {
+                detail = format!("{detail} (this end could not be audited: {error})");
+            }
+        }
+        self.operations
+            .set(&self.operation, state, Some(detail), None, time::now_unix());
+    }
+}

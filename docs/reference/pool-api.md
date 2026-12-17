@@ -51,6 +51,8 @@ other route of the server, and a person's token reaches no `machine` route.
 | `GET` | `/api/v1/tasks` | api | read | Tasks, newest first |
 | `GET` | `/api/v1/tasks/{id}` | api | read | One task, its attempts and the scheduler's verdicts |
 | `GET` | `/api/v1/tasks/{id}/logs` | api | read | A task's output |
+| `GET` | `/api/v1/tasks/{id}/artifacts` | api | read | The files a task's attempts left |
+| `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | api | read | One complete artifact, as a download |
 | `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task (operator) |
 | `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task that waits for an operator (operator) |
 | `POST` | `/api/v1/pool/join` | api | public | Trade an enrolment token for the machine's credential |
@@ -59,6 +61,7 @@ other route of the server, and a person's token reaches no `machine` route.
 | `POST` | `/api/v1/pool/work` | api | machine | Long poll for an attempt to run |
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | Ask to start the attempt fetched |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the current attempt |
+| `PUT` | `/api/v1/pool/attempts/artifacts` | api | machine | A piece of an artifact of the current attempt |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the current attempt ended |
 
 **Access**: `read` needs a viewer's or an operator's token; `act` needs a
@@ -505,6 +508,19 @@ stored twice, so sending again after a lost answer is safe. At most 64 KiB
 of text a piece. It answers `{"accepted"}`, the number of new pieces. The
 agent redacts the values it knows to be secret before sending, and the
 server redacts the sensitive values it knows of again.
+
+### `PUT /api/v1/pool/attempts/artifacts`
+
+A piece of a file the current attempt left ([ADR 29](../adr/0029-studio.md)), sent by the agent after a successful run of a task that names an artifact directory (`"artifacts": "out"` in its request), before its report. The attempt is named in the query, the piece is the body (`application/octet-stream`, at most 1 MiB):
+
+`PUT /api/v1/pool/attempts/artifacts?task=7&generation=1&machine=3&incarnation=12&name=web/index.html&offset=0&sha256=<64 hex digits>`
+
+- `name` is the file's path inside the artifact directory: at most four parts of letters, digits, `.`, `_` and `-`, none starting with `.`. The agent never follows a symbolic link.
+- Pieces go in order (`offset` is where the piece starts); a piece sent again after a lost answer changes nothing, one that leaves a gap is refused.
+- The last piece carries the whole file's `sha256`; a file that does not match it is discarded (`invalid`).
+- Only the current attempt, from the machine and start it was given to, is heard (`not_current`, `old_incarnation`, recorded like every such refusal); a task that names no artifact directory, more than 64 files an attempt and more than `[pool] artifact_bytes` a task (4 GiB by default) are refused (`invalid`).
+
+It answers `{"bytes", "artifact"}`: how much of the file the server has, and the file (`generation`, `name`, `bytes`, `sha256`) once complete. The server keeps artifacts beside its state file, in `<path>.artifacts/` (in memory without one). The cluster runner collects no artifacts, so such a task never goes to it. Viewers list them with `GET /api/v1/tasks/{id}/artifacts` and download one with `GET /api/v1/tasks/{id}/artifacts/{generation}/{name}`.
 
 ### `POST /api/v1/pool/attempts/report`
 

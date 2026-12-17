@@ -30,6 +30,7 @@
 //!   nobody's session is ended to make room for another holder's.
 
 use crate::{ActionLimit, Admission, Throttle};
+use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::ports::{AuditLog, SessionStore};
 use paapeos_core::session::{
@@ -397,7 +398,7 @@ impl Sessions {
         let all = self.store.sessions().await.map_err(store_error)?;
         let mut own: Vec<&SessionRecord> = all
             .iter()
-            .filter(|record| record.principal.name == new.principal.name)
+            .filter(|record| holder(&record.principal.name) == holder(&new.principal.name))
             .collect();
         let mut open = all.len();
         if own.len() >= MAX_PER_HOLDER {
@@ -797,24 +798,29 @@ impl Sessions {
         now: u64,
     ) -> AuditEvent {
         AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(now),
             actor: actor.to_string(),
             action: action.to_string(),
             target,
             outcome,
+            operation: None,
         }
     }
 }
 
 /// Whether `viewer` may see and revoke `record`: an operator any session,
-/// a viewer the sessions of their own token that act with no more than
+/// a viewer or a member the sessions of their own token (theirs, and the
+/// programs they approved, `<name>/<program>`) that act with no more than
 /// their role (a device approved as a viewer does not reach the operator
 /// sessions of the token that approved it), and nobody else: a machine of
 /// the pool sees no session, not even one that bears its name.
 fn may_see(viewer: &Principal, record: &SessionRecord) -> bool {
     viewer.role.may_act()
         || (viewer.role.for_people()
-            && viewer.name == record.principal.name
+            && holder(&viewer.name) == holder(&record.principal.name)
             && record.principal.role.for_people()
             && record.principal.role <= viewer.role)
 }

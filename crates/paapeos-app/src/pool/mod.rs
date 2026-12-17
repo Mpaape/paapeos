@@ -31,6 +31,7 @@
 //! The pool is off unless the composition root builds a [`Pool`]; it is
 //! only built for `[pool] enabled = true`, which needs sign-in by token.
 
+mod artifacts;
 mod attempts;
 mod cluster;
 #[cfg(test)]
@@ -99,6 +100,8 @@ pub mod actions {
     pub const START: &str = "pool.attempt.start";
     /// A machine sent output of an attempt.
     pub const LOGS: &str = "pool.attempt.logs";
+    /// A machine sent a piece of an attempt's artifact (ADR 29).
+    pub const ARTIFACTS: &str = "pool.attempt.artifacts";
     /// A machine reported how an attempt ended.
     pub const REPORT: &str = "pool.attempt.report";
     /// The server started again and moved the deadlines of the attempts in
@@ -114,6 +117,18 @@ pub mod actions {
 
 /// The actor the audit log names for what the scheduler decides alone.
 pub const SCHEDULER: &str = "scheduler";
+
+/// What [`Pool::dry_run_submit`] found: the machine the scheduler would
+/// choose now, or why the task would wait.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SubmitPlan {
+    /// The machine, when the task would be placed now.
+    pub machine: Option<paapeos_core::pool::MachineId>,
+    /// Why, in a sentence.
+    pub reason: String,
+    /// What the scheduler thought of every machine.
+    pub verdicts: Vec<paapeos_core::pool::Verdict>,
+}
 
 /// Why a call of the pool did not do what it asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,6 +279,8 @@ pub struct Pool {
     cluster: Option<cluster::Cluster>,
     /// Joins refused before a token was proven, counted for the audit log.
     refused_joins: Mutex<machines::RefusedJoins>,
+    /// Where attempts' artifacts are kept (ADR 29); none refuses them.
+    artifacts: Option<Arc<dyn paapeos_core::pool::ArtifactStore>>,
 }
 
 impl Pool {
@@ -289,6 +306,7 @@ impl Pool {
             why: Mutex::new(BTreeMap::new()),
             cluster: None,
             refused_joins: Mutex::new(machines::RefusedJoins::default()),
+            artifacts: None,
         }
     }
 
@@ -361,11 +379,15 @@ impl Pool {
         outcome: AuditOutcome,
     ) -> Result<(), PoolError> {
         let event = AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
             at: time::rfc3339(self.now()),
             actor: printable(actor, TARGET_LIMIT),
             action: action.to_string(),
             target: printable(target, TARGET_LIMIT),
             outcome,
+            operation: None,
         };
         self.audit.record(event).await.map_err(|error| {
             PoolError::Unavailable(format!("the audit log cannot be written: {error}"))

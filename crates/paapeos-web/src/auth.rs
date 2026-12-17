@@ -35,14 +35,18 @@
 //!
 //! Tokens, session secrets and CSRF tokens are compared in constant time.
 
+use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
     self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, Poll, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
+use paapeos_core::credentials::{
+    split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
+};
 use paapeos_core::model::{time, AuditEvent, Principal, Role};
 use paapeos_core::pool::MachineId;
-use paapeos_core::ports::{AuditLog, SessionStore};
+use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -242,6 +246,9 @@ pub struct Caller {
     /// The machine of the pool the caller is, when it sent a machine
     /// credential; its principal then has the role `machine`.
     pub machine: Option<MachineId>,
+    /// What kind of caller it is, when known: a person, or the kind of
+    /// program its credential was issued for (ADR 22).
+    pub kind: Option<ActorKind>,
 }
 
 impl Caller {
@@ -255,6 +262,7 @@ impl Caller {
             session: None,
             mode,
             machine: None,
+            kind: None,
         }
     }
 
@@ -268,8 +276,17 @@ impl Caller {
         }
     }
 
-    /// Whether a person signed in: a token or a session of a viewer or an
-    /// operator, not a machine.
+    /// Whether a member signed in: a person who sees only what is shown to
+    /// members (ADR 22).
+    #[must_use]
+    pub fn is_member(&self) -> bool {
+        self.principal
+            .as_ref()
+            .is_some_and(|principal| principal.role.for_people() && !principal.role.may_read())
+    }
+
+    /// Whether a person signed in: a token or a session of a member, a
+    /// viewer or an operator, not a machine.
     #[must_use]
     pub fn is_person(&self) -> bool {
         self.principal
@@ -452,6 +469,8 @@ pub struct Auth {
     sso: Option<Arc<Sso>>,
     /// The provider's name on the sign-in button.
     sso_name: Option<String>,
+    /// The credentials of programs kept in the internal database (ADR 22).
+    credentials: Option<Arc<Credentials>>,
 }
 
 impl Default for Auth {
@@ -467,6 +486,7 @@ impl Default for Auth {
             csrf_key: OnceLock::new(),
             sso: None,
             sso_name: None,
+            credentials: None,
         }
     }
 }
@@ -595,6 +615,7 @@ impl Auth {
                 .oidc
                 .as_ref()
                 .map(|oidc| oidc.provider_name.trim().to_string()),
+            credentials: None,
         })
     }
 
@@ -612,6 +633,95 @@ impl Auth {
         self.devices = Some(DeviceLogins::new(audit.clone()));
         self.sessions = Some(Sessions::new(store, audit, self.policy, persistent));
         self
+    }
+
+    /// Keeps the credentials of programs in `store`, recording each one
+    /// issued and revoked in `audit` (ADR 22).
+    #[must_use]
+    pub fn with_credentials(
+        mut self,
+        store: Arc<dyn StateStore>,
+        audit: Arc<dyn AuditLog>,
+    ) -> Auth {
+        self.credentials = Some(Arc::new(Credentials::new(store, audit)));
+        self
+    }
+
+    /// Whether credentials of programs can be issued: a store was given.
+    #[must_use]
+    pub fn has_credentials(&self) -> bool {
+        self.credentials.is_some()
+    }
+
+    /// Who an issued credential's token is, at `now`, with its kind.
+    /// `Ok(None)` for a token that is no live credential; `Err` when the
+    /// store cannot be read.
+    pub(crate) async fn verify_credential(
+        &self,
+        token: &str,
+        now: u64,
+    ) -> Result<Option<(Principal, ActorKind)>, String> {
+        let (Some(credentials), Some((id, secret))) = (&self.credentials, split_token(token))
+        else {
+            return Ok(None);
+        };
+        credentials
+            .verify(id, &SecretDigest(digest(secret)), now)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Every credential, for `by`.
+    pub(crate) async fn credentials(
+        &self,
+        by: &Principal,
+    ) -> Result<Vec<CredentialRecord>, CredentialError> {
+        self.credentials_use_case()?.list(by).await
+    }
+
+    /// Issues the credential `request` describes, for `by`: the token,
+    /// shown this once, and the credential. A name already held by an API
+    /// token of the configuration is refused.
+    pub(crate) async fn issue_credential(
+        &self,
+        by: &Principal,
+        request: NewCredential,
+    ) -> Result<IssuedCredential, CredentialError> {
+        let credentials = self.credentials_use_case()?;
+        let randomness = || CredentialError::Store("no randomness to make a token".into());
+        let id = random_hex::<16>().map_err(|_| randomness())?;
+        let secret = random_hex::<32>().map_err(|_| randomness())?;
+        let issue = Issue {
+            request,
+            id,
+            secret: SecretDigest(digest(&secret)),
+        };
+        let record = credentials
+            .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
+            .await?;
+        Ok(IssuedCredential {
+            token: format!("{CREDENTIAL_PREFIX}{}_{secret}", record.id),
+            credential: record.info(),
+        })
+    }
+
+    /// Revokes the credential `id` for `by`; `None` when there is none.
+    pub(crate) async fn revoke_credential(
+        &self,
+        by: &Principal,
+        id: &str,
+    ) -> Result<Option<AuditEvent>, CredentialError> {
+        self.credentials_use_case()?
+            .revoke(by, id, time::now_unix())
+            .await
+    }
+
+    fn credentials_use_case(&self) -> Result<&Credentials, CredentialError> {
+        self.credentials.as_deref().ok_or_else(|| {
+            CredentialError::Store(
+                "credentials of programs need the internal database ([state])".into(),
+            )
+        })
     }
 
     /// The configured mode.
@@ -804,7 +914,11 @@ impl Auth {
             let trusted = match &self.sso {
                 // A token given the same name later: the name now means
                 // the token's holder, so the session cannot keep it.
-                Some(_) if self.is_token_name(&record.principal.name) => {
+                Some(_)
+                    if self.is_token_name(paapeos_core::credentials::holder(
+                        &record.principal.name,
+                    )) =>
+                {
                     Err("an API token now has the same name".to_string())
                 }
                 Some(sso) => sso.still_trusted(&record.origin, now),
@@ -821,11 +935,13 @@ impl Auth {
                 )),
             };
         }
-        let name = &record.principal.name;
+        // A program approved from another device acts as
+        // `<approver>/<program>`: it lives as long as its approver's token.
+        let name = paapeos_core::credentials::holder(&record.principal.name);
         let Some(token) = self
             .tokens
             .iter()
-            .find(|token| &token.principal.name == name)
+            .find(|token| token.principal.name == name)
         else {
             return Err(format!(
                 "the token \"{name}\" is no longer in the configuration: its sessions are ended"
@@ -844,7 +960,7 @@ impl Auth {
             ));
         }
         Ok(Principal {
-            name: token.principal.name.clone(),
+            name: record.principal.name.clone(),
             role: record.principal.role.min(token.principal.role),
         })
     }
@@ -1089,6 +1205,7 @@ impl Auth {
         code: &str,
         decision: Decision,
         confirm: &str,
+        name: Option<&str>,
     ) -> Result<(), DeviceLoginError> {
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let sessions = self
@@ -1142,7 +1259,7 @@ impl Auth {
             device: record.device,
         };
         devices
-            .decide(&approver, code, decision, time::now_unix())
+            .decide_named(&approver, code, decision, name, time::now_unix())
             .await
             .map_err(DeviceLoginError::Refused)
     }
@@ -1662,6 +1779,7 @@ mod tests {
             session: Some(session.id.clone()),
             mode: AuthMode::Token,
             machine: None,
+            kind: None,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

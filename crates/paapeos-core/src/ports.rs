@@ -1392,6 +1392,17 @@ pub struct Providers {
     pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
     /// Every game library, in configuration order.
     pub games: Vec<Arc<dyn crate::games::GameLibrary>>,
+    /// Every person's photo library, in configuration order (ADR 29). The
+    /// use case shows each only to its own person.
+    pub photos: Vec<crate::studio::photos::PhotoAccount>,
+    /// Every image generator, in configuration order (ADR 29).
+    pub images: Vec<crate::studio::images::GeneratorEntry>,
+    /// Every DNS filter, in configuration order, by its service id.
+    pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
+    /// Every way into the lab from outside, in configuration order.
+    pub access: Vec<crate::network::Source<dyn crate::network::AccessPath>>,
+    /// Every firewall, in configuration order. Read only.
+    pub firewalls: Vec<crate::network::Source<dyn crate::network::Firewall>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

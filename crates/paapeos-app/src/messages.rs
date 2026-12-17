@@ -160,6 +160,10 @@ impl Service {
                 inbox.escape_default().take(64).collect::<String>()
             ),
             outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
         };
         audit.record(event).await.map_err(|error| {
             refused(

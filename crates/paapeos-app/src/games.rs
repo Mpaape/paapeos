@@ -5,7 +5,7 @@ use paapeos_core::games::{GamesView, LibraryEntry};
 
 impl Service {
     /// Every configured game library, read now.
-    pub async fn games(&self) -> GamesView {
+    pub async fn game_libraries(&self) -> GamesView {
         let reads = self.providers.games.iter().map(|library| async move {
             LibraryEntry {
                 name: library.name(),

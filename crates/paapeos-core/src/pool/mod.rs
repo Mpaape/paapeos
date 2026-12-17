@@ -47,6 +47,7 @@
 //! }
 //! ```
 
+mod artifact;
 mod attempt;
 mod capacity;
 pub mod lifecycle;
@@ -60,6 +61,10 @@ pub(crate) mod testing;
 mod timing;
 mod validate;
 
+pub use artifact::{
+    valid_artifact_name, valid_sha256, ArtifactError, ArtifactInfo, ArtifactStore, ARTIFACTS_MAX,
+    ARTIFACT_NAME_MAX, ARTIFACT_PIECE_MAX_BYTES, TASK_ARTIFACT_DEFAULT_BYTES,
+};
 pub use attempt::{
     Attempt, AttemptKey, AttemptRef, AttemptState, Commitment, Outcome, RefusalKind,
 };

@@ -110,9 +110,12 @@ fn ok<T: serde::Serialize>(value: T) -> Response {
 // ---------------------------------------------------------------- sections
 
 /// `GET /api/v1/sections`.
-pub(crate) async fn sections(State(state): State<Shared>) -> Json<Sections> {
+pub(crate) async fn sections(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Json<Sections> {
     Json(Sections {
-        sections: state.sections.all().to_vec(),
+        sections: state.sections.shown_to(caller.principal.as_ref()),
     })
 }
 
@@ -123,14 +126,55 @@ pub(crate) async fn section_apps(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Answer {
-    let apps = apps(&state)?;
     let lang = lang_from(&headers, state.server.default_lang);
     let texts = state.texts(lang, caller.principal.as_ref());
+    // The Studio shows itself only to who is in the section's audience; for
+    // anyone else the use case below says there is no such section (ADR 22).
+    if id == paapeos_core::studio::SECTION
+        && state
+            .sections
+            .get(&id)
+            .is_some_and(|section| section.shown_to(caller.principal.as_ref()))
+    {
+        return Ok(ok(studio_section(&state, &caller, &texts, &id).await));
+    }
+    let apps = apps(&state)?;
     let lead = state.service.section_lead(&id, &texts).await;
     apps.section_screen_led(&id, &texts, lead)
         .await
         .map(ok)
         .map_err(failure)
+}
+
+/// The declared section `studio` (ADR 29): the Studio first, then the apps
+/// placed in it, when apps are on.
+async fn studio_section(
+    state: &Shared,
+    caller: &Caller,
+    texts: &paapeos_app::screens::Texts<'_>,
+    id: &str,
+) -> Screen {
+    let reader = caller.principal.as_ref().filter(|_| caller.is_person());
+    let mut screen = state.service.studio_screen(texts, reader).await;
+    if let Some(section) = state.sections.get(id) {
+        screen.title = section.names.get(texts.lang.code()).to_string();
+    }
+    if let Some(apps) = state.service.installed_apps() {
+        if let Ok(placed) = apps.section_screen(id, texts).await {
+            screen
+                .blocks
+                .extend(placed.blocks.into_iter().filter(|block| {
+                    !matches!(
+                        block,
+                        Block::Notice {
+                            tone: Tone::Empty,
+                            ..
+                        }
+                    )
+                }));
+        }
+    }
+    screen
 }
 
 /// `GET /sections/{id}`: the page of a section.
@@ -141,10 +185,16 @@ pub(crate) async fn section_page(
     uri: Uri,
     Path(id): Path<String>,
 ) -> Response {
-    let module = state.sections.get(&id).and_then(|section| section.module);
+    // A section the caller is not in the audience of is no section to them
+    // (ADR 22).
+    let shown = state
+        .sections
+        .get(&id)
+        .filter(|section| section.shown_to(caller.principal.as_ref()));
+    let module = shown.and_then(|section| section.module);
     let cx = state.ctx(&headers, &caller, module);
     let texts = state.texts(cx.lang, caller.principal.as_ref());
-    let Some(section) = state.sections.get(&id) else {
+    let Some(section) = shown else {
         return crate::controllers::pages::not_found(
             State(state.clone()),
             Some(Extension(caller)),
@@ -169,6 +219,10 @@ pub(crate) async fn section_page(
             }])
             .collect(),
     };
+    if id == paapeos_core::studio::SECTION {
+        let screen = studio_section(&state, &caller, &texts, &id).await;
+        return crate::page(render::screen(&cx, &screen));
+    }
     let (status, screen) = match state.service.installed_apps() {
         Some(apps) => match apps.section_screen_led(&id, &texts, lead.clone()).await {
             Ok(screen) => (StatusCode::OK, screen),
@@ -176,6 +230,9 @@ pub(crate) async fn section_page(
             // is not "no such page".
             Err(AppError::Unavailable(error)) => {
                 (StatusCode::SERVICE_UNAVAILABLE, failed(Some(error)))
+            }
+            Err(AppError::Refused(refusal)) if refusal.kind == AppRefusalKind::NotFound => {
+                (StatusCode::NOT_FOUND, failed(Some(refusal.message)))
             }
             Err(AppError::Refused(refusal)) => (
                 StatusCode::SERVICE_UNAVAILABLE,

@@ -50,6 +50,17 @@ pub enum Capability {
     Messages,
     /// A game library: platforms and games.
     Games,
+    /// A person's own photo library (ADR 29): shown only to that person,
+    /// never read by an app.
+    Photos,
+    /// An image generator: its models, jobs and results (ADR 29).
+    Images,
+    /// A DNS filter (ad blocking): its state, local records and lists.
+    DnsFilter,
+    /// A way into the lab from outside (a mesh, a tunnel): its devices.
+    Access,
+    /// A firewall's zones, rules and port forwards, read only.
+    Firewall,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -58,7 +69,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 15] = [
+    pub const ALL: [Capability; 20] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -74,6 +85,11 @@ impl Capability {
         Capability::Home,
         Capability::Messages,
         Capability::Games,
+        Capability::Photos,
+        Capability::Images,
+        Capability::DnsFilter,
+        Capability::Access,
+        Capability::Firewall,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -95,6 +111,11 @@ impl Capability {
             Capability::Home => "home",
             Capability::Messages => "messages",
             Capability::Games => "games",
+            Capability::Photos => "photos",
+            Capability::Images => "images",
+            Capability::DnsFilter => "dns_filter",
+            Capability::Access => "access",
+            Capability::Firewall => "firewall",
             Capability::Unknown => "unknown",
         }
     }
@@ -126,6 +147,10 @@ impl Capability {
             // A declared section shows it (ADR 26); its screen, as every
             // declared section's, is under the apps.
             Capability::Home | Capability::Messages | Capability::Games => &[Module::Apps],
+            // The Studio's section shows it (ADR 29); its screen, as every
+            // declared section's, is under the apps.
+            Capability::Photos | Capability::Images => &[Module::Apps],
+            Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
             Capability::Unknown => &[],
         }
     }
@@ -146,6 +171,22 @@ impl Capability {
                 | Capability::Requests
                 | Capability::Messages
                 | Capability::Games
+                | Capability::Photos
+                | Capability::Images
+                | Capability::DnsFilter
+                | Capability::Access
+                | Capability::Firewall
+        )
+    }
+
+    /// Whether an installed app may be granted it. A person's own data
+    /// (photos, messages) never is: it belongs to its person, not to the server.
+    #[must_use]
+    pub fn grantable(self) -> bool {
+        // A generator's jobs carry people's prompts; it is not an app's.
+        !matches!(
+            self,
+            Capability::Photos | Capability::Images | Capability::Messages | Capability::Unknown
         )
     }
 }
