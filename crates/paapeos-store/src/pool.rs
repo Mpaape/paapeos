@@ -1503,7 +1503,7 @@ mod tests {
         assert!(attempt_key(TaskId(1), 300) < attempt_key(TaskId(2), 0));
         assert!(log_key(TaskId(1), 1, u64::MAX) < log_key(TaskId(1), 2, 0));
         assert_ne!(idempotency_key("ab", "c"), idempotency_key("a", "bc"));
-        assert_eq!(Table::ALL.len(), 30);
+        assert_eq!(Table::ALL.len(), 33);
         let names: std::collections::BTreeSet<_> = Table::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(names.len(), Table::ALL.len());
         // The pool's tables, then the platform's; none takes the name of

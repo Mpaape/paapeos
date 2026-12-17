@@ -851,6 +851,9 @@ mod tests {
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
             }
+            if adapter.name == "matrix" {
+                raw.push_str("[services.options]\nperson = \"ana\"\n");
+            }
             let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
             for capability in &services[0].capabilities {
                 assert!(
