@@ -157,6 +157,23 @@ web draws them at `/settings`.
   page after a save asks every service again.
 - Operations of the catalog and throttles survive an apply; in-flight
   requests finish on the state they started with.
+- Ending a session and revoking a credential from the People screen are
+  actions of the catalog (`people_end_session`,
+  `people_revoke_credential`), so the screens, the terminal and MCP reach
+  them the same way. They call the same use cases as the Devices and
+  Programs pages; issuing a credential stays outside the catalog, as ADR 23
+  decided, because it hands out a secret.
+- The file gains `[interface]` (the default theme, the sections' order and
+  visibility), so every key the overlay holds is also a key of the file, and
+  `[settings]` (`enabled`, `files_dir`, `agents`).
+- Reading the settings needs a viewer or an operator who signed in, even
+  in open mode: they name files and addresses an anonymous reader of an
+  open server has no need for.
+- The communications routes are not in the overlay in this version: no
+  screen changes them yet, and the channels they name hold credentials.
+- Certificates are read with a TLS handshake that stops once the
+  certificate is seen: nothing is sent to the service, and only the
+  addresses the configuration already names are asked.
 
 ## Alternatives
 

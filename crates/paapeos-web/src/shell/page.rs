@@ -645,6 +645,11 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                     button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t("shell.appearance")) } }
                     button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph("group".into()))) span { (tx.t("shell.home_dock")) } }
                     button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph("overview".into()))) span { (tx.t("shell.about")) } }
+                    // The settings of the server (ADR 30): each part a place
+                    // the server draws, opened in this window.
+                    @for part in paapeos_core::settings::SettingsPart::ALL {
+                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
+                    }
                 }
                 div class="pane" {
                     section data-pane="appearance" {

@@ -558,21 +558,24 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Settings: services, network, certificates, people, interface and history, changed here over the configuration file (ADR 30)",
             || get(settings_pages::settings_index),
-        ),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/settings/{part}",
             Page,
             "One part of the settings, with where each value comes from and, for operators, its forms",
             || get(settings_pages::settings_part),
-        ),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/settings/{part}/{item}",
             Page,
             "One item of the settings: a service, or the form that adds one of an adapter",
             || get(settings_pages::settings_item),
-        ),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/studio/{part}",
@@ -839,14 +842,16 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The settings that can be changed here (ADR 30): the version, each key's value now, its origin (default, file, here) and the file's value; viewers and operators",
             || get(settings_pages::api_settings),
-        ),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/settings/history",
             Api,
             "The versions of the settings kept, newest first: when, who and which keys",
             || get(settings_pages::api_history),
-        ),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/sessions",

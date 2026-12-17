@@ -358,6 +358,37 @@ mod tests {
     }
 
     #[test]
+    fn the_commented_settings_and_interface_of_the_example_are_valid() {
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [settings]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| {
+                let line = line.trim_start_matches('#').trim_start();
+                // Comments after a value are the file's own.
+                let line = line.split("   #").next().unwrap_or(line);
+                format!("{line}\n")
+            })
+            .collect();
+        let interface: String = example
+            .lines()
+            .skip_while(|line| *line != "# [interface]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
+            .collect();
+        let settings = Settings::from_toml(&format!("{block}{interface}")).expect(
+            "the commented [settings] and [interface] of config.example.toml must stay valid",
+        );
+        assert!(settings.policy.enabled);
+        assert!(settings.policy.files_dir.is_some());
+        assert!(settings.config.interface.hidden("ml"));
+        assert!(Settings::from_toml("[settings]\nfiles_dir = \"relative\"\n").is_err());
+        assert!(Settings::from_toml("[settings]\nwrite = true\n").is_err());
+        assert!(Settings::from_toml("[interface]\ntheme = \"neon\"\n").is_err());
+    }
+
+    #[test]
     fn the_commented_comms_of_the_example_is_valid() {
         let example = include_str!("../../../config.example.toml");
         let block: String = example
