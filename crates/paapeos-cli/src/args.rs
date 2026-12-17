@@ -770,6 +770,17 @@ pub enum TasksCommand {
         #[arg(long, short = 'f')]
         follow: bool,
     },
+    /// The files a task's attempts left (ADR 29); with a name, save one.
+    Artifacts {
+        /// The task's id.
+        id: TaskId,
+        /// One file, as `generation/name` (`1/game.x86_64`), to save.
+        #[arg(value_name = "GENERATION/NAME")]
+        file: Option<String>,
+        /// Where to write it [default: its own name, here].
+        #[arg(long, short = 'o', value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
     /// Cancel a task. One that runs stops when its machine confirms. Asks
     /// first (operator; audited).
     Cancel {

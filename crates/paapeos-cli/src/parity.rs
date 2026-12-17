@@ -510,6 +510,19 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/pool/work", "--", Tui::Gap(AGENT)),
     entry("POST", "/api/v1/pool/attempts/start", "--", Tui::Gap(AGENT)),
     entry("POST", "/api/v1/pool/attempts/logs", "--", Tui::Gap(AGENT)),
+    entry("PUT", "/api/v1/pool/attempts/artifacts", "--", Tui::Gap(AGENT)),
+    entry(
+        "GET",
+        "/api/v1/tasks/{id}/artifacts",
+        "tasks artifacts",
+        Tui::Gap("the studio tab lists the files of its jobs; any task's with paapeos tasks artifacts"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/tasks/{id}/artifacts/{generation}/{*name}",
+        "tasks artifacts",
+        Tui::Gap("a file to save, with paapeos tasks artifacts ID GENERATION/NAME"),
+    ),
     entry(
         "POST",
         "/api/v1/pool/attempts/report",

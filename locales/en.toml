@@ -645,6 +645,7 @@
 "cli.pool.removed" = "Machine #{id} removed; its credential no longer works."
 "cli.pool.settled" = "Attempts now uncertain: {attempts}."
 "cli.pool.needs_yes" = "Confirmation needs a terminal; pass --yes to go ahead without asking."
+"cli.tasks.no_artifacts" = "This task left no artifacts."
 "cli.tasks.submitted" = "Task {id} ({name}) submitted: {state}"
 "cli.tasks.replayed" = "Task {id} ({name}) was already submitted with this key: {state}"
 "cli.tasks.follow_hint" = "Follow it: paapeos tasks logs {id} --follow · why it waits: paapeos tasks show {id}"

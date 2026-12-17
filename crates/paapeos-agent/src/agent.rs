@@ -670,6 +670,19 @@ impl Session {
         ));
         let step = self.prepare_and_run(&dispatch, &scratch, control).await;
         self.set_phase(reference.key(), Phase::Reporting);
+        let step = match (step, &dispatch.artifacts) {
+            (Some((Outcome::Succeeded { exit_code }, log)), Some(dir)) => {
+                // A result that cannot be kept fails the attempt.
+                match crate::artifacts::upload(&self.agent.client, reference, &scratch, dir).await {
+                    Ok(sent) => {
+                        tracing::info!(attempt = %reference, files = sent, "artifacts sent");
+                        Some((Outcome::Succeeded { exit_code }, log))
+                    }
+                    Err(reason) => Some((Outcome::Failed { exit_code, reason }, log)),
+                }
+            }
+            (step, _) => step,
+        };
         if let Some((outcome, log)) = step {
             self.report(reference, outcome, log.as_ref()).await;
         }

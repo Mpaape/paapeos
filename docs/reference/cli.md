@@ -239,7 +239,7 @@ The machine pool: machines of any architecture and system that joined to run tas
 - `paapeos pool label <id> KEY=VALUE... KEY-...`: sets or removes operator labels; the others stay. The server refuses `self.*` keys, which only the machine sets.
 - `paapeos pool remove <id> [--yes]`: removes the machine and revokes its credential. What it had reserved goes back to the queue, since it never ran; what it was running becomes uncertain and follows its lease, after which a task whose policy is `never` waits for an operator. The machine may join again with a new token. Asks `[y/N]` first, like `restart`; `--json` prints the machine and the attempts left uncertain.
 
-### `paapeos tasks [list|run|show|logs|cancel|retry]`
+### `paapeos tasks [list|run|show|logs|artifacts|cancel|retry]`
 
 Tasks of the machine pool. A task says what it needs; it never names a machine. The scheduler places it on a machine that has the room, the architecture, the system, the GPUs, the labels and the runner it asks for, and that can enforce its limits when it asks for isolation. Step by step: [run a task](../how-to/run-a-task.md) and [build with the pool](../how-to/build-with-the-pool.md); how the scheduler decides: [the pool and its scheduler](../explanation/pool-and-scheduler.md).
 
@@ -257,6 +257,7 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
   ```
 - `paapeos tasks show <id>`: what it runs and needs, its policy, its current attempt, why it waits or why it ended, every attempt (machine, state, exit code, score), and what the scheduler thought of every machine at the last placement: the parts of each score (slack, spread, GPU, locality) or why the machine was left out. Sensitive values show as `[redacted]`. `--json`: `/api/v1/tasks/{id}`.
 - `paapeos tasks logs <id> [--follow]`: its output, attempt by attempt, with the agent's own lines marked `[agent]`. The server keeps a bounded amount of it per task, and redacts the sensitive values it knows of on a best-effort basis; control characters are removed before printing. `--follow` (`-f`) waits for more until the task ends or waits for an operator, and exits like `tasks run --follow`. `--json`: `{"chunks", "next"}`, or, with `--follow`, one JSON object per chunk.
+- `paapeos tasks artifacts <id> [GENERATION/NAME] [--out FILE]`: the files the task's attempts left ([ADR 29](../adr/0029-studio.md)), with their size and SHA-256; with a file, saves it (to its own name here, or `--out`).
 - `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
 
 ### `paapeos app [list|show|install|update|remove|enable|disable|screen|run|search]`

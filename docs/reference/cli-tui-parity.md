@@ -131,6 +131,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/tasks` | `paapeos tasks list` | TUI | tab **pool**: the newest tasks |
 | `GET` | `/api/v1/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/api/v1/tasks/{id}/logs` | `paapeos tasks logs` | TUI | tab **pool**: Enter on a task shows the end of its output |
+| `GET` | `/api/v1/tasks/{id}/artifacts` | `paapeos tasks artifacts` | Gap | the studio tab lists the files of its jobs; any task's with paapeos tasks artifacts |
+| `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | `paapeos tasks artifacts` | Gap | a file to save, with paapeos tasks artifacts ID GENERATION/NAME |
 | `POST` | `/api/v1/tasks/{id}/cancel` | `paapeos tasks cancel` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `POST` | `/api/v1/tasks/{id}/retry` | `paapeos tasks retry` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `POST` | `/api/v1/pool/join` | — (`paapeos-agent join`) | Gap | on the new machine, with a token from `paapeos pool enroll` |
@@ -139,6 +141,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/pool/work` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/start` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/logs` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
+| `PUT` | `/api/v1/pool/attempts/artifacts` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/report` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |

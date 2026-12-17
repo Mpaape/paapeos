@@ -645,6 +645,7 @@
 "cli.pool.removed" = "Máquina #{id} quitada; su credencial ya no sirve."
 "cli.pool.settled" = "Intentos ahora inciertos: {attempts}."
 "cli.pool.needs_yes" = "La confirmación necesita un terminal; use --yes para seguir sin preguntar."
+"cli.tasks.no_artifacts" = "Esta tarea no dejó artefactos."
 "cli.tasks.submitted" = "Tarea {id} ({name}) enviada: {state}"
 "cli.tasks.replayed" = "La tarea {id} ({name}) ya se envió con esta clave: {state}"
 "cli.tasks.follow_hint" = "Seguirla: paapeos tasks logs {id} --follow · por qué espera: paapeos tasks show {id}"
