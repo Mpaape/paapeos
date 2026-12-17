@@ -135,12 +135,12 @@ pub const TOOLS: [Tool; 23] = [
     tool(
         "comms_channels",
         "Communication channels",
-        "The channels paapeOS sends messages through (e-mail, push, webhook, the notification centre): adapter, target and what their attempts did. Never a secret. {\"enabled\": false} when [comms] is off.",
+        "The channels paapeOS sends messages through (e-mail, push, webhook, the notification centre): adapter, target and what their attempts did. Never a secret; what far ends said is marked untrusted. {\"enabled\": false} when [comms] is off.",
     ),
     tool(
         "comms_outbox",
         "Outbox",
-        "The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token. {\"enabled\": false} when [comms] is off.",
+        "The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. {\"enabled\": false} when [comms] is off.",
     ),
 ];
 
@@ -530,7 +530,7 @@ async fn call_tool(
         },
         "comms_channels" => match service.comms() {
             Some(comms) => match comms.channels().await {
-                Ok(list) => serde_json::to_value(list),
+                Ok(list) => serde_json::to_value(list).map(marked),
                 Err(error) => return Ok(tool_error(&error.to_string())),
             },
             None => serde_json::to_value(ChannelList {
@@ -542,7 +542,7 @@ async fn call_tool(
             Some(comms) => {
                 let reader = caller.principal.as_ref().filter(|_| caller.is_person());
                 match comms.outbox(reader, None, None, 50).await {
-                    Ok(list) => serde_json::to_value(list),
+                    Ok(list) => serde_json::to_value(list).map(marked),
                     Err(error) => return Ok(tool_error(&error.to_string())),
                 }
             }
