@@ -2007,3 +2007,83 @@ async fn a_dry_run_names_the_machine_the_scheduler_would_choose_and_stores_nothi
     );
     assert_eq!(lab.audit().await.len(), audited_before);
 }
+
+/// A state store that counts what is written under `pool.packages/`.
+#[derive(Default)]
+struct CountingState {
+    inner: MemoryStore,
+    writes: AtomicUsize,
+}
+
+#[async_trait]
+impl paapeos_core::ports::StateStore for CountingState {
+    async fn get(&self, key: &str) -> ProviderResult<Option<Vec<u8>>> {
+        self.inner.get(key).await
+    }
+    async fn put(&self, key: &str, value: Vec<u8>) -> ProviderResult<()> {
+        if key.starts_with("pool.packages/") {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.put(key, value).await
+    }
+    async fn delete(&self, key: &str) -> ProviderResult<()> {
+        self.inner.delete(key).await
+    }
+    async fn keys(&self, prefix: &str) -> ProviderResult<Vec<String>> {
+        self.inner.keys(prefix).await
+    }
+}
+
+fn report(version: &str) -> paapeos_core::updates::packages::PackageReport {
+    paapeos_core::updates::packages::PackageReport {
+        os: paapeos_core::updates::packages::parse_os_release("ID=debian\nVERSION_ID=12\n"),
+        format: "dpkg".into(),
+        packages: paapeos_core::updates::packages::parse_dpkg_status(&format!(
+            "Package: libssl3\nSource: openssl\nVersion: {version}\n"
+        )),
+        pending: Vec::new(),
+        reboot_required: false,
+        at: 0,
+    }
+}
+
+#[tokio::test]
+async fn package_reports_stay_out_of_the_machine_record_and_are_written_only_when_they_change() {
+    let state = Arc::new(CountingState::default());
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings())
+        .with_package_reports(state.clone());
+    let mut with_packages = registration("nas");
+    with_packages.packages = Some(report("3.0.11-1"));
+    let mut agent = Agent::enrol_as(&pool, with_packages).await;
+    // Kept once, under its own key, though the join and the session both
+    // carried it.
+    assert_eq!(state.writes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        pool.package_report(agent.id).await.unwrap().packages[0].version,
+        "3.0.11-1"
+    );
+    // Neither the machine's record nor its view in the API holds it.
+    let listed = serde_json::to_string(&pool.machines().await.unwrap()).unwrap();
+    assert!(!listed.contains("libssl3"), "{listed}");
+    for _ in 0..5 {
+        clock.advance(5);
+        agent.beat(&pool, &[]).await;
+    }
+    agent.session(&pool).await;
+    assert_eq!(
+        state.writes.load(Ordering::SeqCst),
+        1,
+        "heartbeats and an unchanged report write nothing"
+    );
+    agent.registration.packages = Some(report("3.0.13-1"));
+    agent.session(&pool).await;
+    assert_eq!(state.writes.load(Ordering::SeqCst), 2);
+    // An agent of 0.10 sends none: nothing changes.
+    let old = Agent::enrol(&pool, "old").await;
+    assert!(pool.package_report(old.id).await.is_none());
+    // A pool that keeps no reports drops them.
+    let plain = Pool::new(store.clone(), store.clone(), clock, settings());
+    assert!(plain.package_report(agent.id).await.is_none());
+}

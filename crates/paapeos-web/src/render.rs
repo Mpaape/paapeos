@@ -669,6 +669,13 @@ pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
     layout(cx, &screen.title, body(cx, screen))
 }
 
+/// Draws a screen as a single card with no navigation: for a public page
+/// a visitor who is not signed in may open (Trust this device), which must
+/// not show the sections, the version or anything else of the lab.
+pub(crate) fn bare_screen(cx: &Ctx, screen: &Screen) -> Markup {
+    crate::views::bare(cx, &screen.title, body(cx, screen))
+}
+
 /// Draws a screen that must not reload by itself: a form, or what a form
 /// sent back.
 pub(crate) fn still_screen(cx: &Ctx, screen: &Screen) -> Markup {

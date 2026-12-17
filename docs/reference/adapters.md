@@ -11,7 +11,9 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `prometheus` | machines (also pools and disks) | required | optional, sent as `Authorization: Bearer` | – |
 | `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` |
 | `gatus` | checks | required | optional, bearer | – |
-| `kubernetes` | cluster, volumes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` |
+| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` |
+| `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` |
+| `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` |
 | `vaultwarden` | vault | required | refused | – |
 | `openai` | models | required | optional, bearer (API key) | – |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` |
@@ -31,6 +33,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
 | `comfyui` | images | required | refused (ComfyUI has none) | – |
+| `folder` | files | none | refused | `path` (required), `person` or `readers` |
+| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
 | `pihole` | dns_filter | required | optional, the password or an application password | – |
 | `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
@@ -105,7 +109,27 @@ In neutral words ([ADR 24](../adr/0024-neutral-workloads.md)) a namespace is a w
 
 Diagnosing a workload reads it (`get` on deployments, stateful sets or daemon sets), its pods by its `matchLabels` selector (`list` pods, at most 50), the events of the workload and of up to ten pods (`list` events with a field selector) and, for an operator, the logs of each container (`get` on `pods/log`, with `tailLines`, `limitBytes` and `sinceSeconds`). The shipped role grants these reads. Container states map to reasons: `CrashLoopBackOff` is a crash loop, `OOMKilled` out of memory, `ImagePullBackOff`, `ErrImagePull` and `InvalidImageName` the image, an unbound claim or a `FailedMount` or `FailedAttachVolume` event the volume.
 
-Restarting (the only write) patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation, like `kubectl rollout restart`. It needs `patch` on deployments, statefulsets and daemonsets in each namespace allowed for this service in `[actions.allowed_scopes]`; see [allow the restart action](../how-to/allow-restart.md).
+What it publishes (ADR 33, capability `routes`): every ingress becomes a route, with its hosts, the addresses its controller reports, whether sign-in is in front of it (`nginx.ingress.kubernetes.io/auth-url`, `auth-type`, `auth-signin`, a Traefik middleware with `auth` in its name, or `paapeos.org/sign-in`), its allow-list (`nginx.ingress.kubernetes.io/whitelist-source-range` or `allowlist-source-range`) and whether its controller sees the client's own address: the `LoadBalancer` service that answers on the ingress's addresses has `externalTrafficPolicy: Local`, or the annotation `paapeos.org/proxy-protocol: "true"`. An ingress class with `tunnel` or `cloudflare` in its name is a tunnel route. Node ports and other load balancers are listeners. These are the same `list` calls as above.
+
+Applying a reach (only with `[exposure] apply = true`) writes a `NetworkPolicy` named `paapeos-reach-<backend service>` in the ingress's namespace and the ingress's allow-list annotation, and reads the backend service's selector. It never touches a policy it did not name. It needs `get`, `create`, `update` and `delete` on `networkpolicies` and `patch` on `ingresses` in that namespace (the `paapeos-reach` role in `deploy/kubernetes/paapeos.yaml`).
+
+Restarting (the only other write) patches the pod template's `kubectl.kubernetes.io/restartedAt` annotation, like `kubectl rollout restart`. It needs `patch` on deployments, statefulsets and daemonsets in each namespace allowed for this service in `[actions.allowed_scopes]`; see [allow the restart action](../how-to/allow-restart.md).
+
+## cert-manager
+
+Who issues the house's certificates, in a Kubernetes cluster ([ADR 33](../adr/0033-certificates-and-reach.md)): `ClusterIssuer` and `Issuer` (an internal authority, `ca` or `selfSigned`, or ACME with its directory and whether it proves names with a DNS or an HTTP challenge, and whether it is a staging directory), and every `Certificate` with its names, end (`status.notAfter`), renewal time and readiness. Never a `Secret`.
+
+| | |
+|---|---|
+| `url`, `token_file`, `ca_file` | As for `kubernetes` |
+| `authority_file` | The authority's public certificate, as a PEM file |
+| `authority_config_map` | Or a key of a ConfigMap holding it (a trust bundle), as `namespace/name/key` |
+
+Needs `list` on `certificates`, `issuers` and `clusterissuers` of `cert-manager.io`, and `get` on that one ConfigMap.
+
+## certificate-files
+
+An internal authority kept as files: its certificate (`authority_file`, required) and, optionally, a directory of the public certificates it issued (`issued_dir`, `.pem`, `.crt` or `.cer`). A file that holds a private key is refused and its content dropped; paapeOS never reads, keeps or returns a key.
 
 ## docker
 
@@ -305,6 +329,44 @@ One person's photo library on an Immich server, read only, written from Immich's
 | Leaves out | Places (EXIF location), faces and people: never asked for, never read |
 | Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
 | Logs | Nothing; an error names `immich` and the HTTP status, never a value |
+
+## folder
+
+A folder of the machine paaped runs on, local or mounted (a disk, an NFS or
+SMB mount the system made), as a source of files, read only ([ADR 36](../adr/0036-files.md)).
+`options.path` is its absolute path; `options.person` names the one person
+it belongs to, or `options.readers` the people it is shared with.
+
+| | |
+|---|---|
+| Reads | Each operation opens the root again and resolves the path beneath it through a directory handle that cannot be left (`cap-std`: `openat2(RESOLVE_BENEATH)` on Linux, a checked walk elsewhere); each piece of a file is resolved again |
+| Leaves out | A link that leads out of the root (from listings; "no such entry" when asked), devices, sockets and pipes, names that are not text or not a valid component (a backslash, a name Windows keeps) |
+| Did not answer | A root that cannot be opened (a disk not mounted) is "the folder cannot be opened", never an empty folder |
+| Windows | A `:` in any name is refused (a drive, or a stream of a file) |
+| Threads | At most 4 at a time per folder: a mount that hangs keeps its threads, not the server's |
+| Writes | Nothing |
+| Logs | Nothing; an error names `folder`, never a path |
+
+## smb
+
+A share of an SMB server (Samba, Windows, a storage box), as a source of
+files, read only, through [`smb2`](https://crates.io/crates/smb2), a client
+in pure Rust: no `mount`, no `smbclient`, no C library ([ADR 36](../adr/0036-files.md)).
+`url` is `smb://server[:port]/share[/folder]` (port 445 by default; the
+folder, when given, is the source's root); `options.user` is the account,
+`token_file` its password; `options.person` or `options.readers` say who
+reads it.
+
+| | |
+|---|---|
+| Insists on | SMB 3.0 or newer (SMB 1 is never offered, SMB 2.x is refused); signing of every message (an unsigned or wrongly signed answer is refused); encryption whenever the server offers a cipher (`encryption = "required"` refuses a server that offers none); an account, never a guest or anonymous session, even when the server would map a bad password to its guest |
+| Does not follow | DFS referrals (a server cannot send the credential elsewhere), links the server marks as links (reparse points), at any component of a path. A link Samba follows by itself shows as the folder it leads to: a source rooted in a folder of a share stays there only when the share says `follow symlinks = no` |
+| Limits | SMB 2 is refused on a connection that only negotiates, before the password is sent; a listing is read a batch at a time and stops past 10 000 entries; each call runs within `[http] timeout_seconds`, and a call cut short drops its session |
+| Names | Characters Windows forbids are carried the way macOS and Windows clients carry them (U+F0xx); on Samba, give the share `vfs objects = catia` (or `fruit`) with the same mapping, or those names are shown mangled |
+| Permissions | Those of the one account it signs in with; paapeOS decides which people see the source, the server what the account reads |
+| Writes | Nothing |
+| Logs | Nothing; an error names `smb` and what went wrong, never a path or the password |
+| Tested | Against Samba in a container in the Linux CI (`samba` job) |
 
 ## comfyui
 

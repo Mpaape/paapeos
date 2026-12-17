@@ -172,6 +172,12 @@ pub(crate) async fn place_screen(
                 .await,
         ));
     }
+    if let Target::UpdatesItem { item } = target {
+        return Some(match state.service.updates_item_screen(item, tx).await {
+            Some(screen) => (StatusCode::OK, screen),
+            None => return None,
+        });
+    }
     if let Target::Settings { part, item } = target {
         if !paapeos_core::settings::SettingsPart::ALL.contains(part) {
             return None;
@@ -184,6 +190,20 @@ pub(crate) async fn place_screen(
             StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
             screen,
         ));
+    }
+    if let Target::SecurityService { service } = target {
+        return Some(
+            match state.service.security_service_screen(service, tx).await {
+                Some(screen) => (StatusCode::OK, screen),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    paapeos_app::screens::security::not_found(tx, service),
+                ),
+            },
+        );
+    }
+    if let Target::Trust = target {
+        return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }
     if let Target::NetworkFirewall { source } = target {
         return Some(
@@ -306,6 +326,15 @@ async fn household_place(
         paapeos_core::study::StudyRefusalKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
     };
+    if let Some(answer) = state.service.files_place_screen(tx, target).await {
+        return Some(match answer {
+            Ok(screen) => (StatusCode::OK, screen),
+            Err(refused) => (
+                crate::controllers::files::status_of(refused.kind),
+                refused_screen(tx.t("files.title"), refused.message),
+            ),
+        });
+    }
     Some(match target {
         Target::Conversation {
             inbox,
@@ -352,6 +381,39 @@ async fn household_place(
         }
         _ => return None,
     })
+}
+
+/// `?path=&offset=` of a place of files.
+#[derive(serde::Deserialize)]
+pub(crate) struct FilesQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+}
+
+/// `GET /files/{source}?path=`: a folder or a file of the caller's source
+/// (ADR 36).
+pub(crate) async fn files_place(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(source): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<FilesQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Ok(path) = paapeos_core::files::RelPath::parse(&query.path) else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    let target = match query.offset {
+        Some(offset) => Target::Folder {
+            source,
+            path,
+            offset: Some(offset),
+        },
+        None => Target::File { source, path },
+    };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// `?conversation=` of a conversation's page.
@@ -450,6 +512,33 @@ pub(crate) async fn pool_task(
     place_page(&state, &caller, &cx, &Target::Task { task: id }, false).await
 }
 
+/// `GET /security`: who may reach each service (ADR 33).
+pub(crate) async fn security(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Security).await
+}
+
+/// `GET /security/services/{id}`: one service's reach.
+pub(crate) async fn security_service(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Security));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::SecurityService { service: id },
+        true,
+    )
+    .await
+}
+
 /// `GET /network/filters/{id}`: one DNS filter in detail.
 pub(crate) async fn network_filter(
     State(state): State<Shared>,
@@ -466,6 +555,29 @@ pub(crate) async fn network_filter(
         false,
     )
     .await
+}
+
+/// `GET /updates`: updates of the lab (ADR 34).
+pub(crate) async fn updates(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let screen = state.service.updates_screen(&tx).await;
+    page(render::screen(&cx, &screen)).into_response()
+}
+
+/// `GET /updates/items/{item}`: one item of updates.
+pub(crate) async fn updates_item(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(item): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    place_page(&state, &caller, &cx, &Target::UpdatesItem { item }, false).await
 }
 
 /// `GET /network/firewalls/{id}`: one firewall, read only.

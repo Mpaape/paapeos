@@ -58,6 +58,8 @@ pub(crate) struct Runtime {
     pub comms: Option<Arc<Comms>>,
     /// The machine pool, when on.
     pub pool: Option<Arc<Pool>>,
+    /// Updates, when on (ADR 34).
+    pub updates: Option<Arc<paapeos_app::updates::Updates>>,
     /// Whether installed apps are on: they learn of services at start.
     pub app_platform: bool,
     /// The settings' use cases, once built.
@@ -102,11 +104,24 @@ impl Runtime {
             .with_certificates(Arc::new(paapeos_providers::certificates::Watch::new(
                 &self.http,
             )));
+        let mut security = paapeos_app::security::SecurityPart::new(config.exposure.clone());
+        security.served = Some(Arc::new(paapeos_providers::exposure::served::Watch::new(
+            &self.http,
+        )));
+        security.prober = Some(Arc::new(
+            paapeos_providers::exposure::probe::HttpProbe::new(&self.http),
+        ));
+        security.store = Some(self.state.clone());
+        security.own_url = settings.server.public_url.clone();
+        service = service.with_security(security);
         if let Some(comms) = &self.comms {
             service = service.with_comms(comms.clone());
         }
         if let Some(pool) = &self.pool {
             service = service.with_pool(pool.clone());
+        }
+        if let Some(updates) = &self.updates {
+            service = service.with_updates(updates.clone());
         }
         if let Some(use_cases) = self.settings.get() {
             service = service.with_settings(use_cases.clone());

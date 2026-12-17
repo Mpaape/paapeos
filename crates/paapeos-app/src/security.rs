@@ -1,0 +1,1005 @@
+//! The Security module (ADR 33): the house's certificates, the reach of
+//! each service, and the two actions that change it: declaring a reach and
+//! applying one.
+
+use crate::network::clipped;
+use crate::{ActionError, Admission, Cached, Service};
+use paapeos_core::exposure::certs::{judge, Authority, IssuerKind, Served};
+use paapeos_core::exposure::enforce::{
+    ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, Refusal, Target,
+};
+use paapeos_core::exposure::reach::{
+    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Subject,
+};
+use paapeos_core::exposure::{concerns, Certificates, IssuerSource, Settings, View};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::ports::StateStore;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Where declarations are kept in the internal store.
+pub const DECLARATIONS_KEY: &str = "exposure/declarations";
+/// How many declarations are kept, oldest dropped first.
+const DECLARATIONS_KEPT: usize = 1_000;
+/// How long the view is reused.
+const VIEW_TTL: Duration = Duration::from_secs(30);
+/// How many times each check is tried after a change, a second apart.
+const CHECK_TRIES: usize = 3;
+
+/// The audit action of a declaration.
+pub const DECLARE_ACTION: &str = "exposure.declare";
+/// The audit action of an apply.
+pub const APPLY_ACTION: &str = "exposure.apply";
+/// The audit action of an undo after a failed check.
+pub const UNDO_ACTION: &str = "exposure.undo";
+
+/// What the Security module is given at start.
+pub struct SecurityPart {
+    /// `[exposure]`.
+    pub settings: Settings,
+    /// Checks what an address serves.
+    pub served: Option<Arc<dyn paapeos_core::exposure::certs::ServedCheck>>,
+    /// Asks a page once.
+    pub prober: Option<Arc<dyn paapeos_core::exposure::reach::PageProber>>,
+    /// Keeps declarations.
+    pub store: Option<Arc<dyn StateStore>>,
+    /// paapeOS's own address, checked after a change.
+    pub own_url: Option<String>,
+    /// Seconds between the tries of a check after a change.
+    pub settle: Duration,
+    cache: Cached<Arc<View>>,
+    issuers_cache: Cached<Arc<Certificates>>,
+    /// One declaration at a time: they are read, appended and written.
+    declare_lock: tokio::sync::Mutex<()>,
+    /// One change of a reach at a time, until it is checked or undone:
+    /// what an undo needs is kept under one key.
+    apply_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Default for SecurityPart {
+    fn default() -> Self {
+        SecurityPart {
+            settings: Settings::default(),
+            served: None,
+            prober: None,
+            store: None,
+            own_url: None,
+            settle: Duration::from_secs(1),
+            cache: Cached::new(VIEW_TTL),
+            issuers_cache: Cached::new(VIEW_TTL),
+            declare_lock: tokio::sync::Mutex::new(()),
+            apply_lock: Arc::default(),
+        }
+    }
+}
+
+impl SecurityPart {
+    /// A part over `settings`.
+    #[must_use]
+    pub fn new(settings: Settings) -> SecurityPart {
+        SecurityPart {
+            settings,
+            ..SecurityPart::default()
+        }
+    }
+}
+
+/// Why a security action was not carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExposureError {
+    /// Over the action limit, or not audited.
+    Action(ActionError),
+    /// Refused, and recorded so.
+    Refused {
+        /// Why, in words.
+        reason: String,
+        /// The argument at fault.
+        field: &'static str,
+        /// Whether it needs an operator.
+        forbidden: bool,
+    },
+    /// The declarations could not be read or written.
+    Store(String),
+}
+
+impl std::fmt::Display for ExposureError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ExposureError::Action(error) => error.fmt(f),
+            ExposureError::Refused { reason, .. } => f.write_str(reason),
+            ExposureError::Store(error) => write!(f, "the declarations could not be kept: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ExposureError {}
+
+impl From<ActionError> for ExposureError {
+    fn from(error: ActionError) -> ExposureError {
+        ExposureError::Action(error)
+    }
+}
+
+fn refused(reason: impl Into<String>, field: &'static str) -> ExposureError {
+    ExposureError::Refused {
+        reason: reason.into(),
+        field,
+        forbidden: false,
+    }
+}
+
+impl Service {
+    /// Sets the Security module up.
+    #[must_use]
+    pub fn with_security(mut self, part: SecurityPart) -> Service {
+        self.security = part;
+        self
+    }
+
+    /// `[exposure]` as configured.
+    #[must_use]
+    pub fn exposure_settings(&self) -> &Settings {
+        &self.security.settings
+    }
+
+    /// Every declaration kept, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`ExposureError::Store`] when the store cannot be read.
+    pub async fn declarations(&self) -> Result<Vec<Declaration>, ExposureError> {
+        let Some(store) = &self.security.store else {
+            return Ok(Vec::new());
+        };
+        match store.get(DECLARATIONS_KEY).await {
+            Ok(None) => Ok(Vec::new()),
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes)
+                .map_err(|error| ExposureError::Store(error.to_string())),
+            Err(error) => Err(ExposureError::Store(error.to_string())),
+        }
+    }
+
+    fn subjects(&self) -> Vec<Subject> {
+        self.services
+            .iter()
+            .map(|service| Subject {
+                id: service.id.clone(),
+                name: service.name.clone(),
+                url: service.url.clone(),
+            })
+            .collect()
+    }
+
+    async fn observe(&self) -> Observations {
+        let routes = futures::future::join_all(self.providers.routes.iter().map(|source| async {
+            let read = tokio::time::timeout(self.limit, source.port.published()).await;
+            (source.id.clone(), read)
+        }))
+        .await;
+        let mut published = Published::default();
+        let mut unreadable = Vec::new();
+        for (id, read) in routes {
+            match read {
+                Ok(Ok(mut found)) => {
+                    for route in &mut found.routes {
+                        route.source.clone_from(&id);
+                    }
+                    for listener in &mut found.listeners {
+                        listener.source.clone_from(&id);
+                    }
+                    published.routes.extend(found.routes);
+                    published.listeners.extend(found.listeners);
+                }
+                Ok(Err(error)) => unreadable.push((id, error.to_string())),
+                Err(_) => unreadable.push((id, "timed out".to_string())),
+            }
+        }
+        let openings = if self.providers.firewalls.is_empty() {
+            None
+        } else {
+            let network = self.network().await;
+            let mut all = Vec::new();
+            for firewall in &network.firewalls {
+                match firewall.exposure.ready() {
+                    Some(list) => all.extend(list.iter().cloned()),
+                    None => unreadable.push((firewall.id.clone(), "firewall".to_string())),
+                }
+            }
+            Some(all)
+        };
+        let probes = match (&self.security.prober, self.security.settings.probe) {
+            (Some(prober), true) => {
+                crate::bounded(
+                    self.services.iter().filter_map(|service| {
+                        // Only an HTTP address has a page to look at; another
+                        // (`smb://`) is not known, never down.
+                        let url = service
+                            .url
+                            .clone()
+                            .filter(|url| paapeos_core::config::is_http_url(url))?;
+                        let prober = prober.clone();
+                        Some(async move { (service.id.clone(), prober.probe(&url).await) })
+                    }),
+                    crate::PARALLEL,
+                )
+                .await
+            }
+            _ => Vec::new(),
+        };
+        Observations {
+            route_sources: self.providers.routes.len(),
+            published,
+            unreadable,
+            openings,
+            probes,
+        }
+    }
+
+    /// The issuers and the authority, without asking any service: what the
+    /// public trust routes need, reused for 30 seconds.
+    async fn issuers(&self) -> Arc<Certificates> {
+        self.security
+            .issuers_cache
+            .get(|| async { Arc::new(self.read_issuers().await) })
+            .await
+    }
+
+    async fn read_issuers(&self) -> Certificates {
+        let sources =
+            futures::future::join_all(self.providers.issuers.iter().map(|source| async {
+                IssuerSource {
+                    id: source.id.clone(),
+                    name: source.name.clone(),
+                    view: crate::section(Some(source.port.view()), self.limit).await,
+                }
+            }))
+            .await;
+        let mut certificates = Certificates {
+            sources,
+            ..Certificates::default()
+        };
+        let authority: Option<Authority> = certificates
+            .issuers()
+            .filter(|(_, issuer)| issuer.kind == IssuerKind::Internal)
+            .find_map(|(_, issuer)| issuer.authority.clone());
+        certificates.constraint = authority
+            .as_ref()
+            .map(|a| judge(a.constraints.as_ref(), &self.security.settings.house()));
+        certificates.authority = authority;
+        certificates
+    }
+
+    async fn certificates(&self) -> Certificates {
+        let mut certificates = (*self.issuers().await).clone();
+        let authority = certificates.authority.clone();
+        let trusted: Vec<Authority> = authority.iter().cloned().collect();
+        certificates.served = match &self.security.served {
+            None => Vec::new(),
+            Some(check) => {
+                let addresses: Vec<String> = self
+                    .services
+                    .iter()
+                    .filter_map(|service| service.url.clone())
+                    .filter(|url| url.starts_with("https://"))
+                    .collect();
+                let mut served: Vec<Served> = crate::bounded(
+                    addresses
+                        .iter()
+                        .map(|address| check.check(address, &trusted)),
+                    crate::PARALLEL,
+                )
+                .await;
+                served.sort_by(|a, b| a.address.cmp(&b.address));
+                served
+            }
+        };
+        certificates.authority = authority;
+        certificates
+    }
+
+    async fn load_view(&self) -> View {
+        let (observed, certificates, declarations) =
+            tokio::join!(self.observe(), self.certificates(), self.declarations());
+        let now = time::now_unix();
+        let house = self.security.settings.house();
+        let known = declarations.is_ok();
+        let mut reach = compare(
+            &house,
+            &self.subjects(),
+            &declarations.unwrap_or_default(),
+            &observed,
+            now,
+        );
+        if !known {
+            // What is declared is not known: nothing is drawn as safe.
+            for service in &mut reach.services {
+                service
+                    .unknown
+                    .push(paapeos_core::exposure::reach::Unknown::DeclarationsUnreadable);
+            }
+        }
+        let concerns = concerns(&reach, &certificates, now);
+        View {
+            house,
+            apply: self.security.settings.apply,
+            reach,
+            certificates,
+            concerns,
+        }
+    }
+
+    /// Everything the Security screen shows, reused for 30 seconds.
+    pub async fn security(&self) -> Arc<View> {
+        self.security
+            .cache
+            .get(|| async { Arc::new(self.load_view().await) })
+            .await
+    }
+
+    /// One service's reach in detail, or `None` for a service that is not
+    /// in the registry.
+    pub async fn security_service_screen(
+        &self,
+        id: &str,
+        tx: &crate::screens::Texts<'_>,
+    ) -> Option<paapeos_core::presentation::ui::Screen> {
+        let view = self.security().await;
+        crate::screens::security::service(tx, &view, id, self.may_change_reach(tx.caller))
+    }
+
+    /// Trust this device, with the steps for `system` first.
+    pub async fn trust_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        system: Option<paapeos_core::exposure::certs::System>,
+    ) -> paapeos_core::presentation::ui::Screen {
+        let certificates = self.issuers().await;
+        crate::screens::security::trust(tx, &certificates, system)
+    }
+
+    /// The house's authority, when one is known: public data only. Reads
+    /// the issuers alone, never the services, so the public routes that
+    /// serve it cost one cached read.
+    pub async fn house_authority(&self) -> Option<Authority> {
+        self.issuers().await.authority.clone()
+    }
+
+    /// Whether `caller` may change a reach: an operator, with an audit log.
+    #[must_use]
+    pub fn may_change_reach(&self, caller: Option<&Principal>) -> bool {
+        caller.is_some_and(|caller| caller.role.may_act()) && self.audit_log.is_some()
+    }
+
+    fn event(actor: &Principal, action: &str, target: &str, outcome: AuditOutcome) -> AuditEvent {
+        AuditEvent {
+            at: time::rfc3339(time::now_unix()),
+            actor: actor.name.clone(),
+            action: action.to_string(),
+            target: clipped(target.escape_default().to_string()),
+            outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
+        }
+    }
+
+    async fn record(&self, event: AuditEvent, what: &str) -> Result<AuditEvent, ExposureError> {
+        let Some(audit) = &self.audit_log else {
+            return Err(ActionError::NotAudited(
+                "no audit log is configured, so no action is carried out".to_string(),
+            )
+            .into());
+        };
+        audit.record(event.clone()).await.map_err(|error| {
+            ActionError::NotAudited(format!("{what} could not be recorded: {error}"))
+        })?;
+        self.ran(&event).await;
+        Ok(event)
+    }
+
+    /// Admits `actor` under the action limit, recording the first refusal.
+    async fn admit(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+    ) -> Result<(), ExposureError> {
+        match self
+            .throttle
+            .admit(&actor.name, self.action_limit, Instant::now())
+        {
+            Admission::Allowed => Ok(()),
+            Admission::FirstOver(retry_after) => {
+                self.record(
+                    Self::event(
+                        actor,
+                        action,
+                        target,
+                        AuditOutcome::Refused("more than the actions allowed in a minute".into()),
+                    ),
+                    "the refusal",
+                )
+                .await?;
+                Err(ActionError::TooMany { retry_after }.into())
+            }
+            Admission::Over(retry_after) => Err(ActionError::TooMany { retry_after }.into()),
+        }
+    }
+
+    async fn refuse(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+        error: ExposureError,
+    ) -> Result<ExposureError, ExposureError> {
+        if let ExposureError::Refused { reason, .. } = &error {
+            self.record(
+                Self::event(actor, action, target, AuditOutcome::Refused(reason.clone())),
+                "the refusal",
+            )
+            .await?;
+        }
+        Ok(error)
+    }
+
+    /// Declares how far one service may be reached (ADR 33). Going back to
+    /// `house` needs an operator; opening to `vpn` or `internet` also needs
+    /// `confirm`, a reason, an end in the future when one is given, and
+    /// sign-in seen in front of the service. Audited, before and after.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExposureError`] that says why nothing was declared.
+    pub async fn declare_reach(
+        &self,
+        actor: &Principal,
+        request: &DeclareRequest,
+    ) -> Result<Declaration, ExposureError> {
+        if self.audit_log.is_none() {
+            return Err(ActionError::NotAudited(
+                "no audit log is configured, so no action is carried out".to_string(),
+            )
+            .into());
+        }
+        let target = format!("{} {}", request.service, request.reach.slug());
+        self.admit(actor, DECLARE_ACTION, &target).await?;
+        if let Err(error) = self.check_declaration(actor, request).await {
+            return Err(self.refuse(actor, DECLARE_ACTION, &target, error).await?);
+        }
+        let Some(store) = &self.security.store else {
+            return Err(ExposureError::Store(
+                "no internal store ([state] path) to keep declarations".into(),
+            ));
+        };
+        let _one_at_a_time = self.security.declare_lock.lock().await;
+        self.record(
+            Self::event(actor, DECLARE_ACTION, &target, AuditOutcome::Requested),
+            "the request",
+        )
+        .await?;
+        let declaration = Declaration {
+            service: request.service.clone(),
+            reach: request.reach,
+            by: actor.name.clone(),
+            at: time::now_unix(),
+            reason: request.reason.trim().chars().take(200).collect(),
+            until: request.until,
+        };
+        let mut all = self.declarations().await?;
+        all.push(declaration.clone());
+        if all.len() > DECLARATIONS_KEPT {
+            let extra = all.len() - DECLARATIONS_KEPT;
+            all.drain(..extra);
+        }
+        let written = match serde_json::to_vec(&all) {
+            Ok(bytes) => store
+                .put(DECLARATIONS_KEY, bytes)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(error) => Err(error.to_string()),
+        };
+        let outcome = match &written {
+            Ok(()) => AuditOutcome::Succeeded,
+            Err(error) => AuditOutcome::Failed(error.clone()),
+        };
+        self.record(
+            Self::event(actor, DECLARE_ACTION, &target, outcome),
+            "the result",
+        )
+        .await?;
+        self.security.cache.clear();
+        written.map_err(ExposureError::Store)?;
+        Ok(declaration)
+    }
+
+    async fn check_declaration(
+        &self,
+        actor: &Principal,
+        request: &DeclareRequest,
+    ) -> Result<(), ExposureError> {
+        if !actor.role.may_act() {
+            return Err(ExposureError::Refused {
+                reason: "only an operator may declare how far a service is reached".into(),
+                field: "role",
+                forbidden: true,
+            });
+        }
+        if !self.services.iter().any(|s| s.id == request.service) {
+            return Err(refused(
+                format!("no service {:?}", request.service),
+                "service",
+            ));
+        }
+        if request.reach == Reach::House {
+            return Ok(());
+        }
+        if !request.confirm {
+            return Err(refused(
+                "not confirmed: opening a service beyond the house needs \"confirm\": true once the person agreed",
+                "confirm",
+            ));
+        }
+        if request.reason.trim().is_empty() {
+            return Err(refused(
+                "say why the service is opened beyond the house",
+                "reason",
+            ));
+        }
+        if request.until.is_some_and(|until| until <= time::now_unix()) {
+            return Err(refused("the end date has already passed", "until"));
+        }
+        self.security.cache.clear();
+        let view = self.security().await;
+        let Some(service) = view.reach.service(&request.service) else {
+            return Err(refused("the service was not found", "service"));
+        };
+        if !signs_in(service) {
+            return Err(refused(
+                "put sign-in in front of the service first: none was seen on its routes or its page",
+                "reach",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Applies a reach to one service (ADR 33): off unless `[exposure]
+    /// apply`; without `confirm` it answers the change and writes nothing;
+    /// with it, it writes, checks that the service and paapeOS still
+    /// answer, and undoes the change by itself when one does not.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExposureError`] when it was refused before anything was shown.
+    pub async fn apply_reach(
+        &self,
+        actor: &Principal,
+        request: &ApplyRequest,
+    ) -> Result<ApplyAnswer, ExposureError> {
+        if self.audit_log.is_none() {
+            return Err(ActionError::NotAudited(
+                "no audit log is configured, so no action is carried out".to_string(),
+            )
+            .into());
+        }
+        let target_text = format!(
+            "{} {}",
+            request.service,
+            request.reach.map_or("declared", Reach::slug)
+        );
+        self.admit(actor, APPLY_ACTION, &target_text).await?;
+        let checked = self.check_apply(actor, request);
+        let enforcer = match checked {
+            Ok(enforcer) => enforcer,
+            Err(error) => {
+                return Err(self
+                    .refuse(actor, APPLY_ACTION, &target_text, error)
+                    .await?)
+            }
+        };
+        // Taken before the change is computed, so it is computed over what
+        // the one before left.
+        let mut one_at_a_time = None;
+        if request.confirm {
+            let problem = match self.security.apply_lock.clone().try_lock_owned() {
+                Err(_) => Some("another change is still being checked"),
+                Ok(guard) => {
+                    one_at_a_time = Some(guard);
+                    (!self.put_back_pending().await)
+                        .then_some("an earlier change could not be put back yet")
+                }
+            };
+            if let Some(problem) = problem {
+                let error = refused(problem, "service");
+                return Err(self
+                    .refuse(actor, APPLY_ACTION, &target_text, error)
+                    .await?);
+            }
+        }
+        self.apply_checked(actor, request, enforcer, target_text, one_at_a_time)
+            .await
+    }
+
+    /// [`Service::apply_reach`] once the caller may apply, with the apply
+    /// lock held when something is to be written.
+    async fn apply_checked(
+        &self,
+        actor: &Principal,
+        request: &ApplyRequest,
+        enforcer: Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>,
+        target_text: String,
+        one_at_a_time: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) -> Result<ApplyAnswer, ExposureError> {
+        self.security.cache.clear();
+        let view = self.security().await;
+        let Some(service) = view.reach.service(&request.service) else {
+            let error = refused(format!("no service {:?}", request.service), "service");
+            return Err(self
+                .refuse(actor, APPLY_ACTION, &target_text, error)
+                .await?);
+        };
+        let reach = request.reach.unwrap_or(service.declared);
+        let early = if self.declarations().await.is_err() {
+            Some(Refusal::DeclarationsNotKnown)
+        } else if reach > service.declared {
+            Some(Refusal::WiderThanDeclared {
+                declared: service.declared,
+            })
+        } else if self.security.own_url.is_none() {
+            Some(Refusal::NoOwnAddress)
+        } else {
+            None
+        };
+        let target = Target {
+            service: request.service.clone(),
+            url: service.service.url.clone(),
+            reach,
+            house: self.security.settings.house(),
+            vpn: self.security.settings.vpn_networks.clone(),
+            routes: service.routes.clone(),
+            namespaces: self.security.settings.allow_namespaces.clone(),
+        };
+        let planned = match early {
+            Some(refusal) => Ok(Ok(Plan {
+                service: request.service.clone(),
+                reach,
+                changes: Vec::new(),
+                refusal: Some(refusal),
+                cut_off: Vec::new(),
+            })),
+            None => tokio::time::timeout(self.limit, enforcer.plan(&target)).await,
+        };
+        let plan = match planned {
+            Ok(Ok(plan)) => plan,
+            Ok(Err(error)) => {
+                let error = refused(
+                    format!("the change could not be worked out: {error}"),
+                    "service",
+                );
+                return Err(self
+                    .refuse(actor, APPLY_ACTION, &target_text, error)
+                    .await?);
+            }
+            Err(_) => {
+                let error = refused("working the change out timed out", "service");
+                return Err(self
+                    .refuse(actor, APPLY_ACTION, &target_text, error)
+                    .await?);
+            }
+        };
+        let answer = |outcome, checked| ApplyAnswer {
+            plan: plan.clone(),
+            outcome,
+            checked,
+        };
+        if let Some(refusal) = &plan.refusal {
+            self.record(
+                Self::event(
+                    actor,
+                    APPLY_ACTION,
+                    &target_text,
+                    AuditOutcome::Refused(refusal.slug().to_string()),
+                ),
+                "the refusal",
+            )
+            .await?;
+            return Ok(answer(
+                ApplyOutcome::Refused {
+                    refusal: refusal.clone(),
+                },
+                Vec::new(),
+            ));
+        }
+        if plan.changes.is_empty() {
+            return Ok(answer(ApplyOutcome::Nothing, Vec::new()));
+        }
+        if !request.confirm {
+            return Ok(answer(ApplyOutcome::Planned, Vec::new()));
+        }
+        let Some(prober) = self.security.prober.clone() else {
+            return Err(refused("nothing could check afterwards", "service"));
+        };
+        let Some(audit) = self.audit_log.clone() else {
+            return Err(ActionError::NotAudited("no audit log".into()).into());
+        };
+        let checks: Vec<String> = service
+            .service
+            .url
+            .iter()
+            .chain(self.security.own_url.iter())
+            .cloned()
+            .collect();
+        // What each check answers before anything is written: a sign-in
+        // page that turns into a refusal afterwards is an allow-list that
+        // locked people out.
+        let baseline: Vec<Option<u16>> = crate::bounded(
+            checks.iter().map(|url| {
+                let prober = prober.clone();
+                async move { prober.probe(url).await.status }
+            }),
+            crate::PARALLEL,
+        )
+        .await;
+        self.record(
+            Self::event(actor, APPLY_ACTION, &target_text, AuditOutcome::Requested),
+            "the request",
+        )
+        .await?;
+        let run = Run {
+            _one_at_a_time: one_at_a_time,
+            enforcer,
+            prober,
+            audit,
+            store: self.security.store.clone(),
+            limit: self.limit,
+            settle: self.security.settle,
+            actor: actor.clone(),
+            target: target_text,
+            plan: plan.clone(),
+            checks: checks.clone(),
+            baseline,
+        };
+        // Carried out in a task of its own: a caller that gives up (a
+        // client's time limit, a closed connection) does not stop the
+        // check or the undo.
+        let outcome = match tokio::spawn(run.go()).await {
+            Ok((outcome, events)) => {
+                for event in &events {
+                    self.ran(event).await;
+                }
+                outcome
+            }
+            Err(error) => ApplyOutcome::Failed {
+                detail: error.to_string(),
+            },
+        };
+        self.security.cache.clear();
+        Ok(answer(outcome, checks))
+    }
+
+    /// Puts back a change an earlier run wrote and did not finish checking
+    /// (the server stopped in between). Called once at start.
+    pub async fn recover_reach(&self) {
+        let _one_at_a_time = self.security.apply_lock.lock().await;
+        self.put_back_pending().await;
+    }
+
+    /// Puts back the change kept as not settled, if there is one. Whether
+    /// nothing is left to put back. Called with the apply lock held.
+    async fn put_back_pending(&self) -> bool {
+        let Some(store) = &self.security.store else {
+            return true;
+        };
+        let bytes = match store.get(PENDING_KEY).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        let (Some(enforcer), Some(audit)) = (self.providers.enforcers.first(), &self.audit_log)
+        else {
+            return false;
+        };
+        let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
+            return store.delete(PENDING_KEY).await.is_ok();
+        };
+        let outcome =
+            match tokio::time::timeout(self.limit, enforcer.port.undo(&pending.plan)).await {
+                Ok(Ok(())) => AuditOutcome::Succeeded,
+                Ok(Err(error)) => AuditOutcome::Failed(error.to_string()),
+                Err(_) => AuditOutcome::Failed("timed out".to_string()),
+            };
+        let restored = outcome == AuditOutcome::Succeeded;
+        let actor = Principal {
+            name: pending.actor,
+            role: paapeos_core::model::Role::Operator,
+        };
+        let _ = audit
+            .record(Self::event(&actor, UNDO_ACTION, &pending.target, outcome))
+            .await;
+        restored && store.delete(PENDING_KEY).await.is_ok()
+    }
+
+    fn check_apply(
+        &self,
+        actor: &Principal,
+        request: &ApplyRequest,
+    ) -> Result<Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>, ExposureError> {
+        if !self.security.settings.apply {
+            return Err(ExposureError::Refused {
+                reason: Refusal::Off.slug().replace('_', " ")
+                    + ": applying a reach is off ([exposure] apply = false)",
+                field: "apply",
+                forbidden: false,
+            });
+        }
+        if !actor.role.may_act() {
+            return Err(ExposureError::Refused {
+                reason: "only an operator may apply a reach".into(),
+                field: "role",
+                forbidden: true,
+            });
+        }
+        if !self.services.iter().any(|s| s.id == request.service) {
+            return Err(refused(
+                format!("no service {:?}", request.service),
+                "service",
+            ));
+        }
+        if self.security.prober.is_none() {
+            return Err(refused(
+                "nothing could check afterwards that the service still answers",
+                "service",
+            ));
+        }
+        self.providers
+            .enforcers
+            .first()
+            .map(|source| source.port.clone())
+            .ok_or_else(|| {
+                refused(
+                    "no source can apply a reach: a cluster is needed",
+                    "service",
+                )
+            })
+    }
+}
+
+/// Where a change being checked is kept, so a server that stops in the
+/// middle puts it back at its next start.
+pub const PENDING_KEY: &str = "exposure/pending";
+
+/// A change written and not yet checked.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Pending {
+    actor: String,
+    target: String,
+    plan: Plan,
+}
+
+/// One apply, carried out in a task of its own.
+struct Run {
+    /// Held until the change settles, even when the caller gave up.
+    _one_at_a_time: Option<tokio::sync::OwnedMutexGuard<()>>,
+    enforcer: Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>,
+    prober: Arc<dyn paapeos_core::exposure::reach::PageProber>,
+    audit: Arc<dyn paapeos_core::ports::AuditLog>,
+    store: Option<Arc<dyn StateStore>>,
+    limit: Duration,
+    settle: Duration,
+    actor: Principal,
+    target: String,
+    plan: Plan,
+    checks: Vec<String>,
+    baseline: Vec<Option<u16>>,
+}
+
+/// Whether `after` is worse than `before`: no answer, a server error, or a
+/// refusal (401, 403, 404) where there was none.
+fn broke(before: Option<u16>, after: &paapeos_core::exposure::reach::PageProbe) -> bool {
+    let refusal = |s: Option<u16>| matches!(s, Some(401 | 403 | 404));
+    !after.works() || (refusal(after.status) && !refusal(before))
+}
+
+impl Run {
+    async fn record(&self, outcome: AuditOutcome, action: &str, events: &mut Vec<AuditEvent>) {
+        let event = Service::event(&self.actor, action, &self.target, outcome);
+        // A failure to record the result is logged by the audit log; the
+        // change itself has to finish either way.
+        let _ = self.audit.record(event.clone()).await;
+        events.push(event);
+    }
+
+    async fn undo(&self, events: &mut Vec<AuditEvent>) -> bool {
+        let outcome = match tokio::time::timeout(self.limit, self.enforcer.undo(&self.plan)).await {
+            Ok(Ok(())) => AuditOutcome::Succeeded,
+            Ok(Err(error)) => AuditOutcome::Failed(error.to_string()),
+            Err(_) => AuditOutcome::Failed("timed out".to_string()),
+        };
+        let restored = outcome == AuditOutcome::Succeeded;
+        self.record(outcome, UNDO_ACTION, events).await;
+        restored
+    }
+
+    /// The first check that broke after the tries.
+    async fn first_broken(&self) -> Option<String> {
+        for (url, before) in self.checks.iter().zip(&self.baseline) {
+            let mut fine = false;
+            for attempt in 0..CHECK_TRIES {
+                if attempt > 0 {
+                    tokio::time::sleep(self.settle).await;
+                }
+                if !broke(*before, &self.prober.probe(url).await) {
+                    fine = true;
+                    break;
+                }
+            }
+            if !fine {
+                return Some(url.clone());
+            }
+        }
+        None
+    }
+
+    async fn go(self) -> (ApplyOutcome, Vec<AuditEvent>) {
+        let mut events = Vec::new();
+        let pending = Pending {
+            actor: self.actor.name.clone(),
+            target: self.target.clone(),
+            plan: self.plan.clone(),
+        };
+        if let (Some(store), Ok(bytes)) = (&self.store, serde_json::to_vec(&pending)) {
+            if let Err(error) = store.put(PENDING_KEY, bytes).await {
+                let detail = format!("the change could not be kept for an undo: {error}");
+                self.record(
+                    AuditOutcome::Failed(detail.clone()),
+                    APPLY_ACTION,
+                    &mut events,
+                )
+                .await;
+                return (ApplyOutcome::Failed { detail }, events);
+            }
+        }
+        let written = tokio::time::timeout(self.limit, self.enforcer.apply(&self.plan)).await;
+        // Whether the change stands or was put back: one that is neither
+        // stays kept, to be put back at the next start or the next apply.
+        let mut settled = true;
+        let outcome = if let Some(detail) = match written {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(_) => Some("timed out".to_string()),
+        } {
+            let restored = self.undo(&mut events).await;
+            settled = restored;
+            self.record(
+                AuditOutcome::Failed(format!("{detail}; put back: {restored}")),
+                APPLY_ACTION,
+                &mut events,
+            )
+            .await;
+            ApplyOutcome::Failed { detail }
+        } else if let Some(check) = self.first_broken().await {
+            let restored = self.undo(&mut events).await;
+            settled = restored;
+            self.record(
+                AuditOutcome::Failed(format!("{check} stopped answering, so it was undone")),
+                APPLY_ACTION,
+                &mut events,
+            )
+            .await;
+            ApplyOutcome::Undone { check, restored }
+        } else {
+            self.record(AuditOutcome::Succeeded, APPLY_ACTION, &mut events)
+                .await;
+            ApplyOutcome::Applied
+        };
+        if let (Some(store), true) = (&self.store, settled) {
+            let _ = store.delete(PENDING_KEY).await;
+        }
+        (outcome, events)
+    }
+}
+
+#[cfg(test)]
+mod tests;

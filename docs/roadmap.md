@@ -49,12 +49,19 @@ Not promises; the order the work makes sense in. What has shipped is in
   ([ADR 28](adr/0028-network-services.md)) (0.10).
 - **The visual shell**, desktop and phone, drawn from the API
   ([ADR 27](adr/0027-visual-shell.md)), off by default (0.10).
+- **Certificates and reach** ([ADR 33](adr/0033-certificates-and-reach.md)):
+  the house's authority checked and trusted from each device, and every
+  service's declared reach compared with what publishes it; applying a
+  reach to a cluster, off by default (Unreleased).
 - **The household reaches its own things**: members open their own
   messages, photos and decks, and the house and the games the owner shows
   them; programs read a person's things only with that person's grant
   ([ADR 31](adr/0031-household-people.md)). **Buttons** on the home,
   messages and study screens, and **the outbox screen** with a retention
   setting ([ADR 32](adr/0032-outbox-and-section-buttons.md)).
+- **Updates**: what is installed, newer and vulnerable, fixed at night or
+  once a month by policy, checked after and put back when worse
+  ([ADR 34](adr/0034-updates.md)), off by default (unreleased).
 
 ## Next
 
@@ -67,14 +74,48 @@ Not promises; the order the work makes sense in. What has shipped is in
 3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
-4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
+4. **Certificates and reach, further.** An ACME client of paapeOS's own
+   for houses without a certificate controller; observing Caddy, Traefik
+   and tunnel daemons outside a cluster; applying a reach to a reverse
+   proxy's own allow-list; a profile for iPhone signed by the house.
+5. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-5. **The household, further.** A member giving their own agent their own
+6. **The household, further.** A member giving their own agent their own
    things (only operators issue credentials today), a grant chosen when a
    program is approved from another device, and the terminal interface
    opening a conversation and a deck.
-6. **Native clients** (desktop, Android, Android TV) in Rust, on top of
+7. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
-7. **Update notice.** An opt-in check for a newer release. Off by default:
-   paapeOS makes no outbound call you did not configure.
+8. **paapeOS on Samsung TVs** (Tizen), under study. One app installed
+   once, from which the household opens everything it watches:
+   - **Its own media plays inside the app.** Libraries, what is being
+     watched, requests and photos come from the services paapeOS already
+     reads (Plex first, then Jellyfin and Immich), and play with the TV's
+     own decoder.
+   - **New services appear without installing again.** The app draws the
+     block contract the server sends, so it changes when the server does.
+   - **Streaming services that only exist as TV apps** open in their own
+     app, from paapeOS, when the TV allows it.
+   - **Rust compiled to WebAssembly**, the way a TV app can be written in
+     Rust: the platform asks for a web package, so a manifest, one page
+     and the generated glue around the module stay as small as they can
+     be. Packing, signing and installing are the `paapeos` command's work.
+   - It signs in with the short code or QR code of
+     [ADR 12](adr/0012-remembered-devices.md), and is driven by the remote
+     control alone.
+
+   A prototype decides it, on a real TV: the module runs and draws fast
+   enough; the player opens a large HEVC file and changes audio and
+   subtitles; another app opens from it; it reaches the server over a
+   certificate the TV accepts; and how long an installation made in
+   developer mode lasts. The Android TV client shares everything but the
+   player and the packaging.
+9. **Updates, further.** Applying a machine's security packages through
+   its agent (one machine at a time, never two control planes together,
+   draining first), a snapshot adapter (CSI volume snapshots) so stateful
+   items can be updated alone, the agent reporting its packages
+   periodically and not only when it starts, SBOM attestations and
+   language packages inside images, release notes from the images'
+   source, and more updaters (Docker Compose). paapeOS's own new
+   releases are already seen through `[updates] self_image`.

@@ -557,6 +557,11 @@
           "type": "string"
         },
         {
+          "const": "files",
+          "description": "Folders of files (ADR 36): each source is one person's or shared\nwith the people it names, never read by an app.",
+          "type": "string"
+        },
+        {
           "const": "dns_filter",
           "description": "A DNS filter (ad blocking): its state, local records and lists.",
           "type": "string"
@@ -569,6 +574,16 @@
         {
           "const": "firewall",
           "description": "A firewall's zones, rules and port forwards, read only.",
+          "type": "string"
+        },
+        {
+          "const": "certificates",
+          "description": "Who issues the house's certificates, and what they issued (ADR 33).",
+          "type": "string"
+        },
+        {
+          "const": "routes",
+          "description": "The routes a reverse proxy or a tunnel publishes (ADR 33).",
           "type": "string"
         },
         {
@@ -1966,6 +1981,11 @@
           "type": "string"
         },
         {
+          "const": "security",
+          "description": "Who may reach each service, and the certificates the house trusts\n(ADR 33).",
+          "type": "string"
+        },
+        {
           "const": "monitoring",
           "description": "Firing alerts and health checks.",
           "type": "string"
@@ -2293,6 +2313,11 @@
           "type": "string"
         }
       ]
+    },
+    "RelPath": {
+      "description": "A path relative to a source's root, `/` between names; empty for the root (ADR 36)",
+      "maxLength": 4096,
+      "type": "string"
     },
     "Screen": {
       "description": "Everything one module shows, in one language.",
@@ -2657,6 +2682,24 @@
           "type": "object"
         },
         {
+          "description": "One item of updates in detail: what changes, which advisories it\nfixes, its history and what can be done (ADR 34).",
+          "properties": {
+            "item": {
+              "description": "The item, `kind:source/scope/name[/part]`.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "updates_item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One conversation of one of the reader's own inboxes (ADR 26, 31):\nits newest messages, marking it read and replying.",
           "properties": {
             "conversation": {
@@ -2729,6 +2772,61 @@
           "type": "object"
         },
         {
+          "description": "One folder of one of the reader's sources of files (ADR 36): its\nentries, a page at a time.",
+          "properties": {
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            },
+            "offset": {
+              "description": "The first entry of the page; the first page when absent.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "$ref": "#/$defs/RelPath",
+              "description": "The folder, from the source's root; empty for the root."
+            },
+            "source": {
+              "description": "The source's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One file of one of the reader's sources (ADR 36): what it is, and\nopening or downloading it.",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/$defs/RelPath",
+              "description": "The file, from the source's root."
+            },
+            "source": {
+              "description": "The source's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The outbox of communications (ADR 18, 32): every delivery, by state.",
           "properties": {
             "kind": {
@@ -2770,6 +2868,37 @@
           "required": [
             "kind",
             "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One service's reach in detail: what is declared, what is observed,\neach finding with its correction (ADR 33).",
+          "properties": {
+            "kind": {
+              "const": "security_service",
+              "type": "string"
+            },
+            "service": {
+              "description": "The service's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "service"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Trust this device: the house's authority and the one right step for\nthe reader's system (ADR 33).",
+          "properties": {
+            "kind": {
+              "const": "trust",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },

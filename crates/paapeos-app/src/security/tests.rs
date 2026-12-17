@@ -1,0 +1,680 @@
+//! The Security use cases against fakes: who may declare and apply, what
+//! is refused, and an apply that breaks something and is undone.
+
+use super::*;
+use crate::{ActionLimit, Providers};
+use async_trait::async_trait;
+use paapeos_core::exposure::enforce::{Change, ReachEnforcer};
+use paapeos_core::exposure::reach::{PageProbe, PageProber, PublishedRoutes, Route, RouteKind};
+use paapeos_core::exposure::Network;
+use paapeos_core::model::Role;
+use paapeos_core::network::Source;
+use paapeos_core::ports::{AuditLog, ProviderResult};
+use paapeos_core::service::ServiceInfo;
+use paapeos_store::MemoryStore;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+struct Routes(Vec<Route>);
+
+#[async_trait]
+impl PublishedRoutes for Routes {
+    async fn published(&self) -> ProviderResult<Published> {
+        Ok(Published {
+            routes: self.0.clone(),
+            listeners: vec![],
+        })
+    }
+}
+
+/// Answers every page, until the change is written when `breaks`.
+#[derive(Default)]
+struct Pages {
+    sign_in: bool,
+    broken: AtomicBool,
+    /// When broken, answer 403 (an allow-list that locked people out)
+    /// instead of nothing.
+    forbids: bool,
+    /// How long each probe takes.
+    slow: Option<Duration>,
+    /// How many times a page was asked.
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl PageProber for Pages {
+    async fn probe(&self, url: &str) -> PageProbe {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        if let Some(slow) = self.slow {
+            tokio::time::sleep(slow).await;
+        }
+        let broken = self.broken.load(Ordering::SeqCst);
+        if broken && self.forbids {
+            return PageProbe {
+                url: url.into(),
+                answers: true,
+                status: Some(403),
+                ..PageProbe::default()
+            };
+        }
+        let answers = !broken;
+        PageProbe {
+            url: url.into(),
+            answers,
+            status: answers.then_some(200),
+            plain_http: url.starts_with("http:"),
+            asks_sign_in: Some(self.sign_in),
+            admin: false,
+            password_field: false,
+            error: (!answers).then(|| "no answer".to_string()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Enforcer {
+    calls: Mutex<Vec<String>>,
+    breaks: Option<Arc<Pages>>,
+    /// The cluster answers no write.
+    unreachable: AtomicBool,
+}
+
+impl Enforcer {
+    fn written(&self) -> ProviderResult<()> {
+        if self.unreachable.load(Ordering::SeqCst) {
+            return Err(paapeos_core::ports::ProviderError::Unreachable(
+                "no answer".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ReachEnforcer for Enforcer {
+    async fn plan(&self, target: &Target) -> ProviderResult<Plan> {
+        let refusal = (target.reach != Reach::Internet)
+            .then(|| paapeos_core::exposure::enforce::allow_list_refusal(&target.routes))
+            .flatten();
+        Ok(Plan {
+            service: target.service.clone(),
+            reach: target.reach,
+            changes: vec![Change {
+                object: "NetworkPolicy media/paapeos-reach-player".into(),
+                before: None,
+                after: Some("{}".into()),
+            }],
+            refusal,
+            cut_off: vec![],
+        })
+    }
+    async fn apply(&self, _: &Plan) -> ProviderResult<()> {
+        self.calls.lock().unwrap().push("apply".into());
+        if let Some(pages) = &self.breaks {
+            pages.broken.store(true, Ordering::SeqCst);
+        }
+        self.written()
+    }
+    async fn undo(&self, _: &Plan) -> ProviderResult<()> {
+        self.calls.lock().unwrap().push("undo".into());
+        if let Some(pages) = &self.breaks {
+            pages.broken.store(false, Ordering::SeqCst);
+        }
+        self.written()
+    }
+}
+
+fn route(client_address: Option<bool>, sign_in: Option<bool>) -> Route {
+    Route {
+        source: String::new(),
+        kind: RouteKind::Proxy,
+        name: "media/player".into(),
+        hosts: vec!["player.home.example.org".into()],
+        service: None,
+        addresses: vec!["192.0.2.30".into()],
+        public: None,
+        sign_in,
+        allow_list: vec![],
+        client_address,
+    }
+}
+
+struct Lab {
+    service: Service,
+    store: Arc<MemoryStore>,
+    enforcer: Arc<Enforcer>,
+}
+
+fn lab(apply: bool, route: Route, pages: Arc<Pages>, breaks: bool) -> Lab {
+    let store = Arc::new(MemoryStore::default());
+    let enforcer = Arc::new(Enforcer {
+        calls: Mutex::default(),
+        breaks: breaks.then(|| pages.clone()),
+        unreachable: AtomicBool::new(false),
+    });
+    let providers = Providers {
+        routes: vec![Source::new(
+            "cluster",
+            "Cluster",
+            Arc::new(Routes(vec![route])) as Arc<dyn PublishedRoutes>,
+        )],
+        enforcers: vec![Source::new(
+            "cluster",
+            "Cluster",
+            enforcer.clone() as Arc<dyn ReachEnforcer>,
+        )],
+        ..Providers::default()
+    };
+    let settings = Settings {
+        house_domains: vec!["home.example.org".into()],
+        house_networks: vec![Network::parse("192.0.2.0/24").unwrap()],
+        apply,
+        ..Settings::default()
+    };
+    let mut part = SecurityPart::new(settings);
+    part.prober = Some(pages);
+    part.store = Some(store.clone());
+    part.own_url = Some("https://paapeos.home.example.org".into());
+    part.settle = Duration::from_millis(1);
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
+        .with_services(vec![ServiceInfo {
+            id: "player".into(),
+            name: "Player".into(),
+            adapter: "web".into(),
+            capabilities: vec![],
+            modules: vec![],
+            url: Some("https://player.home.example.org".into()),
+            runs_on: None,
+            health_url: None,
+        }])
+        .with_audit(store.clone())
+        .with_action_limit(ActionLimit {
+            burst: 100,
+            window: Duration::from_secs(60),
+        })
+        .with_security(part);
+    Lab {
+        service,
+        store,
+        enforcer,
+    }
+}
+
+fn who(role: Role) -> Principal {
+    Principal {
+        name: "ana".into(),
+        role,
+    }
+}
+
+fn open(reason: &str, confirm: bool) -> DeclareRequest {
+    DeclareRequest {
+        service: "player".into(),
+        reach: Reach::Internet,
+        reason: reason.into(),
+        until: None,
+        confirm,
+    }
+}
+
+async fn actions(store: &MemoryStore) -> Vec<String> {
+    let mut events = store.recent(100).await.unwrap();
+    events.reverse();
+    events
+        .iter()
+        .map(|e| format!("{} {:?}", e.action, e.outcome))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_view_compares_and_says_what_is_not_known() {
+    let lab = lab(false, route(Some(true), Some(false)), Arc::default(), false);
+    let view = lab.service.security().await;
+    let player = view.reach.service("player").unwrap();
+    assert_eq!(player.declared, Reach::House);
+    assert_eq!(player.observed, Some(Reach::House));
+    assert!(view.concerns.is_empty(), "{:?}", view.concerns);
+    // Without a source of routes, nothing is said to stay in the house.
+    let bare = Service::new(Providers::default(), Vec::new(), Duration::from_millis(100))
+        .with_services(lab.service.services.clone());
+    let view = bare.security().await;
+    assert_eq!(view.reach.not_known(), 1);
+}
+
+#[tokio::test]
+async fn opening_needs_an_operator_a_reason_confirm_and_sign_in_in_front() {
+    let lab = lab(false, route(Some(true), Some(false)), Arc::default(), false);
+    let viewer = lab
+        .service
+        .declare_reach(&who(Role::Viewer), &open("family", true))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        viewer,
+        ExposureError::Refused {
+            forbidden: true,
+            ..
+        }
+    ));
+    for (request, field) in [
+        (open("family", false), "confirm"),
+        (open("  ", true), "reason"),
+        (open("family", true), "reach"),
+    ] {
+        match lab
+            .service
+            .declare_reach(&who(Role::Operator), &request)
+            .await
+        {
+            Err(ExposureError::Refused { field: got, .. }) => assert_eq!(got, field),
+            other => panic!("{other:?}"),
+        }
+    }
+    let past = DeclareRequest {
+        until: Some(1),
+        ..open("family", true)
+    };
+    assert!(lab
+        .service
+        .declare_reach(&who(Role::Operator), &past)
+        .await
+        .is_err());
+    assert!(lab.service.declarations().await.unwrap().is_empty());
+    let audited = actions(&lab.store).await;
+    assert_eq!(audited.len(), 5);
+    assert!(audited
+        .iter()
+        .all(|a| a.starts_with("exposure.declare Refused")));
+
+    // Back to the house needs only an operator.
+    let home = DeclareRequest {
+        reach: Reach::House,
+        ..open("", false)
+    };
+    lab.service
+        .declare_reach(&who(Role::Operator), &home)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_opening_behind_sign_in_is_recorded_with_who_and_when_it_ends() {
+    let lab = lab(false, route(Some(true), Some(true)), Arc::default(), false);
+    let until = time::now_unix() + 3_600;
+    let declared = lab
+        .service
+        .declare_reach(
+            &who(Role::Operator),
+            &DeclareRequest {
+                until: Some(until),
+                ..open("family abroad", true)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(declared.by, "ana");
+    assert_eq!(declared.until, Some(until));
+    let kept = lab.service.declarations().await.unwrap();
+    assert_eq!(kept, vec![declared]);
+    let view = lab.service.security().await;
+    assert_eq!(
+        view.reach.service("player").unwrap().declared,
+        Reach::Internet
+    );
+    assert_eq!(
+        actions(&lab.store).await,
+        ["exposure.declare Requested", "exposure.declare Succeeded"]
+    );
+}
+
+#[tokio::test]
+async fn applying_is_off_by_default() {
+    let lab = lab(false, route(Some(true), None), Arc::default(), false);
+    let request = ApplyRequest {
+        service: "player".into(),
+        reach: None,
+        confirm: true,
+    };
+    let refused = lab
+        .service
+        .apply_reach(&who(Role::Operator), &request)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        refused,
+        ExposureError::Refused { field: "apply", .. }
+    ));
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_change_is_shown_first_then_written_and_checked() {
+    let lab = lab(true, route(Some(true), None), Arc::default(), false);
+    let mut request = ApplyRequest {
+        service: "player".into(),
+        reach: None,
+        confirm: false,
+    };
+    let shown = lab
+        .service
+        .apply_reach(&who(Role::Operator), &request)
+        .await
+        .unwrap();
+    assert_eq!(shown.outcome, ApplyOutcome::Planned);
+    assert_eq!(shown.plan.changes.len(), 1);
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+    request.confirm = true;
+    let applied = lab
+        .service
+        .apply_reach(&who(Role::Operator), &request)
+        .await
+        .unwrap();
+    assert_eq!(applied.outcome, ApplyOutcome::Applied);
+    assert_eq!(
+        applied.checked,
+        [
+            "https://player.home.example.org",
+            "https://paapeos.home.example.org"
+        ]
+    );
+    assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["apply"]);
+    assert_eq!(
+        actions(&lab.store).await,
+        ["exposure.apply Requested", "exposure.apply Succeeded"]
+    );
+}
+
+#[tokio::test]
+async fn a_change_that_breaks_a_service_is_undone_by_itself() {
+    let pages = Arc::new(Pages::default());
+    let lab = lab(true, route(Some(true), None), pages.clone(), true);
+    let request = ApplyRequest {
+        service: "player".into(),
+        reach: None,
+        confirm: true,
+    };
+    let answer = lab
+        .service
+        .apply_reach(&who(Role::Operator), &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.outcome,
+        ApplyOutcome::Undone {
+            check: "https://player.home.example.org".into(),
+            restored: true
+        }
+    );
+    assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["apply", "undo"]);
+    assert!(!pages.broken.load(Ordering::SeqCst));
+    let audited = actions(&lab.store).await;
+    assert_eq!(audited[0], "exposure.apply Requested");
+    assert_eq!(audited[1], "exposure.undo Succeeded");
+    assert!(audited[2].starts_with("exposure.apply Failed"));
+}
+
+#[tokio::test]
+async fn an_allow_list_is_refused_behind_a_proxy_that_loses_the_client_address() {
+    for client_address in [Some(false), None] {
+        let lab = lab(true, route(client_address, None), Arc::default(), false);
+        let answer = lab
+            .service
+            .apply_reach(
+                &who(Role::Operator),
+                &ApplyRequest {
+                    service: "player".into(),
+                    reach: Some(Reach::House),
+                    confirm: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(answer.outcome, ApplyOutcome::Refused { .. }),
+            "{answer:?}"
+        );
+        assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+    }
+}
+
+fn apply(confirm: bool) -> ApplyRequest {
+    ApplyRequest {
+        service: "player".into(),
+        reach: None,
+        confirm,
+    }
+}
+
+#[tokio::test]
+async fn a_caller_that_gives_up_does_not_stop_the_check_or_the_undo() {
+    let pages = Arc::new(Pages {
+        slow: Some(Duration::from_millis(50)),
+        ..Pages::default()
+    });
+    let lab = lab(true, route(Some(true), None), pages, true);
+    // The caller gives up while the change is being checked.
+    let gave_up = tokio::time::timeout(
+        Duration::from_millis(120),
+        lab.service.apply_reach(&who(Role::Operator), &apply(true)),
+    )
+    .await;
+    assert!(gave_up.is_err(), "the caller gave up");
+    for _ in 0..100 {
+        if lab.enforcer.calls.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["apply", "undo"]);
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_refusal_that_was_not_there_before_counts_as_broken() {
+    let pages = Arc::new(Pages {
+        forbids: true,
+        ..Pages::default()
+    });
+    let lab = lab(true, route(Some(true), None), pages, true);
+    let answer = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await
+        .unwrap();
+    assert!(
+        matches!(answer.outcome, ApplyOutcome::Undone { restored: true, .. }),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn without_its_own_address_nothing_is_applied() {
+    let mut lab = lab(true, route(Some(true), None), Arc::default(), false);
+    lab.service.security.own_url = None;
+    let answer = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.outcome,
+        ApplyOutcome::Refused {
+            refusal: Refusal::NoOwnAddress
+        }
+    );
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reach_wider_than_declared_is_refused() {
+    let lab = lab(true, route(Some(true), Some(true)), Arc::default(), false);
+    let answer = lab
+        .service
+        .apply_reach(
+            &who(Role::Operator),
+            &ApplyRequest {
+                service: "player".into(),
+                reach: Some(Reach::Internet),
+                confirm: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.outcome,
+        ApplyOutcome::Refused {
+            refusal: Refusal::WiderThanDeclared {
+                declared: Reach::House
+            }
+        }
+    );
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unreadable_declarations_are_not_known_and_refuse_an_apply() {
+    let lab = lab(true, route(Some(true), None), Arc::default(), false);
+    lab.store
+        .put(DECLARATIONS_KEY, b"not json".to_vec())
+        .await
+        .unwrap();
+    let view = lab.service.security().await;
+    let player = view.reach.service("player").unwrap();
+    assert!(player
+        .unknown
+        .contains(&paapeos_core::exposure::reach::Unknown::DeclarationsUnreadable));
+    assert_eq!(
+        player.status(),
+        paapeos_core::exposure::reach::Status::NotKnown
+    );
+    let answer = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.outcome,
+        ApplyOutcome::Refused {
+            refusal: Refusal::DeclarationsNotKnown
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_change_left_unchecked_by_a_stop_is_put_back_at_start() {
+    let lab = lab(true, route(Some(true), None), Arc::default(), false);
+    let pending = serde_json::json!({
+        "actor": "ana",
+        "target": "player house",
+        "plan": { "service": "player", "reach": "house", "changes": [] },
+    });
+    lab.store
+        .put(PENDING_KEY, serde_json::to_vec(&pending).unwrap())
+        .await
+        .unwrap();
+    lab.service.recover_reach().await;
+    assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["undo"]);
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
+    assert_eq!(actions(&lab.store).await, ["exposure.undo Succeeded"]);
+}
+
+#[tokio::test]
+async fn a_change_neither_written_whole_nor_put_back_stays_kept() {
+    let lab = lab(true, route(Some(true), None), Arc::default(), false);
+    let operator = who(Role::Operator);
+    lab.enforcer.unreachable.store(true, Ordering::SeqCst);
+    let answer = lab.service.apply_reach(&operator, &apply(true)).await;
+    let outcome = answer.unwrap().outcome;
+    assert!(matches!(outcome, ApplyOutcome::Failed { .. }));
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_some());
+
+    // Nothing new is written over it while it cannot be put back.
+    let refused = lab.service.apply_reach(&operator, &apply(true)).await;
+    assert!(refused.is_err());
+    assert_eq!(
+        *lab.enforcer.calls.lock().unwrap(),
+        ["apply", "undo", "undo"]
+    );
+
+    // Once the cluster answers, the next one puts it back first.
+    lab.enforcer.unreachable.store(false, Ordering::SeqCst);
+    let answer = lab.service.apply_reach(&operator, &apply(true)).await;
+    assert_eq!(answer.unwrap().outcome, ApplyOutcome::Applied);
+    assert_eq!(
+        lab.enforcer.calls.lock().unwrap()[3..],
+        ["undo".to_string(), "apply".to_string()]
+    );
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn one_change_at_a_time() {
+    let pages = Arc::new(Pages {
+        slow: Some(Duration::from_millis(50)),
+        ..Pages::default()
+    });
+    let lab = lab(true, route(Some(true), None), pages, false);
+    let operator = who(Role::Operator);
+    let request = apply(true);
+    let (one, other) = tokio::join!(
+        lab.service.apply_reach(&operator, &request),
+        lab.service.apply_reach(&operator, &request),
+    );
+    assert_eq!(one.unwrap().outcome, ApplyOutcome::Applied);
+    assert!(other.is_err(), "the second waits for nobody: it is refused");
+    assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["apply"]);
+}
+
+#[tokio::test]
+async fn declarations_made_at_the_same_time_are_all_kept() {
+    let lab = Arc::new(lab(false, route(Some(true), None), Arc::default(), false));
+    let home = |n: u64| DeclareRequest {
+        service: "player".into(),
+        reach: Reach::House,
+        reason: format!("{n}"),
+        until: None,
+        confirm: false,
+    };
+    let runs = (0..8).map(|n| {
+        let lab = lab.clone();
+        tokio::spawn(async move {
+            lab.service
+                .declare_reach(&who(Role::Operator), &home(n))
+                .await
+                .unwrap()
+        })
+    });
+    for run in runs.collect::<Vec<_>>() {
+        run.await.unwrap();
+    }
+    assert_eq!(lab.service.declarations().await.unwrap().len(), 8);
+}
+
+#[tokio::test]
+async fn the_public_trust_routes_ask_no_service() {
+    let pages = Arc::new(Pages::default());
+    let lab = lab(false, route(Some(true), None), pages.clone(), false);
+    assert!(lab.service.house_authority().await.is_none());
+    assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_service_that_is_not_http_is_not_asked_for_a_page() {
+    let pages = Arc::new(Pages::default());
+    let mut part = SecurityPart::new(Settings::default());
+    part.prober = Some(pages.clone());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(500))
+        .with_services(vec![ServiceInfo {
+            id: "family".into(),
+            name: "Family".into(),
+            adapter: "smb".into(),
+            capabilities: vec![],
+            modules: vec![],
+            url: Some("smb://192.0.2.40/family".into()),
+            runs_on: None,
+            health_url: None,
+        }])
+        .with_security(part);
+    let _ = service.security().await;
+    assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
+}

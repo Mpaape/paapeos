@@ -7,6 +7,8 @@ pub mod config;
 pub mod contract;
 pub mod credentials;
 pub mod events;
+pub mod exposure;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod identity;
@@ -28,6 +30,7 @@ pub mod strict;
 pub mod studio;
 pub mod study;
 pub mod topology;
+pub mod updates;
 pub mod workload;
 
 pub use section::Section;

@@ -25,16 +25,19 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub mod comms;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod messages;
 pub mod network;
 pub mod personal;
 pub mod pool;
+pub mod security;
 pub mod settings;
 pub mod studio;
 pub mod study;
 pub mod topology;
+pub mod updates;
 pub mod workload;
 
 /// Who a screen is written for: the language, and what this installation is.
@@ -1978,6 +1981,7 @@ mod tests {
                 ),
                 services(tx, &[], &HashMap::new()),
                 pool::overview(tx, &pool::PoolOverview::off(0)),
+                security::overview(tx, &paapeos_core::exposure::View::default()),
             ]
         })
     }

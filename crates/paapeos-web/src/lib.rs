@@ -763,6 +763,8 @@ mod apps_tests;
 #[cfg(test)]
 mod comms_tests;
 #[cfg(test)]
+mod files_tests;
+#[cfg(test)]
 mod network_tests;
 #[cfg(test)]
 mod personal_tests;
@@ -852,6 +854,10 @@ mod tests {
             let expected = match (route.access, route.kind) {
                 // Single sign-on is not configured here, and says so.
                 _ if route.path == "/login/sso/callback" => StatusCode::NOT_FOUND,
+                // No internal authority is configured here: nothing to download.
+                _ if route.path.starts_with("/trust/") || route.path == "/api/v1/trust" => {
+                    StatusCode::NOT_FOUND
+                }
                 // The visual shell is off by default: all of it answers 404.
                 _ if route.path.starts_with("/shell")
                     || route.path.starts_with("/api/v1/shell") =>

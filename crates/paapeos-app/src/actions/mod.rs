@@ -27,10 +27,12 @@
 
 pub mod catalog;
 pub mod operations;
+mod security_calls;
 mod settings_calls;
 mod tagging;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 pub use operations::{Begun, Operations};
 pub use tagging::{tagged, within};
@@ -483,6 +485,10 @@ impl Service {
             self.installed_apps().is_some_and(|apps| apps.enabled())
         } else if id.starts_with("comms_") {
             self.comms().is_some()
+        } else if id == EXPOSURE_DECLARE {
+            !self.services.is_empty()
+        } else if id == EXPOSURE_APPLY {
+            self.exposure_settings().apply && !self.providers.enforcers.is_empty()
         } else if id == NETWORK_ACT {
             !self.providers.filters.is_empty() || !self.providers.access.is_empty()
         } else if id == HOME_ACT {
@@ -491,6 +497,8 @@ impl Service {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
             self.study.is_some()
+        } else if id.starts_with("updates_") {
+            self.updates().is_some()
         } else if id == STUDIO_IMAGE {
             !self.studio.workflows.is_empty()
         } else if id == STUDIO_VIDEO {
@@ -708,9 +716,13 @@ impl Service {
         match spec.id.as_str() {
             RESTART => self.run_restart(actor, arguments).await,
             NETWORK_ACT => self.run_network(actor, arguments).await,
+            EXPOSURE_DECLARE | EXPOSURE_APPLY => {
+                self.run_exposure(actor, &spec.id, &arguments).await
+            }
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
+            id if id.starts_with("updates_") => self.run_updates(actor, id, arguments).await,
             STUDIO_IMAGE => {
                 let request = read(&arguments)?;
                 let generated = self.generate_image(actor, &request).await;
@@ -1107,6 +1119,7 @@ impl Service {
     ) -> Result<DryRun, ErrorBody> {
         match spec.id.as_str() {
             id if id.starts_with("settings_") => self.settings_dry_run(actor, id, &arguments).await,
+            EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments).await,
             RESTART => {
                 let restart: RestartArguments = read(&arguments)?;
                 let (kind, workload) = restart.parts()?;

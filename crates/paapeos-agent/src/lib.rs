@@ -8,6 +8,7 @@ pub mod gpu;
 pub mod identity;
 pub mod inputs;
 pub mod logs;
+pub mod packages;
 pub mod secrets;
 pub mod setup;
 pub mod state;

@@ -471,6 +471,48 @@ machine_labels = { trust = "builds" }
 # priority = "high"
 # to = ["ana"]
 
+# Updates (ADR 34): off by default. On, it is read-only: it says what is
+# old or vulnerable. Applying is a second switch, and changing a cluster
+# needs the opt-in manifest deploy/kubernetes/updates.yaml and its token.
+# Every outbound source is its own switch. Times are UTC.
+# [updates]
+# enabled = true
+# apply = false
+# notify = ["ana"]                 # the monthly summary, through [comms]
+# [updates.sources]
+# registries = true                # newer tags and digests
+# image_contents = true            # read images' layers for their packages
+# osv = true                       # advisories from OSV.dev
+# kev = true                       # CISA's known exploited catalogue
+# epss = true                      # FIRST's exploit prediction
+# [updates.window]                 # the monthly window
+# week = 1
+# weekday = "sun"
+# start = "03:00"
+# hours = 3
+# [updates.nights]                 # urgent fixes: exploited, or critical and exposed
+# start = "02:00"
+# end = "05:00"
+# [[updates.rules]]
+# pattern = "image:cluster/media/*"
+# track = "minor"                  # digest, patch (default), minor, major or none
+# [[updates.rules]]
+# pattern = "image:cluster/db/*"
+# auto = false
+# [[updates.clusters]]
+# service = "cluster"
+# namespaces = ["web", "media"]
+# token_file = "/run/secrets/paapeos-updater-token"
+# [[updates.managed]]
+# pattern = "image:cluster/web/*"
+# forge = "forge"
+# repository = "lab/infra"
+# path = "apps/web.yaml"
+# branch = "main"
+# [[updates.registries]]
+# host = "registry.example.org"
+# token_file = "/run/secrets/registry-token"
+
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]
@@ -529,6 +571,33 @@ machine_labels = { trust = "builds" }
 # icon = "study"
 # order = 18
 # names = { en = "Study", es = "Estudio", pt = "Estudo" }
+
+# Files (ADR 36): folders of a machine (folder) or shares of an SMB 3
+# server (smb), read only. Each is one person's (person) or shared with the
+# people it names (readers), never neither: nobody else sees it, operators
+# included. A declared section whose id is files shows the reader's own.
+# [[services]]
+# id = "files-ana"
+# adapter = "folder"
+# [services.options]
+# path = "/srv/files/ana"          # absolute; never left, by .. or by a link
+# person = "ana"
+# [[services]]
+# id = "family"
+# name = "Family"
+# adapter = "smb"
+# url = "smb://192.0.2.40/family/Documents"        # server, share, folder
+# token_file = "/run/secrets/paapeos/smb-family"   # the account's password
+# [services.options]
+# user = "paapeos"                 # never guest
+# readers = ["ana", "bruno"]
+# # encryption = "required"        # refuse a server that cannot encrypt
+# [[sections]]
+# id = "files"
+# icon = "folder"
+# order = 19
+# audience = "member"
+# names = { en = "Files", es = "Archivos", pt = "Arquivos" }
 
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and

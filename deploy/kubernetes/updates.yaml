@@ -1,0 +1,73 @@
+# Opt-in: what paaped needs to APPLY updates to workloads ([updates] apply =
+# true with [[updates.clusters]], ADR 34). It is NOT in kustomization.yaml.
+# Reading what runs needs nothing more than paapeos.yaml.
+#
+# It is a service account of its own, so the write credential is separate
+# from the read-only one paaped uses for everything else, and it reaches
+# only the namespaces you copy the Role and RoleBinding into. List the same
+# namespaces in [[updates.clusters]] namespaces: paaped refuses any other
+# before it calls the cluster.
+#
+# Read it, change "web" to your namespaces (one Role and one RoleBinding
+# each), then apply it yourself:
+#   kubectl apply -f deploy/kubernetes/updates.yaml
+# Give paaped the token of the Secret below as a file, for example by
+# mounting the Secret into its pod at /run/secrets/paapeos-updater/, and set
+#   [[updates.clusters]]
+#   service = "cluster"
+#   namespaces = ["web"]
+#   token_file = "/run/secrets/paapeos-updater/token"
+# Take it away with:
+#   kubectl delete -f deploy/kubernetes/updates.yaml
+#
+# With it, whoever holds an operator token of paapeOS can change the image
+# of the Deployments, StatefulSets and DaemonSets of these namespaces (only
+# the image: paaped patches nothing else, and pins every update to a
+# digest).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: paapeos-updater
+  namespace: paapeos
+---
+# A long-lived token for the account above, read by paaped from a file.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: paapeos-updater
+  namespace: paapeos
+  annotations:
+    kubernetes.io/service-account.name: paapeos-updater
+type: kubernetes.io/service-account-token
+---
+# In ONE namespace (copy for each), and why:
+#   deployments, statefulsets, daemonsets   get (what it runs now), patch
+#                                           (the container's image only)
+#   pods                                    list: whether the new version
+#                                           starts, or cannot pull or crashes
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: paapeos-updater
+  namespace: web
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paapeos-updater
+  namespace: web
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: paapeos-updater
+subjects:
+  - kind: ServiceAccount
+    name: paapeos-updater
+    namespace: paapeos

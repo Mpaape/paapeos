@@ -1,0 +1,192 @@
+//! `paapeos updates`: what is old or vulnerable in the lab, when it is
+//! fixed, and the actions of the catalog (ADR 34).
+
+use crate::args::UpdatesCommand as Cli;
+use crate::commands::Ctx;
+use crate::render::{self, Line, Role};
+use crate::text::clean;
+use crate::CliError;
+use paapeos_client::Client;
+use paapeos_core::presentation::ui::Target;
+use serde_json::{json, Map, Value};
+use std::io::{IsTerminal, Write};
+
+fn arguments(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+/// Asks before a change, unless `yes` or not at a terminal (then refuses).
+fn confirm(question: &str, yes: bool) -> Result<bool, CliError> {
+    if yes {
+        return Ok(true);
+    }
+    if !std::io::stdin().is_terminal() {
+        eprintln!("{question} (pass --yes to do it without asking)");
+        return Ok(false);
+    }
+    eprint!("{question} [y/N] ");
+    std::io::stderr().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(matches!(
+        line.trim(),
+        "y" | "Y" | "yes" | "s" | "sim" | "sí" | "si"
+    ))
+}
+
+async fn act(client: &Client, ctx: &mut Ctx<'_>, id: &str, args: Value) -> Result<(), CliError> {
+    let item = args
+        .get("item")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let answer = client.updates_action(id, arguments(args)).await?;
+    if ctx.json {
+        return ctx.json_value(&serde_json::to_value(&answer).unwrap_or_default());
+    }
+    let result = answer.operation.result.clone().unwrap_or(Value::Null);
+    let line = match result.get("id").and_then(Value::as_str) {
+        Some(run) => ctx
+            .t("cli.updates.started")
+            .replace("{id}", run)
+            .replace("{item}", &clean(&item))
+            .replace(
+                "{version}",
+                &clean(result.get("version").and_then(Value::as_str).unwrap_or("")),
+            ),
+        None => ctx.t("cli.updates.done"),
+    };
+    ctx.lines(&[Line::of(line, Role::Good)])
+}
+
+/// Runs `paapeos updates ...`.
+pub(crate) async fn run(
+    client: &Client,
+    command: Option<&Cli>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    match command {
+        None | Some(Cli::List) => {
+            if ctx.json {
+                let overview = client.updates().await?;
+                return ctx.json_value(&serde_json::to_value(overview).unwrap_or_default());
+            }
+            let screen = client.updates_screen().await?;
+            ctx.lines(&render::screen(&screen))
+        }
+        Some(Cli::Show { item }) => {
+            let screen = client
+                .open(&Target::UpdatesItem { item: item.clone() })
+                .await?;
+            if ctx.json {
+                return ctx.json_value(&serde_json::to_value(&screen.screen).unwrap_or_default());
+            }
+            ctx.lines(&render::screen(&screen.screen))
+        }
+        Some(Cli::Runs { item }) => {
+            let runs = client.updates_runs(item.as_deref(), 50).await?;
+            if ctx.json {
+                return ctx.json_value(&serde_json::to_value(&runs).unwrap_or_default());
+            }
+            if runs.is_empty() {
+                return ctx.lines(&[Line::of(ctx.t("cli.updates.no_runs"), Role::Muted)]);
+            }
+            let lines: Vec<Line> = runs
+                .iter()
+                .map(|run| {
+                    Line::of(
+                        format!(
+                            "{}  {}  {}  {} → {}  {}",
+                            run.id,
+                            &paapeos_core::model::time::rfc3339(run.started)[..16],
+                            run.state.as_str(),
+                            run.item,
+                            clean(&run.version),
+                            clean(run.detail.as_deref().unwrap_or(""))
+                        ),
+                        Role::Plain,
+                    )
+                })
+                .collect();
+            ctx.lines(&lines)
+        }
+        Some(Cli::Scan) => act(client, ctx, "updates_scan", json!({})).await,
+        Some(Cli::Apply { item, yes }) => {
+            if confirm(&format!("Update {item} now?"), *yes)? {
+                act(client, ctx, "updates_apply", json!({"item": item})).await
+            } else {
+                Ok(())
+            }
+        }
+        Some(Cli::Restore { item, yes }) => {
+            if confirm(&format!("Return {item} to its previous version?"), *yes)? {
+                act(client, ctx, "updates_restore", json!({"item": item})).await
+            } else {
+                Ok(())
+            }
+        }
+        Some(Cli::Postpone { item, days }) => {
+            act(
+                client,
+                ctx,
+                "updates_postpone",
+                json!({"item": item, "days": days}),
+            )
+            .await
+        }
+        Some(Cli::Skip { item }) => act(client, ctx, "updates_skip", json!({"item": item})).await,
+        Some(Cli::Pin { item }) => {
+            act(
+                client,
+                ctx,
+                "updates_pin",
+                json!({"item": item, "pinned": true}),
+            )
+            .await
+        }
+        Some(Cli::Unpin { item }) => {
+            act(
+                client,
+                ctx,
+                "updates_pin",
+                json!({"item": item, "pinned": false}),
+            )
+            .await
+        }
+        Some(Cli::Auto { item, mode }) => {
+            act(
+                client,
+                ctx,
+                "updates_auto",
+                json!({"item": item, "auto": mode}),
+            )
+            .await
+        }
+        Some(Cli::Schedule {
+            week,
+            weekday,
+            start,
+            hours,
+            night_start,
+            night_end,
+        }) => {
+            let mut args = Map::new();
+            let mut put = |key: &str, value: Option<Value>| {
+                if let Some(value) = value {
+                    args.insert(key.to_string(), value);
+                }
+            };
+            put("week", week.map(Value::from));
+            put("weekday", weekday.clone().map(Value::from));
+            put("start", start.clone().map(Value::from));
+            put("hours", hours.map(Value::from));
+            put("night_start", night_start.clone().map(Value::from));
+            put("night_end", night_end.clone().map(Value::from));
+            act(client, ctx, "updates_schedule", Value::Object(args)).await
+        }
+        Some(Cli::Resume) => act(client, ctx, "updates_resume", json!({})).await,
+    }
+}

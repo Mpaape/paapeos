@@ -381,6 +381,87 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
+## `[updates]`
+
+Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Look at what is installed, newer and vulnerable. |
+| `apply` | boolean | `false` | Change items. Needs `enabled`. |
+| `scan_hours` | integer | `6` | Hours between two scans, 1 to 168. |
+| `health_minutes` | integer | `10` | Minutes a changed item has to be healthy again, 1 to 120. |
+| `settle_seconds` | integer | `120` | Seconds it must then stay healthy, with no container of the new version restarting, 0 to 3600. |
+| `notify` | list of strings | `[]` | Users of `[comms]` who get the monthly summary and the alerts. |
+| `self_image` | string | none | The image paapeOS is published as, to tell a newer server version. |
+
+### `[updates.sources]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `registries` | boolean | `false` | Ask images' registries for tags and digests (anonymous pull tokens). |
+| `image_contents` | boolean | `false` | Download images' layers to read their package databases. |
+| `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
+| `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
+| `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |
+| `osv_url`, `kev_url`, `epss_url` | string | the public services | Another address (a mirror). |
+
+### `[updates.window]` and `[updates.nights]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `window.week` | integer | `1` | Which one in the month, 1 to 4, or 5 for the last. |
+| `window.weekday` | string | `"sun"` | `mon` to `sun`. |
+| `window.start` | string | `"03:00"` | `HH:MM`. |
+| `window.hours` | integer | `3` | 1 to 24. |
+| `nights.start`, `nights.end` | string | `"02:00"`, `"05:00"` | The quiet nights, for urgent fixes; may cross midnight. |
+
+An operator may choose both on the updates screen; that choice is kept in the state store and wins.
+
+### `[[updates.rules]]`
+
+The first rule whose `pattern` (an item reference, `*` for any run of characters) matches an item applies; a person's choice on the screen wins over it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pattern` | string | required | Such as `image:cluster/db/*`. |
+| `track` | string | `"patch"` | `digest`, `patch`, `minor`, `major` or `none`. |
+| `auto` | boolean | as the policy decides | `false`: only a person updates it. `true`: also majors and databases. |
+| `without_snapshot` | boolean | `false` | A stateful item may be updated with no snapshot. |
+| `database` | boolean | as the adapter says | Treat it as a database (never automatic). |
+
+### `[[updates.clusters]]`
+
+A cluster whose workloads may be changed. Needs the opt-in manifest `deploy/kubernetes/updates.yaml`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `service` | string | required | A `[[services]]` id of adapter `kubernetes`. |
+| `namespaces` | list of strings | required | The only namespaces changed. |
+| `token_file` | path | the service's | The updater's own token. |
+
+### `[[updates.managed]]`
+
+Items declared in a git repository: a change is proposed there as a branch and a pull request, never made in the cluster.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pattern` | string | required | Which items. |
+| `forge` | string | required | A `[[services]]` id of adapter `forgejo` (its `token_file` writes). |
+| `repository` | string | required | `owner/name`. |
+| `path` | string | required | The file that holds the image reference. |
+| `branch` | string | `"main"` | The branch proposed to. |
+
+### `[[updates.registries]]` and `[updates.limits]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `registries.host` | string | required | A registry, as image references name it (`registry.example.org:5000`). |
+| `registries.token_file` | path | none | `user:password` (basic) or a token (bearer). |
+| `registries.allow_http` | boolean | `false` | Plain HTTP, for a registry on the lab's own network. |
+| `limits.layer_mib` | integer | `512` | The largest layer read. |
+| `limits.image_mib` | integer | `2048` | The largest image read. |
+
 ## `[studio]`
 
 The Studio ([ADR 29](../adr/0029-studio.md)): what it offers beyond the services it reads. Empty by default; each part then says it is not configured. A declared section whose id is `studio` shows it.
@@ -482,10 +563,21 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
+| `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |
+| `folder`, `smb` | `person` | string | none | Whose folder it is: only that person reads it (ADR 36). Exactly one of `person` and `readers`. |
+| `folder`, `smb` | `readers` | list of strings | none | The people a shared folder is shared with; at least one. |
+| `smb` | `user` | string | none (required) | The account it signs in with; never empty, never `guest`. `token_file` holds its password. |
+| `smb` | `domain` | string | `""` | The account's domain; empty for a local account. |
+| `smb` | `encryption` | `offered` or `required` | `offered` | `offered` encrypts whenever the server offers a cipher; `required` refuses a server that offers none. |
 
 The capabilities `machines`, `alerts`, `checks`, `cluster`, `volumes` and
 `vault` take one service each; `models`, `code`, `media`, `downloads`,
 `wanted` and `requests` take any number.
+
+A source of files (`folder`, `smb`) is one person's (`options.person`) or
+shared with the people `options.readers` names ([ADR 36](../adr/0036-files.md)):
+nobody else reads it, operators included, and a service `url` of `smb`
+starts with `smb://` (every other adapter's with `http://` or `https://`).
 
 An account that belongs to one person (an inbox: `matrix`; a photo
 library: `immich`) names that person in `options.person`: the name they
@@ -626,6 +718,19 @@ notes and service URLs.
 |---|---|---|---|
 | `name` | string | yes | Its name, as shown. |
 | `address` | string | yes | IP address, optionally with a port (`10.0.0.53`, `10.0.0.53:5353`, `[2001:db8::1]:53`); port 53 by default. Host names are refused. |
+
+## `[exposure]`
+
+Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0033-certificates-and-reach.md)). Every service is `house` unless an operator declares otherwise from paapeOS; declarations are kept in the `[state]` store, not here.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `house_domains` | list of strings | `[]` | The house's domains (`home.example.org`): names under them are the house's. What an internal authority's name constraints are judged against. |
+| `house_networks` | list of networks | `[]` | The house's networks (`192.0.2.0/24`). Inside them is the house; applying `house` lets only them in. Without any, no reach is applied. |
+| `vpn_networks` | list of networks | `[]` | The addresses the house's VPN gives devices (`100.64.0.0/10`), also let in for a service declared `vpn`. |
+| `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
+| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list. Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
+| `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
 
 ## `[context]`
 

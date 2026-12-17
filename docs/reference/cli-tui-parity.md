@@ -16,11 +16,11 @@ Each row is classified for the terminal interface:
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
 
-The network services map to `paapeos net`: a DNS filter in detail, its query log (only when the server allows it), a way in from outside with its devices, a firewall (read only), and every action, each asked first. The Network tab shows every filter's state, every way in and every firewall.
+Who may reach each service maps to `paapeos security` (show, declare, apply), and the house's authority on this machine to `paapeos trust` (status, install, remove); the Security tab shows what to look at. The network services map to `paapeos net`: a DNS filter in detail, its query log (only when the server allows it), a way in from outside with its devices, a firewall (read only), and every action, each asked first. The Network tab shows every filter's state, every way in and every firewall.
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
 
-The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands.
+The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands.
 
 Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
@@ -42,9 +42,16 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/network` | `paapeos dns` | TUI | module **network** |
+| `GET` | `/security` | `paapeos security` | TUI | module **security** |
+| `GET` | `/security/services/{id}` | `paapeos security show` | TUI | module **security** |
+| `GET` | `/trust` | `paapeos trust status` | TUI | module **security** |
+| `GET` | `/trust/house.crt` | `paapeos trust install` | Gap | a file for a browser or a phone; paapeos trust install puts it in this machine's store, after comparing its fingerprint |
+| `GET` | `/trust/house.mobileconfig` | `paapeos trust install` | Gap | a file for a browser or a phone; paapeos trust install puts it in this machine's store, after comparing its fingerprint |
 | `GET` | `/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/network/access/{id}` | `paapeos net access` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
+| `GET` | `/updates/items/{*item}` | `paapeos updates show` | Gap | the tab lists the items; paapeos updates show opens one |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
 | `GET` | `/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |
@@ -54,6 +61,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
 | `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/study/decks/{deck}` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/study/decks/{deck}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
@@ -116,6 +124,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/infra` | `paapeos infra` | TUI | module **infra** |
 | `GET` | `/api/v1/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/api/v1/network` | `paapeos dns` | TUI | module **network** |
+| `GET` | `/api/v1/security` | `paapeos security` | TUI | module **security** |
+| `GET` | `/api/v1/security/services/{id}` | `paapeos security show` | TUI | module **security** |
+| `GET` | `/api/v1/trust` | `paapeos trust status` | TUI | module **security** |
 | `GET` | `/api/v1/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
 | `GET` | `/api/v1/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/api/v1/vault` | `paapeos vault` | TUI | module **vault** |
@@ -163,6 +174,15 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | TUI | tab **home**: one button per device, Enter presses it, and what opens the house asks first |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
+| `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
+| `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}/item` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}/content` | `paapeos files get` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/updates` | `paapeos updates list` | TUI | tab **updates** |
+| `GET` | `/api/v1/updates/ui` | `paapeos updates` | TUI | tab **updates** |
+| `GET` | `/api/v1/updates/runs` | `paapeos updates runs` | Gap | the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run |
 | `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
 | `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
 | `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |

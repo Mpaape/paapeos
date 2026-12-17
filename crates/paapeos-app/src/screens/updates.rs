@@ -1,0 +1,723 @@
+//! The screens of updates (ADR 34), like a phone's updates page: one
+//! sentence first, then the list, then one item in detail with its
+//! advisories, its history and what can be done.
+
+use super::Texts;
+use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::ui::{
+    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+};
+use paapeos_core::updates::policy::When;
+use paapeos_core::updates::run::{Run, RunState};
+use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
+use paapeos_core::updates::{Coverage, Installed, Severity};
+use serde_json::{json, Value};
+
+/// What to write to turn updates on, read-only.
+pub const TURN_ON: &str = "[updates]\nenabled = true\n\n[updates.sources]\nregistries = true\nimage_contents = true\nosv = true\nkev = true\nepss = true";
+
+fn day_and_time(unix: u64) -> (String, String) {
+    let text = time::rfc3339(unix);
+    (text[..10].to_string(), text[11..16].to_string())
+}
+
+fn call(id: &str, arguments: Value) -> Command {
+    Command::call(id, arguments)
+}
+
+fn may_act(tx: &Texts<'_>) -> bool {
+    tx.caller.is_some_and(|c| c.role.may_act())
+}
+
+/// What an item runs now, in a few characters.
+#[must_use]
+pub fn current(status: &ItemStatus) -> String {
+    match &status.installed.installed {
+        Installed::Image { image, running } => {
+            let tag = image.tag_or_latest().to_string();
+            match image.digest.as_deref().or(running.as_deref()) {
+                Some(digest) => format!(
+                    "{tag}@{}",
+                    &digest.trim_start_matches("sha256:")[..8.min(digest.len().saturating_sub(7))]
+                ),
+                None => tag,
+            }
+        }
+        Installed::Packages(report) => format!(
+            "{} {} ({} packages)",
+            report.os.id,
+            report.os.version_id,
+            report.packages.len()
+        ),
+        Installed::Paapeos { version } => version.clone(),
+    }
+}
+
+fn when_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
+    match (status.decision.when, status.next) {
+        (When::Tonight | When::Window, Some(next)) => {
+            let (day, at) = day_and_time(next);
+            tx.t("updates.when.at")
+                .replace("{date}", &day)
+                .replace("{time}", &at)
+        }
+        (When::Manual, _) => tx.t("updates.when.manual"),
+        (When::Held, _) => tx.t("updates.when.held"),
+        _ => tx.t("updates.when.up_to_date"),
+    }
+}
+
+fn worst(status: &ItemStatus) -> Option<Severity> {
+    status.advisories.iter().map(|a| a.severity).max()
+}
+
+fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
+    match coverage {
+        Coverage::Checked { .. } => tx.t("updates.coverage.checked"),
+        Coverage::NotChecked => tx.t("updates.coverage.not_checked"),
+        Coverage::Unsupported { .. } => tx.t("updates.coverage.unsupported"),
+        Coverage::TooLarge => tx.t("updates.coverage.too_large"),
+        Coverage::Failed { .. } => tx.t("updates.coverage.failed"),
+        Coverage::Partial { .. } => tx.t("updates.coverage.partial"),
+    }
+}
+
+fn open(status: &ItemStatus) -> Cell {
+    Cell::Open {
+        text: format!(
+            "{}/{}{}",
+            status.installed.item.scope,
+            status.installed.item.name,
+            status
+                .installed
+                .item
+                .part
+                .as_ref()
+                .map(|p| format!(" ({p})"))
+                .unwrap_or_default()
+        ),
+        target: Target::UpdatesItem {
+            item: status.installed.item.to_string(),
+        },
+    }
+}
+
+/// The sentence at the top.
+fn headline(tx: &Texts<'_>, overview: &Overview, pending: &[&ItemStatus]) -> (String, Health) {
+    if let Some(stopped) = &overview.stopped {
+        return (
+            tx.t("updates.headline.stopped").replace("{why}", stopped),
+            Health::Down,
+        );
+    }
+    let Some(scan) = &overview.scan else {
+        return (tx.t("updates.headline.not_scanned"), Health::Unknown);
+    };
+    let _ = scan;
+    let automatic: Vec<&&ItemStatus> = pending
+        .iter()
+        .filter(|s| matches!(s.decision.when, When::Tonight | When::Window))
+        .collect();
+    let manual = pending
+        .iter()
+        .filter(|s| s.decision.when == When::Manual)
+        .count() as u64;
+    if let Some(first) = automatic.iter().filter_map(|s| s.next).min() {
+        let (day, at) = day_and_time(first);
+        let mut text = tx
+            .count("updates.headline.planned", automatic.len() as u64)
+            .replace("{date}", &day)
+            .replace("{time}", &at);
+        if !overview.apply {
+            text = format!("{text} {}", tx.t("updates.headline.read_only"));
+        }
+        return (text, Health::Degraded);
+    }
+    if manual > 0 {
+        return (
+            tx.count("updates.headline.need_you", manual),
+            Health::Degraded,
+        );
+    }
+    (tx.t("updates.headline.up_to_date"), Health::Up)
+}
+
+/// The blocks of the updates screen, without the screen around them.
+#[must_use]
+pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> Vec<Block> {
+    let title = tx.t("updates.title");
+    let overview = match overview {
+        Ok(overview) => overview,
+        Err(refusal) => {
+            return vec![Block::Notice {
+                title,
+                tone: Tone::Failed,
+                text: tx.t("state.failed"),
+                detail: None,
+                code: Some(refusal.message.clone()),
+            }]
+        }
+    };
+    if !overview.enabled {
+        return vec![Block::Notice {
+            title,
+            tone: Tone::NotConfigured,
+            text: tx.t("updates.off"),
+            detail: Some(tx.t("updates.off_hint")),
+            code: Some(TURN_ON.to_string()),
+        }];
+    }
+    let items: Vec<&ItemStatus> = overview
+        .scan
+        .as_ref()
+        .map(|s| s.items.iter().collect())
+        .unwrap_or_default();
+    let pending: Vec<&ItemStatus> = items
+        .iter()
+        .copied()
+        .filter(|s| s.candidate.is_some() && s.decision.when != When::UpToDate)
+        .collect();
+    let (headline, health) = headline(tx, overview, &pending);
+    let known: usize = items.iter().map(|s| s.advisories.len()).sum();
+    let unchecked = items.iter().filter(|s| !s.coverage.checked()).count();
+    let mut blocks = vec![Block::Hero {
+        eyebrow: title.clone(),
+        headline,
+        health,
+        facts: vec![
+            Fact {
+                value: items.len().to_string(),
+                label: tx.t("updates.fact.items"),
+            },
+            Fact {
+                value: known.to_string(),
+                label: tx.t("updates.fact.advisories"),
+            },
+            Fact {
+                value: unchecked.to_string(),
+                label: tx.t("updates.fact.not_checked"),
+            },
+        ],
+    }];
+    let acting = may_act(tx);
+    if overview.stopped.is_some() && acting && overview.apply {
+        blocks.push(Block::Table {
+            title: tx.t("updates.stopped_title"),
+            note: None,
+            columns: vec![Column::text(tx.t("updates.col.action"))],
+            rows: vec![vec![Cell::Command {
+                label: tx.t("updates.action.resume"),
+                command: call("updates_resume", json!({})),
+            }]],
+        });
+    }
+    if overview.scan.is_none() {
+        blocks.push(Block::Notice {
+            title: tx.t("updates.list"),
+            tone: Tone::Empty,
+            text: tx.t("updates.not_scanned_hint"),
+            detail: None,
+            code: Some("paapeos updates scan".to_string()),
+        });
+        return blocks;
+    }
+    if !pending.is_empty() {
+        let mut columns = vec![
+            Column::text(tx.t("updates.col.item")),
+            Column::text(tx.t("updates.col.now")),
+            Column::text(tx.t("updates.col.next")),
+            Column::text(tx.t("updates.col.when")),
+            Column::number(tx.t("updates.col.fixes")),
+        ];
+        if acting && overview.apply {
+            columns.push(Column::text(tx.t("updates.col.action")));
+        }
+        let rows = pending
+            .iter()
+            .map(|status| {
+                let candidate = status.candidate.as_ref();
+                let mut row = vec![
+                    open(status),
+                    Cell::code(current(status)),
+                    Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
+                    if status.decision.urgent {
+                        Cell::Warning {
+                            text: when_text(tx, status),
+                        }
+                    } else {
+                        Cell::text(when_text(tx, status))
+                    },
+                    Cell::text(status.fixes.len().to_string()),
+                ];
+                if acting && overview.apply {
+                    row.push(if status.appliable {
+                        Cell::Command {
+                            label: tx.t("updates.action.update"),
+                            command: call(
+                                "updates_apply",
+                                json!({"item": status.installed.item.to_string()}),
+                            )
+                            .confirmed(
+                                tx.t("updates.confirm.apply")
+                                    .replace("{item}", &status.installed.item.to_string()),
+                            ),
+                        }
+                    } else {
+                        Cell::Empty
+                    });
+                }
+                row
+            })
+            .collect();
+        blocks.push(Block::Table {
+            title: tx.t("updates.list"),
+            note: (!overview.apply).then(|| tx.t("updates.read_only_note")),
+            columns,
+            rows,
+        });
+    }
+    blocks.push(Block::Table {
+        title: tx.t("updates.all"),
+        note: Some(tx.t("updates.all_note")),
+        columns: vec![
+            Column::text(tx.t("updates.col.item")),
+            Column::text(tx.t("updates.col.now")),
+            Column::text(tx.t("updates.col.vulnerabilities")),
+            Column::text(tx.t("updates.col.checked")),
+        ],
+        rows: items
+            .iter()
+            .map(|status| {
+                vec![
+                    open(status),
+                    Cell::code(current(status)),
+                    match (status.coverage.checked(), worst(status)) {
+                        (true, None) => Cell::Status {
+                            health: Health::Up,
+                            label: tx.t("updates.none_found"),
+                        },
+                        (_, Some(severity)) => Cell::Status {
+                            health: if severity >= Severity::High {
+                                Health::Down
+                            } else {
+                                Health::Degraded
+                            },
+                            label: format!(
+                                "{} · {}",
+                                status.advisories.len(),
+                                tx.t(&format!("updates.severity.{}", severity.as_str()))
+                            ),
+                        },
+                        (false, None) => Cell::Status {
+                            health: Health::Unknown,
+                            label: tx.t("updates.coverage.not_checked"),
+                        },
+                    },
+                    Cell::text(coverage_text(tx, &status.coverage)),
+                ]
+            })
+            .collect(),
+    });
+    if let Some(scan) = &overview.scan {
+        let failing: Vec<_> = scan.sources.iter().filter(|s| !s.ok).collect();
+        if !failing.is_empty() {
+            blocks.push(Block::Table {
+                title: tx.t("updates.sources"),
+                note: None,
+                columns: vec![
+                    Column::text(tx.t("updates.col.source")),
+                    Column::text(tx.t("updates.col.detail")),
+                ],
+                rows: failing
+                    .iter()
+                    .map(|s| {
+                        vec![
+                            Cell::code(s.name.clone()),
+                            Cell::Warning {
+                                text: s.detail.clone().unwrap_or_default(),
+                            },
+                        ]
+                    })
+                    .collect(),
+            });
+        }
+    }
+    if acting {
+        blocks.push(schedule_form(tx, overview));
+    }
+    blocks
+}
+
+fn schedule_form(tx: &Texts<'_>, overview: &Overview) -> Block {
+    let weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    let (window_day, window_time) = overview
+        .window
+        .map(|(start, _)| day_and_time(start))
+        .unwrap_or_default();
+    let note = tx
+        .t("updates.schedule_note")
+        .replace("{date}", &window_day)
+        .replace("{time}", &window_time);
+    let number = |name: &str, label: &str, min: u64, max: u64, value: &str| Field {
+        value: value.to_string(),
+        ..Field::new(
+            name,
+            tx.t(label),
+            FieldKind::Number {
+                min: Some(min),
+                max: Some(max),
+            },
+        )
+    };
+    let text = |name: &str, label: &str, value: &str, hint: &str| Field {
+        value: value.to_string(),
+        hint: Some(tx.t(hint)),
+        ..Field::new(name, tx.t(label), FieldKind::Text)
+    };
+    Block::Form {
+        title: tx.t("updates.schedule"),
+        note: Some(note),
+        command: call("updates_schedule", json!({})),
+        fields: vec![
+            number("week", "updates.field.week", 1, 5, "1"),
+            Field {
+                value: "sun".to_string(),
+                ..Field::new(
+                    "weekday",
+                    tx.t("updates.field.weekday"),
+                    FieldKind::Choice {
+                        options: weekdays
+                            .iter()
+                            .map(|d| Choice::new(*d, tx.t(&format!("updates.weekday.{d}"))))
+                            .collect(),
+                    },
+                )
+            },
+            text(
+                "start",
+                "updates.field.start",
+                &window_time,
+                "updates.field.utc",
+            ),
+            number("hours", "updates.field.hours", 1, 24, "3"),
+            text(
+                "night_start",
+                "updates.field.night_start",
+                "02:00",
+                "updates.field.utc",
+            ),
+            text(
+                "night_end",
+                "updates.field.night_end",
+                "05:00",
+                "updates.field.utc",
+            ),
+        ],
+        submit: tx.t("updates.schedule_save"),
+        error: None,
+    }
+}
+
+/// The updates screen (`GET /api/v1/updates/ui`).
+#[must_use]
+pub fn updates(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> Screen {
+    Screen {
+        module: Module::Infra,
+        title: tx.t("updates.title"),
+        blocks: updates_blocks(tx, overview),
+    }
+}
+
+fn run_state(tx: &Texts<'_>, state: RunState) -> Cell {
+    let health = match state {
+        RunState::Succeeded | RunState::Proposed => Health::Up,
+        RunState::Restored | RunState::Skipped | RunState::Failed => Health::Degraded,
+        RunState::Broken => Health::Down,
+        _ => Health::Unknown,
+    };
+    Cell::Status {
+        health,
+        label: tx.t(&format!("updates.run.{}", state.as_str())),
+    }
+}
+
+/// One item in detail (`POST /api/v1/ui/open` with an updates item).
+#[must_use]
+pub fn item(
+    tx: &Texts<'_>,
+    status: &Result<ItemStatus, Refusal>,
+    runs: &[Run],
+    apply: bool,
+) -> Screen {
+    let item_title = tx.t("updates.item");
+    let status = match status {
+        Ok(status) => status,
+        Err(refusal) => {
+            return Screen {
+                module: Module::Infra,
+                title: item_title.clone(),
+                blocks: vec![Block::Notice {
+                    title: item_title,
+                    tone: Tone::Empty,
+                    text: tx.t("updates.no_item"),
+                    detail: None,
+                    code: Some(refusal.message.clone()),
+                }],
+            }
+        }
+    };
+    let name = status.installed.item.to_string();
+    let candidate = status.candidate.as_ref();
+    let headline = match candidate {
+        Some(c) => format!("{} → {}", current(status), c.version),
+        None => tx.t("updates.headline.item_up_to_date"),
+    };
+    let mut blocks = vec![Block::Hero {
+        eyebrow: name.clone(),
+        headline,
+        health: if status.decision.urgent {
+            Health::Down
+        } else if candidate.is_some() {
+            Health::Degraded
+        } else {
+            Health::Up
+        },
+        facts: vec![
+            Fact {
+                value: when_text(tx, status),
+                label: tx.t(&format!("updates.why.{}", status.decision.why.as_str())),
+            },
+            Fact {
+                value: status.advisories.len().to_string(),
+                label: tx.t("updates.fact.advisories"),
+            },
+            Fact {
+                value: status.fixes.len().to_string(),
+                label: tx.t("updates.fact.fixed"),
+            },
+        ],
+    }];
+    if let Some(error) = &status.newer_error {
+        blocks.push(Block::Notice {
+            title: tx.t("updates.newer"),
+            tone: Tone::NotConfigured,
+            text: tx.t("updates.newer_unknown"),
+            detail: None,
+            code: Some(error.clone()),
+        });
+    }
+    let mut changes = vec![vec![
+        Cell::text(tx.t("updates.col.now")),
+        Cell::code(match &status.installed.installed {
+            Installed::Image { image, .. } => image.to_string(),
+            _ => current(status),
+        }),
+    ]];
+    if let Some(c) = candidate {
+        if !c.target.is_empty() {
+            changes.push(vec![
+                Cell::text(tx.t("updates.col.next")),
+                Cell::code(c.target.clone()),
+            ]);
+        }
+        changes.push(vec![
+            Cell::text(tx.t("updates.col.class")),
+            Cell::text(tx.t(&format!("updates.class.{}", c.class.as_str()))),
+        ]);
+        if let Some(beyond) = &c.beyond {
+            changes.push(vec![
+                Cell::text(tx.t("updates.col.beyond")),
+                Cell::code(beyond.clone()),
+            ]);
+        }
+    }
+    if let Some(managed) = status.managed.then(|| tx.t("updates.managed")) {
+        changes.push(vec![
+            Cell::text(tx.t("updates.col.where")),
+            Cell::text(managed),
+        ]);
+    }
+    blocks.push(Block::Table {
+        title: tx.t("updates.changes"),
+        note: None,
+        columns: vec![
+            Column::text(tx.t("updates.col.what")),
+            Column::text(tx.t("updates.col.value")),
+        ],
+        rows: changes,
+    });
+    match (&status.coverage, status.advisories.is_empty()) {
+        (Coverage::Checked { .. }, true) => blocks.push(Block::Notice {
+            title: tx.t("updates.advisories"),
+            tone: Tone::Good,
+            text: tx.t("updates.none_found"),
+            detail: Some(tx.t("updates.os_only")),
+            code: None,
+        }),
+        (coverage, true) => blocks.push(Block::Notice {
+            title: tx.t("updates.advisories"),
+            tone: Tone::NotConfigured,
+            text: coverage_text(tx, coverage),
+            detail: match coverage {
+                Coverage::Unsupported { reason }
+                | Coverage::Failed { reason }
+                | Coverage::Partial { reason, .. } => Some(reason.clone()),
+                _ => Some(tx.t("updates.not_checked_hint")),
+            },
+            code: None,
+        }),
+        _ => {
+            let mut advisories = status.advisories.clone();
+            advisories.sort_by(|a, b| {
+                b.exploited
+                    .cmp(&a.exploited)
+                    .then(b.severity.cmp(&a.severity))
+                    .then(a.id.cmp(&b.id))
+            });
+            blocks.push(Block::Table {
+                title: tx.t("updates.advisories"),
+                note: Some(tx.t("updates.advisories_note")),
+                columns: vec![
+                    Column::text(tx.t("updates.col.advisory")),
+                    Column::text(tx.t("updates.col.severity")),
+                    Column::text(tx.t("updates.col.package")),
+                    Column::text(tx.t("updates.col.exploited")),
+                    Column::text(tx.t("updates.col.fixed_by")),
+                ],
+                rows: advisories
+                    .iter()
+                    .take(200)
+                    .map(|a| {
+                        vec![
+                            match &a.url {
+                                Some(url) => Cell::Link {
+                                    text: a.name().to_string(),
+                                    url: url.clone(),
+                                },
+                                None => Cell::code(a.name()),
+                            },
+                            Cell::text(tx.t(&format!("updates.severity.{}", a.severity.as_str()))),
+                            Cell::code(a.package.clone()),
+                            match (a.exploited, a.epss) {
+                                (Some(true), _) => Cell::Warning {
+                                    text: tx.t("updates.exploited"),
+                                },
+                                (_, Some(epss)) => {
+                                    Cell::text(format!("EPSS {:.1}%", f64::from(epss) / 10.0))
+                                }
+                                (Some(false), None) => {
+                                    Cell::text(tx.t("updates.not_known_exploited"))
+                                }
+                                (None, None) => Cell::Empty,
+                            },
+                            if status.fixes.iter().any(|f| f == a.name()) {
+                                Cell::text(tx.t("updates.yes"))
+                            } else {
+                                Cell::Empty
+                            },
+                        ]
+                    })
+                    .collect(),
+            });
+        }
+    }
+    if may_act(tx) {
+        let target = json!({"item": name});
+        let mut actions = Vec::new();
+        if apply && status.appliable && candidate.is_some() {
+            actions.push((
+                tx.t("updates.action.update"),
+                call("updates_apply", target.clone())
+                    .confirmed(tx.t("updates.confirm.apply").replace("{item}", &name)),
+            ));
+        }
+        if candidate.is_some() {
+            actions.push((
+                tx.t("updates.action.postpone"),
+                call("updates_postpone", json!({"item": name, "days": 7})),
+            ));
+            actions.push((
+                tx.t("updates.action.skip"),
+                call("updates_skip", target.clone()),
+            ));
+        }
+        actions.push(if status.prefs.pinned {
+            (
+                tx.t("updates.action.unpin"),
+                call("updates_pin", json!({"item": name, "pinned": false})),
+            )
+        } else {
+            (
+                tx.t("updates.action.pin"),
+                call("updates_pin", json!({"item": name, "pinned": true})),
+            )
+        });
+        actions.push(if status.prefs.auto == Some(false) {
+            (
+                tx.t("updates.action.auto_on"),
+                call("updates_auto", json!({"item": name, "auto": "on"})),
+            )
+        } else {
+            (
+                tx.t("updates.action.auto_off"),
+                call("updates_auto", json!({"item": name, "auto": "off"})),
+            )
+        });
+        if apply && runs.iter().any(|r| r.state == RunState::Succeeded) {
+            actions.push((
+                tx.t("updates.action.restore"),
+                call("updates_restore", target)
+                    .confirmed(tx.t("updates.confirm.restore").replace("{item}", &name)),
+            ));
+        }
+        blocks.push(Block::Table {
+            title: tx.t("updates.actions"),
+            note: None,
+            columns: vec![Column::text(tx.t("updates.col.action"))],
+            rows: actions
+                .into_iter()
+                .map(|(label, command)| {
+                    // After an action, the item's page again.
+                    let command = command.then(Target::UpdatesItem { item: name.clone() });
+                    vec![Cell::Command { label, command }]
+                })
+                .collect(),
+        });
+    }
+    if !runs.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("updates.history"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("updates.col.started")),
+                Column::text(tx.t("updates.col.next")),
+                Column::text(tx.t("updates.col.state")),
+                Column::text(tx.t("updates.col.detail")),
+            ],
+            rows: runs
+                .iter()
+                .take(20)
+                .map(|run| {
+                    vec![
+                        Cell::text(time::rfc3339(run.started)[..16].replace('T', " ")),
+                        Cell::code(run.version.clone()),
+                        run_state(tx, run.state),
+                        match (&run.proposal, &run.detail) {
+                            (Some(url), _) => Cell::Link {
+                                text: tx.t("updates.change_request"),
+                                url: url.clone(),
+                            },
+                            (None, Some(detail)) => Cell::text(detail.clone()),
+                            _ => Cell::Empty,
+                        },
+                    ]
+                })
+                .collect(),
+        });
+    }
+    Screen {
+        module: Module::Infra,
+        title: status.installed.item.name.clone(),
+        blocks,
+    }
+}

@@ -35,6 +35,10 @@ pub const COMMS_TEST: &str = "comms_test";
 pub const COMMS_RETRY: &str = "comms_retry";
 /// Act on a network service.
 pub const NETWORK_ACT: &str = "network_act";
+/// Declare how far a service may be reached (ADR 33).
+pub const EXPOSURE_DECLARE: &str = "exposure_declare";
+/// Apply a reach to what runs a service (ADR 33).
+pub const EXPOSURE_APPLY: &str = "exposure_apply";
 /// Run a workflow of an image generator.
 pub const STUDIO_IMAGE: &str = "studio_image_generate";
 /// Apply a video preset to a source.
@@ -59,6 +63,24 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// Look for updates and vulnerabilities now (ADR 34).
+pub const UPDATES_SCAN: &str = "updates_scan";
+/// Update one item now.
+pub const UPDATES_APPLY: &str = "updates_apply";
+/// Hold one item for some days.
+pub const UPDATES_POSTPONE: &str = "updates_postpone";
+/// Never offer the version an item is offered now again.
+pub const UPDATES_SKIP: &str = "updates_skip";
+/// Keep one item at what it runs, or let it move again.
+pub const UPDATES_PIN: &str = "updates_pin";
+/// Put back the version an item ran before its last update.
+pub const UPDATES_RESTORE: &str = "updates_restore";
+/// Automatic updates of one item on, off, or as the rules say.
+pub const UPDATES_AUTO: &str = "updates_auto";
+/// Choose the monthly window and the quiet nights.
+pub const UPDATES_SCHEDULE: &str = "updates_schedule";
+/// Let updates be applied again after a failure stopped them.
+pub const UPDATES_RESUME: &str = "updates_resume";
 /// Add a service, or change one (ADR 30).
 pub const SETTINGS_SERVICE: &str = "settings_service_set";
 /// Leave a service out, or take it back.
@@ -515,6 +537,38 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            confirm: Some("Declare {service} reachable from {reach}? Opening beyond the house is recorded with your name."),
+            params: vec![
+                text("service", 64, "The service's id"),
+                choice("reach", &["house", "vpn", "internet"], "house (the local network only), vpn, or internet (behind sign-in)"),
+                optional_text("reason", 200, "Why; required to open beyond the house"),
+                from(1, "days", "Ends after this many days, then counts as house again").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed; required to open beyond the house").optional(),
+            ],
+            ..Native::operator(
+                EXPOSURE_DECLARE,
+                "Declare how far a service may be reached",
+                "Declare a service house (the default), vpn or internet. Opening beyond the house needs a reason, confirm, and sign-in seen in front of the service; it can end after some days. Changes no network by itself: it changes what is compared, and what applying writes. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            confirm: Some("Write this change to {service}? It is checked afterwards and undone by itself if the service or paapeOS stops answering."),
+            params: vec![
+                text("service", 64, "The service's id"),
+                choice("reach", &["house", "vpn", "internet"], "The reach to apply; the declared one when absent").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner saw the change and agreed; without it the answer is the change, and nothing is written").optional(),
+            ],
+            destructive: true,
+            ..Native::operator(
+                EXPOSURE_APPLY,
+                "Apply a reach",
+                "Write a service's reach to the cluster: a network policy and the proxy's allow-list. Off unless [exposure] apply. Without confirm, answers the exact change; with it, writes, checks that the service and paapeOS still answer, and undoes by itself when one does not. Refused when the proxy does not see the client's own address.",
+            )
+        }
+        .spec(),
+        Native {
             params: vec![
                 object(
                     "action",
@@ -693,6 +747,112 @@ pub fn native() -> Vec<ActionSpec> {
                 "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
             )
         }
+        .spec(),
+        Native::operator(
+            UPDATES_SCAN,
+            "Look for updates",
+            "Ask the inventories, registries and advisory sources now, and decide each item again. Calls only the sources [updates.sources] turns on. Audited.",
+        )
+        .spec(),
+        Native {
+            confirm: Some("Update {item} now? It is checked after, and put back if it gets worse."),
+            follows: true,
+            params: vec![text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_APPLY,
+                "Update one item now",
+                "Change one item to its offered version, pinned to a digest, now: the lab and the item must be healthy, and it is put back if its health gets worse. Needs [updates] apply. Audited, step by step.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it"),
+                ActionParam {
+                    maximum: Some(366),
+                    ..from(0, "days", "Days to hold it; 0 lifts the hold")
+                },
+            ],
+            ..Native::operator(
+                UPDATES_POSTPONE,
+                "Postpone an update",
+                "Hold one item: nothing is applied to it for these days. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_SKIP,
+                "Skip a version",
+                "Never offer again the version this item is offered now. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it"),
+                ActionParam::new("pinned", ParamKind::Boolean, "true keeps it at what it runs; false lets it move"),
+            ],
+            ..Native::operator(
+                UPDATES_PIN,
+                "Pin an item",
+                "Keep one item at what it runs, or let it move again. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Return {item} to the version it ran before its last update?"),
+            follows: true,
+            params: vec![text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_RESTORE,
+                "Return to the previous version",
+                "Put back the version an item ran before its last successful update, checked the same way. Needs [updates] apply. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("item", 600, "The item, kind:source/scope/name[/part], as GET /api/v1/updates lists it"),
+                choice("auto", &["on", "off", "rules"], "on, off, or as the rules say"),
+            ],
+            ..Native::operator(
+                UPDATES_AUTO,
+                "Automatic updates of an item",
+                "Turn automatic updates of one item on or off, or back to what the rules say. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                ActionParam {
+                    maximum: Some(5),
+                    ..number("week", "Which week of the month, 1 to 4, or 5 for the last")
+                }
+                .optional(),
+                choice("weekday", &["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "The day of the window").optional(),
+                text("start", 5, "When the window starts, HH:MM in UTC").optional(),
+                ActionParam {
+                    maximum: Some(24),
+                    ..number("hours", "How long the window lasts")
+                }
+                .optional(),
+                text("night_start", 5, "When the quiet nights start, HH:MM in UTC").optional(),
+                text("night_end", 5, "When the quiet nights end, HH:MM in UTC").optional(),
+            ],
+            ..Native::operator(
+                UPDATES_SCHEDULE,
+                "Choose when updates happen",
+                "Set the monthly window and the quiet nights for urgent fixes; what is not given is kept. Audited.",
+            )
+        }
+        .spec(),
+        Native::operator(
+            UPDATES_RESUME,
+            "Resume updates",
+            "Let updates be applied again after a failure stopped them. Audited.",
+        )
         .spec(),
     ]
     .into_iter()

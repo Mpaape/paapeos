@@ -480,6 +480,11 @@ pub(crate) async fn approve_page(
             StatusCode::OK,
             ApproveView::Confirm {
                 waiting,
+                house: state
+                    .service
+                    .house_authority()
+                    .await
+                    .map(|authority| authority.fingerprint),
                 approver: principal,
                 may_decide: caller.via == Via::Session,
                 remembers: state.auth.remembers(),

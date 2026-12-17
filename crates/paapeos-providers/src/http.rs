@@ -292,11 +292,13 @@ fn describe(error: &reqwest::Error) -> String {
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`] when the file cannot be read; the error names
-/// the file, never its content.
+/// [`ProviderError::Invalid`] when the file cannot be read; the error says
+/// what the file holds, never its path or its content.
 pub async fn secret(path: &Path, what: &str) -> ProviderResult<String> {
     let raw = tokio::fs::read_to_string(path).await.map_err(|error| {
-        ProviderError::Invalid(format!("cannot read {what} {}: {error}", path.display()))
+        // Never the path: this sentence reaches whoever reads the section,
+        // members included. The service it belongs to says which file.
+        ProviderError::Invalid(format!("cannot read the {what} file: {}", error.kind()))
     })?;
     Ok(raw.trim().to_string())
 }
@@ -366,6 +368,15 @@ pub fn text(value: &Value, pointer: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn an_unreadable_credential_file_is_named_by_what_it_holds_never_by_its_path() {
+        let path = std::path::Path::new("/run/secrets/paapeos/nowhere-to-be-found");
+        let error = secret(path, "smb password").await.unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("smb password"), "{message}");
+        assert!(!message.contains("/run/secrets"), "{message}");
+        assert!(!message.contains("nowhere"), "{message}");
+    }
 
     #[test]
     fn statuses_map_to_typed_errors() {

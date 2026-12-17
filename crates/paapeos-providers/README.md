@@ -4,7 +4,7 @@ The outbound adapters of paapeOS: each module talks to one real service
 (Prometheus, Alertmanager, Gatus, Kubernetes, Vaultwarden, Forgejo, Plex,
 Sonarr, Radarr, qBittorrent, Seerr, OpenAI-compatible model servers, Hugging
 Face hubs, Hangar, DNS resolvers, AdGuard Home, Pi-hole, Headscale, wg-easy,
-OPNsense) and implements one or more ports of
+OPNsense, local folders, SMB 3 shares) and implements one or more ports of
 `paapeos-core`.
 
 ## Place in the architecture
@@ -32,6 +32,11 @@ pool's cluster runner (the `TaskRunner` port), configured by
 `[pool.kubernetes]`. It runs attempts as Kubernetes Jobs pinned to the node
 the pool's scheduler chose, and describes the cluster's nodes as machines of
 the pool.
+
+Two adapters are not HTTP: `folder` reads a local folder through a
+directory handle that cannot be left, and `smb` reads an SMB 3 share in
+pure Rust. Both pass the same contract (`files_contract`), which every new
+source of files must pass too.
 
 Parsing is kept in pure functions (`prometheus::parse_vector`,
 `alertmanager::parse_alerts`, `gatus::parse_checks`...), so it is tested

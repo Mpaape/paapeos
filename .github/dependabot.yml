@@ -1,32 +1,57 @@
-# Weekly update proposals for the Rust dependencies, the GitHub Actions
-# (pinned by commit SHA, with the version in a comment) and the base image
-# of the Dockerfile (pinned by digest).
+# Update proposals for the Rust dependencies, the GitHub Actions (pinned by
+# commit SHA, with the version in a comment) and the base image of the
+# Dockerfile (pinned by digest), with as little noise as possible:
+#
+# - version updates come once a month, one grouped pull request per
+#   ecosystem;
+# - security updates are not held for the month: Dependabot opens them as
+#   soon as an advisory is published (they need "Dependabot security
+#   updates" on in the repository's settings), grouped per ecosystem too.
+#
+# Nothing merges by itself: every pull request runs CI and waits for a
+# person. A scheduled cargo-deny run (.github/workflows/advisories.yml)
+# catches an advisory against the locked dependencies between two months.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
+      interval: monthly
+    open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
     groups:
-      cargo-minor-and-patch:
-        update-types: [minor, patch]
+      cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directories: ["/", "/.github/actions/*"]
     schedule:
-      interval: weekly
+      interval: monthly
     commit-message:
       prefix: "ci"
     groups:
       actions:
+        applies-to: version-updates
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      docker:
+        applies-to: version-updates
+        patterns: ["*"]
+      docker-security:
+        applies-to: security-updates
+        patterns: ["*"]

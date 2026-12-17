@@ -38,7 +38,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 28] = [
+pub const TOOLS: [Tool; 30] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -76,9 +76,19 @@ pub const TOOLS: [Tool; 28] = [
         "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts; every way in from outside with its devices and whether it can work.",
     ),
     tool(
+        "security",
+        "Security",
+        "Who may reach each service (house, vpn, internet) against what proxies, tunnels and firewalls publish, with each finding and what is not known; the house's authority, its name constraints and what each address serves. Read only; the reach actions are exposure_declare and exposure_apply.",
+    ),
+    tool(
         "monitoring",
         "Monitoring",
         "Alerts firing now and every health check.",
+    ),
+    tool(
+        "updates",
+        "Updates",
+        "What is installed (images, machines' packages, paapeOS), what newer version each could take, the known vulnerabilities and whether they were checked at all, and when each update will be applied or why it waits for a person. Act with the updates_* tools.",
     ),
     tool(
         "media",
@@ -363,7 +373,7 @@ pub const CREDENTIAL_TOOLS: [(PersonTool, bool); 3] = [
                     "kind": { "type": "string", "enum": ["agent", "client", "machine", "app"] },
                     "role": { "type": "string", "enum": ["member", "viewer", "operator"], "default": "viewer" },
                     "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
-                    "reads": { "type": "array", "items": { "type": "string", "enum": ["messages", "photos", "study"] }, "description": "What the program may read of the caller's own things; nothing when absent" },
+                    "reads": { "type": "array", "items": { "type": "string", "enum": ["messages", "photos", "study", "files"] }, "description": "What the program may read of the caller's own things; nothing when absent" },
                     "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
                 },
                 "required": ["name", "kind"],
@@ -701,6 +711,7 @@ async fn call_tool(
         "infra" => serde_json::to_value(service.infra().await),
         "storage" => serde_json::to_value(service.storage().await),
         "network" => serde_json::to_value(service.network().await),
+        "security" => serde_json::to_value(&*service.security().await),
         "monitoring" => serde_json::to_value(service.monitoring().await),
         "media" => serde_json::to_value(service.media().await),
         "code" => serde_json::to_value(service.code().await),
@@ -798,6 +809,10 @@ async fn call_tool(
                 tasks: Vec::new(),
                 next: None,
             }),
+        },
+        "updates" => match service.updates_overview().await {
+            Ok(overview) => serde_json::to_value(overview),
+            Err(error) => return Ok(tool_error(&error.to_string())),
         },
         "comms_channels" => match service.comms() {
             Some(comms) => match comms.channels().await {

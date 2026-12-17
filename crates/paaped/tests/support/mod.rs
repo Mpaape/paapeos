@@ -106,6 +106,8 @@ pub struct LabOptions {
     pub clocks: Clocks,
     /// More TOML appended to the configuration (more profiles, say).
     pub extra: String,
+    /// Give `[server] public_url` the lab's own address.
+    pub public_url: bool,
 }
 
 /// A directory removed when dropped.
@@ -146,13 +148,25 @@ pub fn toml_string(text: &str) -> String {
     toml::Value::String(text.to_string()).to_string()
 }
 
-/// A free port on the loopback interface.
+/// A free port on the loopback interface, never handed out twice.
+///
+/// The server binds it only later, so a port the system picked could be
+/// given to another test in between, and one lab would then talk to
+/// another's server, which takes the same tokens. These are counted up
+/// instead, below the ranges systems pick ports from.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    const FIRST: u32 = 20_000;
+    const COUNT: u32 = 10_000;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let start = std::process::id().wrapping_mul(97) % COUNT;
+    for _ in 0..COUNT {
+        let next = u32::try_from(NEXT.fetch_add(1, Ordering::Relaxed)).unwrap();
+        let port = u16::try_from(FIRST + (start + next) % COUNT).unwrap();
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port");
 }
 
 /// The test-only container engine, built with the examples of this crate
@@ -210,6 +224,7 @@ impl Lab {
         let text = format!(
             r#"[server]
 listen = "127.0.0.1:{port}"
+{public_url}
 
 [auth]
 mode = "token"
@@ -250,6 +265,11 @@ max_disk_bytes = 1099511627776
 
 {extra}
 "#,
+            public_url = if options.public_url {
+                format!("public_url = \"http://127.0.0.1:{port}\"")
+            } else {
+                String::new()
+            },
             operator = paapeos_web::auth::hash_token(OPERATOR_TOKEN),
             viewer = paapeos_web::auth::hash_token(VIEWER_TOKEN),
             state = toml_string(&dir.path().join("state.redb").display().to_string()),

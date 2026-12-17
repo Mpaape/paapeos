@@ -322,6 +322,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<StudyCommand>,
     },
+    /// Updates of the lab (ADR 34): what is old or vulnerable, when it is
+    /// fixed, and the actions (operators; audited).
+    Updates {
+        /// What to do; nothing to show where updates stand.
+        #[command(subcommand)]
+        command: Option<UpdatesCommand>,
+    },
     /// The smart home: how the house is, what needs you, every device; or
     /// an action on one device (operators; audited).
     Home {
@@ -336,6 +343,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<MessagesCommand>,
     },
+    /// Your folders and the ones shared with you, read only (ADR 36):
+    /// list, find by name, download. Nobody else's, whatever their role.
+    Files {
+        /// What to do; nothing to list your roots.
+        #[command(subcommand)]
+        command: Option<FilesCommand>,
+    },
     /// The Studio: your photos, images, videos and game builds (ADR 29).
     /// Alone, what each part holds.
     Studio {
@@ -349,6 +363,22 @@ pub enum Command {
         /// What to do.
         #[command(subcommand)]
         command: NetCommand,
+    },
+    /// Who may reach each service, and the house's certificates (ADR 33):
+    /// one service in detail, declare its reach, apply it (operators).
+    /// Alone, what to look at.
+    Security {
+        /// What to do; nothing for what to look at.
+        #[command(subcommand)]
+        command: Option<SecurityCommand>,
+    },
+    /// Trust the house's certificate authority on this machine (Linux,
+    /// macOS, Windows): status, install, remove. Installing and removing
+    /// need an administrator.
+    Trust {
+        /// What to do.
+        #[command(subcommand)]
+        command: TrustCommand,
     },
     /// The settings changed from paapeOS over the configuration file
     /// (ADR 30): see them, change them (operators), go back. Alone, the
@@ -774,6 +804,38 @@ pub struct GrantArgs {
     pub all: bool,
 }
 
+/// What `paapeos files` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum FilesCommand {
+    /// Your roots; with a source, one page of one of its folders.
+    Ls {
+        /// `source` or `source:path/to/folder`, as `paapeos files` lists
+        /// the sources; nothing for your roots.
+        place: Option<String>,
+        /// The first entry of the page.
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Files and folders of your roots whose name contains the text.
+    Find {
+        /// What the name contains (case ignored).
+        query: String,
+    },
+    /// Download one file, a piece at a time, never held whole.
+    Get {
+        /// `source:path/to/file`.
+        place: String,
+        /// Where to write it: a file (never overwritten without --force),
+        /// or `-` for the standard output. The file's own name in this
+        /// folder when absent.
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+        /// Overwrite the output file when it exists.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 /// What `paapeos messages` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum MessagesCommand {
@@ -810,6 +872,96 @@ pub enum MessagesCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+}
+
+/// What `paapeos updates` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum UpdatesCommand {
+    /// Every item, what it could become, its vulnerabilities and when.
+    List,
+    /// One item in detail: what changes, what it fixes, its history.
+    Show {
+        /// The item, `kind:source/scope/name[/part]`.
+        item: String,
+    },
+    /// The runs, newest first.
+    Runs {
+        /// Only this item's.
+        #[arg(long)]
+        item: Option<String>,
+    },
+    /// Look for updates and vulnerabilities now.
+    Scan,
+    /// Update one item now; it is checked after and put back when worse.
+    Apply {
+        /// The item.
+        item: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Hold one item for some days (0 lifts it).
+    Postpone {
+        /// The item.
+        item: String,
+        /// How many days.
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+    },
+    /// Never offer the version an item is offered now again.
+    Skip {
+        /// The item.
+        item: String,
+    },
+    /// Keep an item at what it runs.
+    Pin {
+        /// The item.
+        item: String,
+    },
+    /// Let a pinned item move again.
+    Unpin {
+        /// The item.
+        item: String,
+    },
+    /// Put back the version an item ran before its last update.
+    Restore {
+        /// The item.
+        item: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Automatic updates of an item: on, off, or as the rules say.
+    Auto {
+        /// The item.
+        item: String,
+        /// on, off or rules.
+        #[arg(value_parser = ["on", "off", "rules"])]
+        mode: String,
+    },
+    /// Choose the monthly window and the quiet nights (UTC).
+    Schedule {
+        /// Week of the month, 1 to 4, or 5 for the last.
+        #[arg(long)]
+        week: Option<u8>,
+        /// The day: mon, tue, wed, thu, fri, sat or sun.
+        #[arg(long)]
+        weekday: Option<String>,
+        /// When the window starts, HH:MM.
+        #[arg(long)]
+        start: Option<String>,
+        /// How many hours it lasts.
+        #[arg(long)]
+        hours: Option<u8>,
+        /// When the quiet nights start, HH:MM.
+        #[arg(long)]
+        night_start: Option<String>,
+        /// When they end, HH:MM.
+        #[arg(long)]
+        night_end: Option<String>,
+    },
+    /// Let updates be applied again after a failure stopped them.
+    Resume,
 }
 
 /// What `paapeos study` does.
@@ -1106,6 +1258,77 @@ pub enum SettingsCommand {
         #[arg(value_name = "VERSION")]
         to: u64,
         /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos security` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum SecurityCommand {
+    /// One service: declared and seen reach, its routes, each finding with
+    /// its correction.
+    Show {
+        /// The service's id.
+        id: String,
+    },
+    /// Declare how far a service may be reached: house, vpn or internet.
+    /// Opening beyond the house needs a reason and sign-in in front of it.
+    Declare {
+        /// The service's id.
+        id: String,
+        /// house, vpn or internet.
+        reach: String,
+        /// Why; required to open beyond the house.
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// The opening ends after this many days.
+        #[arg(long)]
+        days: Option<u64>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Apply a service's reach to the cluster: shows the exact change, asks,
+    /// writes it, checks, and undoes it by itself when something stops
+    /// answering.
+    Apply {
+        /// The service's id.
+        id: String,
+        /// The reach to apply; the declared one when absent.
+        #[arg(long)]
+        reach: Option<String>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos trust` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum TrustCommand {
+    /// The house's authority, its fingerprint, and whether this machine
+    /// trusts it.
+    Status,
+    /// Install the house's authority into this machine's store.
+    Install {
+        /// Print every step, and do nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// The fingerprint you read on a device you trust; without it you
+        /// are asked to compare.
+        #[arg(long)]
+        fingerprint: Option<String>,
+        /// Do not ask first (needs --fingerprint).
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Remove the house's authority from this machine's store.
+    Remove {
+        /// Print every step, and do nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask first.
         #[arg(long, short = 'y')]
         yes: bool,
     },
@@ -1693,6 +1916,7 @@ impl Command {
             Command::Ml => Module::Ml,
             Command::Vault => Module::Vault,
             Command::Agents { command: None } => Module::Agents,
+            Command::Security { command: None } => Module::Security,
             Command::Dns => Module::Network,
             Command::Services => Module::Services,
             _ => return None,

@@ -1602,12 +1602,24 @@ pub struct Providers {
     pub photos: Vec<crate::studio::photos::PhotoAccount>,
     /// Every image generator, in configuration order (ADR 29).
     pub images: Vec<crate::studio::images::GeneratorEntry>,
+    /// Every source of files, in configuration order (ADR 36). The use case
+    /// shows each only to its person or its readers.
+    pub files: Vec<crate::files::FileSource>,
     /// Every DNS filter, in configuration order, by its service id.
     pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
     /// Every way into the lab from outside, in configuration order.
     pub access: Vec<crate::network::Source<dyn crate::network::AccessPath>>,
     /// Every firewall, in configuration order. Read only.
     pub firewalls: Vec<crate::network::Source<dyn crate::network::Firewall>>,
+    /// Every issuer of the house's certificates, in configuration order
+    /// (ADR 33). Read only.
+    pub issuers: Vec<crate::network::Source<dyn crate::exposure::certs::CertificateIssuer>>,
+    /// Every source of proxy and tunnel routes (ADR 33). Read only.
+    pub routes: Vec<crate::network::Source<dyn crate::exposure::reach::PublishedRoutes>>,
+    /// What applies a reach, per source (ADR 33). A write port: the use
+    /// case calls it only when `[exposure] apply` is on, for an operator,
+    /// confirmed and audited.
+    pub enforcers: Vec<crate::network::Source<dyn crate::exposure::enforce::ReachEnforcer>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

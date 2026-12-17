@@ -31,6 +31,7 @@ pub mod credentials;
 pub mod device_login;
 pub mod domains;
 pub mod events;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod household;
@@ -40,6 +41,7 @@ pub mod people;
 pub mod personal;
 pub mod pool;
 pub mod screens;
+pub mod security;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
@@ -47,6 +49,7 @@ pub mod sso;
 pub mod studio;
 pub mod study;
 mod topology;
+pub mod updates;
 pub mod workloads;
 
 pub use paapeos_core::ports::Providers;
@@ -362,6 +365,8 @@ pub struct Service {
     study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
     /// The Studio's workflows, presets, engines and projects (ADR 29).
     studio: studio::Studio,
+    /// Updates: what is old or vulnerable, and fixing it (ADR 34).
+    updates: Option<Arc<updates::Updates>>,
     /// The sections, built-in and declared: who among the household sees
     /// the home and the games (ADR 31).
     sections: paapeos_core::sections::SectionCatalog,
@@ -373,6 +378,10 @@ pub struct Service {
     interface: paapeos_core::settings::Interface,
     /// Reads the certificates the settings screens watch.
     certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
+    /// The Security module (ADR 33).
+    security: security::SecurityPart,
+    /// The permits to read files' content (ADR 36).
+    file_reads: files::Reads,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -497,11 +506,14 @@ impl Service {
             home: home::HomePart::default(),
             study: None,
             studio: studio::Studio::default(),
+            updates: None,
             sections: paapeos_core::sections::SectionCatalog::default(),
             settings: None,
             people: None,
             interface: paapeos_core::settings::Interface::default(),
             certificates: None,
+            security: security::SecurityPart::default(),
+            file_reads: files::Reads::default(),
         }
     }
 
@@ -729,6 +741,29 @@ impl Service {
     pub fn with_comms(mut self, comms: Arc<comms::Comms>) -> Service {
         self.comms = Some(comms);
         self
+    }
+
+    /// Updates (ADR 34), when `[updates]` is on.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Arc<updates::Updates>) -> Service {
+        self.updates = Some(updates);
+        self
+    }
+
+    /// Updates, when they are on.
+    #[must_use]
+    pub fn updates(&self) -> Option<&Arc<updates::Updates>> {
+        self.updates.as_ref()
+    }
+
+    /// What tells whether the lab is ready for an update: firing critical
+    /// alerts and workloads of the item's scope that are not rolled out.
+    #[must_use]
+    pub fn lab_health(&self) -> Arc<dyn updates::LabHealth> {
+        Arc::new(updates::ProvidersLab::new(
+            self.providers.clone(),
+            self.limit,
+        ))
     }
 
     /// The communications layer, when it is on.
@@ -1540,6 +1575,7 @@ impl Service {
                 screen.blocks = blocks;
                 screen
             }
+            Module::Security => screens::security::overview(tx, &*self.security().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),

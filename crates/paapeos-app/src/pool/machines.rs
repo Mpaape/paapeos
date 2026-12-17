@@ -536,6 +536,7 @@ impl Pool {
             return Err(refused(PoolRefusalKind::Invalid, error));
         }
         let credential = new_secret(CREDENTIAL_PREFIX)?;
+        let packages = registration.packages.clone();
         let join = Join {
             token: hash_secret(&token),
             registration,
@@ -587,6 +588,7 @@ impl Pool {
             AuditOutcome::Succeeded,
         )
         .await?;
+        self.keep_packages(machine.id, packages).await;
         self.wants_schedule();
         Ok(JoinResponse {
             machine: machine.id,
@@ -703,6 +705,8 @@ impl Pool {
                         AuditOutcome::Succeeded,
                     )
                     .await?;
+                    self.keep_packages(next.id, registration.packages.clone())
+                        .await;
                     self.wants_schedule();
                     return Ok(SessionResponse {
                         machine: next.id,

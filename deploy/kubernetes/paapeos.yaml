@@ -53,6 +53,36 @@ rules:
   - apiGroups: [longhorn.io]
     resources: [volumes]
     verbs: [get, list]
+  # Who issues the house's certificates (ADR 33, the cert-manager adapter):
+  # issuers and certificates, never a Secret. Remove when unused.
+  - apiGroups: [cert-manager.io]
+    resources: [certificates, issuers, clusterissuers]
+    verbs: [get, list]
+# The authority's public certificate, when the cert-manager adapter reads it
+# from a ConfigMap (options.authority_config_map), is read with `get` on
+# that one ConfigMap only, granted in its namespace:
+#
+#   kind: Role
+#   metadata: {name: paapeos-trust-bundle, namespace: <its namespace>}
+#   rules:
+#     - apiGroups: [""]
+#       resources: [configmaps]
+#       resourceNames: [<its name>]
+#       verbs: [get]
+#
+# Applying a reach (ADR 33, off unless `[exposure] apply = true`) writes a
+# network policy and an ingress's allow-list annotation. Grant it only in
+# the namespaces where you want it; see docs/how-to/keep-services-in-the-house.md:
+#
+#   kind: Role
+#   metadata: {name: paapeos-reach, namespace: <namespace>}
+#   rules:
+#     - apiGroups: [networking.k8s.io]
+#       resources: [networkpolicies]
+#       verbs: [get, create, update, delete]
+#     - apiGroups: [networking.k8s.io]
+#       resources: [ingresses]
+#       verbs: [patch]
 # Restarting workloads (the only write) is NOT granted here. It needs
 # `patch` on deployments, statefulsets and daemonsets, granted per namespace
 # with a Role and a RoleBinding for each namespace allowed for this cluster
@@ -110,7 +140,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: paaped
-          image: ghcr.io/mpaape/paapeos:0.10.0
+          image: ghcr.io/mpaape/paapeos:0.11.0
           imagePullPolicy: IfNotPresent
           args: ["--config", "/etc/paapeos/config.toml"]
           ports:
@@ -141,10 +171,18 @@ spec:
             - name: config
               mountPath: /etc/paapeos
               readOnly: true
+            # The root filesystem is read-only: updates read images' layers
+            # one at a time into /tmp ([updates.limits] layer_mib, 512 MiB
+            # by default), and only when image_contents is on.
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
             name: paapeos-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service

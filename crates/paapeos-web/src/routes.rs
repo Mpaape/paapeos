@@ -3,9 +3,9 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
-    network, pages, personal, pool, session, settings_pages, sso, study, system, topology,
-    workloads,
+    actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, mcp,
+    messages, network, pages, personal, pool, security, session, settings_pages, sso, study,
+    system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -207,6 +207,7 @@ pub fn page_path(module: Module) -> &'static str {
         Module::Code => "/code",
         Module::Agents => "/agents",
         Module::Network => "/network",
+        Module::Security => "/security",
         Module::Infra => "/infra",
         Module::Storage => "/storage",
         Module::Monitoring => "/monitoring",
@@ -251,6 +252,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::NetworkFirewall { source } => {
             service_id(source).then(|| format!("/network/firewalls/{source}"))
         }
+        Target::UpdatesItem { item } => item
+            .parse::<paapeos_core::updates::ItemRef>()
+            .ok()
+            .map(|item| format!("/updates/items/{item}")),
+        Target::SecurityService { service } => {
+            service_id(service).then(|| format!("/security/services/{service}"))
+        }
+        Target::Trust => Some("/trust".to_string()),
         Target::Conversation {
             inbox,
             conversation,
@@ -260,6 +269,19 @@ pub fn target_path(target: &Target) -> Option<String> {
                 query_value(conversation)
             )
         }),
+        Target::Folder {
+            source,
+            path,
+            offset,
+        } => service_id(source).then(|| {
+            let mut url = format!("/files/{source}?path={}", query_value(path.as_str()));
+            if let Some(offset) = offset.filter(|offset| *offset > 0) {
+                url.push_str(&format!("&offset={offset}"));
+            }
+            url
+        }),
+        Target::File { source, path } => service_id(source)
+            .then(|| format!("/files/{source}?path={}", query_value(path.as_str()))),
         Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
         Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
         Target::StudyReview {
@@ -561,6 +583,58 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/updates",
+            Page,
+            "Updates: one sentence, what is available, everything installed and whether it was checked",
+            || get(pages::updates),
+        ),
+        route(
+            "GET",
+            "/updates/items/{*item}",
+            Page,
+            "One item of updates: what changes, the vulnerabilities it fixes, its history and the actions",
+            || get(pages::updates_item),
+        ),
+        route(
+            "GET",
+            "/security",
+            Page,
+            "Who may reach each service, what publishes it, and the house's certificates: one sentence, then what to look at (ADR 33)",
+            || get(pages::security),
+        ),
+        route(
+            "GET",
+            "/security/services/{id}",
+            Page,
+            "One service's reach: declared, seen, each finding with its correction; forms for operators",
+            || get(pages::security_service),
+        ),
+        route(
+            "GET",
+            "/trust",
+            Page,
+            "Trust this device: the house's authority, its fingerprint, and the one right step for the reader's system",
+            || get(security::trust_page),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/trust/house.crt",
+            Page,
+            "The house's authority certificate (PEM), public data only",
+            || get(security::certificate),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/trust/house.mobileconfig",
+            Page,
+            "A configuration profile with the house's authority, for iPhone, iPad and Mac",
+            || get(security::profile),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/monitoring",
             Page,
             "Firing alerts and health checks",
@@ -642,6 +716,15 @@ fn core_catalog() -> Vec<Route> {
             "One task of the pool: its attempts, how the scheduler saw each machine, its output",
             || get(pages::pool_task),
         ),
+        route(
+            "GET",
+            "/files/{source}",
+            Page,
+            "A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36)",
+            || get(pages::files_place),
+        )
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/messages/{inbox}/thread",
@@ -1108,6 +1191,28 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/api/v1/security",
+            Api,
+            "Every service's declared and seen reach, the house's certificates, and what to look at (ADR 33)",
+            || get(security::api),
+        ),
+        route(
+            "GET",
+            "/api/v1/security/services/{id}",
+            Api,
+            "One service's reach: declared, seen, routes, findings and what is not known",
+            || get(security::api_service),
+        ),
+        route(
+            "GET",
+            "/api/v1/trust",
+            Api,
+            "The house's authority, public data only: subject, SHA-256 fingerprint, end, PEM",
+            || get(security::api_trust),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/api/v1/network",
             Api,
             "DNS servers and how each resolves every name",
@@ -1465,6 +1570,60 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/files",
+            Api,
+            "The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36)",
+            || get(files::roots),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/ui",
+            Api,
+            "The caller's roots of files as a screen of generic blocks, translated",
+            || get(files::roots_ui),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/search",
+            Api,
+            "Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time",
+            || get(files::search),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}",
+            Api,
+            "One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404",
+            || get(files::folder),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/item",
+            Api,
+            "One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen)",
+            || get(files::item),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/content",
+            Api,
+            "A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always)",
+            || get(files::content),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/messages",
             Api,
             "The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26)",
@@ -1517,6 +1676,27 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act)
         .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates",
+            Api,
+            "Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision",
+            || get(updates::overview),
+        ),
+        route(
+            "GET",
+            "/api/v1/updates/ui",
+            Api,
+            "Updates as a screen of generic blocks, translated",
+            || get(updates::ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/updates/runs",
+            Api,
+            "The runs of updates, newest first ({item, limit} in the query)",
+            || get(updates::runs),
+        ),
         route(
             "GET",
             "/api/v1/study",

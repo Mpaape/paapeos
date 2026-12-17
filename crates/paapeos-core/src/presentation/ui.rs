@@ -645,6 +645,12 @@ pub enum Target {
         /// The service id.
         source: String,
     },
+    /// One item of updates in detail: what changes, which advisories it
+    /// fixes, its history and what can be done (ADR 34).
+    UpdatesItem {
+        /// The item, `kind:source/scope/name[/part]`.
+        item: String,
+    },
     /// One conversation of one of the reader's own inboxes (ADR 26, 31):
     /// its newest messages, marking it read and replying.
     Conversation {
@@ -668,6 +674,25 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<u64>,
     },
+    /// One folder of one of the reader's sources of files (ADR 36): its
+    /// entries, a page at a time.
+    Folder {
+        /// The source's service id.
+        source: String,
+        /// The folder, from the source's root; empty for the root.
+        path: crate::files::RelPath,
+        /// The first entry of the page; the first page when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+    },
+    /// One file of one of the reader's sources (ADR 36): what it is, and
+    /// opening or downloading it.
+    File {
+        /// The source's service id.
+        source: String,
+        /// The file, from the source's root.
+        path: crate::files::RelPath,
+    },
     /// The outbox of communications (ADR 18, 32): every delivery, by state.
     Outbox {
         /// Only deliveries in this state (`pending`, `dead`...); every one
@@ -684,6 +709,15 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<String>,
     },
+    /// One service's reach in detail: what is declared, what is observed,
+    /// each finding with its correction (ADR 33).
+    SecurityService {
+        /// The service's id.
+        service: String,
+    },
+    /// Trust this device: the house's authority and the one right step for
+    /// the reader's system (ADR 33).
+    Trust,
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]
@@ -700,9 +734,11 @@ impl Target {
         match self {
             Target::Module { module } => module.audience(),
             // A person's own things: the use case shows each only theirs.
-            Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. } => {
-                crate::model::Audience::Member
-            }
+            Target::Conversation { .. }
+            | Target::StudyDeck { .. }
+            | Target::StudyReview { .. }
+            | Target::Folder { .. }
+            | Target::File { .. } => crate::model::Audience::Member,
             _ => crate::model::Audience::Viewer,
         }
     }

@@ -5,15 +5,18 @@ mod apps;
 mod commands;
 mod comms;
 mod error;
+mod files;
 mod games;
 mod home;
 mod messages;
 mod network;
 mod personal;
 mod pool;
+mod security;
 mod studio;
 mod study;
 mod types;
+mod updates;
 
 pub use actions::Called;
 pub use commands::{Opened, Ran};
@@ -22,6 +25,7 @@ pub use home::HomeActed;
 pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
+pub use security::HouseAuthority;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
 
 use paapeos_core::api::{
@@ -1085,7 +1089,7 @@ fn decode<T: DeserializeOwned>(path: &str, text: &str) -> Result<T, ClientError>
 }
 
 /// A short reason, without the URL (a query could carry something private).
-fn describe(error: &reqwest::Error, path: &str) -> ClientError {
+pub(crate) fn describe(error: &reqwest::Error, path: &str) -> ClientError {
     let path = format!("/{}", path.trim_start_matches('/'));
     if error.is_timeout() {
         ClientError::Timeout(path)

@@ -216,6 +216,8 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Text { text } => one(clean(text), Role::Plain),
         Cell::Code { text } => one(clean(text), Role::Code),
         Cell::Link { text, .. } => one(clean(text), Role::Accent),
+        // A place inside paapeOS: its text, as a link's.
+        Cell::Open { text, .. } => one(clean(text), Role::Accent),
         Cell::Status { health, label } => {
             let (symbol, role) = health_mark(*health);
             one(format!("{symbol} {}", clean(label)), role)

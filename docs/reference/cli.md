@@ -158,7 +158,7 @@ The audit log, newest first: who did what, to what, when, through which front en
 
 ### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study] [--reason TEXT]`
 
-Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos or study decks (ADR 31), nothing by default; only you, signed in as yourself, can grant what is yours. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos, study decks or files (ADR 31, 36), nothing by default; only you, signed in as yourself, can grant what is yours. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
 
 ### `paapeos agents list`
 
@@ -426,6 +426,19 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
+### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
+
+Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
+
+- `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
+- `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.
+- `paapeos updates runs [--item <item>]`: what was applied, put back, proposed or not started, newest first.
+- `paapeos updates scan`: look now, with the sources `[updates.sources]` turns on.
+- `paapeos updates apply <item> [--yes]`, `paapeos updates restore <item> [--yes]`: update now, or return to the version before the last update; ask first. Need `[updates] apply`.
+- `paapeos updates postpone <item> [--days N]`, `skip <item>`, `pin <item>`, `unpin <item>`, `auto <item> on|off|rules`: a person's choices about one item.
+- `paapeos updates schedule [--week N] [--weekday sun] [--start HH:MM] [--hours N] [--night-start HH:MM] [--night-end HH:MM]`: the monthly window and the quiet nights, in UTC.
+- `paapeos updates resume`: apply again after a failure stopped updates.
+
 ### `paapeos messages [show|read|reply]`
 
 Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): the inboxes whose `options.person` is your name. Nobody else's are ever shown, whatever their role. Needs your own token or `paapeos login`.
@@ -434,6 +447,15 @@ Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.
 - `paapeos messages show <inbox> <conversation>`: its newest messages, oldest first.
 - `paapeos messages read <inbox> <conversation> [--message ID]`: marks it read, up to that message or its newest.
 - `paapeos messages reply <inbox> <conversation> (--text TEXT | --text-file FILE) [--yes]`: sends as you; asks first. Refused in an encrypted conversation.
+
+### `paapeos files [ls|find|get]`
+
+Your folders and the ones shared with you, read only ([ADR 36](../adr/0036-files.md)): the sources whose `options.person` is your name or whose `options.readers` names you. Nobody else's are ever shown, operators included, and someone else's answers exactly as one that does not exist. Needs your own token or `paapeos login`. The terminal interface shows your roots as the **files** tab. `--json` prints the data as the server sent it.
+
+- `paapeos files` or `paapeos files ls`: your roots, yours first, then the shared ones; a source that did not answer says so.
+- `paapeos files ls <source>[:<path>] [--offset N]`: one page of a folder (100 entries), folders first: a name, an icon and when it changed. Names with a line break or other control characters are shown escaped.
+- `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
+- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole.
 
 ### `paapeos comms [channels|outbox|send|test|retry]`
 
@@ -473,6 +495,24 @@ The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SO
 - `paapeos net revoke <source> <peer>`: takes a device out. Always allowed.
 - `paapeos net firewall <id>`: a firewall, read only: what is open to the outside, its certificates and its rules. paapeOS changes no firewall.
 
+### `paapeos security [show|declare|apply]`
+
+Who may reach each service, and the house's certificates ([ADR 33](../adr/0033-certificates-and-reach.md)). Alone: one sentence, what to look at with the correction next to it, what is not known, and every service with its declared and seen reach.
+
+- `paapeos security show <id>`: one service: declared and seen reach, the routes that lead to it (sign-in in front, allow-list, whether the proxy sees the client's address), each finding with what to do.
+- `paapeos security declare <id> <house|vpn|internet> [--reason TEXT] [--days N]`: says how far it may be reached. Operators. Opening beyond the house asks first (`--yes` skips the question), needs `--reason` and sign-in seen in front of the service, and is recorded with your name; `--days` ends it. It changes no network.
+- `paapeos security apply <id> [--reach R]`: shows the exact change first (the objects as they are and as they would be), asks, writes it, checks that the service and paapeOS still answer, and undoes it by itself when one does not. Off unless the server has `[exposure] apply = true`; refused when the proxy in front does not see the client's own address.
+
+### `paapeos trust [status|install|remove]`
+
+The house's certificate authority in this machine's store: Debian, Ubuntu and Alpine (`/usr/local/share/ca-certificates`), Fedora and RHEL (`/etc/pki/ca-trust/source/anchors`), Arch (`/etc/ca-certificates/trust-source/anchors`), openSUSE (`/usr/share/pki/trust/anchors`), the macOS System keychain, the Windows Root store. A system with none of them says so. Installing and removing need an administrator (`sudo`, or a terminal run as administrator).
+
+The certificate comes from the public `GET /api/v1/trust`; it is installed only when its SHA-256 fingerprint matches the one the server gives and, when you are signed in, the one your session gives. The fingerprint is then shown: compare it with what a device you already trust shows (Settings, Certificates), or give it with `--fingerprint`.
+
+- `paapeos trust status`: the fingerprint, the store, and whether it is installed.
+- `paapeos trust install [--dry-run] [--fingerprint FP] [--yes]`: `--dry-run` prints every step and does nothing; a step that fails undoes the files already written. `--yes` needs `--fingerprint`.
+- `paapeos trust remove [--dry-run] [--yes]`: takes it out again.
+
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
 Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.
@@ -484,7 +524,7 @@ Your own notifications: the events of the topics you subscribed to. Nobody is su
 
 ### `paapeos ui <module>`
 
-Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
+Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `security`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 

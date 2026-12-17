@@ -74,9 +74,18 @@ const COMMS: &str = "the outbox is a screen of the web and the shell; in the ter
 /// Why one conversation is a command only.
 const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
 
+/// Why a folder, a search and a download are commands only.
+const FILES: &str = "the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads";
+
 /// Why changing decks is a command only.
 const STUDY: &str =
     "the interface shows your decks and what is due; paapeos study adds, reviews and removes";
+/// Why acting on updates is a command only.
+const UPDATES: &str =
+    "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
+/// Why one item's page is a command only.
+const UPDATES_ITEM: &str = "the tab lists the items; paapeos updates show opens one";
+
 /// Why a search is a command only.
 const STUDIO_SEARCH: &str = "the tab shows the Studio; paapeos studio photos --search";
 /// Why the Studio's actions are commands only.
@@ -87,6 +96,9 @@ const STUDIO_IMAGE: &str =
 /// Why the network services act from the command only.
 const NETWORK: &str =
     "the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first";
+
+/// Why the trust downloads are a command.
+const TRUST: &str = "a file for a browser or a phone; paapeos trust install puts it in this machine's store, after comparing its fingerprint";
 
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
@@ -105,6 +117,21 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/storage", "storage", Tui::Module("storage")),
     entry("GET", "/network", "dns", Tui::Module("network")),
+    entry("GET", "/security", "security", Tui::Module("security")),
+    entry(
+        "GET",
+        "/security/services/{id}",
+        "security show",
+        Tui::Module("security"),
+    ),
+    entry("GET", "/trust", "trust status", Tui::Module("security")),
+    entry("GET", "/trust/house.crt", "trust install", Tui::Gap(TRUST)),
+    entry(
+        "GET",
+        "/trust/house.mobileconfig",
+        "trust install",
+        Tui::Gap(TRUST),
+    ),
     entry(
         "GET",
         "/network/filters/{id}",
@@ -123,6 +150,8 @@ pub const ROUTES: &[Entry] = &[
         "net firewall",
         Tui::Gap(NETWORK),
     ),
+    entry("GET", "/updates", "updates", Tui::Module("updates")),
+    entry("GET", "/updates/items/{*item}", "updates show", Tui::Gap(UPDATES_ITEM)),
     entry(
         "GET",
         "/monitoring",
@@ -136,6 +165,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
+    entry("GET", "/files/{source}", "files ls", Tui::Gap(FILES)),
     entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Gap(MESSAGES)),
     entry("GET", "/study/decks/{deck}", "study cards", Tui::Gap(STUDY)),
     entry("GET", "/study/decks/{deck}/review", "study review", Tui::Gap(STUDY)),
@@ -394,6 +424,14 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/infra", "infra", Tui::Module("infra")),
     entry("GET", "/api/v1/storage", "storage", Tui::Module("storage")),
     entry("GET", "/api/v1/network", "dns", Tui::Module("network")),
+    entry("GET", "/api/v1/security", "security", Tui::Module("security")),
+    entry(
+        "GET",
+        "/api/v1/security/services/{id}",
+        "security show",
+        Tui::Module("security"),
+    ),
+    entry("GET", "/api/v1/trust", "trust status", Tui::Module("security")),
     entry(
         "GET",
         "/api/v1/monitoring",
@@ -606,6 +644,9 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/home/actions", "home act", Tui::Module("home")),
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
+    entry("GET", "/api/v1/updates", "updates list", Tui::Module("updates")),
+    entry("GET", "/api/v1/updates/ui", "updates", Tui::Module("updates")),
+    entry("GET", "/api/v1/updates/runs", "updates runs", Tui::Gap(UPDATES)),
     entry("GET", "/api/v1/study", "study", Tui::Module("study")),
     entry("GET", "/api/v1/study/ui", "study", Tui::Module("study")),
     entry("POST", "/api/v1/study/decks", "study new", Tui::Gap(STUDY)),
@@ -616,6 +657,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Gap(STUDY)),
     entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Gap(STUDY)),
     entry("DELETE", "/api/v1/study/cards/{id}", "study delete-card", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/files", "files", Tui::Module("files")),
+    entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
+    entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}/item", "files ls", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}/content", "files get", Tui::Gap(FILES)),
     entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
     entry("GET", "/api/v1/messages/ui", "messages", Tui::Module("messages")),
     entry(

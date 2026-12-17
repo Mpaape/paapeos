@@ -106,6 +106,9 @@ pub enum Module {
     Storage,
     /// Every name, as each DNS server resolves it.
     Network,
+    /// Who may reach each service, and the certificates the house trusts
+    /// (ADR 33).
+    Security,
     /// Firing alerts and health checks.
     Monitoring,
     /// Machine-learning models.
@@ -126,7 +129,7 @@ impl Module {
     }
 
     /// Every module, in navigation order.
-    pub const ALL: [Module; 13] = [
+    pub const ALL: [Module; 14] = [
         Module::Overview,
         Module::Apps,
         Module::Media,
@@ -136,6 +139,7 @@ impl Module {
         Module::Pool,
         Module::Storage,
         Module::Network,
+        Module::Security,
         Module::Monitoring,
         Module::Ml,
         Module::Vault,
@@ -152,6 +156,7 @@ impl Module {
             Module::Code => "code",
             Module::Agents => "agents",
             Module::Network => "network",
+            Module::Security => "security",
             Module::Infra => "infra",
             Module::Pool => "pool",
             Module::Storage => "storage",
@@ -1509,7 +1514,8 @@ pub mod time {
 
     /// Days from 1970-01-01 to a proleptic Gregorian date from 1970 on
     /// (Howard Hinnant's `days_from_civil`).
-    fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    #[must_use]
+    pub fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
         let year = if month <= 2 {
             year.saturating_sub(1)
         } else {
@@ -1554,8 +1560,10 @@ pub mod time {
     }
 
     /// The proleptic Gregorian date `days` after 1970-01-01 (Howard
-    /// Hinnant's `civil_from_days`, for non-negative days).
-    fn civil_from_days(days: u64) -> (u64, u64, u64) {
+    /// Hinnant's `civil_from_days`, for non-negative days): year, month
+    /// (1 to 12) and day (1 to 31).
+    #[must_use]
+    pub fn civil_from_days(days: u64) -> (u64, u64, u64) {
         let z = days + 719_468;
         let era = z / 146_097;
         let day_of_era = z - era * 146_097;

@@ -109,6 +109,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "newspaper" | "feed" | "rss" => "news",
         "game" | "gamepad" | "gaming" => "games",
         "school" | "education" | "learning" | "graduation" => "study",
+        "folder" | "file" | "documents" | "drive" => "files",
         "machines" | "server" => "infra",
         "models" => "ml",
         "apps" => "launcher",
@@ -136,6 +137,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         }
         "network" => {
             r#"<path class="s" d="M12 6.2 5.8 17.6h12.4z"/><circle class="b" cx="12" cy="6.2" r="3.1"/><circle class="b" cx="5.8" cy="17.6" r="3.1"/><circle class="b" cx="18.2" cy="17.6" r="3.1"/>"#
+        }
+        "security" => {
+            r#"<path class="a" d="M12 2.8 4.5 5.6v5.8c0 4.6 3.1 8.5 7.5 9.8 4.4-1.3 7.5-5.2 7.5-9.8V5.6z"/><path class="k" d="m8.8 12 2.2 2.2 4.2-4.4"/>"#
         }
         "monitoring" => r#"<path class="k" d="M3.4 12.6h3.8l2.4-6 4.6 11 2.4-5h4"/>"#,
         "ml" => {
@@ -180,6 +184,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "study" => {
             r#"<path class="b" d="M12 4 1.8 9 12 14l10.2-5z"/><path class="a" d="M6 11.2v4.6c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.6L12 14z"/><path class="s" d="M21 9.5v5.5"/>"#
         }
+        "files" => {
+            r#"<path class="a" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2h7A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path class="b" d="M3 10.5h18v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>"#
+        }
         "launcher" => {
             r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
         }
@@ -204,6 +211,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "pool" => "pool",
         "storage" => "storage",
         "network" => "network",
+        "security" => "security",
         "monitoring" => "monitoring",
         "ml" => "ml",
         "vault" => "vault",
@@ -219,6 +227,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "news" => "news",
         "games" => "games",
         "study" => "study",
+        "files" => "files",
         "launcher" => "launcher",
         "search" => "search",
         _ => "app",
@@ -346,6 +355,8 @@ mod tests {
             "news",
             "games",
             "study",
+            "files",
+            "folder",
         ] {
             assert_ne!(glyph(name).0, "neutral", "{name}");
         }

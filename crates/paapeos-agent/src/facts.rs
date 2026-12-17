@@ -63,6 +63,12 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
         allocatable,
         storage_group: announce.storage_group.clone(),
         agent_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        packages: crate::packages::report(
+            Path::new("/"),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        ),
     }
 }
 

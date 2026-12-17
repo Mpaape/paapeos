@@ -249,6 +249,10 @@ async fn serve(
     } else {
         None
     };
+    // Updates' adapters are built now, so a cluster or forge that is not a
+    // service of the right adapter stops `--check` and the start.
+    let updates_built = paapeos_providers::updates::build(&config.updates, &config.services, &http)
+        .map_err(anyhow::Error::msg)?;
     let warnings = config_warnings(&config, &services);
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
@@ -459,6 +463,11 @@ async fn serve(
             config.pool.clone(),
         )
         .with_artifacts(stores.artifacts.clone());
+        // Machines' package reports are kept only for updates (ADR 34),
+        // under their own keys, never in the machines' records.
+        if config.updates.enabled {
+            pool = pool.with_package_reports(stores.state.clone());
+        }
         if let Some(runner) = cluster_runner {
             let options = RunnerOptions {
                 pending_seconds: runner.settings().pending_seconds,
@@ -490,6 +499,73 @@ async fn serve(
         tokio::spawn(schedule(pool.clone()));
         pool_built = Some(pool);
     }
+    let mut updates_running = None;
+    if config.updates.enabled {
+        if !stores.persistent {
+            tracing::warn!(
+                "[updates] is on but [state] has no path: the journal of runs is lost on restart, so a run the server stopped in the middle cannot be finished or undone"
+            );
+        }
+        let built = updates_built;
+        let mut inventories = built.inventories;
+        inventories.push((
+            "paapeos".to_string(),
+            Arc::new(paapeos_app::updates::ServerInventory::new(env!(
+                "CARGO_PKG_VERSION"
+            ))),
+        ));
+        if let Some(pool) = &pool_built {
+            inventories.push((
+                "pool".to_string(),
+                Arc::new(paapeos_app::updates::PoolPackages::new(pool.clone())),
+            ));
+        }
+        let adapters = paapeos_app::updates::Adapters {
+            inventories,
+            registry: built.registry,
+            contents: built.contents,
+            advisories: built.advisories,
+            signals: built.signals,
+            updaters: built.updaters,
+            snapshots: Vec::new(),
+            proposers: built.proposers,
+            // The lab's health from the services as they are at start.
+            lab: Some(Arc::new(paapeos_app::updates::ProvidersLab::new(
+                registry::build(&effective.config.services, &http)
+                    .map_err(anyhow::Error::msg)?
+                    .0,
+                limit,
+            ))),
+        };
+        let mut updates = paapeos_app::updates::Updates::new(
+            config.updates.clone(),
+            adapters,
+            stores.state.clone(),
+            tagged_audit.clone(),
+            Arc::new(SystemClock),
+        );
+        if let Some(comms) = &comms_built {
+            updates = updates.with_comms(comms.clone());
+        }
+        let updates = Arc::new(updates);
+        let found = updates
+            .recover()
+            .await
+            .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
+        if found > 0 {
+            tracing::warn!(
+                found,
+                "[updates]: runs were going on when the server stopped; each is finished or undone now"
+            );
+        }
+        tracing::info!(
+            apply = config.updates.apply,
+            sources = config.updates.sources.any(),
+            "updates are on"
+        );
+        tokio::spawn(look_for_updates(updates.clone()));
+        updates_running = Some(updates);
+    }
     let runtime = Arc::new(Runtime {
         http: http.clone(),
         state_settings: state_settings.clone(),
@@ -503,6 +579,7 @@ async fn serve(
         apps,
         comms: comms_built,
         pool: pool_built,
+        updates: updates_running,
         app_platform: config.app_platform.enabled,
         settings: std::sync::OnceLock::new(),
         live: std::sync::OnceLock::new(),
@@ -519,6 +596,12 @@ async fn serve(
     ));
     let _ = runtime.settings.set(use_cases);
     let state = runtime.assemble(&effective).map_err(anyhow::Error::msg)?;
+    // A reach written and not yet checked when the server stopped is put
+    // back (ADR 33).
+    tokio::spawn({
+        let service = state.service.clone();
+        async move { service.recover_reach().await }
+    });
     // Health is sampled for the history and to publish what changed, only
     // when one of them is on: with neither, the server asks the services
     // nothing between pages, as in 0.9.
@@ -707,6 +790,20 @@ async fn deliver_messages(comms: Arc<Comms>) {
             Err(error) => tracing::warn!(%error, "the comms worker's pass failed"),
         }
         comms.idle(COMMS_PERIOD).await;
+    }
+}
+
+/// How often updates look whether a scan or a slot is due.
+const UPDATES_PERIOD: Duration = Duration::from_secs(30);
+
+/// Updates' loop: a scan when one is due, what the night or the window
+/// holds, the monthly summary.
+async fn look_for_updates(updates: Arc<paapeos_app::updates::Updates>) {
+    let mut ticker = tokio::time::interval(UPDATES_PERIOD);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        updates.tick().await;
     }
 }
 

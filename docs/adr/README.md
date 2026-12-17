@@ -40,7 +40,10 @@ a new status.
 | [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
 | [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
-| [33](0033-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
+| [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed |
+| [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
+| [36](0036-files.md) | Files: each person's folders and the shared ones, read only, through a neutral port | 2026-12-17 | Proposed |
+| [38](0038-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
 
 ## Writing a new record
 

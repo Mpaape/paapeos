@@ -30,6 +30,9 @@ use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
+use paapeos_core::exposure::certs::CertificateIssuer;
+use paapeos_core::exposure::enforce::ReachEnforcer;
+use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
@@ -103,12 +106,20 @@ pub struct Plug {
     pub photos: Option<paapeos_core::studio::photos::PhotoAccount>,
     /// An image generator (ADR 29).
     pub images: Option<paapeos_core::studio::images::GeneratorEntry>,
+    /// A source of files, one person's or shared (ADR 36).
+    pub files: Option<paapeos_core::files::FileSource>,
     /// A DNS filter (ad blocking).
     pub filter: Option<Arc<dyn DnsFilter>>,
     /// A way into the lab from outside.
     pub access: Option<Arc<dyn AccessPath>>,
     /// A firewall, read only.
     pub firewall: Option<Arc<dyn Firewall>>,
+    /// Who issues the house's certificates (ADR 33).
+    pub issuer: Option<Arc<dyn CertificateIssuer>>,
+    /// What a proxy or a tunnel publishes (ADR 33).
+    pub routes: Option<Arc<dyn PublishedRoutes>>,
+    /// What applies a reach; comes with the routes it reads.
+    pub enforcer: Option<Arc<dyn ReachEnforcer>>,
 }
 
 impl Plug {
@@ -136,9 +147,12 @@ impl Plug {
             (Capability::Games, self.games.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
+            (Capability::Files, self.files.is_some()),
             (Capability::DnsFilter, self.filter.is_some()),
             (Capability::Access, self.access.is_some()),
             (Capability::Firewall, self.firewall.is_some()),
+            (Capability::Certificates, self.issuer.is_some()),
+            (Capability::Routes, self.routes.is_some()),
         ];
         present
             .into_iter()
@@ -196,8 +210,8 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "kubernetes",
-        summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes",
-        capabilities: &[Capability::Cluster, Capability::Volumes],
+        summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
+        capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
         needs_url: false,
         options: &["ca_file", "discover_ingresses", "longhorn"],
         token: TokenUse::Optional,
@@ -376,6 +390,24 @@ pub const ADAPTERS: &[Adapter] = &[
         build: immich,
     },
     Adapter {
+        name: "folder",
+        summary: "A folder of this machine, local or mounted, read only and never left by a link; one person's or shared with the people it names",
+        capabilities: &[Capability::Files],
+        needs_url: false,
+        options: &["path", "person", "readers"],
+        token: TokenUse::None,
+        build: folder,
+    },
+    Adapter {
+        name: "smb",
+        summary: "A share of an SMB 3 server, read only, signed and encrypted when the server offers it, never as a guest; one person's or shared with the people it names",
+        capabilities: &[Capability::Files],
+        needs_url: true,
+        options: &["user", "domain", "encryption", "person", "readers"],
+        token: TokenUse::Required,
+        build: smb,
+    },
+    Adapter {
         name: "comfyui",
         summary: "Image generation with the workflows of [studio.images] on a ComfyUI server, which has no authentication of its own",
         capabilities: &[Capability::Images],
@@ -428,6 +460,24 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &["outside"],
         token: TokenUse::Required,
         build: opnsense,
+    },
+    Adapter {
+        name: "cert-manager",
+        summary: "Issuers and certificates of cert-manager in a Kubernetes cluster, and the house's authority from a file or a ConfigMap; never a Secret",
+        capabilities: &[Capability::Certificates],
+        needs_url: false,
+        options: &["ca_file", "authority_file", "authority_config_map"],
+        token: TokenUse::Optional,
+        build: cert_manager,
+    },
+    Adapter {
+        name: "certificate-files",
+        summary: "The house's authority and the certificates it issued, from PEM files; a file with a private key is refused",
+        capabilities: &[Capability::Certificates],
+        needs_url: false,
+        options: &["authority_file", "issued_dir"],
+        token: TokenUse::None,
+        build: certificate_files,
     },
     Adapter {
         name: "web",
@@ -507,10 +557,15 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     };
     let kubernetes =
         Arc::new(Kubernetes::from_config(&cluster, cx.http).map_err(|error| error.to_string())?);
+    let reach = Arc::new(crate::exposure::cluster::ClusterReach::new(
+        kubernetes.clone(),
+    ));
     let volumes = cluster
         .longhorn
         .then(|| kubernetes.clone() as Arc<dyn VolumeProvider>);
     Ok(Plug {
+        routes: Some(reach.clone()),
+        enforcer: Some(reach),
         cluster: Some(kubernetes.clone()),
         control: Some(kubernetes.clone()),
         diagnostics: Some(kubernetes),
@@ -772,6 +827,118 @@ fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+/// The scheme of an adapter that does not speak HTTP; `None` for one that
+/// does.
+fn adapter_scheme(adapter: &str) -> Option<&'static str> {
+    (adapter == "smb").then_some("smb")
+}
+
+/// Whether `name` can be a person's name: what a token, a credential or a
+/// sign-in is called.
+fn person_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
+}
+
+/// Who reads a source of files: `options.person` or `options.readers`,
+/// exactly one of the two (ADR 36).
+fn holder(entry: &ServiceEntry) -> Result<paapeos_core::files::Holder, String> {
+    use paapeos_core::files::Holder;
+    let person = entry.string("person").map_err(|e| e.to_string())?;
+    let readers = entry.strings("readers").map_err(|e| e.to_string())?;
+    match (person, readers) {
+        (Some(person), None) if person_name(&person) => Ok(Holder::Person(person)),
+        (Some(_), None) => Err("options.person is not a person's name".to_string()),
+        (None, Some(readers)) if !readers.is_empty() && readers.iter().all(|r| person_name(r)) => {
+            Ok(Holder::Shared(readers))
+        }
+        (None, Some(_)) => {
+            Err("options.readers must name at least one person, each a person's name".to_string())
+        }
+        (Some(_), Some(_)) => Err(
+            "options.person and options.readers cannot both be set: a source is one person's or shared"
+                .to_string(),
+        ),
+        (None, None) => Err(
+            "options.person (whose folder it is) or options.readers (who shares it) is required"
+                .to_string(),
+        ),
+    }
+}
+
+/// The ids a source of files cannot have: they are routes of their own
+/// under `/api/v1/files/`.
+const FILES_RESERVED_IDS: [&str; 2] = ["search", "ui"];
+
+fn files_source(
+    entry: &ServiceEntry,
+    library: Arc<dyn paapeos_core::files::FileLibrary>,
+) -> Result<Plug, String> {
+    if FILES_RESERVED_IDS.contains(&entry.id.as_str()) {
+        return Err(format!(
+            "a source of files cannot be called {}: /api/v1/files/{} is a route of its own",
+            entry.id, entry.id
+        ));
+    }
+    Ok(Plug {
+        files: Some(paapeos_core::files::FileSource {
+            service: entry.id.clone(),
+            name: entry.display_name().to_string(),
+            holder: holder(entry)?,
+            library,
+        }),
+        ..Plug::default()
+    })
+}
+
+fn folder(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    let path = entry
+        .string("path")
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "options.path is required: the folder to read".to_string())?;
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err("options.path must be an absolute path".to_string());
+    }
+    files_source(entry, Arc::new(crate::folder::Folder::new(path)))
+}
+
+/// How long one call of an SMB source may take: the HTTP time limit, which
+/// is below the use cases' own (a second more), so the adapter gives up,
+/// and drops its session, before the call is cut from above.
+fn smb_timeout(http: &HttpSettings) -> std::time::Duration {
+    std::time::Duration::from_secs(http.timeout_seconds.max(1))
+}
+
+fn smb(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::smb::{Encryption, Smb, SmbSettings};
+    let encryption = match entry
+        .string("encryption")
+        .map_err(|e| e.to_string())?
+        .as_deref()
+    {
+        None | Some("offered") => Encryption::WhenOffered,
+        Some("required") => Encryption::Required,
+        Some(_) => return Err("options.encryption is offered or required".to_string()),
+    };
+    let user = entry
+        .string("user")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let domain = entry
+        .string("domain")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let settings = SmbSettings::from_url(
+        url(entry),
+        &user,
+        &domain,
+        required_token(entry)?,
+        encryption,
+        smb_timeout(cx.http),
+    )?;
+    files_source(entry, Arc::new(Smb::new(settings)))
+}
+
 fn comfyui(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         images: Some(paapeos_core::studio::images::GeneratorEntry {
@@ -779,6 +946,61 @@ fn comfyui(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             name: entry.display_name().to_string(),
             generator: Arc::new(ComfyUi::new(cx.client.clone(), url(entry))),
         }),
+        ..Plug::default()
+    })
+}
+
+fn cert_manager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::issuers::{AuthoritySource, CertManager};
+    let cluster = KubernetesSettings {
+        url: entry.url.clone(),
+        token_file: entry.token_file.clone(),
+        ca_file: entry
+            .string("ca_file")
+            .map_err(|e| e.to_string())?
+            .map(PathBuf::from),
+        discover_ingresses: false,
+        longhorn: false,
+    };
+    let file = entry.string("authority_file").map_err(|e| e.to_string())?;
+    let map = entry
+        .string("authority_config_map")
+        .map_err(|e| e.to_string())?;
+    let authority = match (file, map) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "give options.authority_file or options.authority_config_map, not both".into(),
+            )
+        }
+        (Some(file), None) => AuthoritySource::File(PathBuf::from(file)),
+        (None, Some(map)) => AuthoritySource::config_map(&map).ok_or(
+            "options.authority_config_map is namespace/name/key, such as trust/house-bundle/ca.crt",
+        )?,
+        (None, None) => AuthoritySource::None,
+    };
+    let kubernetes =
+        Arc::new(Kubernetes::from_config(&cluster, cx.http).map_err(|error| error.to_string())?);
+    Ok(Plug {
+        issuer: Some(Arc::new(CertManager::new(kubernetes, authority))),
+        ..Plug::default()
+    })
+}
+
+fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    let authority = entry
+        .string("authority_file")
+        .map_err(|e| e.to_string())?
+        .ok_or("the certificate-files adapter needs options.authority_file")?;
+    let issued = entry
+        .string("issued_dir")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    Ok(Plug {
+        issuer: Some(Arc::new(crate::exposure::issuers::CertificateFiles::new(
+            entry.display_name(),
+            PathBuf::from(authority),
+            issued,
+        ))),
         ..Plug::default()
     })
 }
@@ -996,6 +1218,19 @@ pub fn build(
         if adapter.needs_url && entry.url.is_none() {
             return Err(fail(format!("the {} adapter needs a url", adapter.name)));
         }
+        if let Some(url) = &entry.url {
+            let scheme = adapter_scheme(adapter.name);
+            let fits = match scheme {
+                Some(scheme) => url.starts_with(&format!("{scheme}://")),
+                None => paapeos_core::config::is_http_url(url),
+            };
+            if !fits {
+                return Err(fail(format!(
+                    "url must start with {}",
+                    scheme.map_or("http:// or https://".to_string(), |s| format!("{s}://"))
+                )));
+            }
+        }
         match (adapter.token, entry.token_file.is_some()) {
             (TokenUse::None, true) => {
                 return Err(fail(format!(
@@ -1032,6 +1267,23 @@ pub fn build(
             providers
                 .access
                 .push(Source::new(entry.id.clone(), entry.display_name(), access));
+        }
+        if let Some(issuer) = plug.issuer.take() {
+            providers
+                .issuers
+                .push(Source::new(entry.id.clone(), entry.display_name(), issuer));
+        }
+        if let Some(routes) = plug.routes.take() {
+            providers
+                .routes
+                .push(Source::new(entry.id.clone(), entry.display_name(), routes));
+        }
+        if let Some(enforcer) = plug.enforcer.take() {
+            providers.enforcers.push(Source::new(
+                entry.id.clone(),
+                entry.display_name(),
+                enforcer,
+            ));
         }
         if let Some(filter) = plug.filter.take() {
             providers
@@ -1097,6 +1349,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     providers.games.extend(plug.games);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
+    providers.files.extend(plug.files);
     Ok(())
 }
 
@@ -1247,6 +1500,22 @@ mod tests {
     }
 
     #[test]
+    fn issuers_and_routes_are_sources_of_their_own() {
+        let raw = "[[services]]\nid = \"cluster\"\nadapter = \"kubernetes\"\nurl = \"https://192.0.2.5:6443\"\ntoken_file = \"/run/k\"\n\
+            [[services]]\nid = \"house-ca\"\nadapter = \"certificate-files\"\n[services.options]\nauthority_file = \"/run/ca.pem\"\n\
+            [[services]]\nid = \"certs\"\nadapter = \"cert-manager\"\nurl = \"https://192.0.2.5:6443\"\ntoken_file = \"/run/k\"\n[services.options]\nauthority_config_map = \"trust/house/ca.crt\"\n";
+        let (providers, _) = built(raw).unwrap();
+        assert_eq!(providers.routes.len(), 1);
+        assert_eq!(providers.enforcers.len(), 1);
+        let ids: Vec<&str> = providers.issuers.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["house-ca", "certs"]);
+        let both = "[[services]]\nid = \"c\"\nadapter = \"cert-manager\"\n[services.options]\nauthority_file = \"/a\"\nauthority_config_map = \"a/b/c\"\n";
+        assert!(built(both).err().unwrap().contains("not both"));
+        let bad = "[[services]]\nid = \"c\"\nadapter = \"cert-manager\"\n[services.options]\nauthority_config_map = \"../x\"\n";
+        assert!(built(bad).err().unwrap().contains("namespace/name/key"));
+    }
+
+    #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
             let mut raw = format!(
@@ -1262,8 +1531,16 @@ mod tests {
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
             }
-            if adapter.options.contains(&"person") {
+            if adapter.name == "smb" {
+                raw = raw.replace("http://x", "smb://x/share");
+                raw.push_str("[services.options]\nuser = \"u\"\nperson = \"someone\"\n");
+            } else if adapter.name == "folder" {
+                raw.push_str("[services.options]\npath = \"/srv\"\nperson = \"someone\"\n");
+            } else if adapter.options.contains(&"person") {
                 raw.push_str("[services.options]\nperson = \"someone\"\n");
+            }
+            if adapter.name == "certificate-files" {
+                raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
             }
             let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
             for capability in &services[0].capabilities {
@@ -1275,6 +1552,74 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_source_of_files_is_one_persons_or_shared_never_both_never_neither() {
+        let folder = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"/srv/files\"\n{options}\n"
+            ))
+        };
+        let (providers, services) = folder("person = \"ana\"").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Files]);
+        assert_eq!(
+            providers.files[0].holder,
+            paapeos_core::files::Holder::Person("ana".into())
+        );
+        let (providers, _) = folder("readers = [\"ana\", \"bruno\"]").unwrap();
+        assert!(providers.files[0].holder.is_shared());
+        for wrong in [
+            "",
+            "readers = []",
+            "person = \" \"",
+            "person = \"ana\"\nreaders = [\"bruno\"]",
+        ] {
+            assert!(folder(wrong).is_err(), "{wrong}");
+        }
+        for id in ["search", "ui"] {
+            let taken = format!(
+                "[[services]]\nid = \"{id}\"\nadapter = \"folder\"\n[services.options]\npath = \"/srv\"\nperson = \"ana\"\n"
+            );
+            assert!(built(&taken).err().unwrap().contains("route"), "{id}");
+        }
+        let relative = "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"files\"\nperson = \"ana\"\n";
+        assert!(built(relative).err().unwrap().contains("absolute"));
+    }
+
+    #[test]
+    fn an_smb_call_gives_up_before_the_use_case_does() {
+        for seconds in [0, 1, 5, 30] {
+            let http = HttpSettings {
+                timeout_seconds: seconds,
+                ..HttpSettings::default()
+            };
+            // paaped gives each use case the HTTP time limit and a second.
+            let use_case = std::time::Duration::from_secs(seconds.max(1) + 1);
+            assert!(smb_timeout(&http) < use_case, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn an_smb_share_needs_an_account_a_password_file_and_never_a_guest() {
+        let share = |extra: &str| {
+            built(&format!(
+                "[[services]]\nid = \"s\"\nadapter = \"smb\"\nurl = \"smb://192.0.2.20/family\"\n{extra}\n"
+            ))
+        };
+        let good = "token_file = \"/run/secrets/smb\"\n[services.options]\nuser = \"paapeos\"\nreaders = [\"ana\"]";
+        let (providers, _) = share(good).unwrap();
+        assert_eq!(providers.files.len(), 1);
+        assert!(
+            share("[services.options]\nuser = \"paapeos\"\nperson = \"ana\"")
+                .err()
+                .unwrap()
+                .contains("token_file")
+        );
+        let guest = "token_file = \"/run/secrets/smb\"\n[services.options]\nuser = \"guest\"\nperson = \"ana\"";
+        assert!(share(guest).err().unwrap().contains("guest"));
+        let weak = "token_file = \"/run/secrets/smb\"\n[services.options]\nuser = \"p\"\nperson = \"ana\"\nencryption = \"never\"";
+        assert!(share(weak).is_err());
     }
 
     #[test]
