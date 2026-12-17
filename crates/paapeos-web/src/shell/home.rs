@@ -116,6 +116,8 @@ pub(crate) struct Sources<'a> {
     pub apps: &'a [App],
     /// The installed apps.
     pub installed: &'a [InstalledApp],
+    /// The translated name of the infrastructure map.
+    pub topology_name: &'a str,
     /// The names of the shell's own apps: Services and Settings.
     pub own_names: (&'a str, &'a str),
     /// Who looks (ADR 22): sections and apps outside their audience are
@@ -233,6 +235,17 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 open: Open::Module(module),
                 words: words_of(module),
             });
+            if module == Module::Infra && lab {
+                items.push(Item {
+                    key: "sys:topology".into(),
+                    name: src.topology_name.to_owned(),
+                    icon: icons::Icon::Glyph("network".into()),
+                    section: Some(section.id.as_str().to_string()),
+                    health: None,
+                    open: Open::Url("/infra/topology".into()),
+                    words: vec!["topology topologia diagram diagrama network rede red vlan".into()],
+                });
+            }
         } else {
             items.push(Item {
                 key: format!("s:{}", section.id.as_str()),
@@ -488,11 +501,26 @@ mod tests {
                 services,
                 apps,
                 installed: &[],
+                topology_name: "Topologia do lab",
                 own_names: ("Serviços", "Ajustes"),
                 caller: None,
             },
             arrangement,
         )
+    }
+
+    #[test]
+    fn topology_is_an_app_in_the_infrastructure_group() {
+        let built = home(&[], &[], &Arrangement::default());
+        let infra = built.groups.iter().find(|g| g.id == "infra").unwrap();
+        let map = infra
+            .items
+            .iter()
+            .map(|i| &built.items[*i])
+            .find(|item| item.key == "sys:topology")
+            .unwrap();
+        assert_eq!(map.name, "Topologia do lab");
+        assert_eq!(map.open, Open::Url("/infra/topology".into()));
     }
 
     #[test]

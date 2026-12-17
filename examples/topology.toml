@@ -2,6 +2,7 @@
 # http://127.0.0.1:18739/infra/topology
 [server]
 listen = "127.0.0.1:18739"
+shell = true
 refresh_seconds = 0
 default_lang = "pt"
 
