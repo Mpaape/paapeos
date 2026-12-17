@@ -696,6 +696,12 @@ pub enum Target {
         /// The service's id.
         service: String,
     },
+    /// One project in detail (ADR 37): what waits for the owner, its
+    /// roadmap, what is in progress, its pull requests and releases.
+    Project {
+        /// The project, `service/owner/name`.
+        project: String,
+    },
     /// Trust this device: the house's authority and the one right step for
     /// the reader's system (ADR 33).
     Trust,
