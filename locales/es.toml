@@ -998,3 +998,7 @@
 "device.program_name" = "Nombre del programa (opcional)"
 "device.program_name_hint" = "Actúa como {approver}/<nombre>, un actor propio en el registro de auditoría. Letras, dígitos, - _ ."
 "audience.not_shown" = "Esto no se muestra a su rol."
+"cli.agents" = "Programas"
+"cli.agents.issued" = "Credencial emitida para {name} ({kind}, {role}), id {id}."
+"cli.agents.once" = "Su token, mostrado solo esta vez; el servidor guarda solo su resumen:"
+"cli.agents.revoked" = "Credencial {id} revocada."

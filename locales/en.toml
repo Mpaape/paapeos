@@ -998,3 +998,7 @@
 "device.program_name" = "Name of the program (optional)"
 "device.program_name_hint" = "It acts as {approver}/<name>, an actor of its own in the audit log. Letters, digits, - _ ."
 "audience.not_shown" = "This is not shown to your role."
+"cli.agents" = "Programs"
+"cli.agents.issued" = "Issued a credential for {name} ({kind}, {role}), id {id}."
+"cli.agents.once" = "Its token, shown this once; the server keeps only its digest:"
+"cli.agents.revoked" = "Revoked credential {id}."

@@ -48,6 +48,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `POST` | `/sessions/revoke` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `GET` | `/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
+| `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
+| `POST` | `/credentials/revoke` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
@@ -67,6 +70,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `DELETE` | `/api/v1/sessions/{id}` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
 | `GET` | `/api/v1/audit` | `paapeos audit` | Gap | no screen yet; paapeos audit |
+| `GET` | `/api/v1/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
+| `POST` | `/api/v1/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
+| `DELETE` | `/api/v1/credentials/{id}` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `GET` | `/api/v1/history/{service}` | `paapeos history` | Gap | no screen yet; paapeos history |
 | `POST` | `/api/v1/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
 | `GET` | `/api/v1/overview` | `paapeos status` | TUI | module **overview** |
