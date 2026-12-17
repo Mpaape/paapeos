@@ -349,9 +349,12 @@ impl ServiceEntry {
     /// };
     /// assert_eq!(entry.health_url().as_deref(), Some("http://hub.homelab.example/readyz"));
     /// ```
+    ///
+    /// `None` for an address that is not HTTP (`smb://`): whether it
+    /// answers is not known, which is not the same as down.
     #[must_use]
     pub fn health_url(&self) -> Option<String> {
-        let url = self.url.as_deref()?;
+        let url = self.url.as_deref().filter(|url| is_http_url(url))?;
         Some(match &self.health_path {
             Some(path) => format!("{}{path}", url.trim_end_matches('/')),
             None => url.to_string(),
@@ -790,6 +793,17 @@ pub fn is_url(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_that_is_not_http_has_no_health_address() {
+        let entry = ServiceEntry {
+            id: "family".into(),
+            adapter: "smb".into(),
+            url: Some("smb://192.0.2.40/family".into()),
+            ..ServiceEntry::default()
+        };
+        assert_eq!(entry.health_url(), None);
+    }
 
     #[test]
     fn empty_file_is_a_valid_configuration() {
