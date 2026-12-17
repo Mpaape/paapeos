@@ -465,7 +465,10 @@ fn tree_program() {
             .append(true)
             .open(&mark)
             .unwrap();
-        writeln!(file, "{role} {}", std::process::id()).unwrap();
+        // One write for the whole line: three processes append to the file
+        // while the test reads it.
+        let line = format!("{role} {}\n", std::process::id());
+        file.write_all(line.as_bytes()).unwrap();
     }
     std::thread::sleep(Duration::from_secs(120));
     if let Some(mut child) = child {
@@ -492,8 +495,9 @@ async fn tree_pids(mark: &Path) -> Vec<String> {
     for _ in 0..400 {
         let text = std::fs::read_to_string(mark).unwrap_or_default();
         let pids: BTreeMap<String, String> = text
-            .lines()
-            .filter_map(|line| line.split_once(' '))
+            .split_inclusive('\n')
+            // A line without its end is still being written.
+            .filter_map(|line| line.strip_suffix('\n')?.split_once(' '))
             .map(|(role, pid)| (role.to_string(), pid.to_string()))
             .collect();
         if let (Some(parent), Some(child), Some(grandchild)) = (
