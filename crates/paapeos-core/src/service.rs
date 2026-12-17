@@ -49,6 +49,8 @@ pub enum Capability {
     Finance,
     /// Body weight and workouts of a training log. Sensitive, as finance.
     Fitness,
+    /// Books, comics and manga being read in a reading server.
+    Reading,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -75,7 +77,11 @@ impl Capability {
 
     /// Every personal capability: each feeds no module, and a declared
     /// section shows it (ADR 25).
-    pub const PERSONAL: [Capability; 2] = [Capability::Finance, Capability::Fitness];
+    pub const PERSONAL: [Capability; 3] = [
+        Capability::Finance,
+        Capability::Fitness,
+        Capability::Reading,
+    ];
 
     /// The name of the capability in the JSON API and in error messages.
     #[must_use]
@@ -95,6 +101,7 @@ impl Capability {
             Capability::Requests => "requests",
             Capability::Finance => "finance",
             Capability::Fitness => "fitness",
+            Capability::Reading => "reading",
             Capability::Unknown => "unknown",
         }
     }
@@ -125,7 +132,10 @@ impl Capability {
             | Capability::Requests => &[Module::Media],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
-            Capability::Finance | Capability::Fitness | Capability::Unknown => &[],
+            Capability::Finance
+            | Capability::Fitness
+            | Capability::Reading
+            | Capability::Unknown => &[],
         }
     }
 
@@ -145,6 +155,7 @@ impl Capability {
                 | Capability::Requests
                 | Capability::Finance
                 | Capability::Fitness
+                | Capability::Reading
         )
     }
 

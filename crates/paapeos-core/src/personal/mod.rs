@@ -13,6 +13,7 @@ pub mod audience;
 pub mod finance;
 pub mod fitness;
 pub mod money;
+pub mod reading;
 
 use crate::service::Capability;
 use crate::Section;
@@ -44,6 +45,11 @@ pub enum SectionData {
         /// One per training log.
         sources: Vec<Source<fitness::Fitness>>,
     },
+    /// Titles being read, and the libraries.
+    Reading {
+        /// One per reading server.
+        sources: Vec<Source<reading::Library>>,
+    },
     /// Data of a kind this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
@@ -56,6 +62,7 @@ impl SectionData {
         match self {
             SectionData::Finance { .. } => Capability::Finance,
             SectionData::Fitness { .. } => Capability::Fitness,
+            SectionData::Reading { .. } => Capability::Reading,
             SectionData::Unknown => Capability::Unknown,
         }
     }

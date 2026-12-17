@@ -438,6 +438,20 @@ pub trait FitnessProvider: Send + Sync {
     async fn fitness(&self) -> ProviderResult<crate::personal::fitness::Fitness>;
 }
 
+/// A reading server: what is being read, and its libraries.
+#[async_trait]
+pub trait ReadingProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The titles in progress and the libraries.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn library(&self) -> ProviderResult<crate::personal::reading::Library>;
+}
+
 /// Asks DNS servers for names. Built in, not a capability of a service.
 #[async_trait]
 pub trait DnsClient: Send + Sync {
@@ -1419,6 +1433,8 @@ pub struct Providers {
     pub finance: Vec<Arc<dyn FinanceProvider>>,
     /// Every training log, in configuration order.
     pub fitness: Vec<Arc<dyn FitnessProvider>>,
+    /// Every reading server, in configuration order.
+    pub reading: Vec<Arc<dyn ReadingProvider>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over
