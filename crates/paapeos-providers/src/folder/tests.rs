@@ -64,3 +64,38 @@ async fn a_link_swapped_during_a_read_fails_the_next_piece() {
     assert!(folder.item(&RelPath::parse("up").unwrap()).await.is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_that_hangs_holds_at_most_a_few_threads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static STARTED: AtomicUsize = AtomicUsize::new(0);
+    let mut folder = Folder::new(std::env::temp_dir());
+    folder.stall = Some(|| {
+        STARTED.fetch_add(1, Ordering::SeqCst);
+        // The system does not answer for a while.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    });
+    // Callers give up after 20 ms, again and again.
+    let calls = (0..16).map(|_| {
+        let folder = folder.clone();
+        async move {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                folder.item(&RelPath::root()),
+            )
+            .await
+        }
+    });
+    let answers = futures::future::join_all(calls).await;
+    assert!(answers.iter().all(Result::is_err), "every caller gave up");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let threads = STARTED.load(Ordering::SeqCst);
+    assert!(
+        threads <= THREADS_MAX,
+        "{threads} threads held by callers that left"
+    );
+    // Once the system answers, the folder serves again.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    folder.stall = None;
+    assert!(folder.item(&RelPath::root()).await.is_ok());
+}

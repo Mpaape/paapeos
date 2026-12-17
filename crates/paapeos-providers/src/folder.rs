@@ -21,14 +21,28 @@ use paapeos_core::model::time::rfc3339;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 /// What errors name.
 const ADAPTER: &str = "folder";
+
+/// The most threads one folder holds at a time. A call the caller gave up
+/// on keeps its thread until the system answers (a network mount that
+/// hangs); without a bound, such calls would take every thread of the
+/// blocking pool, which the internal database uses too.
+pub const THREADS_MAX: usize = 4;
 
 /// A [`FileLibrary`] on a folder of this machine.
 #[derive(Debug, Clone)]
 pub struct Folder {
     root: PathBuf,
+    /// One permit per thread this folder may hold, kept by the thread
+    /// itself until its work returns.
+    threads: Arc<Semaphore>,
+    /// Run on the thread before the work, in tests: a system that hangs.
+    #[cfg(test)]
+    stall: Option<fn()>,
 }
 
 impl Folder {
@@ -36,7 +50,12 @@ impl Folder {
     /// operation, so a disk mounted later is read once it is there.
     #[must_use]
     pub fn new(root: PathBuf) -> Folder {
-        Folder { root }
+        Folder {
+            root,
+            threads: Arc::new(Semaphore::new(THREADS_MAX)),
+            #[cfg(test)]
+            stall: None,
+        }
     }
 
     /// The root, opened now.
@@ -52,9 +71,22 @@ impl Folder {
         work: impl FnOnce(Dir) -> ProviderResult<T> + Send + 'static,
     ) -> ProviderResult<T> {
         let folder = self.clone();
-        tokio::task::spawn_blocking(move || work(folder.open_root()?))
-            .await
-            .map_err(|_| ProviderError::Unreachable(format!("{ADAPTER}: the read was stopped")))?
+        // Waiting for a permit is cancelled with the caller; once taken, it
+        // goes with the thread and is given back when the thread is done.
+        let permit =
+            self.threads.clone().acquire_owned().await.map_err(|_| {
+                ProviderError::Unreachable(format!("{ADAPTER}: the folder is closed"))
+            })?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            #[cfg(test)]
+            if let Some(stall) = &folder.stall {
+                stall();
+            }
+            work(folder.open_root()?)
+        })
+        .await
+        .map_err(|_| ProviderError::Unreachable(format!("{ADAPTER}: the read was stopped")))?
     }
 }
 
