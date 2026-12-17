@@ -7,7 +7,7 @@ use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{recover, Recovery, Run, RunState, Trigger};
 use paapeos_core::updates::slots;
 use paapeos_core::updates::view::{ItemStatus, Refusal, RefusalKind};
-use paapeos_core::updates::{ItemHealth, ItemRef, ProposedChange, Updater};
+use paapeos_core::updates::{ImageRef, ItemHealth, ItemRef, ProposedChange, Updater};
 use std::sync::Arc;
 
 impl Updates {
@@ -51,6 +51,7 @@ impl Updates {
         to: String,
         version: String,
         trigger: Trigger,
+        restore: Option<String>,
     ) -> Result<Run, Refusal> {
         let number = self
             .change_meta(|meta| {
@@ -75,6 +76,7 @@ impl Updates {
             proposal: None,
             fixes: status.fixes.clone(),
             detail: None,
+            restore,
         };
         // Written at once, so whoever asked sees it before it starts.
         self.write(&format!("{RUN_PREFIX}{}", run.id), &run).await?;
@@ -89,6 +91,10 @@ impl Updates {
     ) -> Result<(), Refusal> {
         run.detail = Some(detail.into());
         self.journal(run, state).await?;
+        // A version that had to be put back is not offered again.
+        if state.stops_the_window() && !matches!(run.trigger, Trigger::Return { .. }) {
+            self.skip_version(&run.item, &run.version).await?;
+        }
         if state.stops_the_window() {
             let reason = format!(
                 "{} {} on {}: {}",
@@ -101,6 +107,45 @@ impl Updates {
             self.alert_failed(run).await;
         }
         Ok(())
+    }
+
+    /// Calls `call` until it answers or `deadline` passes, waiting longer
+    /// between tries (from the poll interval to 30 s): a cluster's API
+    /// that is not up yet after a power cut, or a moment of trouble, must
+    /// not end an undo or a recovery.
+    async fn patiently<T, F, Fut>(&self, deadline: u64, mut call: F) -> Result<T, String>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = paapeos_core::ports::ProviderResult<T>>,
+    {
+        let mut wait = self.poll;
+        loop {
+            match call().await {
+                Ok(value) => return Ok(value),
+                Err(error) if self.clock.now_unix() >= deadline => return Err(error.to_string()),
+                Err(_) => {
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(std::time::Duration::from_secs(30));
+                }
+            }
+        }
+    }
+
+    /// Adds `version` to what is never offered again for `item`.
+    async fn skip_version(&self, item: &ItemRef, version: &str) -> Result<(), Refusal> {
+        {
+            let _guard = self.write_lock.lock().await;
+            let mut prefs = self.prefs(item).await?;
+            if prefs.skipped.iter().any(|v| v == version) {
+                return Ok(());
+            }
+            prefs.skipped.push(version.to_string());
+            let extra = prefs.skipped.len().saturating_sub(20);
+            prefs.skipped.drain(..extra);
+            self.write(&format!("{}{item}", super::PREFS_PREFIX), &prefs)
+                .await?;
+        }
+        self.redecide_all().await
     }
 
     /// Watches `item` until it is no worse than `before`, it fails, or the
@@ -172,7 +217,13 @@ impl Updates {
         run.detail = Some(why.clone());
         run.deadline = Some(self.deadline());
         self.journal(run, RunState::Restoring).await?;
-        if let Err(error) = updater.apply(&run.item, &run.from).await {
+        let previous = run.previous().to_string();
+        let deadline = run.deadline.unwrap_or(0);
+        let item = run.item.clone();
+        if let Err(error) = self
+            .patiently(deadline, || updater.apply(&item, &previous))
+            .await
+        {
             return self
                 .end(
                     run,
@@ -307,8 +358,11 @@ impl Updates {
                 return Ok(run);
             }
         }
+        // Putting the previous version back is what a broken lab needs:
+        // the lab's, the item's health and the snapshot do not hold it.
+        let returning = matches!(run.trigger, Trigger::Return { .. });
         // Nothing starts when the lab is unhealthy.
-        if let Some(lab) = &self.adapters.lab {
+        if let (Some(lab), false) = (&self.adapters.lab, returning) {
             if let Some(trouble) = lab.trouble(&item).await {
                 self.end(
                     &mut run,
@@ -320,7 +374,7 @@ impl Updates {
             }
         }
         match updater.current(&item).await {
-            Ok(current) if current == run.from => {}
+            Ok(current) if ImageRef::same(&current, &run.from) => {}
             Ok(current) => {
                 self.end(
                     &mut run,
@@ -341,7 +395,7 @@ impl Updates {
             }
         }
         let before = match updater.health(&item).await {
-            Ok(health) if health.healthy() => health,
+            Ok(health) if health.healthy() || returning => health,
             Ok(health) => {
                 self.end(
                     &mut run,
@@ -367,7 +421,7 @@ impl Updates {
         run.before = Some(before);
         self.journal(&mut run, RunState::Checked).await?;
         // A snapshot first, for what keeps data.
-        if status.installed.traits.stateful {
+        if status.installed.traits.stateful && !returning {
             match self.adapters.snapshots.iter().find(|s| s.can(&item)) {
                 Some(snapshots) => {
                     self.journal(&mut run, RunState::Snapshotting).await?;
@@ -404,7 +458,7 @@ impl Updates {
         if let Err(error) = updater.apply(&item, &run.to).await {
             // Did it happen anyway?
             match updater.current(&item).await {
-                Ok(current) if current == run.from => {
+                Ok(current) if ImageRef::same(&current, &run.from) => {
                     self.end(
                         &mut run,
                         RunState::Failed,
@@ -413,7 +467,7 @@ impl Updates {
                     .await?;
                     return Ok(run);
                 }
-                Ok(current) if current == run.to => {}
+                Ok(current) if ImageRef::same(&current, &run.to) => {}
                 _ => {
                     self.restore(
                         updater.as_ref(),
@@ -499,8 +553,16 @@ impl Updates {
                 "nothing here can apply this update: it is shown for a person to do",
             ));
         }
-        let from = match &status.installed.installed {
-            paapeos_core::updates::Installed::Image { image, .. } => image.to_string(),
+        let (from, restore) = match &status.installed.installed {
+            paapeos_core::updates::Installed::Image { image, running } => (
+                image.to_string(),
+                // An unpinned tag may have moved since: what ran is the tag
+                // at the digest it ran.
+                match (&image.digest, running) {
+                    (None, Some(digest)) => Some(image.pinned(None, digest).to_string()),
+                    _ => None,
+                },
+            ),
             _ => return Err(refused(RefusalKind::Conflict, "only images are applied")),
         };
         self.new_run(
@@ -509,6 +571,7 @@ impl Updates {
             candidate.target.clone(),
             candidate.version.clone(),
             trigger,
+            restore,
         )
         .await
     }
@@ -545,15 +608,18 @@ impl Updates {
                     return Err(refused(RefusalKind::Conflict, "nothing here can change it"));
                 }
                 let guard = self.run_lock.clone_lock()?;
+                // The version a person returned from is not offered again.
+                self.skip_version(item, &last.version).await?;
                 let run = self
                     .new_run(
                         &status,
                         last.to.clone(),
-                        last.from.clone(),
+                        last.previous().to_string(),
                         format!("back from {}", last.version),
                         Trigger::Return {
                             name: principal.name.clone(),
                         },
+                        None,
                     )
                     .await?;
                 let this = self.clone();
@@ -608,7 +674,11 @@ impl Updates {
                 )
                 .await;
         };
-        let current = match updater.current(&run.item).await {
+        let item = run.item.clone();
+        let current = match self
+            .patiently(self.deadline(), || updater.current(&item))
+            .await
+        {
             Ok(current) => current,
             Err(error) => {
                 return self
@@ -619,6 +689,15 @@ impl Updates {
                     )
                     .await
             }
+        };
+        // Compared as images, however the cluster writes them; what a
+        // restore writes counts as what it ran.
+        let current = if ImageRef::same(&current, &run.to) {
+            run.to.clone()
+        } else if ImageRef::same(&current, &run.from) || ImageRef::same(&current, run.previous()) {
+            run.from.clone()
+        } else {
+            current
         };
         match recover(run.state, &current, &run.from, &run.to) {
             None => Ok(()),
@@ -677,7 +756,15 @@ impl Updates {
             return;
         };
         let recent = self.runs(None, 500).await.unwrap_or_default();
-        for status in scan.items {
+        for scanned in scan.items {
+            // Decided again from a person's choices as they are now: a pin,
+            // a skip or a postponement made since the scan holds.
+            let mut status = scanned;
+            match self.prefs(&status.installed.item).await {
+                Ok(prefs) => status.prefs = prefs,
+                Err(_) => continue,
+            }
+            self.redecide(&mut status, w, n, self.clock.now_unix());
             let due = match status.decision.when {
                 When::Tonight => true,
                 When::Window => in_window,

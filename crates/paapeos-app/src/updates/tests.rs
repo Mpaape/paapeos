@@ -5,7 +5,7 @@
 use super::*;
 use paapeos_core::async_trait;
 use paapeos_core::model::Role;
-use paapeos_core::ports::{ManualClock, ProviderError, ProviderResult};
+use paapeos_core::ports::{ManualClock, ProviderError, ProviderResult, StateStore};
 use paapeos_core::updates::policy::Why;
 use paapeos_core::updates::run::{RunState, Trigger};
 use paapeos_core::updates::version::ChangeClass;
@@ -35,6 +35,9 @@ fn site() -> ItemRef {
     "image:cluster/web/site/app".parse().unwrap()
 }
 
+/// A record written into a store: where, under which key, what.
+type Landing = (Arc<MemoryStore>, String, Vec<u8>);
+
 /// What runs, as a fake inventory, registry and cluster all see it.
 struct Lab {
     current: Mutex<String>,
@@ -49,6 +52,15 @@ struct Lab {
     /// Images whose containers restart again and again once they run.
     crashing: Mutex<BTreeSet<String>>,
     health_calls: AtomicUsize,
+    /// The digest its instances run, when the declared reference has none.
+    running: Mutex<Option<String>>,
+    /// How many more times writing this target fails.
+    fail_target: Mutex<Option<(String, usize)>>,
+    /// How many more times reading what it runs fails.
+    fail_current: AtomicUsize,
+    /// Written into the store when the registry is asked: a person's
+    /// choice landing while a scan runs.
+    on_tags: Mutex<Option<Landing>>,
 }
 
 fn healthy() -> ItemHealth {
@@ -74,6 +86,10 @@ impl Lab {
             tags: Mutex::new(vec!["1.0.0".into(), "1.0.1".into(), "2.0.0".into()]),
             crashing: Mutex::new(BTreeSet::new()),
             health_calls: AtomicUsize::new(0),
+            running: Mutex::new(None),
+            fail_target: Mutex::new(None),
+            fail_current: AtomicUsize::new(0),
+            on_tags: Mutex::new(None),
         })
     }
 
@@ -94,7 +110,10 @@ impl Inventory for Lab {
         Ok(vec![InstalledItem {
             item: site(),
             installed: Installed::Image {
-                running: image.digest.clone(),
+                running: image
+                    .digest
+                    .clone()
+                    .or_else(|| self.running.lock().unwrap().clone()),
                 image,
             },
             traits: *self.traits.lock().unwrap(),
@@ -106,6 +125,10 @@ impl Inventory for Lab {
 #[async_trait]
 impl Registry for Lab {
     async fn tags(&self, _: &ImageRef) -> ProviderResult<Vec<String>> {
+        let landing = self.on_tags.lock().unwrap().take();
+        if let Some((store, key, value)) = landing {
+            store.put(&key, value).await.unwrap();
+        }
         Ok(self.tags.lock().unwrap().clone())
     }
 
@@ -126,12 +149,30 @@ impl Updater for Lab {
     }
 
     async fn current(&self, _: &ItemRef) -> ProviderResult<String> {
+        if self
+            .fail_current
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(ProviderError::Unreachable(
+                "the API server is not up yet".into(),
+            ));
+        }
         Ok(self.current())
     }
 
     async fn apply(&self, _: &ItemRef, target: &str) -> ProviderResult<()> {
         if self.hang_before_apply.load(Ordering::SeqCst) {
             self.hang().await;
+        }
+        {
+            let mut fail = self.fail_target.lock().unwrap();
+            if let Some((failing, left)) = fail.as_mut() {
+                if failing == target && *left > 0 {
+                    *left -= 1;
+                    return Err(ProviderError::Unreachable("a moment of trouble".into()));
+                }
+            }
         }
         *self.current.lock().unwrap() = target.to_string();
         self.applied.lock().unwrap().push(target.to_string());
@@ -776,4 +817,146 @@ async fn an_ordered_start_is_refused_and_paapeos_itself_only_for_a_person() {
     updates.apply_now(&operator(), &site()).await.unwrap();
     let run = until_ended(&updates).await;
     assert_eq!(run.state, RunState::Succeeded, "{run:?}");
+}
+
+fn broken() -> ItemHealth {
+    ItemHealth {
+        ready: 0,
+        desired: 2,
+        rolled_out: false,
+        failing: true,
+        restarts: 0,
+    }
+}
+
+#[tokio::test]
+async fn an_unpinned_tag_is_put_back_at_the_digest_it_ran_and_the_version_skipped() {
+    let world = World::new(&image("1.0.0", None));
+    *world.lab.running.lock().unwrap() = Some(A.to_string());
+    world
+        .lab
+        .health
+        .lock()
+        .unwrap()
+        .insert(image("1.0.1", Some(B)), broken());
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Restored, "{run:?}");
+    // Not the tag, which may point at something else now.
+    assert_eq!(world.lab.current(), image("1.0.0", Some(A)));
+    let status = updates.item(&site()).await.unwrap();
+    assert_eq!(status.prefs.skipped, ["1.0.1"]);
+    assert_eq!(status.decision.why, Why::Skipped);
+}
+
+#[tokio::test]
+async fn a_moment_of_trouble_does_not_end_an_undo_or_a_recovery_as_broken() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    world
+        .lab
+        .health
+        .lock()
+        .unwrap()
+        .insert(image("1.0.1", Some(B)), broken());
+    *world.lab.fail_target.lock().unwrap() = Some((image("1.0.0", Some(A)), 3));
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Restored, "{run:?}");
+    assert_eq!(world.lab.current(), image("1.0.0", Some(A)));
+    // After a power cut, the cluster's API answers late.
+    let world = World::new(&image("1.0.0", Some(A)));
+    let restarted = crash_at(&world, &world.lab.hang_after_apply).await;
+    world.lab.fail_current.store(4, Ordering::SeqCst);
+    restarted.recover().await.unwrap();
+    let run = until_ended(&restarted).await;
+    assert_eq!(run.state, RunState::Succeeded, "{run:?}");
+}
+
+#[tokio::test]
+async fn returning_is_not_held_by_the_health_of_the_lab_and_skips_the_version() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    assert_eq!(until_ended(&updates).await.state, RunState::Succeeded);
+    // The new version turns out bad later, and an alert fires.
+    world.lab.health.lock().unwrap().insert(
+        image("1.0.1", Some(B)),
+        ItemHealth {
+            ready: 1,
+            desired: 2,
+            rolled_out: true,
+            failing: false,
+            restarts: 0,
+        },
+    );
+    let sick = world.updates(settings(true), Some(Arc::new(Sick("a critical alert"))));
+    sick.scan().await.unwrap();
+    sick.restore_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&sick).await;
+    assert_eq!(run.state, RunState::Succeeded, "{run:?}");
+    assert_eq!(world.lab.current(), image("1.0.0", Some(A)));
+    sick.scan().await.unwrap();
+    assert_eq!(sick.item(&site()).await.unwrap().decision.why, Why::Skipped);
+}
+
+#[tokio::test]
+async fn a_choice_made_during_a_scan_or_before_a_window_holds() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    let updates = world.updates(settings(true), None);
+    let pinned = serde_json::to_vec(&paapeos_core::updates::policy::ItemPrefs {
+        pinned: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let key = format!("updates.prefs/{}", site());
+    *world.lab.on_tags.lock().unwrap() = Some((world.store.clone(), key.clone(), pinned));
+    updates.scan().await.unwrap();
+    assert_eq!(
+        updates.item(&site()).await.unwrap().decision.why,
+        Why::Pinned,
+        "the pin made while the scan ran is kept"
+    );
+    // A pin lands after the scan, without deciding again: the window still
+    // holds back.
+    world.store.delete(&key).await.unwrap();
+    updates.scan().await.unwrap();
+    assert_eq!(
+        updates.item(&site()).await.unwrap().decision.when,
+        When::Window
+    );
+    let skipped = serde_json::to_vec(&paapeos_core::updates::policy::ItemPrefs {
+        skipped: vec!["1.0.1".into()],
+        ..Default::default()
+    })
+    .unwrap();
+    world.store.put(&key, skipped).await.unwrap();
+    world.clock.set(1_798_945_200 + 60);
+    updates.tick().await;
+    assert!(world.lab.applied.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_short_name_is_the_same_image_as_its_full_one() {
+    // The cluster writes `lab/site:1.0.0`; the inventory reads it as
+    // `docker.io/lab/site:1.0.0`.
+    let world = World::new("lab/site:1.0.0");
+    *world.lab.running.lock().unwrap() = Some(A.to_string());
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Succeeded, "{run:?}");
+    // A crash before the change, with the short name still in the cluster:
+    // nothing was changed, so nothing is put back.
+    let world = World::new("lab/site:1.0.0");
+    let restarted = crash_at(&world, &world.lab.hang_before_apply).await;
+    restarted.recover().await.unwrap();
+    let run = until_ended(&restarted).await;
+    assert_eq!(run.state, RunState::Failed, "{run:?}");
+    assert_eq!(world.lab.current(), "lab/site:1.0.0");
 }

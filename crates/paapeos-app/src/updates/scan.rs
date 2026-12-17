@@ -474,18 +474,26 @@ impl Updates {
         let now = self.clock.now_unix();
         let (window, nights) = self.schedule().await?;
         let (w, n) = (slots::window(&window, now), slots::night(&nights, now));
-        for status in &mut statuses {
-            self.redecide(status, w, n, now);
-        }
-        let scan = Scan {
-            at: now,
-            items: statuses,
-            sources: pass.outcomes.into_values().collect(),
-        };
-        {
+        let scan = {
+            // A person's choices are read again under the lock their
+            // changes take, so one made while this scan ran is kept.
             let _guard = self.write_lock.lock().await;
+            let prefs = self.all_prefs().await?;
+            for status in &mut statuses {
+                status.prefs = prefs
+                    .get(&status.installed.item.to_string())
+                    .cloned()
+                    .unwrap_or_default();
+                self.redecide(status, w, n, now);
+            }
+            let scan = Scan {
+                at: now,
+                items: statuses,
+                sources: pass.outcomes.into_values().collect(),
+            };
             self.write(SCAN_KEY, &scan).await?;
-        }
+            scan
+        };
         self.alert_exploited(&scan).await;
         Ok(scan)
     }

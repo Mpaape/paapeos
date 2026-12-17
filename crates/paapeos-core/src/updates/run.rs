@@ -48,6 +48,14 @@ pub enum RunState {
     Broken,
 }
 
+impl Run {
+    /// What putting it back writes.
+    #[must_use]
+    pub fn previous(&self) -> &str {
+        self.restore.as_deref().unwrap_or(&self.from)
+    }
+}
+
 impl RunState {
     /// Whether it has ended.
     #[must_use]
@@ -116,8 +124,13 @@ pub struct Run {
     pub id: String,
     /// The item.
     pub item: ItemRef,
-    /// What it ran, exactly (what a return puts back).
+    /// What it ran, as declared: what tells whether it changed since.
     pub from: String,
+    /// What putting it back writes, when it is not `from`: the tag it ran
+    /// pinned to the digest it ran, so a tag that moved since does not
+    /// bring back something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<String>,
     /// What it is changed to, exactly.
     pub to: String,
     /// The version people read.

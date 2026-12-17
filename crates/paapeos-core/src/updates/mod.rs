@@ -353,6 +353,24 @@ impl ImageRef {
         }
     }
 
+    /// Whether `a` and `b` name the same image, however each is written
+    /// (`nginx:1.25` is `docker.io/library/nginx:1.25`); texts that are not
+    /// image references are compared as they are.
+    ///
+    /// ```
+    /// use paapeos_core::updates::ImageRef;
+    ///
+    /// assert!(ImageRef::same("nginx:1.25", "docker.io/library/nginx:1.25"));
+    /// assert!(!ImageRef::same("nginx:1.25", "nginx:1.26"));
+    /// ```
+    #[must_use]
+    pub fn same(a: &str, b: &str) -> bool {
+        match (a.parse::<ImageRef>(), b.parse::<ImageRef>()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        }
+    }
+
     /// The tag, or `latest` when there is none, as engines read it.
     #[must_use]
     pub fn tag_or_latest(&self) -> &str {

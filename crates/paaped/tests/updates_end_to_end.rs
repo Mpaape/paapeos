@@ -693,8 +693,8 @@ async fn an_update_is_applied_pinned_and_a_bad_one_is_put_back() {
     );
     assert_eq!(
         world.declared.lock().unwrap()["site"],
-        world.reference("1.0.0", false),
-        "exactly what it ran before"
+        world.reference("1.0.0", true),
+        "what it ran before, at the digest it ran: the tag may have moved"
     );
     let overview = lab.viewer.updates().await.unwrap();
     assert!(overview.stopped.is_some());
