@@ -68,6 +68,16 @@ pub enum LineAction {
         /// Its namespace and name.
         workload: WorkloadRef,
     },
+    /// Run an action of the catalog the screen carries (after a
+    /// confirmation): a settings button, say.
+    Call {
+        /// The button's words.
+        label: String,
+        /// The action's id.
+        id: String,
+        /// Its arguments, as the screen carried them.
+        arguments: serde_json::Map<String, serde_json::Value>,
+    },
     /// Open another module.
     Open(Module),
     /// Show a task of the machine pool.
@@ -221,9 +231,18 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = command
-                .restart_target()
-                .map(|(kind, workload)| LineAction::Restart { kind, workload });
+            let action = match command {
+                paapeos_core::presentation::ui::Command::Call { action, arguments } => {
+                    Some(LineAction::Call {
+                        label: clean(label),
+                        id: action.clone(),
+                        arguments: arguments.clone(),
+                    })
+                }
+                _ => command
+                    .restart_target()
+                    .map(|(kind, workload)| LineAction::Restart { kind, workload }),
+            };
             (
                 vec![Span::new(format!("↻ {}", clean(label)), Role::Accent)],
                 action,

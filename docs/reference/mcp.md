@@ -174,6 +174,15 @@ something is no action of the catalog.
 | `updates_auto` | Automatic updates of an item | `POST /api/v1/actions/updates_auto`: `item`, `auto` (`on`, `off`, `rules`). Operators; audited. |
 | `updates_schedule` | Choose when updates happen | `POST /api/v1/actions/updates_schedule`: `week`, `weekday`, `start`, `hours`, `night_start`, `night_end` (UTC). Operators; audited. |
 | `updates_resume` | Resume updates | `POST /api/v1/actions/updates_resume`. Needs `[updates] apply`. Operators; audited. |
+| `settings_service_set` | Add or change a service | `id`, `adapter` (a new one), `name`, `url`, `token_file`, `runs_on`, `category`, `health_path`, `options`, `version` ([ADR 30](../adr/0030-settings.md)). `token_file` must be given again when `url` or `adapter` changes. With `dry_run`, what would change and whether the service answers. Operators; an agent only when `[settings] agents` names it. |
+| `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
+| `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |
+| `settings_network_set` | Change the DNS servers and names | `resolvers` (`[{name, address}]`), `names`, `version`. |
+| `settings_interface_set` | Change the interface | `default_lang`, `theme`, `shell`, `sections` (`{id: {order, hidden}}`), `version`. |
+| `settings_reset` | Back to the file's value | `key`, `version`. |
+| `settings_restore` | Go back to an earlier version | `to`, `version`. |
+| `people_end_session` | End a session | `id`, as `GET /api/v1/sessions` lists it. Operators. |
+| `people_revoke_credential` | Revoke a credential | `id`. Never the last way an operator has in. Operators. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
 | `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reason`. Answers the token once. Operators; audited. |

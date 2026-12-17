@@ -58,10 +58,10 @@ Not promises; the order the work makes sense in. What has shipped is in
 1. **Try every new adapter against live products.** Those of 0.10 were
    written from the products' API documentation and tested against fake
    servers.
-2. **Settings in the interface.** Network, DNS, certificates, people and
-   sections, changed from a screen instead of the configuration file; a
-   screen for the outbox of messages; buttons where a section still asks for
-   a command.
+2. **Settings in the interface.** Services, network and DNS, certificates,
+   people and the interface are in place ([ADR 30](adr/0030-settings.md));
+   next: a screen for the outbox of messages, buttons where a section still
+   asks for a command, and communications routes changed from a screen.
 3. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.

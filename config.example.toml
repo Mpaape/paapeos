@@ -557,3 +557,17 @@ machine_labels = { trust = "builds" }
 # icon = "study"
 # order = 18
 # names = { en = "Study", es = "Estudio", pt = "Estudo" }
+
+# Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
+# this file, never written into it. On by default; what may be changed and
+# from where is decided here only.
+# [settings]
+# enabled = true
+# files_dir = "/etc/paapeos/secrets"   # files a token_file set from paapeOS may name
+# agents = []                          # agents' credentials that may change settings
+
+# What every interface starts from; each person's own choice still wins.
+# [interface]
+# theme = "auto"
+# [interface.sections.ml]
+# hidden = true

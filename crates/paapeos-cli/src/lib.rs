@@ -14,6 +14,7 @@ pub mod network;
 pub mod parity;
 pub mod pool;
 pub mod render;
+pub mod settings;
 pub mod shell;
 pub mod studio;
 pub mod study;

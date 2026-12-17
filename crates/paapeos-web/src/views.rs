@@ -80,6 +80,9 @@ fn account(cx: &Ctx) -> Markup {
                         }
                     }
                     a class="chip" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } }
+                    @if principal.role >= paapeos_core::model::Role::Viewer && principal.role.may_read() {
+                        a class="chip" href="/settings" { (icon("services")) span { (cx.t("settings.title")) } }
+                    }
                     @if let Some(csrf) = csrf {
                         form method="post" action="/logout" class="inline" {
                             input type="hidden" name="csrf" value=(csrf);

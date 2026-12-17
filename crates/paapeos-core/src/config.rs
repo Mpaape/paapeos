@@ -108,6 +108,10 @@ pub struct Config {
     /// (ADR 32). Off by default; read-only until `apply` is on.
     #[serde(default)]
     pub updates: crate::updates::UpdatesSettings,
+    /// `[interface]`: the default theme and the sections' order and
+    /// visibility (ADR 30).
+    #[serde(default)]
+    pub interface: crate::settings::Interface,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -273,7 +277,7 @@ fn default_category() -> String {
 
 /// One service of the homelab: what it is, where it answers and which adapter
 /// talks to it. See `docs/explanation/services-and-adapters.md`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceEntry {
     /// Short, unique, lowercase: it names the service in the API.
@@ -281,19 +285,25 @@ pub struct ServiceEntry {
     /// The kind of service. `paaped --adapters` lists the ones available.
     pub adapter: String,
     /// The name people read; the id when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Where it answers; `http://` or `https://`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// File holding the token or key the adapter needs, when it needs one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub token_file: Option<PathBuf>,
     /// Where it runs, in your own words.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
     /// When set, the service is also listed among the apps, in this category.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     /// Path asked to learn whether the service answers. Defaults to `url` itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub health_path: Option<String>,
     /// Settings only this adapter understands.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub options: toml::Table,
 }
 
@@ -543,7 +553,7 @@ impl Default for Network {
 }
 
 /// One `[[network.resolvers]]` entry: a DNS server to compare.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolverEntry {
     /// Its name, as shown.
@@ -625,6 +635,9 @@ impl Config {
         self.updates.validate().map_err(ConfigError::Invalid)?;
         self.home.validate().map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
+        self.interface
+            .validate(&self.sections)
+            .map_err(ConfigError::Invalid)?;
         if !(100..=1_000_000).contains(&self.events.retention) {
             return Err(ConfigError::Invalid(
                 "events.retention must be from 100 to 1000000".to_string(),

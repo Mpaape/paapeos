@@ -21,6 +21,7 @@ pub mod section;
 pub mod sections;
 pub mod service;
 pub mod session;
+pub mod settings;
 pub mod shell;
 pub mod strict;
 pub mod studio;

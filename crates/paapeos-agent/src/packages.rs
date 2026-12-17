@@ -32,7 +32,10 @@ pub fn report(root: &Path, now: u64) -> Option<PackageReport> {
     let (format, packages) = if let Some(status) = read(root, "var/lib/dpkg/status") {
         ("dpkg", parse_dpkg_status(&status))
     } else {
-        ("apk", parse_apk_installed(&read(root, "lib/apk/db/installed")?))
+        (
+            "apk",
+            parse_apk_installed(&read(root, "lib/apk/db/installed")?),
+        )
     };
     Some(PackageReport {
         os,

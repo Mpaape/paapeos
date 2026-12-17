@@ -231,6 +231,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Actions { command } => {
             crate::actions::run(&client, command.as_ref(), &mut ctx).await
         }
+        Command::Settings { command } => {
+            crate::settings::run(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Notifications { command } => {
             crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
         }

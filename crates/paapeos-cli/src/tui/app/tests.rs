@@ -126,12 +126,13 @@ fn the_pool_has_one_tab_where_the_navigation_lists_it() {
     );
     let listed = Module::ALL.iter().any(|module| module.slug() == "pool");
     // Every module, the pool when the navigation does not list it, the places
-    // after the modules (ADR 26), and the Studio.
+    // after the modules (ADR 26), the Studio and the settings (ADR 30).
     assert_eq!(
         tabs.len(),
-        Module::ALL.len() + usize::from(!listed) + super::Place::ALL.len() + 1
+        Module::ALL.len() + usize::from(!listed) + super::Place::ALL.len() + 2
     );
-    assert_eq!(tabs.last(), Some(&Tab::Studio));
+    assert_eq!(tabs[tabs.len() - 2], Tab::Studio);
+    assert_eq!(tabs.last(), Some(&Tab::Settings));
     for tab in &tabs {
         assert_eq!(Tab::from_slug(tab.slug()), Some(*tab));
     }

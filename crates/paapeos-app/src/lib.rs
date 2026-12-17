@@ -35,10 +35,12 @@ pub mod games;
 pub mod home;
 pub mod messages;
 pub mod network;
+pub mod people;
 pub mod personal;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
+pub mod settings;
 pub mod shell;
 pub mod sso;
 pub mod studio;
@@ -342,7 +344,7 @@ pub struct Service {
     pool: Option<Arc<pool::Pool>>,
     comms: Option<Arc<comms::Comms>>,
     action_limit: ActionLimit,
-    throttle: Throttle,
+    throttle: Arc<Throttle>,
     operations: Arc<actions::Operations>,
     follow: actions::Follow,
     apps: Option<Arc<apps::Apps>>,
@@ -359,6 +361,16 @@ pub struct Service {
     studio: studio::Studio,
     /// Updates: what is old or vulnerable, and fixing it (ADR 32).
     updates: Option<Arc<updates::Updates>>,
+    /// Settings changed from paapeOS (ADR 30).
+    settings: Option<Arc<settings::Settings>>,
+    /// The people who sign in, their sessions and credentials.
+    people: Option<Arc<dyn people::Directory>>,
+    /// `[interface]`: the default theme, the sections' layout.
+    interface: paapeos_core::settings::Interface,
+    /// Reads the certificates the settings screens watch.
+    certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
+    /// The sections as laid out, for the settings' Interface part.
+    section_catalog: Option<paapeos_core::sections::SectionCatalog>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -472,7 +484,7 @@ impl Service {
             pool: None,
             comms: None,
             action_limit: ActionLimit::default(),
-            throttle: Throttle::default(),
+            throttle: Arc::default(),
             operations: Arc::default(),
             follow: actions::Follow::default(),
             apps: None,
@@ -484,7 +496,82 @@ impl Service {
             study: None,
             studio: studio::Studio::default(),
             updates: None,
+            settings: None,
+            people: None,
+            interface: paapeos_core::settings::Interface::default(),
+            certificates: None,
+            section_catalog: None,
         }
+    }
+
+    /// The sections as laid out (`[interface]`), for the settings' screens.
+    #[must_use]
+    pub fn with_sections(mut self, catalog: paapeos_core::sections::SectionCatalog) -> Service {
+        self.section_catalog = Some(catalog);
+        self
+    }
+
+    /// Reads the certificates the settings screens watch.
+    #[must_use]
+    pub fn with_certificates(
+        mut self,
+        watch: Arc<dyn paapeos_core::settings::CertificateWatch>,
+    ) -> Service {
+        self.certificates = Some(watch);
+        self
+    }
+
+    /// Keeps what `previous` remembers across a rebuild (ADR 30): the
+    /// operations of the catalog, the throttle of actions, and the last
+    /// health of each service, so applying settings live neither forgets an
+    /// operation nor lets anyone act again sooner.
+    #[must_use]
+    pub fn carried_from(mut self, previous: &Service) -> Service {
+        self.operations = previous.operations.clone();
+        self.throttle = previous.throttle.clone();
+        if let (Ok(mut mine), Ok(theirs)) = (self.last_health.lock(), previous.last_health.lock()) {
+            mine.clone_from(&theirs);
+        }
+        self
+    }
+
+    /// The settings changed from paapeOS (ADR 30).
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<settings::Settings>) -> Service {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// The settings' use cases, when built.
+    #[must_use]
+    pub fn settings(&self) -> Option<&Arc<settings::Settings>> {
+        self.settings.as_ref()
+    }
+
+    /// The people who sign in, as authentication keeps them.
+    #[must_use]
+    pub fn with_people(mut self, people: Arc<dyn people::Directory>) -> Service {
+        self.people = Some(people);
+        self
+    }
+
+    /// The people, when given.
+    #[must_use]
+    pub fn people(&self) -> Option<&Arc<dyn people::Directory>> {
+        self.people.as_ref()
+    }
+
+    /// `[interface]`: the default theme and the sections' layout.
+    #[must_use]
+    pub fn with_interface(mut self, interface: paapeos_core::settings::Interface) -> Service {
+        self.interface = interface;
+        self
+    }
+
+    /// `[interface]`.
+    #[must_use]
+    pub fn interface(&self) -> &paapeos_core::settings::Interface {
+        &self.interface
     }
 
     /// The apps' use cases (ADR 13). Without them, the apps' routes say

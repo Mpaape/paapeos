@@ -38,13 +38,24 @@ pub struct Settings {
     pub pool_kubernetes: JobRunnerSettings,
     /// Whether the file still uses the deprecated `[providers]` section.
     pub uses_legacy_providers: bool,
+    /// `[settings]`: what may be changed from paapeOS itself (ADR 30).
+    pub policy: paapeos_core::settings::Policy,
 }
 
 impl Settings {
     /// Parses and checks a configuration file.
+    #[cfg(test)]
     pub fn from_toml(raw: &str) -> Result<Settings, ConfigError> {
-        let mut table: toml::Table =
+        let table: toml::Table =
             toml::from_str(raw).map_err(|error| ConfigError::Parse(error.to_string()))?;
+        Settings::from_table(table)
+    }
+
+    /// Checks a parsed file, or the file with the settings changed from
+    /// paapeOS over it (ADR 30): the same reading and the same rules.
+    pub fn from_table(mut table: toml::Table) -> Result<Settings, ConfigError> {
+        let policy: paapeos_core::settings::Policy = section(&mut table, "settings")?;
+        policy.validate().map_err(ConfigError::Invalid)?;
         let server: ServerSettings = section(&mut table, "server")?;
         let http: HttpSettings = section(&mut table, "http")?;
         let auth: AuthSettings = section(&mut table, "auth")?;
@@ -79,6 +90,7 @@ impl Settings {
             state,
             pool_kubernetes,
             uses_legacy_providers,
+            policy,
         })
     }
 }
@@ -346,6 +358,37 @@ mod tests {
     }
 
     #[test]
+    fn the_commented_settings_and_interface_of_the_example_are_valid() {
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [settings]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| {
+                let line = line.trim_start_matches('#').trim_start();
+                // Comments after a value are the file's own.
+                let line = line.split("   #").next().unwrap_or(line);
+                format!("{line}\n")
+            })
+            .collect();
+        let interface: String = example
+            .lines()
+            .skip_while(|line| *line != "# [interface]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
+            .collect();
+        let settings = Settings::from_toml(&format!("{block}{interface}")).expect(
+            "the commented [settings] and [interface] of config.example.toml must stay valid",
+        );
+        assert!(settings.policy.enabled);
+        assert!(settings.policy.files_dir.is_some());
+        assert!(settings.config.interface.hidden("ml"));
+        assert!(Settings::from_toml("[settings]\nfiles_dir = \"relative\"\n").is_err());
+        assert!(Settings::from_toml("[settings]\nwrite = true\n").is_err());
+        assert!(Settings::from_toml("[interface]\ntheme = \"neon\"\n").is_err());
+    }
+
+    #[test]
     fn the_commented_comms_of_the_example_is_valid() {
         let example = include_str!("../../../config.example.toml");
         let block: String = example
@@ -365,9 +408,12 @@ mod tests {
     fn updates_are_off_unless_asked_for_and_the_commented_example_is_valid() {
         let defaults = Settings::from_toml("").unwrap();
         assert!(!defaults.config.updates.enabled && !defaults.config.updates.apply);
-        assert!(Settings::from_toml("[updates]
+        assert!(Settings::from_toml(
+            "[updates]
 apply = true
-").is_err());
+"
+        )
+        .is_err());
         let example = include_str!("../../../config.example.toml");
         let block: String = example
             .lines()

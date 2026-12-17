@@ -27,6 +27,7 @@
 
 pub mod catalog;
 pub mod operations;
+mod settings_calls;
 mod tagging;
 #[cfg(test)]
 mod tests;
@@ -297,14 +298,17 @@ fn check(
                 .as_str()
                 .is_some_and(|text| param.choices.iter().any(|choice| choice == text)),
             ParamKind::Object => {
-                let wanted = param
-                    .schema
-                    .as_ref()
-                    .and_then(|schema| schema.get("type"))
-                    .and_then(Value::as_str);
-                match wanted {
-                    Some("array") => value.is_array(),
-                    Some("number") => value.is_number(),
+                let is = |wanted: &str| match wanted {
+                    "array" => value.is_array(),
+                    "number" => value.is_number(),
+                    "string" => value.is_string(),
+                    _ => value.is_object(),
+                };
+                // One type, or a list of them (a value that may be given
+                // as a list or as lines of text).
+                match param.schema.as_ref().and_then(|schema| schema.get("type")) {
+                    Some(Value::String(wanted)) => is(wanted),
+                    Some(Value::Array(types)) => types.iter().filter_map(Value::as_str).any(is),
                     _ => value.is_object(),
                 }
             }
@@ -854,6 +858,12 @@ impl Service {
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
             }
+            id if id.starts_with("settings_") => {
+                self.run_settings_call(actor, id, &arguments).await
+            }
+            PEOPLE_END_SESSION | PEOPLE_REVOKE => {
+                self.run_people(actor, &spec.id, &arguments).await
+            }
             other => Err(ErrorBody::new(
                 ErrorKind::UnknownAction,
                 format!("this server offers no action \"{other}\""),
@@ -1094,6 +1104,7 @@ impl Service {
         arguments: Map<String, Value>,
     ) -> Result<DryRun, ErrorBody> {
         match spec.id.as_str() {
+            id if id.starts_with("settings_") => self.settings_dry_run(actor, id, &arguments).await,
             RESTART => {
                 let restart: RestartArguments = read(&arguments)?;
                 let (kind, workload) = restart.parts()?;

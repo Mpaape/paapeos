@@ -30,6 +30,7 @@ pub mod messages;
 pub mod network;
 pub mod personal;
 pub mod pool;
+pub mod settings;
 pub mod studio;
 pub mod study;
 pub mod updates;

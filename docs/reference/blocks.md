@@ -20,7 +20,8 @@ front end draws it. Why the contract exists is in
 > `create_enrolment`, `submit_task`, `cancel_task`, `retry_task` and
 > `drain_machine`. The machine pool's page is built from them. Later, the
 > `secret` block, the commands `network` and `network_form` and the places
-> `network_filter`, `network_access` and `network_firewall` (ADR 28).
+> `network_filter`, `network_access` and `network_firewall` (ADR 28), and
+> `settings` (ADR 30).
 
 ## Where screens come from
 
@@ -577,6 +578,7 @@ never writes a route.
 | `network_filter` | `source: String` | One DNS filter: what it blocks most, its local records, its lists, its leases, and forms for operators. | `/network/filters/{source}` |
 | `network_access` | `source: String` | One way in from outside: whether it can work, its devices, and the enrol form for operators. | `/network/access/{source}` |
 | `network_firewall` | `source: String` | One firewall, read only: what is open to the outside, its certificates, zones, rules, forwards and leases. | `/network/firewalls/{source}` |
+| `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `interface` or `history`; `item` is a service's id, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
 
 ```json
 [

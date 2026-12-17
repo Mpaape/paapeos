@@ -15,6 +15,11 @@ comments, and a test parses it, so it always matches this page.
 - **Addresses** (`url` keys) start with `http://` or `https://`.
 - **Secrets never go in the file.** Keys ending in `_file` name a file whose
   content is the secret; API tokens are stored as SHA-256 hashes.
+- **Some keys can also be changed from paapeOS itself** (the settings
+  screens, `paapeos settings`, the action catalog). paapeOS never writes
+  this file: what is changed there is kept in the `[state]` store and laid
+  over the file, through the same checks as `--check`. See
+  [Settings changed here](#settings-changed-here).
 - The file is split between the layers that read it
   ([architecture](../explanation/architecture.md)): `[server]` and `[auth]`
   are read by the web interface, `[http]` by the adapters, `[state]` by the
@@ -33,6 +38,8 @@ comments, and a test parses it, so it always matches this page.
 | [`[[inventory]]`](#inventory) | `paapeos-core` | Machines and devices, as you describe them |
 | [`[network]`](#network) | `paapeos-core` | DNS servers to compare |
 | [`[context]`](#context) | `paapeos-core` | Notes for the context document for agents |
+| [`[interface]`](#interface) | `paapeos-core` | The default theme, the sections' order and visibility |
+| [`[settings]`](#settings) | `paaped` | What may be changed from paapeOS itself |
 | [`[providers]`](#providers-deprecated) | `paapeos-providers` | Deprecated; read as `[[services]]` |
 
 ## `[server]`
@@ -614,6 +621,72 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `notes_file` | path | none | A Markdown file put first in the context for agents: house rules, how access works, known limits. Read on every request. Readable by anyone in open mode. |
+
+## `[interface]`
+
+What every interface starts from ([ADR 30](../adr/0030-settings.md)). A
+person's own language and theme still win for them.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `theme` | string | `"auto"` | The default theme: `auto` (light or dark, as the reader's system says), or a built-in theme of the shell (`light`, `dark`, `cyberpunk`, ...). |
+| `sections.<id>.order` | integer | the section's | Its place in the navigation, instead of its declared `order` (0 to 100000). |
+| `sections.<id>.hidden` | boolean | `false` | Left out of the navigation and the shell's home; its address still answers, to whom it is shown. `overview` cannot be hidden. |
+
+`<id>` is a built-in section's id or one of `[[sections]]`.
+
+## `[settings]`
+
+What may be changed from paapeOS itself ([ADR 30](../adr/0030-settings.md)).
+Only in this file: nothing changed from paapeOS can change it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `true` | Whether the settings changed from paapeOS are read and new changes taken. Off, the server runs on the file alone and the settings screens only read. |
+| `files_dir` | path | none | An absolute directory: a `token_file` or a `*_file` option set from paapeOS may name a file inside it. Unset, only the reference this file already gives the same service may be given again. |
+| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. |
+
+## Settings changed here
+
+These keys can be changed from paapeOS (the settings screens, `paapeos
+settings`, `POST /api/v1/actions/settings_*`, MCP). The change is kept in
+the `[state]` store, never in this file, and wins over it:
+
+| Key | What wins |
+|---|---|
+| `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
+| `network.resolvers`, `network.names` | The whole list. |
+| `server.default_lang`, `server.shell` | The value. |
+| `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
+
+Everything else stays in this file only: `[auth]`, `[state]`, `[http]`,
+`[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
+`[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
+`[network] remote_access` and `query_log`, `[[inventory]]`, `[[apps]]`,
+`[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
+
+- Every value says where it comes from: **default**, **file** or **changed
+  here**; "Back to the file's value" (`settings_reset`) forgets a change.
+- A change is checked as a whole (the file and every change together, as
+  `--check` checks the file), compared with the version the caller read
+  (`conflict` when someone saved meanwhile), audited as `settings.change`
+  with the old and the new value, and applied at once. The last 100
+  versions are kept; `settings_restore` goes back to one.
+- Changing the `url` or the `adapter` of a service that has a `token_file`
+  (or a `*_file` option) is refused unless the same change gives the file
+  again. A `kubernetes` service given a `url` here must give its own
+  `token_file`. A secret is never written: an option named `password`,
+  `token`, `secret`, `key` or `api_key` is refused.
+- `--check` checks this file alone. When the file and the changes made here
+  no longer fit together at start (a service they change left the file),
+  the server starts on the file alone, logs why, and the settings screens
+  say so. `paaped --ignore-settings` starts on the file alone on purpose;
+  `paaped settings reset`, with the server stopped, forgets every change
+  and keeps the history.
+- Installed apps learn of a service added or removed here at the next
+  restart; everything else applies at once.
+
+See [change settings from paapeOS](../how-to/change-settings-from-paapeos.md).
 
 ## `[providers]` (deprecated)
 

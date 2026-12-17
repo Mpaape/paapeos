@@ -210,7 +210,12 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             .get(id)
             .is_some_and(|section| section.shown_to(src.caller))
     };
-    for section in src.sections.all() {
+    for section in src
+        .sections
+        .all()
+        .iter()
+        .filter(|s| !src.sections.is_hidden(s.id.as_str()))
+    {
         if !section.shown_to(src.caller) {
             continue;
         }

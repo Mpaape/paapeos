@@ -2363,6 +2363,46 @@
       "description": "The id of a section, such as `media` or `finance`. Always a\n[slug](is_slug).",
       "type": "string"
     },
+    "SettingsPart": {
+      "description": "One part of the settings screens.",
+      "oneOf": [
+        {
+          "const": "services",
+          "description": "The service registry.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "The DNS servers and names compared, and the network services.",
+          "type": "string"
+        },
+        {
+          "const": "certificates",
+          "description": "The certificates watched and the extra certificate authorities.",
+          "type": "string"
+        },
+        {
+          "const": "people",
+          "description": "Who signs in: sessions, devices, credentials.",
+          "type": "string"
+        },
+        {
+          "const": "interface",
+          "description": "What every interface starts from.",
+          "type": "string"
+        },
+        {
+          "const": "history",
+          "description": "The versions saved, to go back to one.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A part this build does not know, sent by a newer server.",
+          "type": "string"
+        }
+      ]
+    },
     "Severity": {
       "description": "How serious an event is.",
       "oneOf": [
@@ -2613,6 +2653,31 @@
           "required": [
             "kind",
             "item"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A part of the settings (ADR 30), or one item of it (a service by\nid, or `new:<adapter>` for the form that adds one).",
+          "properties": {
+            "item": {
+              "description": "The item, when the place is one item of the part.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "settings",
+              "type": "string"
+            },
+            "part": {
+              "$ref": "#/$defs/SettingsPart",
+              "description": "The part."
+            }
+          },
+          "required": [
+            "kind",
+            "part"
           ],
           "type": "object"
         },

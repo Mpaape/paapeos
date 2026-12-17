@@ -883,7 +883,7 @@
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
   setTimeout(fromHash, 0);
   addEventListener('hashchange', fromHash);
-  S.window = { show, screen, paint, closeWin, W, focusWin, makeWin };
+  S.window = { show, screen, paint, closeWin, W, focusWin, makeWin, openPlace };
   S.dockMark = dockMark;
   /* the dock: an open app's icon brings its window back */
   $('#dock').addEventListener('click', e => {
@@ -961,7 +961,9 @@
       const head = root.querySelector(`[data-pane="${name}"] .h1`);
       if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
     };
-    root.querySelectorAll('.sb').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
+    root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
+    // The server's settings: each part is a place it draws, in this window.
+    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => S.window.openPlace({ kind: 'settings', part: b.dataset.place }, win)));
     const app = root.querySelector('[data-pane="appearance"]');
     app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
     app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.accent = p.accent === b.dataset.accent ? null : b.dataset.accent; })) sync(root); }));

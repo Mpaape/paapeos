@@ -18,6 +18,7 @@ pub(crate) mod pages;
 pub(crate) mod personal;
 pub(crate) mod pool;
 pub(crate) mod session;
+pub(crate) mod settings_pages;
 pub(crate) mod sso;
 pub(crate) mod studio;
 pub(crate) mod study;
