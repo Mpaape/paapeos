@@ -1,0 +1,220 @@
+//! What the server builds once, and what it builds again whenever settings
+//! change (ADR 30).
+//!
+//! [`Runtime`] holds what lives as long as the process: the stores, the
+//! authentication, the event bus and the notification centre, the app
+//! platform, the communications layer and the machine pool. None of them
+//! can be changed from paapeOS, so they are built at start from the file.
+//!
+//! [`Runtime::assemble`] builds the rest from a checked configuration: the
+//! service registry and its adapters, the use cases over them, the sections
+//! and the web state. It runs at start, and again for every save of the
+//! settings ([`Applier`]); the new state is swapped in under the router
+//! only once all of it was built.
+
+use crate::settings::Settings;
+use paapeos_app::apps::Apps;
+use paapeos_app::comms::Comms;
+use paapeos_app::events::Notifier;
+use paapeos_app::pool::Pool;
+use paapeos_app::settings::{Apply, Prepared, Probe};
+use paapeos_app::Service;
+use paapeos_core::async_trait;
+use paapeos_core::model::Health;
+use paapeos_core::ports::{AuditLog, HealthHistory, StateStore};
+use paapeos_core::presentation::i18n::I18n;
+use paapeos_core::sections::SectionCatalog;
+use paapeos_providers::http::HttpSettings;
+use paapeos_providers::registry;
+use paapeos_store::StateSettings;
+use paapeos_web::auth::Auth;
+use paapeos_web::{AppState, Live};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
+
+/// What the server keeps for as long as it runs.
+pub(crate) struct Runtime {
+    /// `[http]`, as read at start.
+    pub http: HttpSettings,
+    /// `[state]`, as read at start.
+    pub state_settings: StateSettings,
+    /// The time limit of every call to a service.
+    pub limit: Duration,
+    /// The key-value store.
+    pub state: Arc<dyn StateStore>,
+    /// The audit log, stamped with each request's front end.
+    pub audit: Arc<dyn AuditLog>,
+    /// The health history.
+    pub history: Arc<dyn HealthHistory>,
+    /// Study decks and cards.
+    pub study: Arc<dyn paapeos_core::study::StudyStore>,
+    /// Tokens, sessions and credentials.
+    pub auth: Auth,
+    /// The notification centre and its bus.
+    pub notifier: Arc<Notifier>,
+    /// Installed apps.
+    pub apps: Arc<Apps>,
+    /// The communications layer, when on.
+    pub comms: Option<Arc<Comms>>,
+    /// The machine pool, when on.
+    pub pool: Option<Arc<Pool>>,
+    /// Whether installed apps are on: they learn of services at start.
+    pub app_platform: bool,
+    /// The settings' use cases, once built.
+    pub settings: OnceLock<Arc<paapeos_app::settings::Settings>>,
+    /// The router's handle, once it serves.
+    pub live: OnceLock<Live>,
+    /// The service the router serves now.
+    pub current: RwLock<Option<Arc<Service>>>,
+}
+
+impl Runtime {
+    /// The service the router serves now.
+    pub fn service(&self) -> Option<Arc<Service>> {
+        self.current.read().ok().and_then(|current| current.clone())
+    }
+
+    /// Builds the web state for `settings`: the registry and every adapter,
+    /// the use cases, the sections. Nothing is served yet.
+    pub fn assemble(&self, settings: &Settings) -> Result<AppState, String> {
+        let config = &settings.config;
+        let (providers, services) = registry::build(&config.services, &self.http)?;
+        let studio = crate::studio_settings(config, &services)?;
+        let sections = SectionCatalog::new(config.sections.clone())
+            .map_err(|error| format!("[[sections]]: {error}"))?
+            .laid_out(&config.interface);
+        let mut service = Service::new(providers, crate::declared_apps(config), self.limit)
+            .with_agents(config.agents.clone())
+            .with_network(config.network.clone())
+            .with_services(services)
+            .with_actions(config.actions.clone())
+            .with_home(config.home.clone())
+            .with_study(self.study.clone())
+            .with_audit(self.audit.clone())
+            .with_history(self.history.clone(), self.state_settings.retention())
+            .with_shell(Arc::new(paapeos_app::shell::Shell::new(self.state.clone())))
+            .with_studio(studio)
+            .with_notifier(self.notifier.clone())
+            .with_apps(self.apps.clone())
+            .with_people(Arc::new(self.auth.clone()))
+            .with_interface(config.interface.clone())
+            .with_sections(sections.clone())
+            .with_certificates(Arc::new(paapeos_providers::certificates::Watch::new(
+                &self.http,
+            )));
+        if let Some(comms) = &self.comms {
+            service = service.with_comms(comms.clone());
+        }
+        if let Some(pool) = &self.pool {
+            service = service.with_pool(pool.clone());
+        }
+        if let Some(use_cases) = self.settings.get() {
+            service = service.with_settings(use_cases.clone());
+        }
+        if let Some(previous) = self.service() {
+            service = service.carried_from(&previous);
+        }
+        Ok(AppState {
+            service: Arc::new(service),
+            adapters: registry::adapters(),
+            i18n: I18n::load().map_err(|error| error.to_string())?,
+            sections,
+            config: config.clone(),
+            server: settings.server.clone(),
+            auth: self.auth.clone(),
+            version: env!("CARGO_PKG_VERSION"),
+        })
+    }
+
+    /// Serves `state` from now on.
+    pub fn serve(&self, state: AppState) {
+        if let Ok(mut current) = self.current.write() {
+            *current = Some(state.service.clone());
+        }
+        if let Some(live) = self.live.get() {
+            live.replace(state);
+        }
+    }
+}
+
+/// The settings' way to the composition root.
+pub(crate) struct Applier(pub Arc<Runtime>);
+
+struct Ready {
+    runtime: Arc<Runtime>,
+    state: AppState,
+    notes: Vec<String>,
+}
+
+impl Prepared for Ready {
+    fn notes(&self) -> Vec<String> {
+        self.notes.clone()
+    }
+
+    fn swap(self: Box<Self>) {
+        self.runtime.serve(self.state);
+    }
+}
+
+fn service_ids(config: &paapeos_core::config::Config) -> Vec<String> {
+    config.services.iter().map(|s| s.id.clone()).collect()
+}
+
+#[async_trait]
+impl Apply for Applier {
+    async fn prepare(&self, merged: &toml::Table) -> Result<Box<dyn Prepared>, String> {
+        let settings = Settings::from_table(merged.clone()).map_err(|error| error.to_string())?;
+        let state = self.0.assemble(&settings)?;
+        let mut notes = Vec::new();
+        let before = self.0.service().map(|service| {
+            service
+                .registry()
+                .iter()
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>()
+        });
+        if self.0.app_platform && before.is_some_and(|ids| ids != service_ids(&settings.config)) {
+            notes.push(
+                "installed apps learn of a service added or removed here at the next restart"
+                    .to_string(),
+            );
+        }
+        Ok(Box::new(Ready {
+            runtime: self.0.clone(),
+            state,
+            notes,
+        }))
+    }
+
+    async fn probe(&self, merged: &toml::Table, id: &str) -> Result<Probe, String> {
+        let settings = Settings::from_table(merged.clone()).map_err(|error| error.to_string())?;
+        let entry: Vec<_> = settings
+            .config
+            .services
+            .iter()
+            .filter(|service| service.id == id)
+            .cloned()
+            .collect();
+        if entry.is_empty() {
+            return Err(format!("no service \"{id}\""));
+        }
+        let (providers, services) = registry::build(&entry, &self.0.http)?;
+        let service = Service::new(providers, Vec::new(), self.0.limit).with_services(services);
+        let status = service
+            .services()
+            .await
+            .into_iter()
+            .find(|status| status.service.id == id);
+        Ok(match status {
+            Some(status) => Probe {
+                detail: (status.health != Health::Up)
+                    .then(|| "it did not answer as expected".to_string()),
+                health: status.health,
+            },
+            None => Probe {
+                health: Health::Unknown,
+                detail: Some("this adapter has no way to tell".to_string()),
+            },
+        })
+    }
+}

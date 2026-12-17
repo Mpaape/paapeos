@@ -217,6 +217,37 @@ paapeos call restart_workload '{"source":"cluster","scope":"web","kind":"service
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
 
+### `paapeos settings [show|open|history|service|disable|enable|remove|network|interface|reset|restore]`
+
+The settings changed from paapeOS over the configuration file
+([ADR 30](../adr/0030-settings.md), [configuration](configuration.md#settings)).
+Reading needs a viewer's token; every change an operator's (an agent's
+credential only when `[settings] agents` names it). Each change reads the
+current version first and sends it, so a change someone made meanwhile is
+refused (`conflict`) instead of overwritten.
+
+```sh
+paapeos settings                                   # every value, its origin and the file's value
+paapeos settings open services wiki                # one part's screen, or one service
+paapeos settings service wiki --adapter web --url https://wiki.example.org --test
+paapeos settings service wiki --adapter web --url https://wiki.example.org
+paapeos settings service films --url http://192.0.2.21:32400 --token-file /srv/paapeos/plex.token
+paapeos settings disable films                     # enable takes it back; remove forgets one added here
+paapeos settings network --resolver "router 192.0.2.1" --resolver "filter 192.0.2.53"
+paapeos settings interface --lang pt --theme dark --shell on --hide ml --order media=5
+paapeos settings reset server.default_lang         # back to the file's value
+paapeos settings history
+paapeos settings restore 3
+```
+
+- `service` changes only the fields given. `--test` checks the whole
+  configuration, asks the service, and changes nothing. Changing `--url`
+  (or `--adapter`) of a service that has a credential file needs
+  `--token-file` again (`""` sends none); a file may only be one the
+  configuration already gives that service, or one inside `[settings]
+  files_dir`.
+- `remove` and `restore` ask first; `--yes` skips it.
+
 ### `paapeos actions [list|run|operation]`
 
 The [action catalog](api.md#action-catalog) of the server: every action it

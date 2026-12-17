@@ -1,0 +1,265 @@
+//! What `paapeos settings` does (ADR 30): reads the settings, and changes
+//! them through the action catalog, on top of the version it just read.
+//! Every rule is the server's.
+
+use crate::actions::{call, RunOptions};
+use crate::args::SettingsCommand;
+use crate::commands::Ctx;
+use crate::render;
+use crate::text::clean;
+use crate::CliError;
+use paapeos_client::Client;
+use paapeos_core::presentation::ui::Target;
+use paapeos_core::settings::SettingsPart;
+use serde_json::{json, Map, Value};
+
+/// Runs `paapeos settings`.
+///
+/// # Errors
+///
+/// Any [`CliError`].
+pub(crate) async fn run(
+    client: &Client,
+    command: Option<&SettingsCommand>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let command = command.unwrap_or(&SettingsCommand::Show);
+    let plain = RunOptions {
+        dry_run: false,
+        key: None,
+        yes: false,
+        wait: false,
+    };
+    let (id, arguments, options) = match command {
+        SettingsCommand::Show => return show(client, ctx).await,
+        SettingsCommand::History => return history(client, ctx).await,
+        SettingsCommand::Open { part, item } => {
+            let Some(part) = SettingsPart::from_slug(part) else {
+                return Err(CliError::Usage(format!(
+                    "{part}: one of services, network, certificates, people, interface, history"
+                )));
+            };
+            let opened = client
+                .open(&Target::Settings {
+                    part,
+                    item: item.clone(),
+                })
+                .await?;
+            if ctx.json {
+                return ctx.json_value(&crate::apps::json_of(&opened.screen));
+            }
+            return ctx.lines(&render::screen(&opened.screen));
+        }
+        SettingsCommand::Service {
+            id,
+            adapter,
+            name,
+            url,
+            token_file,
+            runs_on,
+            category,
+            health_path,
+            options,
+            test,
+        } => {
+            let mut fields = Map::new();
+            fields.insert("id".into(), json!(id));
+            for (key, value) in [
+                ("adapter", adapter),
+                ("name", name),
+                ("url", url),
+                ("token_file", token_file),
+                ("runs_on", runs_on),
+                ("category", category),
+                ("health_path", health_path),
+            ] {
+                if let Some(value) = value {
+                    fields.insert(key.into(), json!(value));
+                }
+            }
+            if !options.is_empty() {
+                let mut table = Map::new();
+                for pair in options {
+                    let Some((key, text)) = pair.split_once('=') else {
+                        return Err(CliError::Usage(format!("{pair}: write KEY=VALUE")));
+                    };
+                    let value = serde_json::from_str(text).unwrap_or_else(|_| json!(text));
+                    table.insert(key.to_string(), value);
+                }
+                fields.insert("options".into(), Value::Object(table));
+            }
+            (
+                "settings_service_set",
+                fields,
+                RunOptions {
+                    dry_run: *test,
+                    ..plain
+                },
+            )
+        }
+        SettingsCommand::Disable { id } | SettingsCommand::Enable { id } => {
+            let disabled = matches!(command, SettingsCommand::Disable { .. });
+            (
+                "settings_service_disable",
+                object(json!({ "id": id, "disabled": disabled })),
+                plain,
+            )
+        }
+        SettingsCommand::Remove { id, yes } => (
+            "settings_service_remove",
+            object(json!({ "id": id })),
+            RunOptions { yes: *yes, ..plain },
+        ),
+        SettingsCommand::Network { resolvers, names } => {
+            if resolvers.is_empty() && names.is_empty() {
+                return Err(CliError::Usage(
+                    "give --resolver \"NAME ADDRESS\" or --name NAME".into(),
+                ));
+            }
+            let mut fields = Map::new();
+            if !resolvers.is_empty() {
+                fields.insert("resolvers".into(), json!(resolvers.join("\n")));
+            }
+            if !names.is_empty() {
+                fields.insert("names".into(), json!(names));
+            }
+            ("settings_network_set", fields, plain)
+        }
+        SettingsCommand::Interface {
+            lang,
+            theme,
+            shell,
+            orders,
+            hide,
+            show,
+        } => {
+            let mut fields = Map::new();
+            if let Some(lang) = lang {
+                fields.insert("default_lang".into(), json!(lang));
+            }
+            if let Some(theme) = theme {
+                fields.insert("theme".into(), json!(theme));
+            }
+            if let Some(shell) = shell {
+                let on = match shell.as_str() {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => return Err(CliError::Usage("--shell takes on or off".into())),
+                };
+                fields.insert("shell".into(), json!(on));
+            }
+            let mut sections = Map::new();
+            for pair in orders {
+                let Some((id, order)) = pair.split_once('=') else {
+                    return Err(CliError::Usage(format!("{pair}: write ID=ORDER")));
+                };
+                let order: u32 = order
+                    .parse()
+                    .map_err(|_| CliError::Usage(format!("{pair}: ORDER is a whole number")))?;
+                layout(&mut sections, id, "order", json!(order));
+            }
+            for id in hide {
+                layout(&mut sections, id, "hidden", json!(true));
+            }
+            for id in show {
+                layout(&mut sections, id, "hidden", json!(false));
+            }
+            if !sections.is_empty() {
+                fields.insert("sections".into(), Value::Object(sections));
+            }
+            if fields.is_empty() {
+                return Err(CliError::Usage(
+                    "give --lang, --theme, --shell, --order, --hide or --show".into(),
+                ));
+            }
+            ("settings_interface_set", fields, plain)
+        }
+        SettingsCommand::Reset { key } => ("settings_reset", object(json!({ "key": key })), plain),
+        SettingsCommand::Restore { to, yes } => (
+            "settings_restore",
+            object(json!({ "to": to })),
+            RunOptions { yes: *yes, ..plain },
+        ),
+    };
+    let mut arguments = arguments;
+    arguments.insert("version".into(), json!(current_version(client).await?));
+    let json = Value::Object(arguments).to_string();
+    call(client, id, &[], Some(&json), &options, ctx).await
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    }
+}
+
+fn layout(sections: &mut Map<String, Value>, id: &str, field: &str, value: Value) {
+    if let Some(fields) = sections
+        .entry(id.to_string())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+    {
+        fields.insert(field.to_string(), value);
+    }
+}
+
+async fn current_version(client: &Client) -> Result<u64, CliError> {
+    let settings = client.get_json("api/v1/settings").await?;
+    Ok(settings["version"].as_u64().unwrap_or_default())
+}
+
+/// `paapeos settings show`.
+async fn show(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let settings = client.get_json("api/v1/settings").await?;
+    if ctx.json {
+        return ctx.json_value(&settings);
+    }
+    let text = |value: &Value| value.as_str().map_or_else(|| "–".to_string(), clean);
+    ctx.write(&format!(
+        "version {}{}",
+        settings["version"],
+        match settings["ignored"].as_str() {
+            Some(why) => format!(" · not applied: {}", clean(why)),
+            None => String::new(),
+        }
+    ))?;
+    for value in settings["values"].as_array().into_iter().flatten() {
+        let origin = value["origin"].as_str().unwrap_or("default");
+        let mut line = format!(
+            "{}  {}  [{origin}]",
+            text(&value["key"]),
+            text(&value["value"])
+        );
+        if origin == "here" && !value["file"].is_null() {
+            line = format!("{line}  file: {}", text(&value["file"]));
+        }
+        ctx.write(&line)?;
+    }
+    Ok(())
+}
+
+/// `paapeos settings history`.
+async fn history(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let history = client.get_json("api/v1/settings/history").await?;
+    if ctx.json {
+        return ctx.json_value(&history);
+    }
+    for version in history["versions"].as_array().into_iter().flatten() {
+        let keys: Vec<String> = version["keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(clean)
+            .collect();
+        ctx.write(&format!(
+            "{}  {}  {}  {}",
+            version["version"],
+            version["at"].as_str().map(clean).unwrap_or_default(),
+            version["by"].as_str().map(clean).unwrap_or_default(),
+            keys.join(", ")
+        ))?;
+    }
+    Ok(())
+}

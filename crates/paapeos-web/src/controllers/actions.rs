@@ -508,6 +508,33 @@ async fn call_from_screen(
     use paapeos_core::apps::ParamKind;
     let spec = state.service.action(action).await;
     let mut arguments = arguments;
+    let mut values = values;
+    // A form may ask to try the action first, changing nothing.
+    let dry_run = values.remove("dry_run").is_some_and(|text| text == "true");
+    // A form may give each key of an object parameter as a field of its
+    // own (`options.filter`): a JSON value, or else text.
+    let dotted: Vec<String> = values
+        .keys()
+        .filter(|name| name.contains('.'))
+        .cloned()
+        .collect();
+    for name in dotted {
+        let text = values.remove(&name).unwrap_or_default();
+        let Some((object, key)) = name.split_once('.') else {
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let value = serde_json::from_str(&text).unwrap_or_else(|_| json!(text));
+        if let Some(fields) = arguments
+            .entry(object.to_string())
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+        {
+            fields.insert(key.to_string(), value);
+        }
+    }
     for (name, text) in values {
         if arguments.contains_key(&name) {
             continue;
@@ -528,10 +555,7 @@ async fn call_from_screen(
         };
         arguments.insert(name, value);
     }
-    let request = CallRequest {
-        arguments,
-        dry_run: false,
-    };
+    let request = CallRequest { arguments, dry_run };
     let module = Module::Overview;
     match state
         .service
@@ -553,9 +577,15 @@ async fn call_from_screen(
             };
             Ran::Screen(status, notice(tx, module, tone, key, Some(detail)))
         }
-        Ok(Called::DryRun(_)) => Ran::Screen(
-            StatusCode::BAD_REQUEST,
-            notice(tx, module, Tone::Failed, "action.call_refused", None),
+        Ok(Called::DryRun(tried)) => Ran::Screen(
+            StatusCode::OK,
+            notice(
+                tx,
+                module,
+                Tone::Good,
+                "action.call_tried",
+                Some(tried.reason),
+            ),
         ),
         Err(CallError { body, .. }) => {
             let status = StatusCode::from_u16(body.kind.status())

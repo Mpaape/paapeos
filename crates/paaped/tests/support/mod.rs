@@ -297,6 +297,12 @@ max_disk_bytes = 1099511627776
 
     /// Starts the server process and waits until it answers.
     async fn boot(&mut self) {
+        self.boot_with(&[]).await;
+    }
+
+    /// Starts the server process with more arguments, and waits until it
+    /// answers.
+    pub async fn boot_with(&mut self, arguments: &[&str]) {
         assert!(self.server.is_none(), "the server already runs");
         self.starts += 1;
         let log =
@@ -305,6 +311,7 @@ max_disk_bytes = 1099511627776
         let child = Command::new(env!("CARGO_BIN_EXE_paaped"))
             .arg("--config")
             .arg(&self.config)
+            .args(arguments)
             .env("RUST_LOG", "info")
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())

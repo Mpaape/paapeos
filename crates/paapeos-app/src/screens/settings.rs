@@ -1,0 +1,1378 @@
+//! The settings screens (ADR 30): Services, Network, Certificates, People,
+//! Interface and History, each a list first and one item in detail. Every
+//! button and form is an action of the catalog that carries the version
+//! the screen was built from, so a save over a newer one is refused.
+
+use super::Texts;
+use crate::actions::catalog::{
+    PEOPLE_END_SESSION, PEOPLE_REVOKE, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK,
+    SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_SERVICE,
+};
+use crate::people::WaysIn;
+use paapeos_core::config::ServiceEntry;
+use paapeos_core::credentials::CredentialRecord;
+use paapeos_core::model::{time, Health, Module, Role};
+use paapeos_core::presentation::i18n::{Lang, TextKey};
+use paapeos_core::presentation::ui::{
+    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+};
+use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
+use paapeos_core::session::SessionRecord;
+use paapeos_core::settings::{credential_files, view, Origin, Overlay, SettingsPart, Version};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+/// What every settings screen is built from.
+pub struct Basis<'a> {
+    /// The file, as read at start.
+    pub file: &'a toml::Table,
+    /// What runs.
+    pub merged: &'a toml::Table,
+    /// The version current now.
+    pub current: &'a Version,
+    /// Why the overlay is not what runs, when it is not.
+    pub ignored: Option<&'a str>,
+    /// `[settings] enabled`.
+    pub enabled: bool,
+}
+
+impl Basis<'_> {
+    fn overlay(&self) -> &Overlay {
+        &self.current.overlay
+    }
+
+    fn origin(&self, key: &str) -> Origin {
+        self.overlay().origin(self.file, key)
+    }
+}
+
+/// A place of the settings.
+fn place(part: SettingsPart, item: Option<&str>) -> Target {
+    Target::Settings {
+        part,
+        item: item.map(str::to_string),
+    }
+}
+
+fn open(text: impl Into<String>, part: SettingsPart, item: Option<&str>) -> Cell {
+    Cell::Open {
+        text: text.into(),
+        target: place(part, item),
+    }
+}
+
+fn call(id: &str, version: u64, extra: Value) -> Command {
+    let mut arguments = Map::new();
+    arguments.insert("version".into(), json!(version));
+    if let Value::Object(more) = extra {
+        arguments.extend(more);
+    }
+    Command::Call {
+        action: id.to_string(),
+        arguments,
+    }
+}
+
+fn button(label: String, command: Command) -> Cell {
+    Cell::Command { label, command }
+}
+
+fn text_field(name: &str, label: String, value: String, hint: Option<String>) -> Field {
+    Field {
+        value,
+        hint,
+        ..Field::new(name, label, FieldKind::Text)
+    }
+}
+
+/// The choice every form ends with: try first (the default), or save.
+fn test_or_save(tx: &Texts<'_>) -> Field {
+    Field {
+        required: true,
+        ..Field::new(
+            "dry_run",
+            tx.t("settings.then"),
+            FieldKind::Choice {
+                options: vec![
+                    Choice::new("true", tx.t("settings.then_test")),
+                    Choice::new("false", tx.t("settings.then_save")),
+                ],
+            },
+        )
+    }
+}
+
+fn origin_text(tx: &Texts<'_>, basis: &Basis<'_>, key: &str) -> String {
+    match basis.origin(key) {
+        Origin::Here if view(basis.file).contains_key(key) => {
+            tx.t("settings.origin.here_over_file")
+        }
+        origin => tx.t(&format!("settings.origin.{}", origin.slug())),
+    }
+}
+
+/// Who may change settings here: an operator, when changes are taken.
+fn may_change(tx: &Texts<'_>, basis: &Basis<'_>) -> bool {
+    basis.enabled && tx.caller.is_some_and(|caller| caller.role.may_act())
+}
+
+/// What every part starts with: why the overlay is not applied, or that
+/// changes are off.
+fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    if let Some(why) = basis.ignored {
+        blocks.push(Block::Notice {
+            title: tx.t("settings.ignored"),
+            tone: Tone::Failed,
+            text: tx.t("settings.ignored_text"),
+            detail: Some(why.to_string()),
+            code: Some("paaped settings reset".into()),
+        });
+    } else if !basis.enabled {
+        blocks.push(Block::Notice {
+            title: tx.t("settings.read_only"),
+            tone: Tone::NotConfigured,
+            text: tx.t("settings.read_only_text"),
+            detail: None,
+            code: Some("[settings]\nenabled = true".into()),
+        });
+    }
+    blocks
+}
+
+/// The keys changed here whose name starts with one of `prefixes`, with
+/// their file's value and the button back to it.
+fn changed_here(tx: &Texts<'_>, basis: &Basis<'_>, prefixes: &[&str]) -> Option<Block> {
+    let now = view(basis.merged);
+    let file = view(basis.file);
+    let keys: Vec<String> = basis
+        .overlay()
+        .keys()
+        .into_iter()
+        .filter(|key| prefixes.iter().any(|prefix| key.starts_with(prefix)))
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    let may = may_change(tx, basis);
+    let rows = keys
+        .iter()
+        .map(|key| {
+            let mut row = vec![
+                Cell::code(key.clone()),
+                now.get(key).map_or_else(
+                    || Cell::text(tx.t("settings.left_out")),
+                    |v| Cell::code(v.clone()),
+                ),
+                file.get(key).map_or_else(
+                    || Cell::text(tx.t("settings.origin.default")),
+                    |v| Cell::code(v.clone()),
+                ),
+            ];
+            if may {
+                row.push(button(
+                    tx.t("settings.back_to_file"),
+                    call(SETTINGS_RESET, basis.current.version, json!({ "key": key })),
+                ));
+            }
+            row
+        })
+        .collect();
+    let mut columns = vec![
+        Column::text(tx.t("settings.key")),
+        Column::text(tx.t("settings.value_now")),
+        Column::text(tx.t("settings.value_file")),
+    ];
+    if may {
+        columns.push(Column::text(String::new()));
+    }
+    Some(Block::Table {
+        title: tx.t("settings.changed_here"),
+        note: Some(tx.t("settings.changed_here_note")),
+        columns,
+        rows,
+    })
+}
+
+fn screen(
+    tx: &Texts<'_>,
+    module: Module,
+    part: Option<SettingsPart>,
+    blocks: Vec<Block>,
+) -> Screen {
+    let title = match part {
+        Some(part) => format!(
+            "{} · {}",
+            tx.t("settings.title"),
+            tx.t(&format!("settings.part.{}", part.slug()))
+        ),
+        None => tx.t("settings.title"),
+    };
+    Screen {
+        module,
+        title,
+        blocks,
+    }
+}
+
+/// The settings' first page: one line per part.
+#[must_use]
+pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
+    let mut blocks = header(tx, basis);
+    let rows = SettingsPart::ALL
+        .iter()
+        .map(|part| {
+            vec![
+                open(tx.t(&format!("settings.part.{}", part.slug())), *part, None),
+                Cell::text(tx.t(&format!("settings.part_about.{}", part.slug()))),
+            ]
+        })
+        .collect();
+    blocks.push(Block::Table {
+        title: tx.t("settings.title"),
+        note: Some(tx.t("settings.about")),
+        columns: vec![Column::text(String::new()), Column::text(String::new())],
+        rows,
+    });
+    screen(tx, Module::Overview, None, blocks)
+}
+
+/// A page the caller may not open, or that is not there.
+#[must_use]
+pub fn refused(tx: &Texts<'_>, key: &str) -> Screen {
+    screen(
+        tx,
+        Module::Overview,
+        None,
+        vec![Block::Notice {
+            title: tx.t("settings.title"),
+            tone: Tone::Failed,
+            text: tx.t(key),
+            detail: None,
+            code: None,
+        }],
+    )
+}
+
+/// One service as the Services list shows it.
+pub struct ServiceRow {
+    /// Its entry: from the file, or from here.
+    pub entry: ServiceEntry,
+    /// Its health now; `None` when it is disabled.
+    pub health: Option<Health>,
+}
+
+/// The services: each with its state and origin; the adapters to add one
+/// from; what was changed here.
+#[must_use]
+pub fn services(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    rows: &[ServiceRow],
+    adapters: &[AdapterInfo],
+) -> Screen {
+    let mut blocks = header(tx, basis);
+    let table = rows
+        .iter()
+        .map(|row| {
+            let key = paapeos_core::settings::service_key(&row.entry.id);
+            vec![
+                open(
+                    row.entry.display_name(),
+                    SettingsPart::Services,
+                    Some(&row.entry.id),
+                ),
+                Cell::code(row.entry.adapter.clone()),
+                Cell::optional(row.entry.url.as_deref()),
+                match row.health {
+                    Some(health) => tx.status_cell(health),
+                    None => Cell::Status {
+                        health: Health::Unknown,
+                        label: tx.t("settings.disabled"),
+                    },
+                },
+                Cell::text(origin_text(tx, basis, &key)),
+            ]
+        })
+        .collect::<Vec<_>>();
+    if table.is_empty() {
+        blocks.push(tx.empty(tx.t("settings.part.services")));
+    } else {
+        blocks.push(Block::Table {
+            title: tx.t("settings.part.services"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("settings.name")),
+                Column::text(tx.t("settings.adapter")),
+                Column::text(tx.t("settings.address")),
+                Column::text(tx.t("settings.state")),
+                Column::text(tx.t("settings.origin")),
+            ],
+            rows: table,
+        });
+    }
+    if may_change(tx, basis) {
+        blocks.push(Block::Table {
+            title: tx.t("settings.add_service"),
+            note: Some(tx.t("settings.add_service_note")),
+            columns: vec![
+                Column::text(tx.t("settings.adapter")),
+                Column::text(String::new()),
+            ],
+            rows: adapters
+                .iter()
+                .map(|adapter| {
+                    vec![
+                        open(
+                            adapter.name.clone(),
+                            SettingsPart::Services,
+                            Some(&format!("new:{}", adapter.name)),
+                        ),
+                        Cell::text(tx.adapter_summary(adapter)),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    blocks.extend(changed_here(tx, basis, &["services."]));
+    screen(tx, Module::Services, Some(SettingsPart::Services), blocks)
+}
+
+fn option_text(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(text) => text.clone(),
+        other => serde_json::to_string(other).unwrap_or_else(|_| other.to_string()),
+    }
+}
+
+/// The fields of a service's form, from its adapter's own spec: only
+/// what the adapter reads. A credential file is never filled in.
+fn service_fields(
+    tx: &Texts<'_>,
+    adapter: &AdapterInfo,
+    entry: Option<&ServiceEntry>,
+) -> Vec<Field> {
+    let value = |text: Option<&String>| text.cloned().unwrap_or_default();
+    let mut fields = Vec::new();
+    if entry.is_none() {
+        fields.push(Field {
+            required: true,
+            hint: Some(tx.t("settings.id_hint")),
+            ..Field::new("id", tx.t("settings.id"), FieldKind::Text)
+        });
+    }
+    fields.push(text_field(
+        "name",
+        tx.t("settings.name"),
+        value(entry.and_then(|e| e.name.as_ref())),
+        None,
+    ));
+    fields.push(Field {
+        required: adapter.needs_url && entry.is_none(),
+        ..text_field(
+            "url",
+            tx.t("settings.address"),
+            value(entry.and_then(|e| e.url.as_ref())),
+            Some(tx.t("settings.address_hint")),
+        )
+    });
+    if adapter.token != TokenUse::None {
+        let current = entry
+            .and_then(|e| e.token_file.as_ref())
+            .map(|p| p.display().to_string());
+        fields.push(Field {
+            required: adapter.token == TokenUse::Required && entry.is_none(),
+            ..text_field(
+                "token_file",
+                tx.t("settings.token_file"),
+                String::new(),
+                Some(match current {
+                    Some(path) => format!("{} {path}", tx.t("settings.token_file_hint_now")),
+                    None => tx.t("settings.token_file_hint"),
+                }),
+            )
+        });
+    }
+    fields.push(text_field(
+        "runs_on",
+        tx.t("settings.runs_on"),
+        value(entry.and_then(|e| e.runs_on.as_ref())),
+        None,
+    ));
+    fields.push(text_field(
+        "category",
+        tx.t("settings.category"),
+        value(entry.and_then(|e| e.category.as_ref())),
+        Some(tx.t("settings.category_hint")),
+    ));
+    fields.push(text_field(
+        "health_path",
+        tx.t("settings.health_path"),
+        value(entry.and_then(|e| e.health_path.as_ref())),
+        None,
+    ));
+    for option in &adapter.options {
+        let now = entry
+            .and_then(|e| e.options.get(option))
+            .filter(|_| !option.ends_with("_file"))
+            .map(option_text)
+            .unwrap_or_default();
+        fields.push(Field {
+            group: Some(tx.t("settings.options")),
+            ..text_field(&format!("options.{option}"), option.clone(), now, None)
+        });
+    }
+    fields.push(test_or_save(tx));
+    fields
+}
+
+/// The form that adds a service of `adapter`.
+#[must_use]
+pub fn new_service(tx: &Texts<'_>, basis: &Basis<'_>, adapter: &AdapterInfo) -> Screen {
+    let mut blocks = header(tx, basis);
+    blocks.push(Block::Form {
+        title: format!("{} · {}", tx.t("settings.add_service"), adapter.name),
+        note: Some(tx.adapter_summary(adapter)),
+        command: call(
+            SETTINGS_SERVICE,
+            basis.current.version,
+            json!({ "adapter": adapter.name }),
+        ),
+        fields: service_fields(tx, adapter, None),
+        submit: tx.t("settings.go"),
+        error: None,
+    });
+    screen(tx, Module::Services, Some(SettingsPart::Services), blocks)
+}
+
+/// One service: what it is and where each value comes from, its form, and
+/// what can be done to it.
+#[must_use]
+pub fn service(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    row: &ServiceRow,
+    adapter: Option<&AdapterInfo>,
+    in_file: bool,
+) -> Screen {
+    let entry = &row.entry;
+    let key = paapeos_core::settings::service_key(&entry.id);
+    let mut blocks = header(tx, basis);
+    let mut facts = vec![
+        Fact {
+            value: match row.health {
+                Some(health) => tx.t(health.text_key()),
+                None => tx.t("settings.disabled"),
+            },
+            label: tx.t("settings.state"),
+        },
+        Fact {
+            value: origin_text(tx, basis, &key),
+            label: tx.t("settings.origin"),
+        },
+    ];
+    facts.push(Fact {
+        value: entry.adapter.clone(),
+        label: tx.t("settings.adapter"),
+    });
+    blocks.push(Block::Hero {
+        eyebrow: tx.t("settings.part.services"),
+        headline: entry.display_name().to_string(),
+        health: row.health.unwrap_or(Health::Unknown),
+        facts,
+    });
+    let mut details = vec![
+        vec![
+            Cell::text(tx.t("settings.id")),
+            Cell::code(entry.id.clone()),
+        ],
+        vec![
+            Cell::text(tx.t("settings.address")),
+            Cell::optional(entry.url.as_deref()),
+        ],
+    ];
+    for (field, path) in credential_files(entry) {
+        details.push(vec![
+            Cell::text(field),
+            Cell::code(path.display().to_string()),
+        ]);
+    }
+    for (label, value) in [
+        (tx.t("settings.runs_on"), entry.runs_on.as_deref()),
+        (tx.t("settings.category"), entry.category.as_deref()),
+        (tx.t("settings.health_path"), entry.health_path.as_deref()),
+    ] {
+        if let Some(value) = value {
+            details.push(vec![Cell::text(label), Cell::text(value)]);
+        }
+    }
+    for (option, value) in &entry.options {
+        if !option.ends_with("_file") {
+            details.push(vec![
+                Cell::text(format!("options.{option}")),
+                Cell::code(option_text(value)),
+            ]);
+        }
+    }
+    blocks.push(Block::Table {
+        title: tx.t("settings.details"),
+        note: None,
+        columns: vec![Column::text(String::new()), Column::text(String::new())],
+        rows: details,
+    });
+    if may_change(tx, basis) {
+        let version = basis.current.version;
+        let mut acts = vec![if row.health.is_some() {
+            button(
+                tx.t("settings.disable"),
+                call(
+                    SETTINGS_DISABLE,
+                    version,
+                    json!({ "id": entry.id, "disabled": true }),
+                ),
+            )
+        } else {
+            button(
+                tx.t("settings.enable"),
+                call(
+                    SETTINGS_DISABLE,
+                    version,
+                    json!({ "id": entry.id, "disabled": false }),
+                ),
+            )
+        }];
+        if basis.overlay().sets(&key) && in_file {
+            acts.push(button(
+                tx.t("settings.back_to_file"),
+                call(SETTINGS_RESET, version, json!({ "key": key })),
+            ));
+        }
+        if !in_file {
+            acts.push(button(
+                tx.t("settings.remove"),
+                call(SETTINGS_REMOVE, version, json!({ "id": entry.id })),
+            ));
+        }
+        blocks.push(Block::Table {
+            title: tx.t("settings.actions"),
+            note: None,
+            columns: acts.iter().map(|_| Column::text(String::new())).collect(),
+            rows: vec![acts],
+        });
+        if let Some(adapter) = adapter {
+            blocks.push(Block::Form {
+                title: tx.t("settings.edit"),
+                note: Some(tx.t("settings.edit_note")),
+                command: call(SETTINGS_SERVICE, version, json!({ "id": entry.id })),
+                fields: service_fields(tx, adapter, Some(entry)),
+                submit: tx.t("settings.go"),
+                error: None,
+            });
+        }
+    }
+    screen(tx, Module::Services, Some(SettingsPart::Services), blocks)
+}
+
+/// A network service, as the Network part lists it.
+pub struct NetworkService {
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it is: a DNS filter, a way in, a firewall.
+    pub capability: Capability,
+}
+
+/// The DNS servers and names compared, their forms, and the network
+/// services.
+#[must_use]
+pub fn network(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    network: &paapeos_core::config::Network,
+    services: &[NetworkService],
+) -> Screen {
+    let mut blocks = header(tx, basis);
+    let may = may_change(tx, basis);
+    let version = basis.current.version;
+    let resolvers_note = Some(origin_text(tx, basis, "network.resolvers"));
+    if network.resolvers.is_empty() {
+        blocks.push(tx.empty(tx.t("settings.resolvers")));
+    } else {
+        blocks.push(Block::Table {
+            title: tx.t("settings.resolvers"),
+            note: resolvers_note,
+            columns: vec![
+                Column::text(tx.t("settings.name")),
+                Column::text(tx.t("settings.address")),
+            ],
+            rows: network
+                .resolvers
+                .iter()
+                .map(|r| vec![Cell::text(r.name.clone()), Cell::code(r.address.clone())])
+                .collect(),
+        });
+    }
+    blocks.push(Block::Table {
+        title: tx.t("settings.names"),
+        note: Some(origin_text(tx, basis, "network.names")),
+        columns: vec![Column::text(tx.t("settings.name"))],
+        rows: network
+            .names
+            .iter()
+            .map(|n| vec![Cell::code(n.clone())])
+            .collect(),
+    });
+    if may {
+        let lines: Vec<String> = network
+            .resolvers
+            .iter()
+            .map(|r| format!("{} {}", r.name, r.address))
+            .collect();
+        blocks.push(Block::Form {
+            title: tx.t("settings.change_resolvers"),
+            note: Some(tx.t("settings.resolvers_note")),
+            command: call(SETTINGS_NETWORK, version, json!({})),
+            fields: vec![
+                Field {
+                    value: lines.join("\n"),
+                    required: true,
+                    ..Field::new("resolvers", tx.t("settings.resolvers"), FieldKind::Lines)
+                },
+                test_or_save(tx),
+            ],
+            submit: tx.t("settings.go"),
+            error: None,
+        });
+        blocks.push(Block::Form {
+            title: tx.t("settings.change_names"),
+            note: None,
+            command: call(SETTINGS_NETWORK, version, json!({})),
+            fields: vec![
+                Field {
+                    value: network.names.join("\n"),
+                    required: true,
+                    ..Field::new("names", tx.t("settings.names"), FieldKind::Lines)
+                },
+                test_or_save(tx),
+            ],
+            submit: tx.t("settings.go"),
+            error: None,
+        });
+    }
+    if !services.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("settings.network_services"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("settings.name")),
+                Column::text(tx.t("settings.kind")),
+            ],
+            rows: services
+                .iter()
+                .map(|service| {
+                    let target = match service.capability {
+                        Capability::DnsFilter => Target::NetworkFilter {
+                            source: service.id.clone(),
+                        },
+                        Capability::Access => Target::NetworkAccess {
+                            source: service.id.clone(),
+                        },
+                        _ => Target::NetworkFirewall {
+                            source: service.id.clone(),
+                        },
+                    };
+                    vec![
+                        Cell::Open {
+                            text: service.name.clone(),
+                            target,
+                        },
+                        Cell::text(tx.capability(service.capability)),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    blocks.push(Block::Table {
+        title: tx.t("settings.file_only"),
+        note: Some(tx.t("settings.network_file_only")),
+        columns: vec![
+            Column::text(tx.t("settings.key")),
+            Column::text(tx.t("settings.value_now")),
+        ],
+        rows: vec![
+            vec![
+                Cell::code("network.remote_access"),
+                Cell::code(network.remote_access.to_string()),
+            ],
+            vec![
+                Cell::code("network.query_log"),
+                Cell::code(network.query_log.to_string()),
+            ],
+        ],
+    });
+    blocks.extend(changed_here(tx, basis, &["network."]));
+    screen(tx, Module::Network, Some(SettingsPart::Network), blocks)
+}
+
+/// A certificate as the Certificates part shows it.
+pub struct CertificateRow {
+    /// The host and port, or the file.
+    pub what: String,
+    /// Which service or setting it belongs to.
+    pub of: String,
+    /// When it ends, in unix seconds.
+    pub not_after: Option<u64>,
+    /// What went wrong reading it.
+    pub error: Option<String>,
+    /// Whether this server trusts it.
+    pub trusted: Option<bool>,
+}
+
+fn certificate_rows(tx: &Texts<'_>, rows: &[CertificateRow], now: u64) -> Vec<Vec<Cell>> {
+    rows.iter()
+        .map(|row| {
+            let state = match (row.not_after, &row.error) {
+                (_, Some(error)) => Cell::Warning {
+                    text: error.clone(),
+                },
+                (Some(end), None) if end <= now => Cell::Status {
+                    health: Health::Down,
+                    label: tx.t("settings.cert_expired"),
+                },
+                (Some(end), None) if end <= now + 30 * 86_400 => Cell::Status {
+                    health: Health::Degraded,
+                    label: tx.t("settings.cert_soon"),
+                },
+                (Some(_), None) if row.trusted == Some(false) => Cell::Status {
+                    health: Health::Degraded,
+                    label: tx.t("settings.cert_untrusted"),
+                },
+                (Some(_), None) => Cell::Status {
+                    health: Health::Up,
+                    label: tx.t("settings.cert_valid"),
+                },
+                (None, None) => Cell::Empty,
+            };
+            vec![
+                Cell::code(row.what.clone()),
+                Cell::text(row.of.clone()),
+                Cell::optional(row.not_after.map(time::rfc3339).as_deref()),
+                state,
+            ]
+        })
+        .collect()
+}
+
+/// The certificates watched, each with its end, and the extra certificate
+/// authorities in use. Read only: both come from the file and the
+/// services.
+#[must_use]
+pub fn certificates(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    hosts: &[CertificateRow],
+    authorities: &[CertificateRow],
+) -> Screen {
+    let mut blocks = header(tx, basis);
+    let now = time::now_unix();
+    let columns = || {
+        vec![
+            Column::text(tx.t("settings.cert_what")),
+            Column::text(tx.t("settings.cert_of")),
+            Column::text(tx.t("settings.cert_ends")),
+            Column::text(tx.t("settings.state")),
+        ]
+    };
+    if hosts.is_empty() {
+        blocks.push(tx.note(
+            tx.t("settings.cert_hosts"),
+            Tone::Empty,
+            "settings.cert_none",
+        ));
+    } else {
+        blocks.push(Block::Table {
+            title: tx.t("settings.cert_hosts"),
+            note: Some(tx.t("settings.cert_hosts_note")),
+            columns: columns(),
+            rows: certificate_rows(tx, hosts, now),
+        });
+    }
+    if authorities.is_empty() {
+        blocks.push(Block::Notice {
+            title: tx.t("settings.cert_authorities"),
+            tone: Tone::Empty,
+            text: tx.t("settings.cert_no_authorities"),
+            detail: None,
+            code: Some("[http]\nextra_ca_files = [\"/etc/paapeos/ca.pem\"]".into()),
+        });
+    } else {
+        blocks.push(Block::Table {
+            title: tx.t("settings.cert_authorities"),
+            note: Some(tx.t("settings.cert_authorities_note")),
+            columns: columns(),
+            rows: certificate_rows(tx, authorities, now),
+        });
+    }
+    screen(
+        tx,
+        Module::Network,
+        Some(SettingsPart::Certificates),
+        blocks,
+    )
+}
+
+/// Who signs in and how: the ways in the file gives, the sessions and the
+/// credentials, each ended or revoked from here.
+#[must_use]
+pub fn people(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    ways: &WaysIn,
+    sessions: &[SessionRecord],
+    credentials: &[CredentialRecord],
+) -> Screen {
+    let mut blocks = Vec::new();
+    let may = tx.caller.is_some_and(|caller| caller.role.may_act());
+    let role = |role: Role| tx.t(&format!("settings.role.{}", role.slug()));
+    let mut ways_rows: Vec<Vec<Cell>> = ways
+        .tokens
+        .iter()
+        .map(|token| {
+            vec![
+                Cell::text(token.name.clone()),
+                Cell::text(role(token.role)),
+                Cell::text(tx.t("settings.from_file_token")),
+            ]
+        })
+        .collect();
+    if let Some(provider) = &ways.provider {
+        ways_rows.push(vec![
+            Cell::text(provider.clone()),
+            Cell::text(tx.t("settings.role_from_groups")),
+            Cell::text(tx.t("settings.from_provider")),
+        ]);
+    }
+    blocks.push(Block::Table {
+        title: tx.t("settings.ways_in"),
+        note: Some(tx.t("settings.ways_in_note")),
+        columns: vec![
+            Column::text(tx.t("settings.name")),
+            Column::text(tx.t("settings.role")),
+            Column::text(tx.t("settings.from")),
+        ],
+        rows: ways_rows,
+    });
+    let mut columns = vec![
+        Column::text(tx.t("settings.who")),
+        Column::text(tx.t("settings.role")),
+        Column::text(tx.t("settings.from")),
+        Column::text(tx.t("settings.device")),
+        Column::text(tx.t("settings.last_used")),
+    ];
+    if may {
+        columns.push(Column::text(String::new()));
+    }
+    if sessions.is_empty() {
+        blocks.push(tx.empty(tx.t("settings.sessions")));
+    } else {
+        blocks.push(Block::Table {
+            title: tx.t("settings.sessions"),
+            note: None,
+            columns,
+            rows: sessions
+                .iter()
+                .map(|session| {
+                    let device = if session.remember {
+                        format!("{} · {}", session.device, tx.t("settings.remembered"))
+                    } else {
+                        session.device.clone()
+                    };
+                    // Where the role comes from: the proof the session was
+                    // opened with, as authentication names it.
+                    let from = if session.approved_from.is_some() {
+                        tx.t("settings.from_device")
+                    } else if session.origin.starts_with("oidc:") {
+                        tx.t("settings.from_provider")
+                    } else if session.origin.starts_with("token:") {
+                        tx.t("settings.from_file_token")
+                    } else {
+                        tx.t("settings.from_credential")
+                    };
+                    let mut row = vec![
+                        Cell::text(session.principal.name.clone()),
+                        Cell::text(role(session.principal.role)),
+                        Cell::text(from),
+                        Cell::text(device),
+                        Cell::text(time::rfc3339(session.last_used_at)),
+                    ];
+                    if may {
+                        row.push(button(
+                            tx.t("settings.end_session"),
+                            Command::Call {
+                                action: PEOPLE_END_SESSION.into(),
+                                arguments: Map::from_iter([("id".to_string(), json!(session.id))]),
+                            },
+                        ));
+                    }
+                    row
+                })
+                .collect(),
+        });
+    }
+    if may {
+        if credentials.is_empty() {
+            blocks.push(tx.empty(tx.t("settings.credentials")));
+        } else {
+            blocks.push(Block::Table {
+                title: tx.t("settings.credentials"),
+                note: Some(tx.t("settings.credentials_note")),
+                columns: vec![
+                    Column::text(tx.t("settings.name")),
+                    Column::text(tx.t("settings.kind")),
+                    Column::text(tx.t("settings.role")),
+                    Column::text(tx.t("settings.issued_by")),
+                    Column::text(tx.t("settings.ends")),
+                    Column::text(String::new()),
+                ],
+                rows: credentials
+                    .iter()
+                    .map(|credential| {
+                        vec![
+                            Cell::text(credential.name.clone()),
+                            Cell::text(credential.kind.slug()),
+                            Cell::text(role(credential.role)),
+                            Cell::text(credential.owner.clone()),
+                            Cell::optional(credential.expires_at.map(time::rfc3339).as_deref()),
+                            button(
+                                tx.t("settings.revoke"),
+                                Command::Call {
+                                    action: PEOPLE_REVOKE.into(),
+                                    arguments: Map::from_iter([(
+                                        "id".to_string(),
+                                        json!(credential.id),
+                                    )]),
+                                },
+                            ),
+                        ]
+                    })
+                    .collect(),
+            });
+        }
+    }
+    let _ = basis;
+    screen(tx, Module::Overview, Some(SettingsPart::People), blocks)
+}
+
+/// One section as the Interface part lists it.
+pub struct SectionRow {
+    /// Its id.
+    pub id: String,
+    /// Its name in the reader's language.
+    pub name: String,
+    /// Its place now.
+    pub order: u32,
+    /// Left out of the navigation.
+    pub hidden: bool,
+}
+
+/// What every interface starts from, and the sections' order and
+/// visibility.
+#[must_use]
+pub fn interface(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    lang: Lang,
+    theme: &str,
+    shell: bool,
+    sections: &[SectionRow],
+) -> Screen {
+    let mut blocks = header(tx, basis);
+    let may = may_change(tx, basis);
+    let version = basis.current.version;
+    let on_off = |on: bool| tx.t(if on { "settings.on" } else { "settings.off" });
+    blocks.push(Block::Table {
+        title: tx.t("settings.defaults"),
+        note: Some(tx.t("settings.defaults_note")),
+        columns: vec![
+            Column::text(String::new()),
+            Column::text(tx.t("settings.value_now")),
+            Column::text(tx.t("settings.origin")),
+        ],
+        rows: vec![
+            vec![
+                Cell::text(tx.t("settings.default_lang")),
+                Cell::text(tx.t(&format!("settings.lang.{}", lang.code()))),
+                Cell::text(origin_text(tx, basis, "server.default_lang")),
+            ],
+            vec![
+                Cell::text(tx.t("settings.theme")),
+                Cell::code(theme.to_string()),
+                Cell::text(origin_text(tx, basis, "interface.theme")),
+            ],
+            vec![
+                Cell::text(tx.t("settings.shell")),
+                Cell::text(on_off(shell)),
+                Cell::text(origin_text(tx, basis, "server.shell")),
+            ],
+        ],
+    });
+    if may {
+        let keep = || Choice::new("", tx.t("settings.keep"));
+        let mut themes = vec![keep(), Choice::new("auto", tx.t("settings.theme_auto"))];
+        themes.extend(
+            paapeos_core::shell::theme::BUILT_IN_IDS
+                .iter()
+                .map(|id| Choice::new(*id, *id)),
+        );
+        blocks.push(Block::Form {
+            title: tx.t("settings.change_defaults"),
+            note: None,
+            command: call(SETTINGS_INTERFACE, version, json!({})),
+            fields: vec![
+                Field::new(
+                    "default_lang",
+                    tx.t("settings.default_lang"),
+                    FieldKind::Choice {
+                        options: std::iter::once(keep())
+                            .chain(Lang::ALL.iter().map(|l| {
+                                Choice::new(l.code(), tx.t(&format!("settings.lang.{}", l.code())))
+                            }))
+                            .collect(),
+                    },
+                ),
+                Field::new(
+                    "theme",
+                    tx.t("settings.theme"),
+                    FieldKind::Choice { options: themes },
+                ),
+                Field::new(
+                    "shell",
+                    tx.t("settings.shell"),
+                    FieldKind::Choice {
+                        options: vec![
+                            keep(),
+                            Choice::new("true", tx.t("settings.on")),
+                            Choice::new("false", tx.t("settings.off")),
+                        ],
+                    },
+                ),
+                test_or_save(tx),
+            ],
+            submit: tx.t("settings.go"),
+            error: None,
+        });
+    }
+    let order_of: BTreeMap<&str, u32> = sections.iter().map(|s| (s.id.as_str(), s.order)).collect();
+    let rows = sections
+        .iter()
+        .enumerate()
+        .map(|(index, section)| {
+            let mut row = vec![
+                Cell::text(section.name.clone()),
+                Cell::text(if section.hidden { tx.t("settings.hidden") } else { tx.t("settings.shown") }),
+                Cell::text(origin_text(tx, basis, &format!("interface.sections.{}", section.id))),
+            ];
+            if may {
+                let layout = |id: &str, field: &str, value: Value| json!({ "sections": { id: { field: value } } });
+                row.push(if section.hidden {
+                    button(tx.t("settings.show"), call(SETTINGS_INTERFACE, version, layout(&section.id, "hidden", json!(false))))
+                } else if section.id == "overview" {
+                    Cell::Empty
+                } else {
+                    button(tx.t("settings.hide"), call(SETTINGS_INTERFACE, version, layout(&section.id, "hidden", json!(true))))
+                });
+                // Up and down swap the places of two neighbours.
+                for (label, neighbour) in [
+                    ("settings.up", index.checked_sub(1)),
+                    ("settings.down", Some(index + 1).filter(|i| *i < sections.len())),
+                ] {
+                    row.push(match neighbour.map(|i| &sections[i]) {
+                        Some(other) => {
+                            let (mine, theirs) = (order_of[section.id.as_str()], order_of[other.id.as_str()]);
+                            let (mine, theirs) = if mine == theirs {
+                                if label == "settings.up" { (theirs.saturating_sub(1), theirs) } else { (theirs + 1, theirs) }
+                            } else {
+                                (theirs, mine)
+                            };
+                            button(
+                                tx.t(label),
+                                call(
+                                    SETTINGS_INTERFACE,
+                                    version,
+                                    json!({ "sections": { section.id.clone(): { "order": mine }, other.id.clone(): { "order": theirs } } }),
+                                ),
+                            )
+                        }
+                        None => Cell::Empty,
+                    });
+                }
+            }
+            row
+        })
+        .collect();
+    let mut columns = vec![
+        Column::text(tx.t("settings.name")),
+        Column::text(tx.t("settings.state")),
+        Column::text(tx.t("settings.origin")),
+    ];
+    if may {
+        columns.extend([
+            Column::text(String::new()),
+            Column::text(String::new()),
+            Column::text(String::new()),
+        ]);
+    }
+    blocks.push(Block::Table {
+        title: tx.t("settings.sections"),
+        note: Some(tx.t("settings.sections_note")),
+        columns,
+        rows,
+    });
+    blocks.extend(changed_here(tx, basis, &["server.", "interface."]));
+    screen(tx, Module::Overview, Some(SettingsPart::Interface), blocks)
+}
+
+/// The versions saved, newest first, each with a way back to it.
+#[must_use]
+pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Screen {
+    let mut blocks = header(tx, basis);
+    let may = may_change(tx, basis);
+    if versions.is_empty() {
+        blocks.push(tx.note(
+            tx.t("settings.part.history"),
+            Tone::Empty,
+            "settings.history_none",
+        ));
+    } else {
+        let mut columns = vec![
+            Column::number(tx.t("settings.version")),
+            Column::text(tx.t("settings.when")),
+            Column::text(tx.t("settings.who")),
+            Column::text(tx.t("settings.keys")),
+        ];
+        if may {
+            columns.push(Column::text(String::new()));
+        }
+        blocks.push(Block::Table {
+            title: tx.t("settings.part.history"),
+            note: Some(format!(
+                "{} {}",
+                tx.t("settings.version_now"),
+                basis.current.version
+            )),
+            columns,
+            rows: versions
+                .iter()
+                .map(|version| {
+                    let mut row = vec![
+                        Cell::text(version.version.to_string()),
+                        Cell::text(time::rfc3339(version.at)),
+                        Cell::text(version.by.clone()),
+                        Cell::Tags {
+                            tags: version.keys.clone(),
+                        },
+                    ];
+                    if may {
+                        row.push(if version.version == basis.current.version {
+                            Cell::text(tx.t("settings.current"))
+                        } else {
+                            button(
+                                tx.t("settings.restore"),
+                                call(
+                                    SETTINGS_RESTORE,
+                                    basis.current.version,
+                                    json!({ "to": version.version }),
+                                ),
+                            )
+                        });
+                    }
+                    row
+                })
+                .collect(),
+        });
+    }
+    screen(tx, Module::Overview, Some(SettingsPart::History), blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::Principal;
+    use paapeos_core::presentation::i18n::I18n;
+    use paapeos_core::service::TokenUse;
+
+    fn with<R>(role: Role, run: impl FnOnce(&Texts) -> R) -> R {
+        let i18n = I18n::load().unwrap();
+        let caller = Principal {
+            name: "someone".into(),
+            role,
+        };
+        run(&Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Lab",
+            adapters: &[],
+            caller: Some(&caller),
+        })
+    }
+
+    fn plex() -> AdapterInfo {
+        AdapterInfo {
+            name: "plex".into(),
+            summary: "Media".into(),
+            capabilities: vec![Capability::Media],
+            needs_url: true,
+            options: vec!["ca_file".into(), "library".into()],
+            token: TokenUse::Required,
+        }
+    }
+
+    fn films() -> ServiceRow {
+        let mut entry = ServiceEntry {
+            id: "films".into(),
+            adapter: "plex".into(),
+            url: Some("http://192.0.2.20:32400".into()),
+            token_file: Some("/etc/paapeos/plex.token".into()),
+            ..ServiceEntry::default()
+        };
+        entry.options.insert(
+            "ca_file".into(),
+            toml::Value::String("/etc/paapeos/ca.pem".into()),
+        );
+        entry
+            .options
+            .insert("library".into(), toml::Value::String("Films".into()));
+        ServiceRow {
+            entry,
+            health: Some(Health::Up),
+        }
+    }
+
+    fn forms(screen: &Screen) -> Vec<&Block> {
+        screen
+            .blocks
+            .iter()
+            .filter(|block| matches!(block, Block::Form { .. }))
+            .collect()
+    }
+
+    fn buttons(screen: &Screen) -> usize {
+        let json = serde_json::to_string(screen).unwrap();
+        json.matches("\"type\":\"command\"").count()
+    }
+
+    #[test]
+    fn a_credential_file_is_never_filled_in_and_every_change_carries_the_version() {
+        let file = toml::Table::new();
+        let current = Version {
+            version: 7,
+            ..Version::empty()
+        };
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let screen = with(Role::Operator, |tx| {
+            service(tx, &basis, &films(), Some(&plex()), true)
+        });
+        let [Block::Form {
+            fields, command, ..
+        }] = forms(&screen)[..]
+        else {
+            panic!("one form: {screen:?}");
+        };
+        let value = |name: &str| {
+            fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| field.value.clone())
+        };
+        assert_eq!(value("token_file").as_deref(), Some(""));
+        assert_eq!(value("options.ca_file").as_deref(), Some(""));
+        assert_eq!(value("options.library").as_deref(), Some("Films"));
+        assert_eq!(value("url").as_deref(), Some("http://192.0.2.20:32400"));
+        let Command::Call { action, arguments } = command else {
+            panic!("{command:?}");
+        };
+        assert_eq!(action, SETTINGS_SERVICE);
+        assert_eq!(arguments["version"], json!(7));
+        // The details name the files, never what they hold.
+        let text = serde_json::to_string(&screen).unwrap();
+        assert!(text.contains("/etc/paapeos/plex.token"));
+    }
+
+    #[test]
+    fn a_viewer_reads_and_gets_no_form_nor_button() {
+        let file: toml::Table = toml::from_str("[server]\ndefault_lang = \"es\"\n").unwrap();
+        let current = Version {
+            version: 2,
+            overlay: Overlay {
+                default_lang: Some("pt".into()),
+                ..Overlay::default()
+            },
+            ..Version::empty()
+        };
+        let merged = paapeos_core::settings::merge(&file, &current.overlay).unwrap();
+        let basis = Basis {
+            file: &file,
+            merged: &merged,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let sections = [SectionRow {
+            id: "media".into(),
+            name: "Media".into(),
+            order: 30,
+            hidden: false,
+        }];
+        for role in [Role::Viewer, Role::Operator] {
+            let screen = with(role, |tx| {
+                interface(tx, &basis, Lang::Pt, "auto", false, &sections)
+            });
+            let text = serde_json::to_string(&screen).unwrap();
+            assert!(text.contains("changed here, over the file"), "{text}");
+            if role == Role::Viewer {
+                assert!(forms(&screen).is_empty());
+                assert_eq!(buttons(&screen), 0);
+            } else {
+                assert_eq!(forms(&screen).len(), 1);
+                // Hide, and back to the file's value.
+                assert!(buttons(&screen) >= 2);
+            }
+        }
+        // Changes off in the file: even an operator only reads.
+        let closed = Basis {
+            enabled: false,
+            ..basis
+        };
+        let screen = with(Role::Operator, |tx| {
+            interface(tx, &closed, Lang::Pt, "auto", false, &sections)
+        });
+        assert!(forms(&screen).is_empty());
+        assert_eq!(buttons(&screen), 0);
+    }
+
+    #[test]
+    fn an_overlay_that_is_not_applied_says_why() {
+        let file = toml::Table::new();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: Some("services.metrics: no [[services]] entry of the file has this id"),
+            enabled: true,
+        };
+        let screen = with(Role::Viewer, |tx| index(tx, &basis));
+        let Block::Notice { tone, detail, .. } = &screen.blocks[0] else {
+            panic!("{screen:?}");
+        };
+        assert_eq!(*tone, Tone::Failed);
+        assert!(detail.as_deref().unwrap().contains("services.metrics"));
+    }
+}
