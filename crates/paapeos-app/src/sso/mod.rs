@@ -23,9 +23,13 @@
 //!
 //! The result is a [`SignedIn`], from which the front end opens the same
 //! kind of session a token opens (see [`crate::sessions`]). The session's
-//! origin names the provider and the subject, so a session ends when single
-//! sign-on is turned off or pointed at another provider, and the provider can
-//! end it with a back-channel logout ([`Sso::logout_target`]).
+//! origin names the provider, the role mapping, the subject and the time of
+//! the sign-in, so a session ends when single sign-on is turned off, pointed
+//! at another provider or maps roles differently, and when that sign-in is
+//! older than [`SsoConfig::reauthenticate_after`] ([`Sso::still_trusted`]);
+//! the provider can end it with a back-channel logout
+//! ([`Sso::logout_target`]). A name belongs to the first subject that signs
+//! in with it.
 //!
 //! [RFC 9207]: https://www.rfc-editor.org/rfc/rfc9207
 
@@ -240,8 +244,9 @@ pub struct SignedIn {
     /// Who, with the role the mapping gave.
     pub principal: Principal,
     /// What their session carries:
-    /// `oidc:<provider>:<role mapping>:<subject>:<signed in at>[:<session>]`,
-    /// fingerprints only, and the time of this sign-in in unix seconds.
+    /// `oidc:<provider>:<role mapping>:<subject>:<signed in at>[f][:<session>]`,
+    /// fingerprints only, and the time of this sign-in in unix seconds,
+    /// marked `f` when the person authenticated at the provider during it.
     pub origin: String,
     /// The local page to go to.
     pub next: String,
