@@ -256,6 +256,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
+    /// The smart home: how the house is, what needs you, every device; or
+    /// an action on one device (operators; audited).
+    Home {
+        /// What to do; nothing to show the home.
+        #[command(subcommand)]
+        command: Option<HomeCommand>,
+    },
     /// Your notifications: the events of the topics you subscribed to.
     Notifications {
         /// What to do; nothing to list them.
@@ -572,6 +579,25 @@ pub struct GrantArgs {
     /// of an app served over HTTP is read by the server).
     #[arg(long = "grant-all")]
     pub all: bool,
+}
+
+/// What `paapeos home` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum HomeCommand {
+    /// Act on one device: on, off, dim (a value from 1 to 100),
+    /// set_temperature (a value) or run_scene. What opens the house asks for
+    /// a confirmation first.
+    Act {
+        /// The device's id, such as `light.kitchen`.
+        device: String,
+        /// on, off, dim, set_temperature or run_scene.
+        action: String,
+        /// The brightness or the temperature.
+        value: Option<f64>,
+        /// Confirm without asking, for what opens the house.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos comms` does.

@@ -295,6 +295,13 @@ paapeos ui pool --json                                   # find a command in the
 paapeos command '{"action": "create_enrolment"}' --field ttl=900 --field note=laptop
 ```
 
+### `paapeos home [act]`
+
+The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). Reading needs a viewer's token (or none in open mode); acting needs an operator's, and every attempt is audited.
+
+- `paapeos home`: how the house is, what needs you (a lock that jammed, an alarm that went off, a device the server lost, a low battery), then every device by area, with what you may do on each. `--json` prints `GET /api/v1/home`.
+- `paapeos home act <device> <action> [value] [--yes]`: `action` is `on`, `off`, `dim` (a value from 1 to 100), `set_temperature` (a value, in the thermostat's unit) or `run_scene`. Only devices `[home] allow` names. A lock, an alarm, a door, a gate, a garage door or a window is read-only unless `[home] allow` names its exact id, and then the command asks first (`--yes` confirms without asking). Exits with 6 when refused or failed.
+
 ### `paapeos comms [channels|outbox|send|test|retry]`
 
 The communications layer ([ADR 18](../adr/0018-communications.md)). Reading needs a viewer's token (or none in open mode); sending needs an operator's, and every send is audited.

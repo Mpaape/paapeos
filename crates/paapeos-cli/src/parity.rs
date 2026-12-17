@@ -60,6 +60,9 @@ const APP_SECRET: &str = "called by an installed app, with its own secret";
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
+/// Why acting on the home is a command only.
+const HOME_ACT: &str = "the interface only reads the home; paapeos home act acts, and asks first for what opens the house";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -424,6 +427,9 @@ pub const ROUTES: &[Entry] = &[
         "comms retry",
         Tui::Gap(COMMS),
     ),
+    entry("GET", "/api/v1/home", "home", Tui::Module("home")),
+    entry("GET", "/api/v1/home/ui", "home", Tui::Module("home")),
+    entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
     entry(
         "POST",
         "/api/v1/pool/enrolments",

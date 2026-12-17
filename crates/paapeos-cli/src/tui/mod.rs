@@ -111,6 +111,13 @@ async fn load(client: &Client, view: View) -> Msg {
             module,
             client.screen(module).await.map_err(|e| e.to_string()),
         ),
+        View::Place(place) => Msg::Place(
+            place,
+            client
+                .get::<paapeos_core::presentation::ui::Screen>(place.ui_path())
+                .await
+                .map_err(|e| e.to_string()),
+        ),
         View::Pool => Msg::Pool(
             crate::pool::load_pool(client, app::POOL_TASKS)
                 .await

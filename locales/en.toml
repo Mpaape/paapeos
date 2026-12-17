@@ -1028,3 +1028,10 @@
 "home.state.unavailable" = "Unreachable"
 "home.state.idle" = "Ready"
 "home.state.unknown" = "Unknown"
+
+# Smart home, command line (ADR 26)
+"cli.home.actions" = "The action is one of: on, off, dim, set_temperature, run_scene."
+"cli.confirm.home" = "{device} opens or guards the house. Really {action} it? [y/N] "
+"cli.home.done" = "Done"
+"cli.home.refused" = "Refused"
+"cli.home.failed" = "Failed"

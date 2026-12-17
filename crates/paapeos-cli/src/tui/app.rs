@@ -33,6 +33,45 @@ pub enum Tab {
     Module(Module),
     /// The machine pool: machines, their load, and tasks.
     Pool,
+    /// A place with a screen of its own that is not a module (ADR 26).
+    Place(Place),
+}
+
+/// A place with a screen of its own that is not a module: what a declared
+/// section shows (ADR 26). Each reads its screen from the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// The smart home.
+    Home,
+}
+
+impl Place {
+    /// Every place, in sidebar order, after the modules.
+    pub const ALL: [Place; 1] = [Place::Home];
+
+    /// Its slug, as `paapeos tui` takes it, and its command.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Place::Home => "home",
+        }
+    }
+
+    /// The text key of its name.
+    #[must_use]
+    pub fn name_key(self) -> &'static str {
+        match self {
+            Place::Home => "home.title",
+        }
+    }
+
+    /// Where the server serves its screen.
+    #[must_use]
+    pub fn ui_path(self) -> &'static str {
+        match self {
+            Place::Home => "api/v1/home/ui",
+        }
+    }
 }
 
 impl Tab {
@@ -44,6 +83,7 @@ impl Tab {
         if !tabs.contains(&Tab::Pool) {
             tabs.push(Tab::Pool);
         }
+        tabs.extend(Place::ALL.iter().map(|place| Tab::Place(*place)));
         tabs
     }
 
@@ -64,6 +104,8 @@ impl Tab {
     pub fn from_slug(slug: &str) -> Option<Tab> {
         if slug == POOL {
             Some(Tab::Pool)
+        } else if let Some(place) = Place::ALL.iter().find(|place| place.slug() == slug) {
+            Some(Tab::Place(*place))
         } else {
             Module::from_slug(slug).map(Tab::of)
         }
@@ -75,6 +117,7 @@ impl Tab {
         match self {
             Tab::Module(module) => module.slug(),
             Tab::Pool => POOL,
+            Tab::Place(place) => place.slug(),
         }
     }
 
@@ -84,6 +127,7 @@ impl Tab {
         match self {
             Tab::Module(module) => format!("nav.{}", module.slug()),
             Tab::Pool => "tui.pool".into(),
+            Tab::Place(place) => place.name_key().into(),
         }
     }
 
@@ -93,6 +137,7 @@ impl Tab {
         match self {
             Tab::Module(module) => View::Module(module),
             Tab::Pool => View::Pool,
+            Tab::Place(place) => View::Place(place),
         }
     }
 }
@@ -111,6 +156,8 @@ pub enum View {
     Task(TaskId),
     /// One machine of the pool.
     Machine(MachineId),
+    /// A place's screen.
+    Place(Place),
 }
 
 impl View {
@@ -122,6 +169,7 @@ impl View {
             View::Pool => "paapeos pool".into(),
             View::Task(id) => format!("paapeos tasks show {id}"),
             View::Machine(id) => format!("paapeos pool show {id}"),
+            View::Place(place) => format!("paapeos {}", place.slug()),
         }
     }
 }
@@ -189,6 +237,8 @@ pub enum Msg {
     Refresh,
     /// A module's screen arrived, or failed.
     Screen(Module, Result<Screen, String>),
+    /// A place's screen arrived, or failed.
+    Place(Place, Result<Screen, String>),
     /// The pool's machines and tasks arrived, or failed.
     Pool(Result<PoolData, String>),
     /// A task arrived, or failed.
@@ -484,6 +534,12 @@ impl App {
                 let result =
                     result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
                 self.loaded(View::Module(module), result);
+                Vec::new()
+            }
+            Msg::Place(place, result) => {
+                let result =
+                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                self.loaded(View::Place(place), result);
                 Vec::new()
             }
             Msg::Pool(result) => {

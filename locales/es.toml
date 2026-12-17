@@ -1028,3 +1028,10 @@
 "home.state.unavailable" = "Sin conexión"
 "home.state.idle" = "Lista"
 "home.state.unknown" = "Desconocido"
+
+# Smart home, command line (ADR 26)
+"cli.home.actions" = "La acción es una de: on, off, dim, set_temperature, run_scene."
+"cli.confirm.home" = "{device} abre o protege la casa. ¿Seguro que quieres {action}? [y/N] "
+"cli.home.done" = "Hecho"
+"cli.home.refused" = "Rechazada"
+"cli.home.failed" = "Falló"
