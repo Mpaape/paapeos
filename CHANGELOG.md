@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A prototype of paapeOS on Samsung televisions** ([ADR 38](docs/adr/0038-television-client-on-tizen.md), [how to try it](docs/how-to/try-the-tv-prototype.md)), to decide on a real television whether the client is built this way. A new crate, `paapeos-tv`: Rust compiled to WebAssembly with the standard toolchain and `wasm-bindgen`, for web engines as old as Chromium 94. It draws a home screen of rows from the blocks the server sends, is moved by the remote control alone (arrows, the centre key, return), and has a diagnosis page made to be photographed: the engine's version, the load time, frames per second while focus moves, whether the server answers over https, whether the television's player opens a given address and which audio and subtitle tracks it finds, and whether another application opens by its id. Nothing is made up: without a server the screen says so, and in a browser the television's interfaces read "not on this device".
+- `paapeos tv pack` makes the television's web package (`.wgt`) in Rust, the same bytes for the same files, with the server's address and the probes written into the package only. The package is not signed yet: the how-to gives the step with Samsung's tool.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added
