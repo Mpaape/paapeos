@@ -998,6 +998,20 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/api/v1/infra/topology",
+            Api,
+            "Devices, observed health and declared connections",
+            || get(api::topology),
+        ),
+        route(
+            "GET",
+            "/api/v1/ui/infra/topology",
+            Api,
+            "Topology as translated tables",
+            || get(api::topology_screen),
+        ),
+        route(
+            "GET",
             "/api/v1/storage",
             Api,
             "Filesystems and replicated volumes",

@@ -38,7 +38,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 27] = [
+pub const TOOLS: [Tool; 28] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -64,6 +64,7 @@ pub const TOOLS: [Tool; 27] = [
         "Infrastructure",
         "Machines with CPU, memory and disk; cluster nodes; workloads with ready and desired replicas.",
     ),
+    tool("topology", "Lab topology", "Infrastructure devices, observed health, hosted services and declared connections with ports."),
     tool(
         "storage",
         "Storage",
@@ -708,6 +709,7 @@ async fn call_tool(
         "games" => serde_json::to_value(service.game_libraries().await),
         "services" => serde_json::to_value(service.services().await)
             .map(|services| json!({ "services": services })),
+        "topology" => serde_json::to_value(service.topology(&state.config).await),
         "inventory" => serde_json::to_value(&state.config.inventory)
             .map(|inventory| json!({ "inventory": inventory })),
         "adapters" => {

@@ -138,6 +138,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
+| `GET` | `/api/v1/infra/topology` | api | read | Devices, observed health and declared connections |
+| `GET` | `/api/v1/ui/infra/topology` | api | read | Topology as translated tables |
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
 | `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |

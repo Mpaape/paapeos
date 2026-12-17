@@ -119,6 +119,8 @@ pub enum Command {
     Services,
     /// Machines and devices as the owner declared them.
     Inventory,
+    /// Devices, their health and the declared connections between ports.
+    Topology,
     /// Kinds of service the server can talk to, with their options.
     Adapters,
     /// The Markdown document for agents: rules, then the live state.

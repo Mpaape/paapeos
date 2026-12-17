@@ -65,6 +65,24 @@ pub(crate) async fn api_services(State(state): State<Shared>) -> Json<Vec<Servic
     Json(state.service.services().await)
 }
 
+/// The observed and declared infrastructure graph.
+pub(crate) async fn topology(
+    State(state): State<Shared>,
+) -> Json<paapeos_core::topology::Topology> {
+    Json(state.service.topology(&state.config).await)
+}
+
+pub(crate) async fn topology_screen(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Json<paapeos_core::presentation::ui::Screen> {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let tx = state.texts(lang, caller.principal.as_ref());
+    let map = state.service.topology(&state.config).await;
+    Json(paapeos_app::screens::topology::screen(&tx, &map))
+}
+
 /// The machines and devices of the installation, as the owner declared them.
 pub(crate) async fn api_inventory(State(state): State<Shared>) -> Json<Vec<HostEntry>> {
     Json(state.config.inventory.clone())

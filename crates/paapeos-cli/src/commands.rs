@@ -135,6 +135,14 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             let path = format!("api/v1/ui/{}", module.slug());
             module_view(&client, *module, &path, &mut ctx).await
         }
+        Command::Topology => {
+            if ctx.json {
+                let graph = client.get_json("api/v1/infra/topology").await?;
+                return ctx.json_value(&graph);
+            }
+            let screen = client.get("api/v1/ui/infra/topology").await?;
+            ctx.lines(&render::screen(&screen))
+        }
         Command::Inventory => inventory(&client, &mut ctx).await,
         Command::Adapters => adapters(&client, &mut ctx).await,
         Command::Routes => routes(&client, &mut ctx).await,
