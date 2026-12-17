@@ -133,7 +133,7 @@ pub(super) async fn server(settings: &Settings) -> Check {
             let took = duration(super::now() - started);
             let mut details = vec![server.clone()];
             if let Ok(answer) = serde_json::from_str::<serde_json::Value>(&body) {
-                let said = ["version", "contract"]
+                let said = ["version", "api"]
                     .iter()
                     .filter_map(|key| Some(format!("{key} {}", plain(answer.get(key)?))))
                     .collect::<Vec<_>>();
@@ -159,14 +159,16 @@ pub(super) async fn server(settings: &Settings) -> Check {
             check(Probe::Server, state, value, details)
         }
         Err(failure) => {
-            let (_, detail) = failure.words();
             let mut details = vec![server.clone()];
             let value = if net::reaches(&url).await {
-                details.push(
+                details.push(if scheme == "https" {
                     "It is reachable and its certificate is accepted, but it sends no \
                      Access-Control-Allow-Origin for this page."
-                        .to_owned(),
-                );
+                        .to_owned()
+                } else {
+                    "It is reachable, but it sends no Access-Control-Allow-Origin for this page."
+                        .to_owned()
+                });
                 format!("there over {scheme}, but its answer is closed to this page")
             } else {
                 details.push(if scheme == "https" {
@@ -178,7 +180,9 @@ pub(super) async fn server(settings: &Settings) -> Check {
                 });
                 format!("no answer over {scheme}")
             };
-            details.extend(detail.map(|detail| shortened(&detail, 160)));
+            if let net::Failure::NoAnswer(why) = &failure {
+                details.push(shortened(why, 160));
+            }
             check(Probe::Server, State::Failed, value, details)
         }
     }
