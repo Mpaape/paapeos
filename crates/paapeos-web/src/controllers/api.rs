@@ -1,6 +1,7 @@
 //! The JSON API: what each page shows, as data. Native clients and agents use it.
 
 use crate::auth::Caller;
+use crate::context::Detail;
 use crate::{lang_from, routes, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -89,6 +90,39 @@ pub(crate) async fn api_ui(
     Json(state.service.screen(module, &texts).await).into_response()
 }
 
+/// `POST /api/v1/ui/open`: the screen of a place a screen leads to (a
+/// [`Target`](paapeos_core::presentation::ui::Target) of a card or a
+/// cell), sent back as the screen carried it, so a front end needs no
+/// address of its own. Translated by `Accept-Language`; the status says
+/// how it went (a form a viewer may not use is `403`, with the screen).
+pub(crate) async fn api_open(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let target: paapeos_core::presentation::ui::Target = match serde_json::from_slice(&body) {
+        Ok(target) => target,
+        Err(problem) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("expected a place, such as {{\"kind\": \"task\", \"task\": 7}}: {problem}") })),
+            )
+                .into_response()
+        }
+    };
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    match crate::controllers::pages::place_screen(&state, &caller, &texts, &target).await {
+        Some((status, screen)) => (status, Json(screen)).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "this server does not know that place" })),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Limit {
     limit: Option<usize>,
@@ -131,14 +165,24 @@ pub(crate) async fn api_version(State(state): State<Shared>) -> Json<serde_json:
     Json(serde_json::json!({ "name": "paapeos", "version": state.version }))
 }
 
+/// How much of the context document to answer with.
+#[derive(Deserialize)]
+pub(crate) struct ContextQuery {
+    #[serde(default)]
+    detail: Detail,
+}
+
 /// Everything an agent needs to work on this lab, as one Markdown document.
-pub(crate) async fn api_context(State(state): State<Shared>) -> Response {
+pub(crate) async fn api_context(
+    State(state): State<Shared>,
+    Query(query): Query<ContextQuery>,
+) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        state.context_document().await,
+        state.context_document(query.detail).await,
     )
         .into_response()
 }

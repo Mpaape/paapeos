@@ -16,6 +16,8 @@ Each row is classified for the terminal interface:
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
 
+The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
+
 Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
@@ -46,6 +48,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `POST` | `/sessions/revoke` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
+| `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
+| `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |
@@ -99,6 +104,13 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/notifications/read` | `paapeos notifications read` | Gap | a person's own list, with the command |
 | `GET` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscriptions` | Gap | a person's own list, with the command |
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
+| `POST` | `/api/v1/ui/open` | `paapeos open` | Gap | the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open |
+| `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
+| `GET` | `/api/v1/comms/channels` | `paapeos comms channels` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `GET` | `/api/v1/comms/outbox` | `paapeos comms outbox` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `POST` | `/api/v1/comms/send` | `paapeos comms send` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `POST` | `/api/v1/comms/test` | `paapeos comms test` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `POST` | `/api/v1/comms/outbox/{id}/retry` | `paapeos comms retry` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/pool/enrolments` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/api/v1/pool/machines` | `paapeos pool machines` | TUI | tab **pool**: the machines, with CPU and memory meters |
 | `GET` | `/api/v1/pool/machines/{id}` | `paapeos pool show` | TUI | tab **pool**: Enter on a machine |

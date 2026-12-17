@@ -6,6 +6,8 @@ and explanation to understand. The API of each crate is in its rustdoc
 (`cargo doc --workspace --no-deps --open`); each crate's README is also its
 crate documentation.
 
+**New here?** Read [the core in one page](explanation/the-core-in-one-page.md) ([português](explanation/the-core-in-one-page.pt-BR.md)) before building a feature, and [build a client app](how-to/build-a-client-app.md) ([português](how-to/build-a-client-app.pt-BR.md)) before building a phone or desktop front end.
+
 ## Tutorials: learn by doing
 
 - [Your first paapeOS with Docker Compose](tutorials/first-deploy-compose.md)
@@ -13,6 +15,8 @@ crate documentation.
 - [Your first adapter](tutorials/first-adapter.md)
 - [Add a machine to the pool and run your first task](tutorials/add-a-machine-to-the-pool.md)
 - [Install your first app](tutorials/install-an-app.md)
+- [Send your first message](tutorials/send-your-first-message.md)
+- [Sign in with an identity provider](tutorials/sign-in-with-an-identity-provider.md) (OpenID Connect single sign-on)
 
 ## How-to guides: get something done
 
@@ -20,6 +24,7 @@ crate documentation.
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
+- [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
 - [Run a task on the pool](how-to/run-a-task.md)
@@ -28,6 +33,8 @@ crate documentation.
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
+- [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
+- [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh
@@ -51,15 +58,17 @@ crate documentation.
 - [Terminal themes](reference/terminal-theme.md): the file, the built-in ones, terminals with few colours
 - [Adapters](reference/adapters.md): every kind of service, what it reads, its options
 - [Screen blocks](reference/blocks.md): everything a widget can draw
+- [Communications](reference/comms.md): messages, deliveries and their states, what each channel sends
 - [App manifest and app protocol](reference/app-manifest.md): the contract of an installed app, and what an app served over HTTP serves
 
 ## Explanation: understand
 
+- [The core in one page](explanation/the-core-in-one-page.md) ([português](explanation/the-core-in-one-page.pt-BR.md)): start here; the six things to know and the recipe for an independent feature
 - [Architecture](explanation/architecture.md): the hexagon, a request end to end, where a change belongs
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
-- [Security model](explanation/security.md): threat model, tokens, actions and audit
+- [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
 - [The pool and its scheduler](explanation/pool-and-scheduler.md): machines, tasks and attempts, how a machine is chosen, what happens when something fails
 - [Terminal interface design](explanation/tui-design.md)
 - [Use cases](explanation/use-cases.md): the question each module answers

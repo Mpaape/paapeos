@@ -629,3 +629,186 @@ async fn the_context_and_the_tools_show_the_pool() {
         assert!(!answer.body.contains(SECRET), "{tool}");
     }
 }
+
+/// `POST /api/v1/commands`: what a phone or desktop app sends when a person
+/// presses a screen's button or submits its form.
+#[tokio::test]
+async fn any_front_end_runs_a_screens_commands_as_json() {
+    let lab = lab("token");
+    let run = |command: Value, fields: Value| json!({ "command": command, "fields": fields });
+
+    // A form filled in wrong comes back as the form, with what is wrong.
+    let wrong = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        Some(OPERATOR),
+        &run(
+            json!({ "action": "create_enrolment" }),
+            json!({ "ttl": "soon" }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        wrong.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        wrong.body
+    );
+    let answer = wrong.json();
+    assert_eq!(answer["outcome"], "screen");
+    assert!(
+        answer["screen"]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|block| block["type"] == "form"),
+        "{answer}"
+    );
+
+    // Filled in right: a screen to read once, with the new token.
+    let created = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        Some(OPERATOR),
+        &run(json!({ "action": "create_enrolment" }), json!({})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    assert_eq!(created.json()["outcome"], "screen");
+
+    // A viewer is refused by the use case, which audits it; the answer is
+    // still a screen to draw.
+    let viewer = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        Some(VIEWER),
+        &run(json!({ "action": "create_enrolment" }), json!({})),
+    )
+    .await;
+    assert_eq!(viewer.status, StatusCode::FORBIDDEN, "{}", viewer.body);
+    assert_eq!(viewer.json()["outcome"], "screen");
+
+    // A button on something that is not there.
+    let missing = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        Some(OPERATOR),
+        &run(
+            json!({ "action": "drain_machine", "machine": 999, "drain": true }),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.body);
+    assert_eq!(missing.json()["outcome"], "screen");
+
+    // A command from a newer server, a body that is not one, nobody signed in.
+    let newer = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        Some(OPERATOR),
+        &run(json!({ "action": "launch_rocket" }), json!({})),
+    )
+    .await;
+    assert_eq!(newer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(newer.json()["outcome"], "screen");
+    let garbage = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        Some(OPERATOR),
+        &json!({ "csrf": "x" }),
+    )
+    .await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
+    let nobody = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        None,
+        &run(json!({ "action": "create_enrolment" }), json!({})),
+    )
+    .await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+}
+
+/// `POST /api/v1/ui/open`: a front end opens the place a card or cell
+/// leads to without knowing any address.
+#[tokio::test]
+async fn any_front_end_opens_the_places_screens_lead_to() {
+    let lab = lab("token");
+    let form = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(OPERATOR),
+        &json!({ "kind": "task_form" }),
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK, "{}", form.body);
+    assert!(form.json()["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["type"] == "form"));
+    // The form carries the command a front end sends back to run it.
+    let viewer = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "enrolment_form" }),
+    )
+    .await;
+    assert_eq!(
+        viewer.status,
+        StatusCode::FORBIDDEN,
+        "a viewer may not use it, and gets the screen"
+    );
+    assert_eq!(viewer.json()["module"], "pool");
+    let missing = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "task", "task": 404 }),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert!(missing.json()["blocks"].is_array());
+    let module = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "module", "module": "pool" }),
+    )
+    .await;
+    assert_eq!(module.status, StatusCode::OK);
+    let newer = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(VIEWER),
+        &json!({ "kind": "spaceship" }),
+    )
+    .await;
+    assert_eq!(newer.status, StatusCode::NOT_FOUND);
+    assert!(newer.json()["error"].is_string());
+    let garbage = call(&lab, "POST", "/api/v1/ui/open", Some(VIEWER), &json!([1])).await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
+    let nobody = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        None,
+        &json!({ "kind": "task_form" }),
+    )
+    .await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+}

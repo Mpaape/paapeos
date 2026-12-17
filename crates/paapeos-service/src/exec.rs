@@ -113,11 +113,16 @@ pub fn execute(
                     let _ = writeln!(out, "      (did not succeed, which is fine here: {error})");
                     continue;
                 }
-                let failure = undo_all(plan, step.to_string(), error, done);
-                // Backups of files the undo put back are already gone;
-                // what is left of the cleanup is removed.
+                let mut failure = undo_all(plan, step.to_string(), error, done);
+                // Backups the undo put back are already gone. One that is
+                // still here is the only copy of a file that could not be
+                // put back: it is kept, and said.
                 for Cleanup::Delete(path) in cleanup {
-                    let _ = std::fs::remove_file(path);
+                    if std::fs::symlink_metadata(&path).is_ok() {
+                        failure
+                            .left
+                            .push(format!("the old file is kept at {}", path.display()));
+                    }
                 }
                 return Err(failure);
             }

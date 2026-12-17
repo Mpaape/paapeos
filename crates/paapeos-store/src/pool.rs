@@ -74,11 +74,19 @@ pub(crate) enum Table {
     Subscriptions,
     Notifications,
     NotifyMeta,
+    CommsMeta,
+    CommsMessages,
+    CommsDedup,
+    CommsDeliveries,
+    CommsDue,
+    CommsInFlight,
+    CommsSent,
+    CommsStats,
 }
 
 impl Table {
     /// Every table, to create them when a file is opened.
-    pub(crate) const ALL: [Table; 22] = [
+    pub(crate) const ALL: [Table; 30] = [
         Table::Meta,
         Table::Machines,
         Table::Names,
@@ -101,6 +109,14 @@ impl Table {
         Table::Subscriptions,
         Table::Notifications,
         Table::NotifyMeta,
+        Table::CommsMeta,
+        Table::CommsMessages,
+        Table::CommsDedup,
+        Table::CommsDeliveries,
+        Table::CommsDue,
+        Table::CommsInFlight,
+        Table::CommsSent,
+        Table::CommsStats,
     ];
 
     /// Its name in the file.
@@ -128,6 +144,14 @@ impl Table {
             Table::Subscriptions => "notify_subscriptions",
             Table::Notifications => "notifications",
             Table::NotifyMeta => "notify_meta",
+            Table::CommsMeta => "comms_meta",
+            Table::CommsMessages => "comms_messages",
+            Table::CommsDedup => "comms_dedup",
+            Table::CommsDeliveries => "comms_deliveries",
+            Table::CommsDue => "comms_due",
+            Table::CommsInFlight => "comms_in_flight",
+            Table::CommsSent => "comms_sent",
+            Table::CommsStats => "comms_stats",
         }
     }
 }
@@ -1470,7 +1494,7 @@ mod tests {
         assert!(attempt_key(TaskId(1), 300) < attempt_key(TaskId(2), 0));
         assert!(log_key(TaskId(1), 1, u64::MAX) < log_key(TaskId(1), 2, 0));
         assert_ne!(idempotency_key("ab", "c"), idempotency_key("a", "bc"));
-        assert_eq!(Table::ALL.len(), 22);
+        assert_eq!(Table::ALL.len(), 30);
         let names: std::collections::BTreeSet<_> = Table::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(names.len(), Table::ALL.len());
         // The pool's tables, then the platform's; none takes the name of
@@ -1481,6 +1505,13 @@ mod tests {
                 .filter(|name| name.starts_with("pool_"))
                 .count(),
             15
+        );
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.starts_with("comms_"))
+                .count(),
+            8
         );
         assert!(names
             .iter()

@@ -136,9 +136,9 @@ The machines and devices as the owner declared them in `[[inventory]]`: address,
 
 The kinds of service this server can talk to, with what each provides. `--json`: `/api/v1/adapters`.
 
-### `paapeos context`
+### `paapeos context [--full]`
 
-The Markdown document for agents (`/api/v1/context`): the owner's notes, then the live state of every module. `--json` wraps it as `{"context": "..."}`.
+The Markdown document for agents (`/api/v1/context`): the owner's rules, then the live state of every module, fenced as data. `--full` adds the declared machines and the route catalog. `--json` wraps it as `{"context": "..."}`.
 
 ### `paapeos alerts`
 
@@ -281,6 +281,29 @@ Every section of the navigation, built-in and declared (`[[sections]]`), with it
 ### `paapeos events [--after N] [--limit N] [--follow]`
 
 The event log, oldest first: health changes, actions that ran (refusals included), apps installed, updated, removed, enabled or disabled, tasks that finished, and apps' own events. `--follow` (`-f`) keeps printing them as they come. When the log's retention dropped events before they could be read, a line says how many. `--json`: one page of `/api/v1/events` per line.
+
+### `paapeos open <json>`
+
+Draws the screen of a place a screen leads to, as a phone or desktop app does (`POST /api/v1/ui/open`): the place as the screen's JSON has it, such as `'{"kind": "task", "task": 7}'` or `'{"kind": "task_form"}'`. It exits with 6 when the answer is a refusal (a form you may not use, a task that does not exist), after drawing it.
+
+### `paapeos command <json> [--field NAME=VALUE]...`
+
+Runs a command a screen carries, as a phone or desktop app does (`POST /api/v1/commands`): the command as the screen's JSON has it, and a form's fields by name. It draws the answer: the place now shown, or a screen (the form again with what is wrong, a result, a refusal). It exits with 6 when the command was not carried out. Mostly for trying a front end's calls by hand:
+
+```sh
+paapeos ui pool --json                                   # find a command in the screen
+paapeos command '{"action": "create_enrolment"}' --field ttl=900 --field note=laptop
+```
+
+### `paapeos comms [channels|outbox|send|test|retry]`
+
+The communications layer ([ADR 18](../adr/0018-communications.md)). Reading needs a viewer's token (or none in open mode); sending needs an operator's, and every send is audited.
+
+- `paapeos comms` or `paapeos comms channels`: each channel with its adapter, its target (never a secret) and how many attempts delivered, were deferred or failed, with the last outcome.
+- `paapeos comms outbox [--state STATE] [--before ID] [--limit N]`: deliveries, newest first. `STATE` is `pending`, `batched`, `sending`, `delivered`, `uncertain`, `dead` or `merged`. Subjects are shown only to operators.
+- `paapeos comms send --to <user|address> --subject TEXT (--text TEXT | --text-file FILE) [--kind KIND] [--priority PRIORITY] [--html-file FILE] [--dedup-key KEY] [--yes]`: a message routed by the server's `[comms]` routes. `KIND` is `alert`, `notice` (the default), `transactional` or `digest`; `PRIORITY` is `low`, `normal` (the default), `high` or `urgent`. Asks first.
+- `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
+- `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 

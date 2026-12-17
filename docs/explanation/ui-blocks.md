@@ -36,14 +36,24 @@ A **screen** is `{ module, title, blocks }`. A **block** is one of:
 |---|---|
 | `hero` | The screen's headline: an eyebrow, a sentence, a health and a few facts (value and label). |
 | `table` | A titled table with typed columns and rows of cells, and an optional note. |
-| `cards` | A titled group of cards (an app tile, a module that leads elsewhere), each with a style and a tone. |
+| `cards` | A titled group of cards (an app tile, a module or a place that leads elsewhere), each with a style and a tone. |
 | `notice` | A message: not configured (with the configuration that would fill it), failed (with the reason), or empty. |
+| `form` | Fields to fill in, and the command its submit runs. |
+| `log` | Lines of program output. |
 
 A table **cell** is one of `text`, `code` (fixed-width), `link`, `status` (a
 health with its label), `meter` (how full, drawn as a bar), `tags`,
 `warning`, `command` (an action button, only on screens built for a caller
-who may carry it out), `trend` (values over time, drawn as a sparkline) or
-`empty`.
+who may carry it out), `open` (leads to a place inside paapeOS), `trend`
+(values over time, drawn as a sparkline) or `empty`.
+
+A front end never needs an address of its own to act: it sends back what
+the screen carried. A place (a card's or an `open` cell's `target`) goes to
+`POST /api/v1/ui/open`, which answers that place's screen; a command (a
+button, or a form's submit with its fields) goes to `POST /api/v1/commands`,
+which answers the place to show next or a screen (the form again with what
+is wrong, a result, a refusal). The use case checks the role and audits
+([ADR 19](../adr/0019-screens-are-the-front-end-contract.md)).
 
 Health is always one of `up`, `degraded`, `down` or `unknown`, next to a label
 in the reader's language, so colour is never the only sign.
@@ -62,8 +72,10 @@ server is newer than the front end.
 - **The terminal**: `paapeos-cli` reads the same JSON through
   `paapeos-client` and draws it as aligned text, bars and symbols, both for
   `paapeos <module>` and in `paapeos tui`.
-- **Anything else**: a phone, TV or desktop app that can draw these four
-  blocks can draw every module, including the ones added later.
+- **Anything else**: a phone, TV or desktop app that can draw these
+  blocks, open places and run commands can draw and use every module,
+  including the ones added later. See
+  [build a client app](../how-to/build-a-client-app.md).
 
 ## Consequences
 

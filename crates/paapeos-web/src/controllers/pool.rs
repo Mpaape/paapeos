@@ -77,7 +77,7 @@ fn pool(state: &Shared) -> Result<&Pool, Response> {
     state.pool().ok_or_else(|| {
         refusal(
             PoolRefusalKind::Disabled,
-            "the machine pool is off: it needs [pool] enabled = true and [auth] mode = \"token\"",
+            "the machine pool is off: it needs [pool] enabled = true and [auth] mode = \"token\" or \"oidc\"",
         )
     })
 }

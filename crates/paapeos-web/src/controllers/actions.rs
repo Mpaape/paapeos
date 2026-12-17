@@ -13,12 +13,13 @@ use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
 use paapeos_app::screens::Texts;
 use paapeos_app::ActionError;
+use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
 use paapeos_core::api::pool::DrainRequest;
 use paapeos_core::model::{
     time, AuditEvent, AuditOutcome, Module, Principal, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::presentation::forms::{self, Values};
-use paapeos_core::presentation::ui::{Block, Command, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Command, Screen, Target, Tone};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -215,6 +216,150 @@ async fn restart(
     }
 }
 
+/// What running a screen's command gave, before it is a page or JSON.
+pub(crate) enum Ran {
+    /// Done: show this place.
+    Done(Target),
+    /// Show this screen, with this status.
+    Screen(StatusCode, Screen),
+}
+
+/// Runs a screen's [`Command`] for `principal`, with a form's `values`:
+/// the one place the web's form route and `POST /api/v1/commands` share.
+/// The use cases check the role and audit; this reads the form, calls the
+/// use case and says what to show.
+pub(crate) async fn run_command(
+    state: &Shared,
+    tx: &Texts<'_>,
+    principal: &Principal,
+    command: Command,
+    values: Values,
+    server: Option<String>,
+) -> Ran {
+    if let Command::RestartWorkload {
+        kind,
+        namespace,
+        name,
+    } = command
+    {
+        let workload = WorkloadRef { namespace, name };
+        let (status, tone, key, detail) =
+            match state.service.restart(principal, kind, workload).await {
+                Ok(event) => {
+                    let (tone, key, reason) = describe(&event);
+                    let detail = match reason {
+                        Some(reason) => format!("{} · {reason}", event.target),
+                        None => event.target.clone(),
+                    };
+                    (status_of(&event.outcome), tone, key, Some(detail))
+                }
+                Err(ActionError::TooMany { .. }) => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Tone::Failed,
+                    "action.too_many",
+                    None,
+                ),
+                Err(problem) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Tone::Failed,
+                    "action.not_audited",
+                    Some(problem.to_string()),
+                ),
+            };
+        return Ran::Screen(status, notice(tx, Module::Infra, tone, key, detail));
+    }
+    if matches!(command, Command::Unknown) {
+        return Ran::Screen(
+            StatusCode::BAD_REQUEST,
+            notice(tx, Module::Pool, Tone::Failed, "action.refused", None),
+        );
+    }
+    let Some(pool) = state.pool() else {
+        return Ran::Screen(
+            StatusCode::NOT_FOUND,
+            screens::overview(tx, &PoolOverview::off(time::now_unix())),
+        );
+    };
+    let task_page = |task| Ran::Done(Target::Task { task });
+    match command {
+        Command::CreateEnrolment => {
+            let default_ttl = pool.settings().enrolment_ttl_seconds;
+            let again = |state: FormState| screens::enrolment_form(tx, default_ttl, &state);
+            let request = match forms::enrolment::read(&values) {
+                Ok(request) => request,
+                Err(errors) => {
+                    let state = FormState {
+                        values,
+                        errors,
+                        refusal: None,
+                    };
+                    return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again(state));
+                }
+            };
+            match pool.create_enrolment(principal, request).await {
+                Ok(created) => Ran::Screen(
+                    StatusCode::OK,
+                    screens::enrolment(tx, &created, server.as_deref()),
+                ),
+                Err(error) => {
+                    let state = FormState {
+                        values,
+                        errors: Vec::new(),
+                        refusal: Some(refusal_text(&error)),
+                    };
+                    Ran::Screen(status_of_error(&error), again(state))
+                }
+            }
+        }
+        Command::SubmitTask => {
+            let profiles: Vec<String> = pool.settings().profiles.keys().cloned().collect();
+            let again = |state: FormState| screens::task_form(tx, &profiles, &state);
+            let request = match forms::task::read(&values) {
+                Ok(request) => request,
+                Err(errors) => {
+                    let state = FormState {
+                        values,
+                        errors,
+                        refusal: None,
+                    };
+                    return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again(state));
+                }
+            };
+            match pool.submit(principal, request).await {
+                Ok(submitted) => task_page(submitted.task.id),
+                Err(error) => {
+                    let state = FormState {
+                        values,
+                        errors: Vec::new(),
+                        refusal: Some(refusal_text(&error)),
+                    };
+                    Ran::Screen(status_of_error(&error), again(state))
+                }
+            }
+        }
+        Command::CancelTask { task } => match pool.cancel(principal, task).await {
+            Ok(_) => task_page(task),
+            Err(error) => Ran::Screen(status_of_error(&error), pool_refused(tx, &error)),
+        },
+        Command::RetryTask { task } => match pool.retry(principal, task).await {
+            Ok(_) => task_page(task),
+            Err(error) => Ran::Screen(status_of_error(&error), pool_refused(tx, &error)),
+        },
+        Command::DrainMachine { machine, drain } => {
+            match pool.drain(principal, machine, DrainRequest { drain }).await {
+                Ok(_) => Ran::Done(Target::Module {
+                    module: Module::Pool,
+                }),
+                Err(error) => Ran::Screen(status_of_error(&error), pool_refused(tx, &error)),
+            }
+        }
+        _ => Ran::Screen(
+            StatusCode::BAD_REQUEST,
+            notice(tx, Module::Pool, Tone::Failed, "action.refused", None),
+        ),
+    }
+}
+
 /// `POST /actions/command`: any command or form of a screen, sent by a
 /// browser session. The form carries the session's CSRF token (`csrf`), the
 /// [`Command`] as JSON (`command`) and, for a form, its fields by name. The
@@ -241,6 +386,7 @@ pub(crate) async fn form_command(
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
     let tx = state.texts(cx.lang, caller.principal.as_ref());
     let answer = |status: StatusCode, screen: Screen| {
+        let cx = state.ctx(&headers, &caller, Some(screen.module));
         (status, page(render::still_screen(&cx, &screen))).into_response()
     };
     let session_ok =
@@ -257,105 +403,62 @@ pub(crate) async fn form_command(
             notice(&tx, Module::Pool, Tone::Failed, "action.refused", None),
         );
     };
-    if let Command::RestartWorkload {
-        kind,
-        namespace,
-        name,
-    } = command
+    match run_command(
+        &state,
+        &tx,
+        &principal,
+        command,
+        values,
+        server_url(&headers),
+    )
+    .await
     {
-        let cx = state.ctx(&headers, &caller, Some(Module::Infra));
-        let workload = WorkloadRef { namespace, name };
-        return restart(&state, &cx, &tx, &principal, kind, workload).await;
+        Ran::Done(target) => see(&crate::routes::target_path(&target)
+            .unwrap_or_else(|| crate::routes::page_path(Module::Overview).to_string())),
+        Ran::Screen(status, screen) => answer(status, screen),
     }
-    let Some(pool) = state.pool() else {
-        return answer(
-            StatusCode::NOT_FOUND,
-            screens::overview(&tx, &PoolOverview::off(time::now_unix())),
-        );
+}
+
+/// `POST /api/v1/commands`: any command or form of a screen, for every
+/// front end that draws screens (a phone, a desktop, a terminal). A
+/// bearer token, or a browser session that sends its CSRF token in
+/// `X-CSRF-Token`. The answer is always a [`CommandAnswer`], translated by
+/// `Accept-Language`, with a status that says how it went.
+pub(crate) async fn api_command(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let principal = match crate::controllers::pool::person(&caller, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
-    match command {
-        Command::CreateEnrolment => {
-            let default_ttl = pool.settings().enrolment_ttl_seconds;
-            let again = |state: FormState| screens::enrolment_form(&tx, default_ttl, &state);
-            let request = match forms::enrolment::read(&values) {
-                Ok(request) => request,
-                Err(errors) => {
-                    let state = FormState {
-                        values,
-                        errors,
-                        refusal: None,
-                    };
-                    return answer(StatusCode::UNPROCESSABLE_ENTITY, again(state));
-                }
-            };
-            match pool.create_enrolment(&principal, request).await {
-                Ok(created) => {
-                    let screen = screens::enrolment(&tx, &created, server_url(&headers).as_deref());
-                    answer(StatusCode::OK, screen)
-                }
-                Err(error) => {
-                    let state = FormState {
-                        values,
-                        errors: Vec::new(),
-                        refusal: Some(refusal_text(&error)),
-                    };
-                    answer(status_of_error(&error), again(state))
-                }
-            }
+    let request: CommandRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(problem) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!("expected {{\"command\", \"fields\"?}}: {problem}"),
+            )
         }
-        Command::SubmitTask => {
-            let profiles: Vec<String> = pool.settings().profiles.keys().cloned().collect();
-            let again = |state: FormState| screens::task_form(&tx, &profiles, &state);
-            let request = match forms::task::read(&values) {
-                Ok(request) => request,
-                Err(errors) => {
-                    let state = FormState {
-                        values,
-                        errors,
-                        refusal: None,
-                    };
-                    return answer(StatusCode::UNPROCESSABLE_ENTITY, again(state));
-                }
-            };
-            match pool.submit(&principal, request).await {
-                Ok(submitted) => see(&format!("/pool/tasks/{}", submitted.task.id)),
-                Err(error) => {
-                    let state = FormState {
-                        values,
-                        errors: Vec::new(),
-                        refusal: Some(refusal_text(&error)),
-                    };
-                    answer(status_of_error(&error), again(state))
-                }
-            }
+    };
+    let cx = state.ctx(&headers, &caller, None);
+    let tx = state.texts(cx.lang, Some(&principal));
+    let ran = run_command(
+        &state,
+        &tx,
+        &principal,
+        request.command,
+        request.fields,
+        server_url(&headers),
+    )
+    .await;
+    match ran {
+        Ran::Done(target) => (StatusCode::OK, Json(CommandAnswer::Done { target })).into_response(),
+        Ran::Screen(status, screen) => {
+            (status, Json(CommandAnswer::Screen { screen })).into_response()
         }
-        Command::CancelTask { task } => {
-            let back = format!("/pool/tasks/{task}");
-            match pool.cancel(&principal, task).await {
-                Ok(_) => see(&back),
-                Err(error) => answer(status_of_error(&error), pool_refused(&tx, &error)),
-            }
-        }
-        Command::RetryTask { task } => {
-            let back = format!("/pool/tasks/{task}");
-            match pool.retry(&principal, task).await {
-                Ok(_) => see(&back),
-                Err(error) => answer(status_of_error(&error), pool_refused(&tx, &error)),
-            }
-        }
-        Command::DrainMachine { machine, drain } => {
-            match pool
-                .drain(&principal, machine, DrainRequest { drain })
-                .await
-            {
-                Ok(_) => see(crate::routes::page_path(Module::Pool)),
-                Err(error) => answer(status_of_error(&error), pool_refused(&tx, &error)),
-            }
-        }
-        _ => answer(
-            StatusCode::BAD_REQUEST,
-            notice(&tx, Module::Pool, Tone::Failed, "action.refused", None),
-        ),
     }
 }
 

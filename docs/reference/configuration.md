@@ -24,7 +24,7 @@ comments, and a test parses it, so it always matches this page.
 |---|---|---|
 | [`[server]`](#server) | `paapeos-web` | Listen address, title, language, refresh |
 | [`[http]`](#http) | `paapeos-providers` | Time limit and certificate authorities for the adapters |
-| [`[auth]`](#auth) | `paapeos-web` | Open or token mode, API tokens, sessions |
+| [`[auth]`](#auth) | `paapeos-web` | Open, token or oidc mode, API tokens, sessions, single sign-on |
 | [`[actions]`](#actions) | `paapeos-core` | Which actions are allowed, and where |
 | [`[state]`](#state) | `paapeos-store` | The audit log and health history file |
 | [`[[services]]`](#services) | `paapeos-core`, `paapeos-providers` | The service registry |
@@ -58,7 +58,7 @@ comments, and a test parses it, so it always matches this page.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `mode` | `"open"`, `"token"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. |
+| `mode` | `"open"`, `"token"`, `"oidc"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. `oidc`: as `token`, and people may also sign in with an OpenID Connect provider, configured in `[auth.oidc]`. |
 | `session_hours` | integer | `12` | How long a browser stays signed in when the device is not remembered, from 1 to 9600. |
 | `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. |
 | `remember_max_days` | integer | `90` | The longest a remembered device stays signed in, used or not, from 1 to 400 (browsers keep a cookie 400 days at most). Also how long a program signed in with `paapeos login` keeps its credential at most. |
@@ -84,6 +84,38 @@ devices](../how-to/stay-signed-in.md) and [ADR
 | `token_file` | path | one of the two | A file whose content is the token itself (at least 24 characters), read once at start. |
 
 See [token sign-in](../how-to/enable-token-login.md).
+
+### `[auth.oidc]`
+
+Single sign-on with an OpenID Connect provider ([ADR
+17](../adr/0017-single-sign-on.md)). Only with `mode = "oidc"`, and required
+by it. `paaped --check` checks it and reads the secret file; the provider
+itself is first reached when someone signs in.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `provider_name` | string | required | The provider's name on the button, "Sign in with …". 1 to 40 characters. |
+| `issuer` | URL | required | The issuer identifier, exactly as the provider's metadata writes it. `https://`; plain `http://` only for `localhost`, `127.0.0.1` or `[::1]`, and then every endpoint its metadata names must be `https` or on this machine too. |
+| `client_id` | string | required | paapeOS's client id at the provider. |
+| `client_secret_file` | path | none | A file holding the client secret, read at start and sent only to the token endpoint (HTTP Basic). Leave it out for a public client. A secret is never written in this file. |
+| `redirect_url` | URL | `server.public_url` + `/login/sso/callback` | Where the provider sends browsers back; register it at the provider. Must end in `/login/sso/callback`. Required when `server.public_url` is unset. |
+| `scopes` | list of strings | `["profile", "email"]` | Scopes asked for besides `openid`, which is always asked for. Many providers need `groups` for the role claim. |
+| `role_claim` | string | `"groups"` | The claim that gives the role: a name, or a dotted path into nested claims (`realm_access.roles`). A name that exists as it is wins over a path. |
+| `operator_groups` | list of strings | `[]` | Values of the role claim that make someone an operator. |
+| `viewer_groups` | list of strings | `[]` | Values of the role claim that make someone a viewer. Anyone in neither list is refused. At least one of the two lists must name a group. |
+| `name_claim` | string | `"preferred_username"` | The claim that names the person in paapeOS and its audit log. When it is missing, the subject is used; when it is not a plain name (letters, digits, `- _ . @`, at most 64, not starting with `sso-`), `sso-` and a fingerprint of the subject. A name belongs to the first subject that signs in with it (kept in `[state]`); another subject with the same name gets `sso-` and a fingerprint of its own subject. A name that is also an API token's is refused, and a token given a signed-in name later ends that name's sessions. |
+| `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
+| `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
+| `logout` | boolean | `true` | After signing out of paapeOS, offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
+
+Sessions opened with the provider are the sessions above: remembered or
+not, listed on the Devices page, revoked there or with `paapeos sessions`.
+They end `reauthenticate_after_hours` after the sign-in at the provider (and
+so do the devices they approved), when single sign-on is turned off or
+pointed at another issuer or client id, when `operator_groups`, `viewer_groups`, `role_claim` or
+`name_claim` change (their role came from the old mapping), and when the provider sends a back-channel logout to
+`/login/sso/logout`. See [sign in with an identity
+provider](../tutorials/sign-in-with-an-identity-provider.md).
 
 ## `[actions]`
 
@@ -114,7 +146,7 @@ of an action that was requested, succeeded or failed.
 The machine pool (ADR 9, ADR 10): machines join with a single-use enrolment
 token and run tasks; each task declares what it needs and the scheduler picks
 the machine. Off by default. Submitting a task runs a command on a machine,
-so `enabled = true` is refused unless `[auth] mode = "token"`. Keep `[state]
+so `enabled = true` is refused unless `[auth] mode = "token"` (or `"oidc"`). Keep `[state]
 path` set: without it machines, credentials and tasks are lost on restart.
 How the timings below play together:
 [the pool and its scheduler](../explanation/pool-and-scheduler.md); a first
@@ -220,6 +252,90 @@ The event log ([ADR 15](../adr/0015-event-bus.md)), kept in the `[state]` store.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `retention` | integer | `10000` | Events kept, from 100 to 1 000 000; the oldest are dropped beyond it. The audit log is separate and keeps everything. |
+
+## `[comms]`
+
+The communications layer ([ADR 18](../adr/0018-communications.md), [reference](comms.md)). Off by default: without it paapeOS sends nothing and behaves as before. `paaped --check` builds every channel, reading its secret file and checking its target.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether paapeOS sends messages at all. |
+| `dedup_seconds` | integer | `86400` | A message with the same recipient and `dedup_key` as one written this many seconds ago or less is not written again. |
+
+### `[comms.channels.<name>]`
+
+One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `adapter`; the other keys depend on it. A credential is never written here: a key `password`, `token`, `secret`, `key` or `api_key` is refused, and the `*_file` keys name a file that holds it (one line, at most 4 KiB).
+
+| Adapter | Key | Type | Default | Meaning |
+|---|---|---|---|---|
+| `smtp` | `host` | string | required | The mail server. |
+| | `port` | integer | 587, 465 or 25 | By `tls`. |
+| | `tls` | string | `"starttls"` | `starttls` (required, never skipped), `implicit` (TLS from the first byte) or `none` (only without credentials). |
+| | `from` | string | required | The sender's address; its domain names the `Message-ID`s. |
+| | `from_name` | string | none | The sender's name, one line, at most 100 characters. |
+| | `username` | string | none | With `password_file`, authenticates (`AUTH PLAIN` or `LOGIN`). |
+| | `password_file` | path | none | The password. |
+| | `helo_name` | string | `from`'s domain | The name given in `EHLO`. |
+| | `timeout_seconds` | integer | `30` | Each read; the whole conversation gets four times it. 1 to 600. |
+| | `ca_file` | path | none | A certificate authority (PEM) to trust besides the public ones and `[http] extra_ca_files`. |
+| `push` | `url` | string | required | The push server, `https` unless `allow_http`. |
+| | `topic` | string | none | The topic for recipients without a `push_topic`. |
+| | `token_file` | path | none | A bearer token. |
+| | `timeout_seconds` | integer | `10` | 1 to 300. |
+| | `allow_private` | boolean | `false` | Allow a private, loopback or link-local address. |
+| | `allow_http` | boolean | `false` | Allow `http`. |
+| | `ca_file` | path | none | As for `smtp`. |
+| `webhook` | `url` | string | required | Where to `POST`, `https` unless `allow_http`. |
+| | `secret_file` | path | required | The HMAC key, at least 16 characters. |
+| | `timeout_seconds`, `allow_private`, `allow_http`, `ca_file` | | | As for `push`. |
+| `centre` | | | | No options: the notification centre. |
+
+### `[[comms.routes]]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `kinds` | list of strings | `[]` (every kind) | `alert`, `notice`, `transactional`, `digest`. |
+| `min_priority` | string | `"low"` | The lowest priority it takes. |
+| `channels` | list of strings | required | Channels of `[comms.channels]`. |
+| `digest` | boolean | `false` | Collect into the next digest instead of sending at once. |
+
+### `[comms.users.<name>]`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `email` | string | Where e-mail for the user goes. |
+| `push_topic` | string | The topic their phone listens to, 1 to 64 letters, digits, `-` and `_`. |
+
+### `[comms.quiet_hours]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `start`, `end` | string | required | `HH:MM`; a window that ends before it starts runs over midnight. |
+| `utc_offset_minutes` | integer | `0` | The clock they are read on, minutes east of UTC (−180 for UTC−3). |
+| `bypass_priority` | string | `"urgent"` | The lowest priority sent anyway. Transactional messages are never held. |
+
+### `[comms.rate_limit]`, `[comms.digest]`, `[comms.retry]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `rate_limit.per_recipient` | integer | `30` | Deliveries to one address on one channel per window; `0` for no limit. |
+| `rate_limit.window_seconds` | integer | `3600` | The window. |
+| `digest.every_seconds` | integer | `86400` | How often digests go, at least 60. |
+| `digest.offset_seconds` | integer | `28800` | Seconds past each period's start (08:00 UTC). |
+| `retry.attempts` | integer | `8` | Attempts in all, 1 to 100. |
+| `retry.base_seconds` | integer | `30` | The wait after the first attempt. |
+| `retry.max_seconds` | integer | `3600` | The longest wait. |
+
+### `[[comms.events]]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
+| `kind` | string | `"notice"` | The messages' kind. |
+| `priority` | string | `"normal"` | Their priority. |
+| `to` | list of strings | required | User names, or e-mail addresses (with `@`). |
+
+How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
 ## `[[services]]`
 

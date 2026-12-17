@@ -130,6 +130,9 @@ operating systems). Update `CHANGELOG.md` and the docs in the same change.
    push, webhook, the in-app notification centre). A message has a kind
    (alert, notice, transactional, digest) and policy routes kinds to
    channels; apps publish events and never talk to a mail server or a push
-   service themselves. Delivery is recorded and retried.
+   service themselves. Delivery is recorded and retried. In place: see
+   [ADR 18](docs/adr/0018-communications.md); its crash-point tests are in
+   `crates/paapeos-app/src/comms/tests.rs` and
+   `crates/paaped/tests/comms_end_to_end.rs`.
 5. The visual shell (desktop and phone), drawn from the API.
 6. Modules as apps: library, news, finance, health, study, games.

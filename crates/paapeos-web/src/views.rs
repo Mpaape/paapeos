@@ -5,7 +5,7 @@
 //! security policy can forbid both. Sizes that depend on data (a bar's
 //! length, a line's points) are SVG attributes; colours are classes.
 
-use crate::auth::{Auth, Caller};
+use crate::auth::{Auth, Caller, ProviderSession};
 use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use maud::{html, Markup, DOCTYPE};
@@ -338,6 +338,18 @@ pub(crate) enum LoginProblem {
     /// No session could be opened (no store, the store failed, or the
     /// sign-in could not be audited).
     Unavailable,
+    /// The identity provider cannot be reached, or is not what the
+    /// configuration says.
+    SsoUnavailable,
+    /// The provider's answer belongs to no sign-in this browser started, or
+    /// came too late.
+    SsoExpired,
+    /// Signed in at the provider, in no group allowed here.
+    SsoNotAllowed,
+    /// The provider said no, or its token failed a check.
+    SsoFailed,
+    /// The person's name at the provider is an API token's name here.
+    SsoNameTaken,
 }
 
 impl LoginProblem {
@@ -347,6 +359,11 @@ impl LoginProblem {
             LoginProblem::WrongToken => Some("auth.login_failed"),
             LoginProblem::TooMany => Some("auth.login_too_many"),
             LoginProblem::Unavailable => Some("auth.login_unavailable"),
+            LoginProblem::SsoUnavailable => Some("auth.sso_unavailable"),
+            LoginProblem::SsoExpired => Some("auth.sso_expired"),
+            LoginProblem::SsoNotAllowed => Some("auth.sso_not_allowed"),
+            LoginProblem::SsoFailed => Some("auth.sso_failed"),
+            LoginProblem::SsoNameTaken => Some("auth.sso_name_taken"),
         }
     }
 }
@@ -378,11 +395,33 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
 pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) -> Markup {
     let title = cx.t("auth.sign_in");
     let failed = problem == LoginProblem::WrongToken;
+    let provider = auth.sso_name();
     let body = html! {
         h1 { (title) }
-        p class="lead" { (cx.t("auth.login_lead")) }
+        @if provider.is_some() {
+            p class="lead" { (cx.t("auth.sso_lead")) }
+        } @else {
+            p class="lead" { (cx.t("auth.login_lead")) }
+        }
         @if let Some(key) = problem.text_key() {
             p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
+        }
+        @if let Some(provider) = provider {
+            form method="post" action="/login/sso" class="login" {
+                input type="hidden" name="next" value=(next);
+                @if auth.remembers() {
+                    div class="remember" {
+                        input id="sso-remember" name="remember" type="checkbox" value="on" aria-describedby="sso-remember-hint";
+                        label for="sso-remember" { (cx.t("auth.remember")) }
+                    }
+                    p id="sso-remember-hint" class="hint" { (session_terms(cx, auth, "auth.remember_hint")) }
+                }
+                button type="submit" class="button primary wide" {
+                    (icon("key")) span { (cx.t("auth.sso_sign_in").replace("{provider}", provider)) }
+                }
+                p class="hint" { (cx.t("auth.sso_hint").replace("{provider}", provider)) }
+            }
+            p class="or" { span { (cx.t("auth.or")) } }
         }
         form method="post" action="/login" class="login" {
             label for="token" { (cx.t("auth.token")) }
@@ -403,7 +442,11 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
                 // Sessions are in memory: say what really happens.
                 p class="hint" { (session_terms(cx, auth, "auth.memory_terms")) }
             }
-            button type="submit" class="button primary wide" { (icon("key")) span { (title) } }
+            @if provider.is_some() {
+                button type="submit" class="button wide" { (icon("key")) span { (cx.t("auth.sign_in_token")) } }
+            } @else {
+                button type="submit" class="button primary wide" { (icon("key")) span { (title) } }
+            }
         }
         @if auth.has_device_login() {
             p class="or" { span { (cx.t("auth.or")) } }
@@ -412,6 +455,43 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
                 p class="hint" { (cx.t("device.sign_in_other_hint")) }
             }
         }
+    };
+    bare(cx, title, body)
+}
+
+/// The page a browser sees once the identity provider signed it in: it
+/// moves on to `next` by itself (a new navigation from this site, which
+/// carries the `SameSite=Strict` session cookie), with a link for a
+/// browser that does not.
+pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Markup {
+    let title = cx.t("auth.sso_signed_in");
+    let body = html! {
+        h1 { (title) }
+        p { a class="button primary wide" href=(next) { (cx.t("auth.sso_continue")) } }
+    };
+    bare(cx, title, body)
+}
+
+/// On the way to the provider: the page moves on by itself, and this link
+/// does the same.
+pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Markup {
+    let title = cx.t("auth.sso_going").replace("{provider}", provider);
+    let body = html! {
+        h1 { (title) }
+        p { a class="button primary wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
+    };
+    bare(cx, &title, body)
+}
+
+/// Signed out of a session opened with the provider: a link to sign out at
+/// the provider too (a link, not a redirect, so it is the person's choice).
+pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Markup {
+    let title = cx.t("auth.signed_out");
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("auth.sso_sign_out_hint").replace("{provider}", provider)) }
+        p { a class="button wide" href=(url) rel="noreferrer" { (icon("key")) span { (cx.t("auth.sso_sign_out_too").replace("{provider}", provider)) } } }
+        p { a class="button primary wide" href="/login" { (cx.t("auth.sign_in")) } }
     };
     bare(cx, title, body)
 }
@@ -619,6 +699,10 @@ pub(crate) enum ApproveView<'a> {
         /// Whether a browser it approves can be remembered: sessions
         /// survive a restart.
         remembers: bool,
+        /// When the approver's session was opened with the provider: its
+        /// name, and that session. Granting operator then needs a fresh
+        /// sign-in there instead of a token.
+        provider: Option<(String, ProviderSession)>,
     },
     /// The decision was recorded.
     Done {
@@ -674,7 +758,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                 }
                 p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
             },
-            ApproveView::Confirm { waiting, approver, may_decide, remembers } => {
+            ApproveView::Confirm { waiting, approver, may_decide, remembers, provider } => {
                 p class="lead" { (cx.t("device.confirm_lead")) }
                 section class="shelf" {
                     dl class="approve-facts" {
@@ -707,9 +791,17 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                             }
                             p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
                             @if approver.role.may_act() {
-                                label for="token" { (cx.t("device.confirm_token")) }
-                                input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
-                                p id="token-hint" class="hint" { (cx.t("device.confirm_token_hint")) }
+                                @match provider {
+                                    Some((name, session)) if session.fresh => {
+                                        p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }
+                                    },
+                                    Some(_) => {},
+                                    None => {
+                                        label for="token" { (cx.t("device.confirm_token")) }
+                                        input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
+                                        p id="token-hint" class="hint" { (cx.t("device.confirm_token_hint")) }
+                                    },
+                                }
                             }
                             @if *remembers && waiting.kind == SessionKind::Browser {
                                 div class="remember" {
@@ -721,6 +813,22 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
                             div class="decide" {
                                 button type="submit" name="decision" value="approve" class="button primary" { (icon("check")) span { (cx.t("device.approve")) } }
                                 button type="submit" name="decision" value="deny" class="button danger" { (icon("close")) span { (cx.t("device.deny")) } }
+                            }
+                        }
+                        @if let (true, Some((name, session))) = (approver.role.may_act(), provider) {
+                            @if !session.fresh {
+                                // A form of its own (forms do not nest): the
+                                // provider asks for the password again, and
+                                // the browser comes back here.
+                                form method="post" action="/login/sso" class="login" {
+                                    input type="hidden" name="next" value=(format!("/device?code={}", waiting.user_code));
+                                    input type="hidden" name="fresh" value="on";
+                                    @if session.remember {
+                                        input type="hidden" name="remember" value="on";
+                                    }
+                                    p class="hint" { (cx.t("device.sso_again_hint").replace("{provider}", name)) }
+                                    button type="submit" class="button" { (icon("key")) span { (cx.t("device.sso_again").replace("{provider}", name)) } }
+                                }
                             }
                         }
                     }

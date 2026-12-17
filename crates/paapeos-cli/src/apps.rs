@@ -22,7 +22,7 @@ use std::time::Duration;
 /// How often `paapeos events --follow` asks for more.
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 
-fn table(ctx: &Ctx<'_>, title: &str, headings: &[&str], rows: Vec<Vec<Cell>>) -> Block {
+pub(crate) fn table(ctx: &Ctx<'_>, title: &str, headings: &[&str], rows: Vec<Vec<Cell>>) -> Block {
     Block::Table {
         title: ctx.t(title),
         note: None,
@@ -34,7 +34,7 @@ fn table(ctx: &Ctx<'_>, title: &str, headings: &[&str], rows: Vec<Vec<Cell>>) ->
     }
 }
 
-fn draw(ctx: &mut Ctx<'_>, blocks: Vec<Block>) -> Result<(), CliError> {
+pub(crate) fn draw(ctx: &mut Ctx<'_>, blocks: Vec<Block>) -> Result<(), CliError> {
     let screen = Screen {
         module: paapeos_core::model::Module::Apps,
         title: String::new(),
@@ -43,7 +43,7 @@ fn draw(ctx: &mut Ctx<'_>, blocks: Vec<Block>) -> Result<(), CliError> {
     ctx.lines(&render::screen(&screen))
 }
 
-fn json_of<T: serde::Serialize>(value: &T) -> Value {
+pub(crate) fn json_of<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or_default()
 }
 
@@ -134,7 +134,7 @@ const APP_HEADINGS: [&str; 7] = [
     "cli.app.health",
 ];
 
-fn done(ctx: &mut Ctx<'_>, value: &Value, line: String) -> Result<(), CliError> {
+pub(crate) fn done(ctx: &mut Ctx<'_>, value: &Value, line: String) -> Result<(), CliError> {
     if ctx.json {
         ctx.json_value(value)
     } else {
@@ -142,7 +142,7 @@ fn done(ctx: &mut Ctx<'_>, value: &Value, line: String) -> Result<(), CliError> 
     }
 }
 
-fn ask(ctx: &Ctx<'_>, yes: bool, question: String) -> Result<(), CliError> {
+pub(crate) fn ask(ctx: &Ctx<'_>, yes: bool, question: String) -> Result<(), CliError> {
     if yes {
         return Ok(());
     }
@@ -488,6 +488,20 @@ fn event_line(event: &Event) -> Line {
                 if *resolved { " ✓" } else { "" }
             ),
             if *resolved { Role::Good } else { Role::Warn },
+        ),
+        EventKind::Message {
+            subject,
+            source,
+            priority,
+            ..
+        } => (
+            format!("{} · {source} · {}", clean(subject), priority.slug()),
+            match priority {
+                paapeos_core::comms::Priority::Urgent | paapeos_core::comms::Priority::High => {
+                    Role::Warn
+                }
+                _ => Role::Plain,
+            },
         ),
         EventKind::Unknown => (String::new(), Role::Muted),
     };

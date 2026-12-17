@@ -18,6 +18,7 @@ timeout_seconds = 5
 # the inventory and the context for agents (the default, as in earlier
 # versions; paaped logs a warning). mode = "token": everything but /healthz,
 # the stylesheet and /login needs an API token or a browser session.
+# mode = "oidc" is token mode plus single sign-on ([auth.oidc] below).
 # Actions always need a token of role "operator". Create one with
 #   paaped token new --name phone --role operator
 # and paste the entry it prints. Only the hash is stored here.
@@ -40,6 +41,25 @@ remember_max_days = 90
 # name = "agent"
 # role = "viewer"
 # token_file = "/run/secrets/paapeos/agent-token"   # the token itself, e.g. a Kubernetes Secret
+
+# Single sign-on with an OpenID Connect provider (off by default): set
+# mode = "oidc" above and fill this in. Tokens keep working next to it.
+# Register paapeOS at the provider with the redirect URL
+#   <server.public_url>/login/sso/callback
+# See docs/tutorials/sign-in-with-an-identity-provider.md.
+# [auth.oidc]
+# provider_name = "Example ID"                        # the button says "Sign in with Example ID"
+# issuer = "https://id.example.com/realms/lab"        # exactly as the provider's metadata writes it
+# client_id = "paapeos"
+# client_secret_file = "/run/secrets/paapeos/oidc-client-secret"   # leave out for a public client
+# scopes = ["profile", "email", "groups"]             # openid is always asked for
+# role_claim = "groups"                               # or a dotted path, such as "realm_access.roles"
+# operator_groups = ["lab-admins"]
+# viewer_groups = ["family"]                          # anyone in neither list cannot sign in
+# name_claim = "preferred_username"
+# userinfo = false                                    # true if groups are only in the userinfo answer
+# logout = true                                       # offer signing out at the provider too
+# reauthenticate_after_hours = 168                    # a sign-in with the provider, and what it approved, lasts a week at most
 
 # ---- Actions ----------------------------------------------------------------
 # Namespaces whose workloads an operator may restart (rolling restart, like
@@ -279,6 +299,66 @@ machine_labels = { trust = "builds" }
 # The event log (ADR 15): how many events it keeps.
 # [events]
 # retention = 10000
+
+# Communications (ADR 18): off by default. Apps and modules hand messages to
+# paapeOS, never to a mail server; the routes below choose the channels by
+# kind and priority. Credentials only ever come from files.
+# [comms]
+# enabled = true
+# dedup_seconds = 86400
+# [comms.channels.mail]
+# adapter = "smtp"
+# host = "mail.example.com"
+# tls = "starttls"                 # or "implicit" (port 465)
+# from = "paapeos@example.com"
+# from_name = "Homelab"
+# username = "paapeos"
+# password_file = "/run/secrets/smtp-password"
+# [comms.channels.phone]
+# adapter = "push"
+# url = "https://push.example.com/"
+# topic = "homelab"
+# token_file = "/run/secrets/push-token"
+# [comms.channels.hook]
+# adapter = "webhook"
+# url = "https://hooks.example.com/paapeos"
+# secret_file = "/run/secrets/webhook-hmac"
+# [comms.channels.inbox]
+# adapter = "centre"
+# [[comms.routes]]
+# kinds = ["alert"]
+# min_priority = "high"
+# channels = ["phone", "mail", "inbox"]
+# [[comms.routes]]
+# kinds = ["notice", "digest"]
+# channels = ["mail"]
+# digest = true
+# [[comms.routes]]
+# kinds = ["transactional"]
+# channels = ["mail"]
+# [comms.users.ana]
+# email = "ana@example.com"
+# push_topic = "ana-phone"
+# [comms.quiet_hours]
+# start = "22:00"
+# end = "07:00"
+# utc_offset_minutes = -180
+# bypass_priority = "urgent"
+# [comms.rate_limit]
+# per_recipient = 30
+# window_seconds = 3600
+# [comms.digest]
+# every_seconds = 86400
+# offset_seconds = 28800
+# [comms.retry]
+# attempts = 8
+# base_seconds = 30
+# max_seconds = 3600
+# [[comms.events]]
+# topics = ["health", "app:finance"]
+# kind = "alert"
+# priority = "high"
+# to = ["ana"]
 
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.

@@ -22,11 +22,13 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 pub mod apps;
+pub mod comms;
 pub mod device_login;
 pub mod events;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
+pub mod sso;
 
 pub use paapeos_core::ports::Providers;
 
@@ -318,6 +320,7 @@ pub struct Service {
     services_cache: Cached<Vec<ServiceStatus>>,
     caches: Caches,
     pool: Option<Arc<pool::Pool>>,
+    comms: Option<Arc<comms::Comms>>,
     action_limit: ActionLimit,
     throttle: Throttle,
     apps: Option<Arc<apps::Apps>>,
@@ -367,6 +370,7 @@ impl Service {
             services_cache: Cached::new(PROBE_TTL),
             caches: Caches::new(),
             pool: None,
+            comms: None,
             action_limit: ActionLimit::default(),
             throttle: Throttle::default(),
             apps: None,
@@ -501,6 +505,18 @@ impl Service {
     #[must_use]
     pub fn pool(&self) -> Option<&Arc<pool::Pool>> {
         self.pool.as_ref()
+    }
+
+    /// The communications layer, built for `[comms] enabled = true`.
+    pub fn with_comms(mut self, comms: Arc<comms::Comms>) -> Service {
+        self.comms = Some(comms);
+        self
+    }
+
+    /// The communications layer, when it is on.
+    #[must_use]
+    pub fn comms(&self) -> Option<&Arc<comms::Comms>> {
+        self.comms.as_ref()
     }
 
     /// The services built from `[[services]]`, for the service map and the

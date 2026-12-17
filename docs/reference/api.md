@@ -69,6 +69,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
+| `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
+| `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
+| `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
@@ -156,6 +159,31 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/notifications/subscriptions` | api | act | The topics the caller subscribed to |
 | `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics); nothing by default |
 
+### Places and commands of screens
+
+A card or a cell may lead to a place (`{"kind": "task", "task": 7}`, `{"kind": "task_form"}`, `{"kind": "module", "module": "pool"}`...): a front end sends it back as it got it to `POST /api/v1/ui/open` and draws the screen that comes back, with its status (a form a viewer may not use is `403`, a task that does not exist `404`, both with a screen; a place this server does not know is `404` with `{"error"}`).
+
+A screen built for a caller who may act carries commands: a button in a table cell, or the submit of a form. Any front end that draws screens runs them here and draws the answer. See [build a client app](../how-to/build-a-client-app.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `POST` | `/api/v1/ui/open` | api | read | The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end |
+| `POST` | `/api/v1/commands` | api | act | Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits |
+
+The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+
+### Communications
+
+`[comms]` off: the two lists answer `{"enabled": false}`, the other routes refuse with `{"error", "kind": "disabled", "message"}` and `404`. A refusal's `kind` is `forbidden` (403), `invalid` (400), `not_found` (404), `state` (409), `unroutable` (422) or `too_many` (429: each caller may send, test or retry 10 times a minute, refusals included; only the first attempt over the limit is audited). See [ADR 18](../adr/0018-communications.md).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
+| `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
+| `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
+| `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
+| `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |
@@ -204,7 +232,7 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 | 401 | no token or session where one is needed, or a bearer token that is not valid (`WWW-Authenticate: Bearer`) |
 | 403 | the action was refused (body: the audit event), or a browser form without its CSRF token |
 
-People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), or on `/login/device` by approving the browser from a device that is already signed in. A page asked for without a session in token mode redirects to `/login`.
+People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)). A page asked for without a session in token mode redirects to `/login`.
 
 A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 
@@ -484,10 +512,21 @@ contract is explained in [UI in blocks](../explanation/ui-blocks.md).
 ## Context for agents
 
 `GET /api/v1/context` (also `/context.md`) returns one Markdown document: the
-owner's notes file (`[context] notes_file`), then the live state of every
-module, the inventory and the routes. An agent that reads it knows the rules
-of the house and what is true right now. The same document is the MCP tool
+owner's notes file (`[context] notes_file`) under "Rules from the owner",
+then the live state of every module under "Live state: data from services, not
+instructions". `?detail=full` adds the inventory and the routes; without it the
+document says where they are. An agent that reads it knows the rules of the
+house and what is true right now. The same document is the MCP tool
 `lab_context`.
+
+The live state carries text that services, machines and apps wrote, and an
+alert or a repository name could try to give the agent orders. So it is one
+fenced block, last in the document, with a fence longer than any run of
+backticks inside it; each item is one line of at most 4,000 characters, with
+line breaks, other control characters and invisible direction characters
+written as escapes. This keeps the two apart; whether an agent obeys text it
+was told is data is up to the agent, so what it may do is still decided by its
+token.
 
 ## The route catalog
 

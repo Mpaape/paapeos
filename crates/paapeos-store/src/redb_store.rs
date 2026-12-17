@@ -17,17 +17,23 @@
 //!
 //! redb calls block, so every call runs on tokio's blocking pool.
 
+use crate::comms as outbox;
 use crate::platform;
 use crate::pool::{self as records, inverted, Entry, Table, Tables, TablesMut};
 use crate::{health_code, health_from, store_error};
 use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::async_trait;
+use paapeos_core::comms::{
+    CentreNotice, ChannelStats, Delivery, DeliveryId, DigestMerge, Enqueued, MessageId, NewMessage,
+    OutboxQuery, StoredMessage,
+};
 use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic};
 use paapeos_core::model::{time, AuditEvent, Health, HealthSample};
 use paapeos_core::pool::{
     Attempt, AttemptKey, Changes, Enrolment, Join, Joined, LogChunk, LogCursor, Machine, MachineId,
     SecretHash, StoreResult, Submission, Submitted, Task, TaskId, TaskQuery,
 };
+use paapeos_core::ports::OutboxStore;
 use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
     AuditLog, HealthHistory, MachineRegistry, ProviderError, ProviderResult, SessionStore,
@@ -697,6 +703,75 @@ impl TaskStore for RedbStore {
     }
 }
 
+#[async_trait]
+impl OutboxStore for RedbStore {
+    async fn enqueue(&self, new: NewMessage) -> ProviderResult<Enqueued> {
+        self.pool_write(move |tables| outbox::enqueue(tables, &new))
+            .await
+    }
+
+    async fn message(&self, id: MessageId) -> ProviderResult<Option<StoredMessage>> {
+        self.pool(move |tables| outbox::message(tables, id)).await
+    }
+
+    async fn delivery(&self, id: DeliveryId) -> ProviderResult<Option<Delivery>> {
+        self.pool(move |tables| outbox::delivery(tables, id)).await
+    }
+
+    async fn deliveries(&self, query: OutboxQuery) -> ProviderResult<Vec<Delivery>> {
+        self.pool(move |tables| outbox::deliveries(tables, &query))
+            .await
+    }
+
+    async fn due(&self, now: u64, limit: usize) -> ProviderResult<Vec<Delivery>> {
+        self.pool(move |tables| outbox::due(tables, now, limit))
+            .await
+    }
+
+    async fn in_flight(&self) -> ProviderResult<Vec<Delivery>> {
+        self.pool(|tables| outbox::in_flight(tables)).await
+    }
+
+    async fn update(&self, delivery: Delivery, expected: u64) -> ProviderResult<bool> {
+        self.pool_write(move |tables| outbox::update(tables, delivery, expected))
+            .await
+    }
+
+    async fn deliver_to_centre(
+        &self,
+        delivery: Delivery,
+        expected: u64,
+        notice: CentreNotice,
+    ) -> ProviderResult<bool> {
+        self.pool_write(move |tables| {
+            outbox::deliver_to_centre(tables, delivery, expected, &notice)
+        })
+        .await
+    }
+
+    async fn merge_digest(&self, merge: DigestMerge) -> ProviderResult<Option<Enqueued>> {
+        self.pool_write(move |tables| outbox::merge_digest(tables, &merge))
+            .await
+    }
+
+    async fn sent_since(
+        &self,
+        channel: &str,
+        address: &str,
+        since: u64,
+    ) -> ProviderResult<Vec<u64>> {
+        let (channel, address) = (channel.to_string(), address.to_string());
+        self.pool(move |tables| outbox::sent_since(tables, &channel, &address, since))
+            .await
+    }
+
+    async fn channel_stats(&self, channel: &str) -> ProviderResult<ChannelStats> {
+        let channel = channel.to_string();
+        self.pool(move |tables| outbox::stats(tables, &channel))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +802,74 @@ mod tests {
                 let _ = std::fs::remove_dir_all(dir);
             }
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn keeps_an_outbox() {
+        let file = TempFile::new("outbox");
+        let store = RedbStore::open(&file.0).unwrap();
+        crate::comms::contract::outbox(&store, &store).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn the_outbox_survives_a_reopen() {
+        use paapeos_core::comms::{DeliveryState, OutboxQuery};
+        let file = TempFile::new("outbox-reopen");
+        let (enqueued, sending) = {
+            let store = RedbStore::open(&file.0).unwrap();
+            let enqueued = OutboxStore::enqueue(
+                &store,
+                crate::comms::contract::new(
+                    Some("k"),
+                    100,
+                    &[
+                        ("mail", DeliveryState::Pending),
+                        ("inbox", DeliveryState::Pending),
+                    ],
+                ),
+            )
+            .await
+            .unwrap();
+            let mail = OutboxStore::delivery(&store, enqueued.deliveries[0])
+                .await
+                .unwrap()
+                .unwrap();
+            let sending = paapeos_core::comms::Delivery {
+                state: DeliveryState::Sending,
+                attempts: 1,
+                ..mail.clone()
+            };
+            assert!(OutboxStore::update(&store, sending, mail.version)
+                .await
+                .unwrap());
+            (enqueued, mail.id)
+        };
+        let store = RedbStore::open(&file.0).unwrap();
+        assert_eq!(OutboxStore::in_flight(&store).await.unwrap()[0].id, sending);
+        assert_eq!(OutboxStore::due(&store, 100, 10).await.unwrap().len(), 1);
+        let all = OutboxStore::deliveries(
+            &store,
+            OutboxQuery {
+                state: None,
+                before: None,
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(all.len(), 2);
+        let again = OutboxStore::enqueue(
+            &store,
+            crate::comms::contract::new(Some("k"), 150, &[("mail", DeliveryState::Pending)]),
+        )
+        .await
+        .unwrap();
+        assert!(again.duplicate, "deduplication survives a restart");
+        assert_eq!(again.message, enqueued.message);
+        let next = OutboxStore::enqueue(&store, crate::comms::contract::new(None, 150, &[]))
+            .await
+            .unwrap();
+        assert!(next.message > enqueued.message, "numbers are never reused");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

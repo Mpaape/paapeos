@@ -68,18 +68,28 @@ pub(crate) fn base_url(state: &Shared, headers: &HeaderMap) -> String {
 /// up to the first address that is not one of them: what a client writes
 /// in that header itself is never taken for where it is.
 fn origin_of(state: &Shared, request: &Request) -> (String, String) {
-    let Some(peer) = request
+    let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip().to_canonical())
-    else {
+        .map(|info| info.0);
+    place_of(state, request.headers(), peer)
+}
+
+/// [`origin_of`], from the parts a handler already has: the headers and the
+/// peer's address, when the server knows it.
+pub(crate) fn place_of(
+    state: &Shared,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> (String, String) {
+    let Some(peer) = peer.map(|peer| peer.ip().to_canonical()) else {
         return (String::new(), String::new());
     };
     let proxies = &state.server.trusted_proxies;
     if !proxies.contains(&peer) {
         return (peer.to_string(), peer.to_string());
     }
-    match forwarded_client(request.headers(), proxies) {
+    match forwarded_client(headers, proxies) {
         Some(client) => (format!("{client} (via {peer})"), client.to_string()),
         None => (peer.to_string(), peer.to_string()),
     }
@@ -453,6 +463,14 @@ pub(crate) async fn approve_page(
     if code.trim().is_empty() {
         return page(views::device_approve(&cx, &ApproveView::Enter { code: "" }));
     }
+    let provider = match (&caller.session, state.auth.sso_name()) {
+        (Some(id), Some(name)) if caller.via == Via::Session => state
+            .auth
+            .provider_session(id, time::now_unix())
+            .await
+            .map(|session| (name.to_string(), session)),
+        _ => None,
+    };
     let (status, view) = match state.auth.lookup_device(&principal, &code).await {
         Ok(Some(waiting)) => (
             StatusCode::OK,
@@ -461,6 +479,7 @@ pub(crate) async fn approve_page(
                 approver: principal,
                 may_decide: caller.via == Via::Session,
                 remembers: state.auth.remembers(),
+                provider,
             },
         ),
         Ok(None) => (StatusCode::NOT_FOUND, ApproveView::NotFound { code: &code }),
@@ -527,10 +546,21 @@ pub(crate) async fn decide(
             StatusCode::NOT_FOUND,
             ApproveView::NotFound { code: &form.code },
         ),
-        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => (
-            StatusCode::FORBIDDEN,
-            ApproveView::Problem("device.not_allowed"),
-        ),
+        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => {
+            let from_provider = state
+                .auth
+                .provider_session(&session, time::now_unix())
+                .await
+                .is_some();
+            (
+                StatusCode::FORBIDDEN,
+                ApproveView::Problem(if from_provider {
+                    "device.not_allowed_sso"
+                } else {
+                    "device.not_allowed"
+                }),
+            )
+        }
         Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
             StatusCode::TOO_MANY_REQUESTS,
             ApproveView::Problem("device.lookup_too_many"),

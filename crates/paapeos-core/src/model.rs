@@ -1440,6 +1440,36 @@ pub mod time {
         (era * 146_097 + day_of_era).saturating_sub(719_468)
     }
 
+    /// `unix` seconds as an RFC 5322 date, the form of a mail's `Date`
+    /// header, in UTC.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::time::rfc5322;
+    ///
+    /// assert_eq!(rfc5322(0), "Thu, 01 Jan 1970 00:00:00 +0000");
+    /// assert_eq!(rfc5322(1_798_761_600), "Fri, 01 Jan 2027 00:00:00 +0000");
+    /// ```
+    #[must_use]
+    pub fn rfc5322(unix: u64) -> String {
+        const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let days = unix / 86_400;
+        let seconds = unix % 86_400;
+        let (year, month, day) = civil_from_days(days);
+        let weekday = DAYS[usize::try_from(days % 7).unwrap_or(0)];
+        let month = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
+        format!(
+            "{weekday}, {day:02} {month} {year:04} {:02}:{:02}:{:02} +0000",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    }
+
     /// The proleptic Gregorian date `days` after 1970-01-01 (Howard
     /// Hinnant's `civil_from_days`, for non-negative days).
     fn civil_from_days(days: u64) -> (u64, u64, u64) {

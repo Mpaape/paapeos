@@ -658,6 +658,56 @@ impl Sessions {
         }
     }
 
+    /// Ends every session `matches` selects, because `by` said so (an
+    /// identity provider that signed the person out, for example), and
+    /// records each one as ended by `by` with the `reason`. Returns how many
+    /// were ended.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails, and
+    /// [`SessionError::NotAudited`] when an ending cannot be recorded (the
+    /// sessions are ended all the same).
+    pub async fn end_where(
+        &self,
+        matches: impl Fn(&SessionRecord) -> bool,
+        by: &str,
+        reason: &str,
+        now: u64,
+    ) -> Result<usize, SessionError> {
+        let chosen: Vec<SessionRecord> = self
+            .store
+            .sessions()
+            .await
+            .map_err(store_error)?
+            .into_iter()
+            .filter(|record| matches(record))
+            .collect();
+        let mut ended = 0;
+        let mut unrecorded = None;
+        for record in chosen {
+            if !self.store.remove(&record.id).await.map_err(store_error)? {
+                continue;
+            }
+            ended += 1;
+            let target = format!(
+                "{} of {}: {reason}",
+                describe(&record),
+                record.principal.name
+            );
+            let event = self.event(by, END_ACTION, target, AuditOutcome::Succeeded, now);
+            if let Err(error) = self.audit.record(event).await {
+                unrecorded = Some(error);
+            }
+        }
+        match unrecorded {
+            Some(error) => Err(SessionError::NotAudited(format!(
+                "{ended} sessions were ended, but not every ending could be recorded: {error}"
+            ))),
+            None => Ok(ended),
+        }
+    }
+
     /// The live sessions `viewer` may see at `now`, most recently used
     /// first: every session for an operator; for anyone else, the sessions
     /// opened with the viewer's own token that act with no more than the
