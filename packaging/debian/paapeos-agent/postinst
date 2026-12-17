@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  if ! getent passwd paapeos-agent >/dev/null; then
+    adduser --system --group --home /var/lib/paapeos-agent --no-create-home \
+      --shell /usr/sbin/nologin paapeos-agent >/dev/null
+  fi
+  install -d -m 0700 -o paapeos-agent -g paapeos-agent /var/lib/paapeos-agent
+  if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+    # A restart would end the tasks that run now: the administrator chooses when.
+    if [ -n "$2" ] && systemctl --quiet is-active paapeos-agent.service; then
+      echo "paapeos-agent: updated; the running agent is still the old one until: systemctl restart paapeos-agent"
+    fi
+  fi
+fi

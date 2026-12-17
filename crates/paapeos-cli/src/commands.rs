@@ -52,6 +52,11 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         out.flush()?;
         return Ok(());
     }
+    if let Command::Man { dir } = &cli.command {
+        std::fs::create_dir_all(dir)?;
+        clap_mangen::generate_to(Cli::command(), dir)?;
+        return Ok(());
+    }
     let settings = Settings::resolve(&cli.global)?;
     execute(cli, &settings, out).await
 }

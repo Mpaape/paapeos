@@ -54,6 +54,9 @@ the CI checks, then:
   `x86_64`/`aarch64-unknown-linux-musl` and `x86_64`/`aarch64-apple-darwin`,
   and `paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`, and the machine agent the
   same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`;
+- packs the same Linux binaries as Debian packages, `paapeos`,
+  `paapeos-server` and `paapeos-agent` (`packaging/debian/build.sh`), and
+  installs them on Debian and Ubuntu before publishing;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;

@@ -79,6 +79,10 @@ the same directory.
 Prints what this machine would announce, as JSON: processors, memory, disk,
 GPUs, system, runners and the limits each enforces. It sends nothing.
 
+### `man`
+
+`paapeos-agent man <dir>` writes the agent's manual pages into a directory.
+
 ## Exit codes
 
 | Code | Meaning |

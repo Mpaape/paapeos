@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  # Enabled on the first install; later, what the administrator chose stays.
+  deb-systemd-helper unmask paapeos.service >/dev/null || true
+  if deb-systemd-helper --quiet was-enabled paapeos.service; then
+    deb-systemd-helper enable paapeos.service >/dev/null || true
+  else
+    deb-systemd-helper update-state paapeos.service >/dev/null || true
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+    if [ -n "$2" ]; then action=try-restart; else action=start; fi
+    deb-systemd-invoke "$action" paapeos.service >/dev/null ||
+      echo "paapeos-server: the service did not start; see: journalctl -u paapeos" >&2
+  fi
+fi

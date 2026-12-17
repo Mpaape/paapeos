@@ -310,6 +310,12 @@ paapeos completions fish > ~/.config/fish/completions/paapeos.fish
 paapeos completions powershell >> $PROFILE
 ```
 
+### `paapeos man <dir>`
+
+Writes the manual pages into a directory, one per command
+(`paapeos.1`, `paapeos-pool-enroll.1`). The Debian package installs them:
+`man paapeos`. `paaped man <dir>` and `paapeos-agent man <dir>` do the same.
+
 ## See also
 
 - [Parity](cli-tui-parity.md): which command reaches each route of the server.
