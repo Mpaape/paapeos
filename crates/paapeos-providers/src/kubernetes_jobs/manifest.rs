@@ -538,6 +538,12 @@ mod tests {
             prepare(&with_inputs, &attempt(), "node-a", &[], &settings(), 45),
             Err(ProviderError::Unsupported(_))
         ));
+        let mut keeping = task(TaskSpec::Container(ContainerSpec::new("img")));
+        keeping.artifacts = Some("out".into());
+        assert!(matches!(
+            prepare(&keeping, &attempt(), "node-a", &[], &settings(), 45),
+            Err(ProviderError::Unsupported(message)) if message.contains("artifacts")
+        ));
         let unconfigured = JobRunnerSettings {
             secret: None,
             ..settings()
