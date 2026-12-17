@@ -88,11 +88,19 @@ async fn run(url: &str, token: &str, args: &[&str], config: &Path) -> Result<Str
         &Environment::default(),
     );
     let mut out = Vec::new();
-    execute(&cli, &settings, &mut out).await?;
+    // A command that hangs fails here, naming itself, instead of holding
+    // the whole run.
+    eprintln!("running paapeos {}", args.join(" "));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        execute(&cli, &settings, &mut out),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("paapeos {} did not finish in 60 s", args.join(" ")))?;
     Ok(String::from_utf8(out).unwrap())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_lists_finds_and_downloads_their_own_files() {
     let dir = scratch("own");
     let url = serve(&dir).await;
@@ -158,7 +166,7 @@ async fn a_person_lists_finds_and_downloads_their_own_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_elses_folder_is_not_found_for_a_person_and_an_operator() {
     let dir = scratch("theirs");
     let url = serve(&dir).await;
