@@ -551,3 +551,43 @@ async fn services_are_explored_by_function_and_machine_with_only_what_is_known()
     // The real logo of a real app; the home's media group holds plex.
     assert!(html.contains("/shell/logos/plex.svg"));
 }
+
+#[tokio::test]
+async fn the_check_without_a_theme_measures_the_callers_own_and_thumbnails_are_served() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &auth)],
+        r##"{"theme":"cyberpunk","accent":"#6a4de0","themes":[{"id":"t1","doc":{"format":"paapeos.theme","version":1,"name":"Mine","base":"light"}}]}"##,
+    )
+    .await;
+    let mine = call(
+        &lab,
+        "POST",
+        "/api/v1/shell/themes/check",
+        &[("authorization", &auth)],
+        "{}",
+    )
+    .await;
+    assert_eq!(mine.status, StatusCode::OK);
+    assert_eq!(mine.json()["theme"]["name"], "Cyberpunk");
+    assert_eq!(mine.json()["theme"]["colors"]["accent"], "#6a4de0");
+    let css = call(
+        &lab,
+        "GET",
+        "/shell/theme.css",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    for id in ["light", "cyberpunk", "tokyo-night", "t1"] {
+        assert!(css.body.contains(&format!(".th-{id}{{")), "{id}");
+    }
+    // Settings is drawn by the server, with every theme to choose from.
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(page.body.contains("<template id=\"settings\">"));
+    assert!(page.body.contains("data-theme=\"t1\"") && page.body.contains(">Mine<"));
+}

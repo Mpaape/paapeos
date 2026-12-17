@@ -184,7 +184,12 @@ pub(crate) async fn themes(State(state): State<Shared>) -> Response {
 
 #[derive(Deserialize)]
 struct CheckRequest {
-    theme: Value,
+    /// A theme document; without it, the caller's own theme as drawn.
+    #[serde(default)]
+    theme: Option<Value>,
+    /// With no `theme`: the night theme of `auto` rather than the day one.
+    #[serde(default)]
+    night: bool,
     #[serde(default)]
     accent: Option<String>,
     #[serde(default)]
@@ -230,10 +235,15 @@ pub(crate) fn pair_slug(pair: theme::Pair) -> &'static str {
 }
 
 /// `POST /api/v1/shell/themes/check`: reads a theme document as the core
-/// does, applies an accent or a base when asked (the four colours that go
-/// with an accent come from it), fixes it when asked, and answers the
-/// theme with its variables and contrast. Nothing is kept.
-pub(crate) async fn check(State(state): State<Shared>, body: Bytes) -> Response {
+/// does (or takes the caller's own theme, as drawn, when none is sent),
+/// applies an accent or a base when asked (the four colours that go with an
+/// accent come from it), fixes it when asked, and answers the theme with
+/// its variables and contrast. Nothing is kept.
+pub(crate) async fn check(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Bytes,
+) -> Response {
     if !enabled(&state) {
         return off();
     }
@@ -244,9 +254,12 @@ pub(crate) async fn check(State(state): State<Shared>, body: Bytes) -> Response 
         Ok(request) => request,
         Err(_) => return theme_refused(&ThemeError::NotJson),
     };
-    let mut theme = match Theme::from_value(&request.theme) {
-        Ok(theme) => theme,
-        Err(error) => return theme_refused(&error),
+    let mut theme = match &request.theme {
+        Some(doc) => match Theme::from_value(doc) {
+            Ok(theme) => theme,
+            Err(error) => return theme_refused(&error),
+        },
+        None => prefs_of(&state, &caller).await.0.effective(request.night),
     };
     if let Some(base) = request.base.as_deref() {
         let base = match base {
@@ -296,6 +309,24 @@ pub(crate) fn theme_css(prefs: &Prefs) -> String {
             "@media (prefers-color-scheme: dark){{:root{{{}}}}}\n",
             css_block(&night)
         ));
+    }
+    // The thumbnails of Settings: every theme the person may choose, as it
+    // is, and the two of "Automatic".
+    let mut thumbs: Vec<(String, Theme)> = theme::BUILT_IN_IDS
+        .iter()
+        .filter_map(|id| theme::builtin(id).map(|t| ((*id).to_string(), t)))
+        .collect();
+    thumbs.extend(prefs.themes.iter().map(|t| (t.id.clone(), t.theme.clone())));
+    for (id, name) in [
+        ("auto", &prefs.auto_light),
+        ("auto-night", &prefs.auto_dark),
+    ] {
+        if let Some(t) = prefs.theme_by_id(name) {
+            thumbs.push((id.to_string(), t));
+        }
+    }
+    for (id, t) in thumbs {
+        out.push_str(&format!(".th-{id}{{{}}}\n", css_block(&t)));
     }
     out
 }
@@ -458,6 +489,12 @@ pub(crate) async fn shell_page(
         prefs: prefs.to_value(),
         services: &services,
         sections: &state.sections,
+        own_themes: prefs
+            .themes
+            .iter()
+            .map(|t| (t.id.clone(), t.theme.name.clone()))
+            .collect(),
+        version: state.version,
     });
     axum::response::Html(markup.into_string()).into_response()
 }

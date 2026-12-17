@@ -94,3 +94,17 @@ sections their data shows in) or by the machine they run on, as icons or a
 list. The sheet of one service says only what the API knows: whether it
 answers, where it runs and where its data shows. What a service needs, and
 what uses it, are not known to the registry, so the shell does not say.
+
+## Settings and the theme editor
+
+Settings > Appearance chooses a theme (or Automatic, which follows the
+device's light or dark preference), an accent, a wallpaper and how
+transparent the glass is; each change applies at once and is kept on the
+server. When the theme in use is hard to read, Appearance says which text
+and offers to fix it, which keeps a corrected copy among your own themes.
+
+The theme editor starts from any theme (editing a built-in one makes a
+copy) or from a document you paste, shows a live preview with the contrast
+of each pair, fixes what cannot be read, exports the document and saves it.
+The browser computes nothing: the server reads every value through the core
+and sends back the variables to draw.

@@ -898,3 +898,200 @@
     if (document.activeElement && win.el.contains(document.activeElement) && !backIn(win)) closeWin(win);
   };
 })();
+
+/* ---------- Settings: Appearance and the theme editor ----------
+   Every choice goes to the server, which reads it with the core's strict
+   reader; colours, contrast and fixes are computed there, never here. */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.window) return;
+  const { h, api, $, T } = S;
+  let BUILT = null;
+  const builtIns = async () => {
+    if (!BUILT) { const r = await api('GET', '/api/v1/shell/themes').catch(() => null); BUILT = r && r.ok ? r.body : { built_in: [] }; }
+    return BUILT;
+  };
+  const night = () => matchMedia('(prefers-color-scheme: dark)').matches;
+  const base = () => getComputedStyle(document.documentElement).getPropertyValue('--base').trim() || 'light';
+  const check = body => api('POST', '/api/v1/shell/themes/check', body).catch(() => null);
+  const nextId = p => { for (let n = 1; n < 1000; n++) if (!(p.themes || []).some(t => t.id === 't' + n)) return 't' + n; return null; };
+
+  async function save(change) {
+    const ok = await S.savePrefs(change);
+    if (ok) await S.reloadTheme();
+    return ok;
+  }
+
+  function sync(root) {
+    const p = S.prefs();
+    root.querySelectorAll('[data-pane="appearance"] .tm').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === p.theme)));
+    root.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String((p.accent || '') === b.dataset.accent)));
+    root.querySelectorAll('[data-wall]').forEach(b => b.setAttribute('aria-pressed', String(p.wallpaper === b.dataset.wall)));
+    const tr = p.transparency;
+    root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(tr != null && +b.dataset.tr === tr)));
+    const fine = root.querySelector('#tr-fine');
+    const shown = getComputedStyle(document.documentElement).getPropertyValue('--ga');
+    if (fine) fine.value = tr != null ? tr : Math.round((1 - parseFloat(shown || '0.81')) / 0.38 * 100);
+    root.querySelectorAll('img[data-wp]').forEach(img => { const want = `/shell/wallpapers/${img.dataset.wp}-${base()}.svg`; if (img.getAttribute('src') !== want) img.src = want; });
+    warn(root);
+  }
+  async function warn(root) {
+    const box = root.querySelector('.ctw');
+    const r = await check({ night: night() });
+    if (!box || !r || !r.ok) return;
+    box.hidden = r.body.passes;
+    if (!r.body.passes) {
+      const bad = r.body.contrast.filter(c => !c.passes).map(c => (T.pairs || {})[c.pair] || c.pair).join(', ');
+      box.querySelector('span').textContent = `${T.unreadable} (${bad})`;
+    }
+  }
+
+  S.settings = win => {
+    const node = $('#settings').content.cloneNode(true);
+    const root = node.querySelector('.cfg');
+    const panes = [...root.querySelectorAll('[data-pane]')];
+    const showPane = name => {
+      panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
+      root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b.dataset.cat === name || (name === 'themes' && b.dataset.cat === 'appearance'))));
+      const head = root.querySelector(`[data-pane="${name}"] .h1`);
+      if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+    };
+    root.querySelectorAll('.sb').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
+    const app = root.querySelector('[data-pane="appearance"]');
+    app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
+    app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.accent = p.accent === b.dataset.accent ? null : b.dataset.accent; })) sync(root); }));
+    const pick = app.querySelector('[data-accent-pick]');
+    pick.addEventListener('change', async () => { if (await save(p => { p.accent = pick.value; })) sync(root); });
+    app.querySelectorAll('[data-wall]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.wallpaper = b.dataset.wall; })) sync(root); }));
+    app.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.transparency = +b.dataset.tr; })) sync(root); }));
+    const fine = app.querySelector('#tr-fine');
+    fine.addEventListener('change', async () => { if (await save(p => { p.transparency = +fine.value; })) sync(root); });
+    app.querySelector('[data-act="themes"]').addEventListener('click', () => showPane('themes'));
+    app.querySelector('[data-act="fix"]').addEventListener('click', async () => {
+      const r = await check({ night: night(), fix: true });
+      if (!r || !r.ok) return;
+      const doc = r.body.theme;
+      if (await save(p => { const id = nextId(p); p.themes = [...(p.themes || []), { id, doc }]; p.theme = id; p.accent = null; p.wallpaper = null; p.transparency = null; })) location.reload();
+    });
+    root.querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
+    root.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+      if (await S.savePrefs(p => { p.arrangement = {}; })) { S.toast(T.restored); setTimeout(() => location.reload(), 600); }
+    });
+    editor(root);
+    S.window.show(win, T.settings, root, true);
+    sync(root);
+  };
+
+  /* ---------- the theme editor ---------- */
+  function editor(root) {
+    const pane = root.querySelector('[data-pane="themes"]');
+    const form = pane.querySelector('.ted');
+    const pv = form.querySelector('.pv');
+    const ctl = form.querySelector('.ctl');
+    const err = form.querySelector('.err');
+    let editing = null, doc = null, timer = null;
+    const field = name => form.elements[name];
+    function fill(d) {
+      doc = d;
+      field('name').value = d.name;
+      field('base').value = d.base;
+      for (const [k, v] of Object.entries(d.colors)) if (field('c.' + k)) field('c.' + k).value = v;
+      form.querySelector('#ed-transparency').value = d.transparency;
+      form.querySelector('#ed-corners').value = d.corners;
+      form.querySelector('#ed-glow').value = d.glow.strength;
+      field('glow.color').value = d.glow.color; field('glow.color2').value = d.glow.color2;
+      field('motion').value = d.motion;
+      const w = d.wallpaper;
+      field('wallpaper').value = w.kind === 'gradient' ? 'gradient' : w.name;
+      form.querySelector('.grad').hidden = w.kind !== 'gradient';
+      if (w.kind === 'gradient') (w.colors || []).forEach((c, i) => { if (field('g.' + i)) field('g.' + i).value = c; });
+      form.querySelector('#ed-veil').value = w.veil;
+    }
+    function read() {
+      const colors = {};
+      for (const el of form.querySelectorAll('input[name^="c."]')) colors[el.name.slice(2)] = el.value;
+      const kind = field('wallpaper').value;
+      const wallpaper = kind === 'gradient'
+        ? { kind: 'gradient', colors: [field('g.0').value, field('g.1').value, field('g.2').value], angle: (doc && doc.wallpaper.angle) || 180, veil: +form.querySelector('#ed-veil').value }
+        : { kind: 'built_in', name: kind, veil: +form.querySelector('#ed-veil').value };
+      return {
+        format: 'paapeos.theme', version: 1, name: field('name').value, base: field('base').value, colors,
+        transparency: +form.querySelector('#ed-transparency').value, corners: +form.querySelector('#ed-corners').value,
+        glow: { strength: +form.querySelector('#ed-glow').value, color: field('glow.color').value, color2: field('glow.color2').value },
+        motion: field('motion').value, wallpaper,
+      };
+    }
+    function show(body) {
+      for (const [k, v] of Object.entries(body.variables)) pv.style.setProperty(k, v);
+      ctl.replaceChildren(...body.contrast.map(c => h('span', { class: 'cr ' + (c.passes ? 'ok' : 'no') }, `${(T.pairs || {})[c.pair] || c.pair}: ${c.ratio.toFixed(1)}:1 ${c.passes ? '✓' : '✗'}`)));
+    }
+    async function refresh(extra = {}, refill = false) {
+      const r = await check(Object.assign({ theme: read() }, extra));
+      if (!r) return;
+      if (!r.ok) { err.hidden = false; err.textContent = (r.body && r.body.error) || T.failed; return; }
+      err.hidden = true;
+      if (refill) fill(r.body.theme); else doc = r.body.theme;
+      show(r.body);
+    }
+    async function open(id) {
+      const p = S.prefs();
+      const own = (p.themes || []).find(t => t.id === id);
+      const built = (await builtIns()).built_in.find(t => t.id === id);
+      editing = own ? id : null;
+      form.querySelector('.ro').hidden = !!own;
+      form.querySelector('[data-act="delete"]').hidden = !own;
+      form.hidden = false;
+      fill(JSON.parse(JSON.stringify((own || built).doc)));
+      await refresh();
+      field('name').focus();
+    }
+    pane.querySelectorAll('.tm').forEach(b => b.addEventListener('click', () => open(b.dataset.theme)));
+    pane.querySelector('[data-act="new"]').addEventListener('click', async () => {
+      const r = await check({ night: night() });
+      if (!r || !r.ok) return;
+      editing = null; form.hidden = false; form.querySelector('.ro').hidden = true; form.querySelector('[data-act="delete"]').hidden = true;
+      fill(r.body.theme); show(r.body); field('name').focus();
+    });
+    const imp = pane.querySelector('.imp');
+    pane.querySelector('[data-act="import"]').addEventListener('click', () => { imp.hidden = !imp.hidden; if (!imp.hidden) imp.querySelector('textarea').focus(); });
+    imp.querySelector('[data-act="import-go"]').addEventListener('click', async () => {
+      let parsed;
+      try { parsed = JSON.parse(imp.querySelector('textarea').value); } catch (e) { S.toast(T.failed); return; }
+      const r = await check({ theme: parsed });
+      if (!r || !r.ok) { S.toast((r && r.body && r.body.error) || T.failed); return; }
+      editing = null; imp.hidden = true; form.hidden = false; form.querySelector('.ro').hidden = true;
+      fill(r.body.theme); show(r.body); field('name').focus();
+    });
+    form.addEventListener('input', e => {
+      if (e.target.name === 'wallpaper') form.querySelector('.grad').hidden = e.target.value !== 'gradient';
+      if (e.target.name === 'base') return;
+      clearTimeout(timer); timer = setTimeout(() => refresh(), 160);
+    });
+    field('base').addEventListener('change', () => { const b = field('base').value; field('base').value = doc.base; refresh({ base: b }, true); });
+    form.querySelector('[data-act="fixit"]').addEventListener('click', () => refresh({ fix: true }, true));
+    form.querySelector('[data-act="export"]').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(doc || read(), null, 2) + '\n'], { type: 'application/json' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: (field('name').value || 'theme').replace(/[^\w-]+/g, '-') + '.json' });
+      document.body.append(a); a.click(); a.remove();
+    });
+    form.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+      if (!editing) return;
+      const id = editing;
+      if (await save(p => { p.themes = p.themes.filter(t => t.id !== id); if (p.theme === id) p.theme = 'auto'; if (p.auto.light === id) p.auto.light = 'light'; if (p.auto.dark === id) p.auto.dark = 'dark'; })) location.reload();
+    });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const r = await check({ theme: read() });
+      if (!r || !r.ok) { err.hidden = false; err.textContent = (r && r.body && r.body.error) || T.failed; return; }
+      const d = r.body.theme;
+      let id = editing;
+      const ok = await save(p => {
+        p.themes = p.themes || [];
+        if (id) p.themes = p.themes.map(t => t.id === id ? { id, doc: d } : t);
+        else { id = nextId(p); p.themes.push({ id, doc: d }); }
+        p.theme = id;
+      });
+      if (ok) location.reload();
+    });
+  }
+})();

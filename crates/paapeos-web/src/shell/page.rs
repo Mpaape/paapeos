@@ -13,7 +13,7 @@ use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
-use paapeos_core::shell::theme::{Motion, Theme};
+use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
 
 /// The most apps a group shows before "See all".
@@ -43,6 +43,10 @@ pub(crate) struct PageInput<'a> {
     pub services: &'a [ServiceStatus],
     /// The sections, to name where a service's data shows.
     pub sections: &'a SectionCatalog,
+    /// The person's own themes, as `(id, name)`.
+    pub own_themes: Vec<(String, String)>,
+    /// This server's version.
+    pub version: &'a str,
 }
 
 struct Tx<'a> {
@@ -158,48 +162,77 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
         Motion::Glitch => "glitch",
         Motion::Still => "none",
     };
-    let texts = json!({
-        "search": tx.t("shell.search"),
-        "nothing_for": tx.t("shell.nothing_for"),
-        "all_apps": tx.t("shell.all_apps"),
-        "kind_app": tx.t("shell.kind.app"),
-        "kind_group": tx.t("shell.kind.group"),
-        "kind_action": tx.t("shell.kind.action"),
-        "recent": tx.t("shell.recent"),
-        "suggested": tx.t("shell.suggested"),
-        "no_data_since": tx.t("shell.no_data_since"),
-        "nothing_new": tx.t("shell.nothing_new"),
-        "show_more": tx.t("shell.show_more"),
-        "no_centre": tx.t("shell.no_centre"),
-        "close": tx.t("shell.close"),
-        "minimize": tx.t("shell.minimize"),
-        "back": tx.t("shell.back"),
-        "open": tx.t("shell.open"),
-        "loading": tx.t("shell.loading"),
-        "failed": tx.t("shell.failed"),
-        "not_kept": tx.t("shell.not_kept"),
-        "saved_failed": tx.t("shell.saved_failed"),
-        "group": tx.t("shell.group"),
-        "page": tx.t("shell.page"),
-        "health": tx.t("shell.health"),
-        "health_up": tx.t("shell.health.up"),
-        "health_degraded": tx.t("shell.health.degraded"),
-        "health_down": tx.t("shell.health.down"),
-        "health_unknown": tx.t("shell.health.unknown"),
-        "confirm": tx.t("shell.confirm"),
-        "cancel": tx.t("action.cancel"),
-        "done": tx.t("shell.done"),
-        "no_session": tx.t("shell.no_session"),
-        "services": tx.t("shell.services"),
-        "settings": tx.t("shell.settings"),
-        "ask": {
-            "restart_workload": [tx.t("action.confirm"), tx.t("action.confirm_hint"), tx.t("action.confirm_yes")],
-            "cancel_task": [tx.t("action.confirm_cancel_task"), tx.t("action.confirm_cancel_task_hint"), tx.t("action.confirm_cancel_task_yes")],
-            "retry_task": [tx.t("action.confirm_retry_task"), tx.t("action.confirm_retry_task_hint"), tx.t("action.confirm_retry_task_yes")],
-            "drain": [tx.t("action.confirm_drain"), tx.t("action.confirm_drain_hint"), tx.t("action.confirm_drain_yes")],
-            "resume": [tx.t("action.confirm_resume"), tx.t("action.confirm_resume_hint"), tx.t("action.confirm_resume_yes")],
-        },
-    });
+    let mut texts = serde_json::Map::new();
+    for (name, key) in [
+        ("search", "shell.search"),
+        ("nothing_for", "shell.nothing_for"),
+        ("all_apps", "shell.all_apps"),
+        ("kind_app", "shell.kind.app"),
+        ("kind_group", "shell.kind.group"),
+        ("kind_action", "shell.kind.action"),
+        ("recent", "shell.recent"),
+        ("suggested", "shell.suggested"),
+        ("no_data_since", "shell.no_data_since"),
+        ("nothing_new", "shell.nothing_new"),
+        ("show_more", "shell.show_more"),
+        ("no_centre", "shell.no_centre"),
+        ("close", "shell.close"),
+        ("minimize", "shell.minimize"),
+        ("back", "shell.back"),
+        ("open", "shell.open"),
+        ("loading", "shell.loading"),
+        ("failed", "shell.failed"),
+        ("not_kept", "shell.not_kept"),
+        ("saved_failed", "shell.saved_failed"),
+        ("group", "shell.group"),
+        ("page", "shell.page"),
+        ("health", "shell.health"),
+        ("health_up", "shell.health.up"),
+        ("health_degraded", "shell.health.degraded"),
+        ("health_down", "shell.health.down"),
+        ("health_unknown", "shell.health.unknown"),
+        ("confirm", "shell.confirm"),
+        ("cancel", "action.cancel"),
+        ("done", "shell.done"),
+        ("no_session", "shell.no_session"),
+        ("services", "shell.services"),
+        ("unreadable", "shell.unreadable"),
+        ("restored", "shell.restored"),
+        ("edit_themes", "shell.edit_themes"),
+        ("text", "shell.pair.text"),
+        ("text_secondary", "shell.pair.text_secondary"),
+        ("accent_text", "shell.pair.accent_text"),
+        ("on_accent", "shell.pair.on_accent"),
+        ("text_on_wallpaper", "shell.pair.text_on_wallpaper"),
+        ("settings", "shell.settings"),
+    ] {
+        texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
+    }
+    let ask = |q: &str, hint: &str, yes: &str| json!([tx.t(q), tx.t(hint), tx.t(yes)]);
+    texts.insert(
+        "ask".into(),
+        json!({
+            "restart_workload": ask("action.confirm", "action.confirm_hint", "action.confirm_yes"),
+            "cancel_task": ask("action.confirm_cancel_task", "action.confirm_cancel_task_hint", "action.confirm_cancel_task_yes"),
+            "retry_task": ask("action.confirm_retry_task", "action.confirm_retry_task_hint", "action.confirm_retry_task_yes"),
+            "drain": ask("action.confirm_drain", "action.confirm_drain_hint", "action.confirm_drain_yes"),
+            "resume": ask("action.confirm_resume", "action.confirm_resume_hint", "action.confirm_resume_yes"),
+        }),
+    );
+    let mut pairs = serde_json::Map::new();
+    for pair in [
+        "text",
+        "text_secondary",
+        "accent_text",
+        "on_accent",
+        "text_on_wallpaper",
+    ] {
+        pairs.insert(
+            pair.into(),
+            serde_json::Value::String(tx.t(&format!("shell.pair.{pair}"))),
+        );
+    }
+    texts.insert("pairs".into(), serde_json::Value::Object(pairs));
     let mut actions = vec![
         json!({ "id": "theme-dark", "name": tx.t("shell.theme_dark"), "words": "dark night theme" }),
         json!({ "id": "theme-light", "name": tx.t("shell.theme_light"), "words": "light day theme" }),
@@ -371,6 +404,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                         }
                     }
                     (services_explorer(&tx, input))
+                    (settings(&tx, input))
                     template id="health" {
                         @if input.health.is_none() {
                             p class="hl" { (tx.t("shell.no_health")) }
@@ -529,6 +563,192 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                         @for (module, name) in shows {
                             a class="lg" href=(page_path(module)) data-open=(format!("module:{}", module.slug())) data-name=(name) data-key=(format!("m:{}", module.slug())) {
                                 (tile(&icons::Icon::Glyph(module.slug().to_string()))) span { (name) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A theme's thumbnail: its wallpaper, a glass window with text and an
+/// accent, a dock; coloured by the `th-<id>` class of the theme stylesheet.
+fn mini(id: &str) -> Markup {
+    html! {
+        span class={ "mini th-" (id) } aria-hidden="true" {
+            i class="mw" {} i class="mg" { b {} b {} em {} } i class="md" { b {} b {} b {} }
+        }
+    }
+}
+
+fn theme_button(id: &str, name: &str, extra: Option<&str>) -> Markup {
+    html! {
+        button class="tm" data-theme=(id) aria-pressed="false" {
+            span class="mq" { (mini(id)) @if let Some(night) = extra { (mini(night)) } }
+            span class="tn" { (name) }
+        }
+    }
+}
+
+/// Settings: Appearance, the home screen and dock, About, and the theme
+/// editor. Every choice is sent to the server, which checks it.
+#[allow(clippy::too_many_lines)]
+fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
+    let built_in: Vec<(String, String)> = theme::BUILT_IN_IDS
+        .iter()
+        .filter_map(|id| theme::builtin(id).map(|t| ((*id).to_string(), t.name)))
+        .collect();
+    let all: Vec<(String, String)> = built_in
+        .iter()
+        .chain(input.own_themes.iter())
+        .cloned()
+        .collect();
+    let range = |id: &str, label: String, min: u16, max: u16| {
+        html! {
+            div class="fld" {
+                label for=(id) { (label) }
+                input type="range" id=(id) name=(id) min=(min) max=(max) step="1";
+            }
+        }
+    };
+    let motions = [
+        ("spring", "shell.motion.spring"),
+        ("smooth", "shell.motion.smooth"),
+        ("glitch", "shell.motion.glitch"),
+        ("none", "shell.motion.none"),
+    ];
+    html! {
+        template id="settings" {
+            div class="set cfg" {
+                nav class="side" aria-label=(tx.t("shell.settings")) {
+                    button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t("shell.appearance")) } }
+                    button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph("group".into()))) span { (tx.t("shell.home_dock")) } }
+                    button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph("overview".into()))) span { (tx.t("shell.about")) } }
+                }
+                div class="pane" {
+                    section data-pane="appearance" {
+                        h2 class="h1" { (tx.t("shell.appearance")) }
+                        p class="ctw" role="status" hidden { span {} button class="lnk" data-act="fix" { (tx.t("shell.fix")) } }
+                        div class="fld col" {
+                            span { (tx.t("shell.theme")) }
+                            div class="tms" role="group" aria-label=(tx.t("shell.theme")) {
+                                (theme_button("auto", &tx.t("shell.automatic"), Some("auto-night")))
+                                @for (id, name) in &all { (theme_button(id, name, None)) }
+                            }
+                        }
+                        div class="fld" {
+                            span { (tx.t("shell.color")) }
+                            div class="sws" role="group" aria-label=(tx.t("shell.color")) {
+                                @for (id, colour) in theme::accents() {
+                                    button class={ "swt sw-" (id) } data-accent=(colour.to_string()) aria-pressed="false" aria-label=(id) { i {} }
+                                }
+                                label class="swt outra" title=(tx.t("shell.other_color")) {
+                                    input type="color" data-accent-pick aria-label=(tx.t("shell.other_color"));
+                                }
+                            }
+                        }
+                        div class="fld col" {
+                            span { (tx.t("shell.wallpaper")) }
+                            div class="wls" role="group" aria-label=(tx.t("shell.wallpaper")) {
+                                @for wp in WallpaperName::ALL {
+                                    button class="wl" data-wall=(wp.slug()) aria-pressed="false" aria-label=(tx.t(&format!("shell.wp.{}", wp.slug()))) {
+                                        img src={ "/shell/wallpapers/" (wp.slug()) "-light.svg" } data-wp=(wp.slug()) alt="" loading="lazy";
+                                    }
+                                }
+                            }
+                        }
+                        div class="fld" {
+                            span { (tx.t("shell.transparency")) }
+                            div class="seg" role="group" aria-label=(tx.t("shell.transparency")) {
+                                button data-tr="0" aria-pressed="false" { (tx.t("shell.opaque")) }
+                                button data-tr="35" aria-pressed="false" { (tx.t("shell.matte")) }
+                                button data-tr="65" aria-pressed="false" { (tx.t("shell.glass")) }
+                                button data-tr="95" aria-pressed="false" { (tx.t("shell.crystal")) }
+                            }
+                        }
+                        (range("tr-fine", tx.t("shell.fine"), 0, 100))
+                        div class="acts" {
+                            button class="lnk" data-act="themes" { (tx.t("shell.edit_themes")) " ›" }
+                        }
+                    }
+                    section data-pane="home" hidden {
+                        h2 class="h1" { (tx.t("shell.home_dock")) }
+                        div class="acts" {
+                            button class="btn" data-act="edit" { (tx.t("shell.edit_home")) }
+                            button class="btn" data-act="restore" { (tx.t("shell.restore")) }
+                        }
+                    }
+                    section data-pane="about" hidden {
+                        h2 class="h1" { (tx.t("shell.about")) }
+                        dl class="facts" { div { dt { (tx.t("shell.version")) } dd { (input.version) } } }
+                        p class="note" { "Logos: dashboard-icons by homarr-labs, Apache License 2.0." }
+                        a class="lnk" href="/" { (tx.t("shell.classic")) }
+                    }
+                    section data-pane="themes" hidden {
+                        h2 class="h1" { (tx.t("shell.edit_themes")) }
+                        div class="tms big" role="group" aria-label=(tx.t("shell.theme")) {
+                            @for (id, name) in &all { (theme_button(id, name, None)) }
+                        }
+                        div class="acts" {
+                            button class="btn" data-act="new" { (tx.t("shell.new_theme")) }
+                            button class="btn" data-act="import" { (tx.t("shell.import")) }
+                        }
+                        div class="imp" hidden {
+                            label class="fl" { span { (tx.t("shell.paste_theme")) } textarea id="ed-import" rows="6" spellcheck="false" {} }
+                            div class="acts" { button class="btn acc" data-act="import-go" { (tx.t("shell.import")) } }
+                        }
+                        form class="ted frm" hidden novalidate {
+                            div class="pv" aria-hidden="true" { i class="mw" {} i class="mg" { b {} b {} em {} } i class="md" { b {} b {} b {} } }
+                            p class="note ro" hidden { (tx.t("shell.built_in")) }
+                            div class="fl" { label for="ed-name" { (tx.t("shell.name")) } input id="ed-name" name="name" maxlength="24" required; }
+                            div class="fl" {
+                                label for="ed-base" { (tx.t("shell.base")) }
+                                select id="ed-base" name="base" { option value="light" { (tx.t("shell.light")) } option value="dark" { (tx.t("shell.dark")) } }
+                            }
+                            fieldset class="cols" {
+                                legend { (tx.t("shell.color")) }
+                                @for role in Role::ALL {
+                                    div class="fl cc" { label for={ "ed-c-" (role.key()) } { (tx.t(&format!("shell.role.{}", role.key()))) } input type="color" id={ "ed-c-" (role.key()) } name={ "c." (role.key()) }; }
+                                }
+                            }
+                            (range("ed-transparency", tx.t("shell.transparency"), 0, 100))
+                            (range("ed-corners", tx.t("shell.corners"), 0, 150))
+                            (range("ed-glow", tx.t("shell.glow"), 0, 100))
+                            div class="fld" {
+                                span { (tx.t("shell.glow")) }
+                                span class="two" {
+                                    input type="color" id="ed-glow1" name="glow.color" aria-label={ (tx.t("shell.glow")) " 1" };
+                                    input type="color" id="ed-glow2" name="glow.color2" aria-label={ (tx.t("shell.glow")) " 2" };
+                                }
+                            }
+                            div class="fl" {
+                                label for="ed-motion" { (tx.t("shell.motion")) }
+                                select id="ed-motion" name="motion" { @for (value, key) in motions { option value=(value) { (tx.t(key)) } } }
+                            }
+                            div class="fl" {
+                                label for="ed-wall" { (tx.t("shell.wallpaper")) }
+                                select id="ed-wall" name="wallpaper" {
+                                    @for wp in WallpaperName::ALL { option value=(wp.slug()) { (tx.t(&format!("shell.wp.{}", wp.slug()))) } }
+                                    option value="gradient" { (tx.t("shell.gradient")) }
+                                }
+                            }
+                            div class="fld grad" hidden {
+                                span { (tx.t("shell.gradient")) }
+                                span class="two" {
+                                    input type="color" name="g.0" aria-label={ (tx.t("shell.gradient")) " 1" };
+                                    input type="color" name="g.1" aria-label={ (tx.t("shell.gradient")) " 2" };
+                                    input type="color" name="g.2" aria-label={ (tx.t("shell.gradient")) " 3" };
+                                }
+                            }
+                            (range("ed-veil", tx.t("shell.veil"), 0, 80))
+                            div class="ctl" role="status" aria-live="polite" {}
+                            p class="err" role="alert" hidden {}
+                            div class="acts" {
+                                button type="submit" class="btn acc" { (tx.t("shell.save")) }
+                                button type="button" class="btn" data-act="fixit" { (tx.t("shell.fix")) }
+                                button type="button" class="btn" data-act="export" { (tx.t("shell.export")) }
+                                button type="button" class="btn" data-act="delete" { (tx.t("shell.delete")) }
                             }
                         }
                     }
