@@ -365,6 +365,11 @@ cannot be), and counts against the caller's actions per minute.
 Log lines are **outside text**: the web page escapes them, the MCP tool
 marks them `untrusted`, the command line strips control characters.
 
+On the workload's page an operator reads the logs by following its link
+(`?logs=200`), never by opening the page; a request another site makes the
+browser send (`Sec-Fetch-Site: cross-site` or `same-site`) gets the link,
+not the logs, so it cannot spend the operator's actions.
+
 ### `POST /actions/command`
 
 What the web pages post for every command and form of a screen

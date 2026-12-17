@@ -70,8 +70,11 @@ pub(crate) async fn screen_page(
         .principal
         .as_ref()
         .filter(|principal| principal.role.may_act() && caller.is_person());
+    // Reading logs is audited and spends the operator's actions: another
+    // site must not make their browser do it (an image, a link it follows).
+    let asked = query.logs.filter(|_| not_from_another_site(&headers));
     let read;
-    let logs = match (operator, query.logs) {
+    let logs = match (operator, asked) {
         (None, _) => Logs::NotForYou,
         (Some(_), None) => Logs::Offer(format!(
             "{}?logs={}",
@@ -89,6 +92,16 @@ pub(crate) async fn screen_page(
     let status = diagnosis.as_ref().err().map_or(StatusCode::OK, status_of);
     let screen = screen::workload(&tx, &workload, &diagnosis, logs);
     (status, page(render::screen(&cx, &screen))).into_response()
+}
+
+/// Whether the browser says the request comes from this site or from the
+/// person (a typed address, a bookmark); a client that does not say is not
+/// a browser fetching for another site.
+fn not_from_another_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        .is_none_or(|site| matches!(site, "same-origin" | "none"))
 }
 
 /// `GET /api/v1/workloads/{source}/{scope}/{name}`: the diagnosis.

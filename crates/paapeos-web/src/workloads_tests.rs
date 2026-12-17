@@ -143,10 +143,25 @@ async fn call(
     token: Option<&str>,
     body: &str,
 ) -> (StatusCode, String) {
+    call_from(lab, method, path, token, body, None).await
+}
+
+/// As [`call`], from a browser that says where the request comes from.
+async fn call_from(
+    lab: &Lab,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: &str,
+    site: Option<&str>,
+) -> (StatusCode, String) {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
         .header("content-type", "application/json");
+    if let Some(site) = site {
+        request = request.header("sec-fetch-site", site);
+    }
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
@@ -268,6 +283,33 @@ async fn the_page_escapes_what_the_source_wrote_and_shows_logs_only_on_request()
     assert_eq!(*lab.source.0.lock().unwrap(), 1);
     assert!(!page.contains("<script>alert"));
     assert!(page.contains("token=[redacted]"));
+    // Another site cannot make an operator's browser read (and audit) logs.
+    for site in ["cross-site", "same-site"] {
+        let (_, page) = call_from(
+            &lab,
+            "GET",
+            "/workloads/cluster/web/site?logs=200",
+            Some(OPERATOR),
+            "",
+            Some(site),
+        )
+        .await;
+        assert_eq!(*lab.source.0.lock().unwrap(), 1, "{site}: no logs read");
+        assert!(
+            page.contains("?logs=200"),
+            "{site}: the link is offered instead"
+        );
+    }
+    call_from(
+        &lab,
+        "GET",
+        "/workloads/cluster/web/site?logs=200",
+        Some(OPERATOR),
+        "",
+        Some("same-origin"),
+    )
+    .await;
+    assert_eq!(*lab.source.0.lock().unwrap(), 2);
     // The overview points at the workload's page and the suggested action.
     let (_, overview) = call(&lab, "GET", "/", None, "").await;
     assert!(overview.contains("/workloads/cluster/web/site"));
