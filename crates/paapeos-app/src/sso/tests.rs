@@ -11,7 +11,7 @@ use paapeos_core::identity::{Jwk, TokenResponse};
 use paapeos_core::ports::ProviderResult;
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 pub(crate) const ISSUER: &str = "https://id.example.com/realms/lab";
@@ -142,6 +142,11 @@ pub(crate) struct FakeProvider {
     exchanges: Mutex<Vec<CodeExchange>>,
     key_fetches: AtomicUsize,
     userinfo: Mutex<Option<Claims>>,
+    metadata_fetches: AtomicUsize,
+    /// Every request fails, as when the provider is down.
+    down: AtomicBool,
+    /// Every request takes a moment.
+    slow: AtomicBool,
 }
 
 impl FakeProvider {
@@ -164,11 +169,27 @@ impl FakeProvider {
             exchanges: Mutex::new(Vec::new()),
             key_fetches: AtomicUsize::new(0),
             userinfo: Mutex::new(None),
+            metadata_fetches: AtomicUsize::new(0),
+            down: AtomicBool::new(false),
+            slow: AtomicBool::new(false),
         }
     }
 
     fn publish(&self, keys: &[&Signer]) {
         *lock(&self.published) = keys.iter().map(|key| key.jwk()).collect();
+    }
+
+    /// Slow or down, as set.
+    async fn weather(&self) -> ProviderResult<()> {
+        if self.slow.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        if self.down.load(Ordering::SeqCst) {
+            return Err(ProviderError::Timeout(
+                "identity provider: timed out".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn answer(&self, code: &str, id_token: String) {
@@ -187,12 +208,15 @@ impl FakeProvider {
 impl IdentityProvider for FakeProvider {
     async fn metadata(&self, issuer: &str) -> ProviderResult<ProviderMetadata> {
         assert_eq!(issuer, ISSUER);
+        self.metadata_fetches.fetch_add(1, Ordering::SeqCst);
+        self.weather().await?;
         Ok(lock(&self.metadata).clone())
     }
 
     async fn keys(&self, jwks_uri: &str) -> ProviderResult<JwkSet> {
         assert!(jwks_uri.ends_with("/certs"));
         self.key_fetches.fetch_add(1, Ordering::SeqCst);
+        self.weather().await?;
         Ok(JwkSet {
             keys: lock(&self.published).clone(),
         })
@@ -859,6 +883,56 @@ async fn a_provider_whose_metadata_names_another_issuer_or_plain_http_is_refused
         matches!(result, Err(SsoError::Config(ref why)) if why.contains("S256")),
         "{result:?}"
     );
+}
+
+#[tokio::test]
+async fn a_provider_that_is_down_is_not_asked_again_by_every_request() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    let fetches = || lab.provider.metadata_fetches.load(Ordering::SeqCst);
+    lab.provider.down.store(true, Ordering::SeqCst);
+    for later in 0..5 {
+        let result = lab.sso.metadata(NOW + later).await;
+        assert!(matches!(result, Err(SsoError::Provider(_))), "{result:?}");
+    }
+    assert_eq!(fetches(), 1, "a failure is remembered for a while");
+    lab.provider.down.store(false, Ordering::SeqCst);
+    assert!(lab.sso.metadata(NOW + RETRY_AFTER - 1).await.is_err());
+    assert_eq!(fetches(), 1);
+    assert!(lab.sso.metadata(NOW + RETRY_AFTER).await.is_ok());
+    assert_eq!(fetches(), 2, "and asked again after it");
+
+    // Requests that arrive while the provider is being asked wait for that
+    // one answer.
+    let lab = self::lab(&[&key]);
+    lab.provider.slow.store(true, Ordering::SeqCst);
+    let all = futures::future::join_all((0..8).map(|_| lab.sso.metadata(NOW))).await;
+    assert!(all.iter().all(Result::is_ok));
+    assert_eq!(lab.provider.metadata_fetches.load(Ordering::SeqCst), 1);
+
+    // The keys too, once their cache is old and the provider is down.
+    let lab = self::lab(&[&key]);
+    let metadata = lab.sso.metadata(NOW).await.unwrap();
+    lab.sso.key_set(&metadata, NOW, false).await.unwrap();
+    let key_fetches = || lab.provider.key_fetches.load(Ordering::SeqCst);
+    assert_eq!(key_fetches(), 1);
+    lab.provider.down.store(true, Ordering::SeqCst);
+    let later = NOW + CACHE_FOR;
+    for again in 0..5 {
+        assert!(lab
+            .sso
+            .key_set(&metadata, later + again, false)
+            .await
+            .is_err());
+    }
+    assert_eq!(key_fetches(), 2, "one failed fetch, remembered");
+    lab.provider.down.store(false, Ordering::SeqCst);
+    assert!(lab
+        .sso
+        .key_set(&metadata, later + RETRY_AFTER, false)
+        .await
+        .is_ok());
+    assert_eq!(key_fetches(), 3);
 }
 
 #[test]

@@ -58,6 +58,10 @@ pub const CACHE_FOR: u64 = 3600;
 /// The least time between two key fetches caused by an unknown key id,
 /// in seconds.
 pub const KEYS_REFRESH_EVERY: u64 = 60;
+/// How long a failure to fetch the provider's metadata or keys is
+/// remembered, in seconds: until then, asking again answers the same
+/// failure at once instead of waiting on the provider again.
+pub const RETRY_AFTER: u64 = 30;
 /// The event a back-channel logout token carries.
 pub const BACKCHANNEL_EVENT: &str = "http://schemas.openid.net/event/backchannel-logout";
 
@@ -273,6 +277,29 @@ struct Keys {
     set: Option<JwkSet>,
     fetched_at: u64,
     forced_at: Option<u64>,
+    failed: Option<(SsoError, u64)>,
+}
+
+#[derive(Default)]
+struct Metadata {
+    fetched: Option<(ProviderMetadata, u64)>,
+    failed: Option<(SsoError, u64)>,
+}
+
+impl Metadata {
+    /// What a request at `now` gets without asking the provider: the
+    /// metadata while it is fresh, or the last failure while it is recent.
+    fn cached(&self, now: u64) -> Option<Result<ProviderMetadata, SsoError>> {
+        if let Some((metadata, at)) = &self.fetched {
+            if now < at + CACHE_FOR {
+                return Some(Ok(metadata.clone()));
+            }
+        }
+        match &self.failed {
+            Some((error, at)) if now < at + RETRY_AFTER => Some(Err(error.clone())),
+            _ => None,
+        }
+    }
 }
 
 /// The single sign-on use case: one provider, its cached metadata and keys,
@@ -283,8 +310,12 @@ pub struct Sso {
     audit: Arc<dyn AuditLog>,
     /// `oidc:<fingerprint of issuer and client id>:`.
     prefix: String,
-    metadata: Mutex<Option<(ProviderMetadata, u64)>>,
+    metadata: Mutex<Metadata>,
     keys: Mutex<Keys>,
+    /// Held while the provider is asked for its metadata or keys, so that
+    /// requests arriving meanwhile wait for that one answer instead of each
+    /// asking again.
+    fetching: tokio::sync::Mutex<()>,
     pending: Mutex<HashMap<String, Pending>>,
     seen_logouts: Mutex<HashMap<String, u64>>,
 }
@@ -307,8 +338,9 @@ impl Sso {
             provider,
             audit,
             prefix,
-            metadata: Mutex::new(None),
+            metadata: Mutex::new(Metadata::default()),
             keys: Mutex::new(Keys::default()),
+            fetching: tokio::sync::Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
             seen_logouts: Mutex::new(HashMap::new()),
         }
@@ -327,7 +359,10 @@ impl Sso {
         origin.starts_with(&self.prefix)
     }
 
-    /// The provider's metadata, fetched at most once an hour.
+    /// The provider's metadata, fetched at most once an hour. A failure is
+    /// answered again for [`RETRY_AFTER`] seconds without asking the
+    /// provider, and requests that arrive while it is being asked wait for
+    /// that one answer.
     ///
     /// # Errors
     ///
@@ -335,11 +370,26 @@ impl Sso {
     /// [`SsoError::Config`] when it names another issuer or an endpoint that
     /// is not `https` (unless the issuer itself is a local `http` address).
     pub async fn metadata(&self, now: u64) -> Result<ProviderMetadata, SsoError> {
-        if let Some((metadata, at)) = lock(&self.metadata).clone() {
-            if now < at + CACHE_FOR {
-                return Ok(metadata);
-            }
+        if let Some(cached) = lock(&self.metadata).cached(now) {
+            return cached;
         }
+        let _fetching = self.fetching.lock().await;
+        if let Some(cached) = lock(&self.metadata).cached(now) {
+            return cached;
+        }
+        let fetched = self.fetch_metadata().await;
+        let mut metadata = lock(&self.metadata);
+        match &fetched {
+            Ok(fresh) => {
+                metadata.fetched = Some((fresh.clone(), now));
+                metadata.failed = None;
+            }
+            Err(error) => metadata.failed = Some((error.clone(), now)),
+        }
+        fetched
+    }
+
+    async fn fetch_metadata(&self) -> Result<ProviderMetadata, SsoError> {
         let metadata = self
             .provider
             .metadata(&self.config.issuer)
@@ -372,7 +422,6 @@ impl Sso {
                 ));
             }
         }
-        *lock(&self.metadata) = Some((metadata.clone(), now));
         Ok(metadata)
     }
 
@@ -645,29 +694,56 @@ impl Sso {
         allowed
     }
 
+    /// The provider's keys: the cached set while it is fresh (unless
+    /// `force`), the last failure while it is recent, else fetched, by one
+    /// request at a time.
     async fn key_set(
         &self,
         metadata: &ProviderMetadata,
         now: u64,
         force: bool,
     ) -> Result<JwkSet, SsoError> {
-        if !force {
-            let keys = lock(&self.keys);
+        let cached = |keys: &Keys, since: Option<u64>| -> Option<Result<JwkSet, SsoError>> {
             if let Some(set) = &keys.set {
-                if now < keys.fetched_at + CACHE_FOR {
-                    return Ok(set.clone());
+                let fresh = match since {
+                    // Forced: only a set fetched while this request waited.
+                    Some(since) => keys.fetched_at > since,
+                    None => now < keys.fetched_at + CACHE_FOR,
+                };
+                if fresh {
+                    return Some(Ok(set.clone()));
                 }
             }
+            match &keys.failed {
+                Some((error, at)) if now < at + RETRY_AFTER => Some(Err(error.clone())),
+                _ => None,
+            }
+        };
+        let since = force.then(|| lock(&self.keys).fetched_at);
+        if !force {
+            if let Some(cached) = cached(&lock(&self.keys), None) {
+                return cached;
+            }
         }
-        let set = self
+        let _fetching = self.fetching.lock().await;
+        if let Some(cached) = cached(&lock(&self.keys), since) {
+            return cached;
+        }
+        let fetched = self
             .provider
             .keys(&metadata.jwks_uri)
             .await
-            .map_err(SsoError::Provider)?;
+            .map_err(SsoError::Provider);
         let mut keys = lock(&self.keys);
-        keys.set = Some(set.clone());
-        keys.fetched_at = now;
-        Ok(set)
+        match &fetched {
+            Ok(set) => {
+                keys.set = Some(set.clone());
+                keys.fetched_at = now;
+                keys.failed = None;
+            }
+            Err(error) => keys.failed = Some((error.clone(), now)),
+        }
+        fetched
     }
 
     /// Checks the claims every token from the provider must have right:
