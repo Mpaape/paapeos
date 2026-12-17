@@ -380,6 +380,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(NOTIFICATIONS),
     ),
     entry(
+        "POST",
+        "/api/v1/commands",
+        "command",
+        Tui::Gap("the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command"),
+    ),
+    entry(
         "GET",
         "/api/v1/comms/channels",
         "comms channels",

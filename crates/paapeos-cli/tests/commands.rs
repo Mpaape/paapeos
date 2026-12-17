@@ -618,3 +618,62 @@ async fn login_by_device_stops_when_the_other_device_denies_it() {
     assert!(!config.exists(), "nothing is written");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_screens_command_runs_as_any_front_end_runs_it() {
+    let url = serve().await;
+    let config = scratch("screen-command").join("config.toml");
+    let base = ["--url", url.as_str(), "--token", OPERATOR];
+    let restart = r#"{"action": "restart_workload", "kind": "Deployment", "namespace": "web", "name": "site"}"#;
+    let drawn = run(&[&base[..], &["command", restart]].concat(), &config)
+        .await
+        .unwrap();
+    assert!(drawn.contains("web/site"), "{drawn}");
+    let json = run(
+        &[&base[..], &["command", restart, "--json"]].concat(),
+        &config,
+    )
+    .await
+    .unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["outcome"], "screen");
+
+    // A viewer is refused by the use case: the screen says why, and the
+    // command exits as not done.
+    let viewer = ["--url", url.as_str(), "--token", VIEWER];
+    let refused = run(&[&viewer[..], &["command", restart]].concat(), &config).await;
+    assert!(matches!(refused, Err(CliError::NotDone(_))), "{refused:?}");
+    // The pool is off on this server: a pool command is not done either.
+    let off = run(
+        &[
+            &base[..],
+            &[
+                "command",
+                r#"{"action": "create_enrolment"}"#,
+                "--field",
+                "ttl=900",
+            ],
+        ]
+        .concat(),
+        &config,
+    )
+    .await;
+    assert!(matches!(off, Err(CliError::NotDone(_))), "{off:?}");
+    let typo = run(&[&base[..], &["command", "{}"]].concat(), &config).await;
+    assert!(matches!(typo, Err(CliError::Usage(_))), "{typo:?}");
+    let field = run(
+        &[
+            &base[..],
+            &[
+                "command",
+                r#"{"action": "create_enrolment"}"#,
+                "--field",
+                "ttl",
+            ],
+        ]
+        .concat(),
+        &config,
+    )
+    .await;
+    assert!(matches!(field, Err(CliError::Usage(_))), "{field:?}");
+}

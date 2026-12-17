@@ -936,3 +936,6 @@
 "cli.comms.tested" = "Mensagem de teste na fila em {channel}."
 "cli.comms.retry_ask" = "Enviar a entrega {id} de novo? Se estiver incerta, pode chegar duas vezes."
 "cli.comms.retried" = "A entrega {id} está pendente de novo."
+"cli.command.done" = "Feito. Agora mostra: {target}"
+"cli.command.unknown" = "O servidor respondeu de um jeito que esta versão não conhece; mostre a tela de novo."
+"cli.command.not_done" = "Não foi feito (HTTP {status})."

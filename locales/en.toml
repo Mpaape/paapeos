@@ -936,3 +936,6 @@
 "cli.comms.tested" = "Test message queued on {channel}."
 "cli.comms.retry_ask" = "Send delivery {id} again? If it is uncertain, it may arrive twice."
 "cli.comms.retried" = "Delivery {id} is pending again."
+"cli.command.done" = "Done. Now showing: {target}"
+"cli.command.unknown" = "The server answered in a way this version does not know; show the screen again."
+"cli.command.not_done" = "Not done (HTTP {status})."

@@ -229,6 +229,16 @@ pub enum Command {
         #[arg(long, short = 'f')]
         follow: bool,
     },
+    /// Run a command a screen carries (a button or a form), as a phone or
+    /// desktop app would: the command as JSON, the form's fields by name.
+    Command {
+        /// The command, as the screen's JSON carries it, such as
+        /// '{"action": "cancel_task", "task": 7}'.
+        command: String,
+        /// A field of the form, as NAME=VALUE; repeat for each.
+        #[arg(long = "field", value_name = "NAME=VALUE")]
+        fields: Vec<String>,
+    },
     /// The communications layer: channels, the outbox, and sending.
     Comms {
         /// What to do; nothing to show the channels.

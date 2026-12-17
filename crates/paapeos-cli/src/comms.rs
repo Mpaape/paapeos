@@ -1,4 +1,5 @@
-//! `paapeos comms`: the channels, the outbox, and sending (ADR 18).
+//! `paapeos comms`: the channels, the outbox, and sending (ADR 18); and
+//! `paapeos command`, which runs a screen's command as any front end does.
 
 use crate::apps::{ask, done, draw, json_of, table};
 use crate::args::CommsCommand;
@@ -7,9 +8,11 @@ use crate::render::{Line, Role};
 use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
+use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::comms::{DeliveryId, Message, MessageKind, Outcome, Priority, Recipient};
 use paapeos_core::model::time;
-use paapeos_core::presentation::ui::Cell;
+use paapeos_core::presentation::ui::{Cell, Command};
+use std::collections::BTreeMap;
 
 /// A recipient as typed: an address when it holds `@`, a user otherwise.
 fn recipient(text: &str) -> Recipient {
@@ -216,6 +219,50 @@ pub(crate) async fn run(
             let line = ctx.texts.fill("cli.comms.retried", &[("id", &id_text)]);
             done(ctx, &json_of(&delivery), line)
         }
+    }
+}
+
+/// Runs `paapeos command <json> [--field NAME=VALUE]...`: what a front end
+/// does when a person presses a screen's button or submits its form.
+pub(crate) async fn run_screen_command(
+    client: &Client,
+    command: &str,
+    fields: &[String],
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let command: Command = serde_json::from_str(command).map_err(|error| {
+        CliError::Usage(format!("the command is not a screen's command: {error}"))
+    })?;
+    let mut values = BTreeMap::new();
+    for field in fields {
+        let (name, value) = field
+            .split_once('=')
+            .ok_or_else(|| CliError::Usage(format!("--field takes NAME=VALUE, not \"{field}\"")))?;
+        values.insert(name.to_string(), value.to_string());
+    }
+    let ran = client.run_command(&command, &values).await?;
+    if ctx.json {
+        ctx.json_value(&json_of(&ran.answer))?;
+    } else {
+        match &ran.answer {
+            CommandAnswer::Done { target } => {
+                let place = serde_json::to_string(target).unwrap_or_default();
+                ctx.lines(&[Line::of(
+                    ctx.texts.fill("cli.command.done", &[("target", &place)]),
+                    Role::Good,
+                )])?;
+            }
+            CommandAnswer::Screen { screen } => draw(ctx, screen.blocks.clone())?,
+            _ => ctx.lines(&[Line::of(ctx.t("cli.command.unknown"), Role::Muted)])?,
+        }
+    }
+    if ran.succeeded() {
+        Ok(())
+    } else {
+        Err(CliError::NotDone(ctx.texts.fill(
+            "cli.command.not_done",
+            &[("status", &ran.status.to_string())],
+        )))
     }
 }
 

@@ -1,11 +1,13 @@
 #![doc = include_str!("../README.md")]
 
 mod apps;
+mod commands;
 mod comms;
 mod error;
 mod pool;
 mod types;
 
+pub use commands::Ran;
 pub use error::ClientError;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
