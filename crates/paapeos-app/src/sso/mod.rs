@@ -100,10 +100,14 @@ pub struct RoleMapping {
     pub operator: Vec<String>,
     /// Values that make someone a viewer.
     pub viewer: Vec<String>,
+    /// Values that make someone a member (ADR 22): a person who sees only
+    /// what is shown to members.
+    pub member: Vec<String>,
 }
 
 impl RoleMapping {
-    /// The role `claims` give: operator first, then viewer, else none.
+    /// The role `claims` give: operator first, then viewer, then member,
+    /// else none.
     ///
     /// ```
     /// use paapeos_app::sso::RoleMapping;
@@ -114,9 +118,12 @@ impl RoleMapping {
     ///     claim: "groups".into(),
     ///     operator: vec!["lab-admins".into()],
     ///     viewer: vec!["family".into()],
+    ///     member: vec!["kids".into()],
     /// };
     /// let claims: Claims = serde_json::from_str(r#"{"groups": ["family", "lab-admins"]}"#)?;
     /// assert_eq!(mapping.role(&claims), Some(Role::Operator));
+    /// let claims: Claims = serde_json::from_str(r#"{"groups": ["kids"]}"#)?;
+    /// assert_eq!(mapping.role(&claims), Some(Role::Member));
     /// let claims: Claims = serde_json::from_str(r#"{"groups": ["guests"]}"#)?;
     /// assert_eq!(mapping.role(&claims), None);
     /// # Ok::<(), serde_json::Error>(())
@@ -129,6 +136,8 @@ impl RoleMapping {
             Some(Role::Operator)
         } else if any(&self.viewer) {
             Some(Role::Viewer)
+        } else if any(&self.member) {
+            Some(Role::Member)
         } else {
             None
         }
@@ -178,13 +187,19 @@ impl SsoConfig {
             groups.dedup();
             groups.join("\u{1f}")
         };
-        fingerprint(&format!(
+        let mut policy = format!(
             "{}\n{}\n{}\n{}",
             self.roles.claim,
             listed(&self.roles.operator),
             listed(&self.roles.viewer),
             self.name_claim
-        ))
+        );
+        if !self.roles.member.is_empty() {
+            // Only when set, so the sessions of a server from before
+            // members (ADR 22) go on after the upgrade.
+            policy.push_str(&format!("\n{}", listed(&self.roles.member)));
+        }
+        fingerprint(&policy)
     }
 }
 
