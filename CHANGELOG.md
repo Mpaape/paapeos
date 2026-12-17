@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The terminal draws a cell that leads to another place (a conversation, a folder) with its text instead of a dash (#40).
 - A service whose address is not HTTP is not known to answer, never shown as down, and the Security module does not ask it for a page.
 - An unreadable credential file is named by what it holds (`the smb password file`), never by its path.
+
 ### Fixed
 
 - What to look at in the security screen names what an internal authority permits beyond the house, instead of the placeholder `{beyond}`.
