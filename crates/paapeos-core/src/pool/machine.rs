@@ -711,7 +711,10 @@ pub struct Registration {
     pub agent_version: Option<String>,
     /// The system's packages, as the agent read them from the package
     /// database when it started, for updates (ADR 34). `None` from an
-    /// older agent, or a system whose database it does not read.
+    /// older agent, or a system whose database it does not read. The
+    /// server keeps it apart from the machine's record (see
+    /// `Pool::with_package_reports`), never in it: a machine's record is
+    /// written on every heartbeat and listed by the API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<crate::updates::packages::PackageReport>,
 }
@@ -1003,9 +1006,6 @@ pub struct Machine {
     pub last_seen_unix: u64,
     /// The version of its agent, when it runs one.
     pub agent_version: Option<String>,
-    /// Its system's packages, when its agent reported them (ADR 34).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packages: Option<crate::updates::packages::PackageReport>,
     /// The record's version, one higher on every change. A reservation is
     /// committed only if the machine is still at the version the scheduler
     /// saw.
@@ -1042,7 +1042,6 @@ impl Machine {
             joined_unix: now,
             last_seen_unix: now,
             agent_version: registration.agent_version,
-            packages: registration.packages,
             version: 1,
         }
     }

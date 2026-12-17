@@ -37,6 +37,7 @@ mod cluster;
 #[cfg(test)]
 mod cluster_tests;
 mod machines;
+mod packages;
 mod scheduler;
 mod secret;
 mod tasks;
@@ -281,6 +282,8 @@ pub struct Pool {
     refused_joins: Mutex<machines::RefusedJoins>,
     /// Where attempts' artifacts are kept (ADR 29); none refuses them.
     artifacts: Option<Arc<dyn paapeos_core::pool::ArtifactStore>>,
+    /// Where machines' package reports are kept (ADR 34); none drops them.
+    packages: Option<Arc<dyn paapeos_core::ports::StateStore>>,
 }
 
 impl Pool {
@@ -307,6 +310,7 @@ impl Pool {
             cluster: None,
             refused_joins: Mutex::new(machines::RefusedJoins::default()),
             artifacts: None,
+            packages: None,
         }
     }
 

@@ -463,6 +463,11 @@ async fn serve(
             config.pool.clone(),
         )
         .with_artifacts(stores.artifacts.clone());
+        // Machines' package reports are kept only for updates (ADR 34),
+        // under their own keys, never in the machines' records.
+        if config.updates.enabled {
+            pool = pool.with_package_reports(stores.state.clone());
+        }
         if let Some(runner) = cluster_runner {
             let options = RunnerOptions {
                 pending_seconds: runner.settings().pending_seconds,

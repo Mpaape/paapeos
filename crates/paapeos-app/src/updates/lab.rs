@@ -165,23 +165,23 @@ impl Inventory for PoolPackages {
         let list = self.pool.machines().await.map_err(|error| {
             paapeos_core::ports::ProviderError::Unreachable(format!("the pool: {error}"))
         })?;
-        Ok(list
-            .machines
-            .into_iter()
-            .filter_map(|view| {
-                let machine = view.machine;
-                let report = machine.packages?;
-                Some(InstalledItem {
-                    item: ItemRef::new(ItemKind::Packages, "pool", "machines", &machine.name, None),
-                    installed: Installed::Packages(report),
-                    traits: paapeos_core::updates::Traits {
-                        stateful: true,
-                        database: false,
-                        exposed: None,
-                    },
-                    health: None,
-                })
-            })
-            .collect())
+        let mut items = Vec::new();
+        for view in list.machines {
+            let machine = view.machine;
+            let Some(report) = self.pool.package_report(machine.id).await else {
+                continue;
+            };
+            items.push(InstalledItem {
+                item: ItemRef::new(ItemKind::Packages, "pool", "machines", &machine.name, None),
+                installed: Installed::Packages(report),
+                traits: paapeos_core::updates::Traits {
+                    stateful: true,
+                    database: false,
+                    exposed: None,
+                },
+                health: None,
+            });
+        }
+        Ok(items)
     }
 }

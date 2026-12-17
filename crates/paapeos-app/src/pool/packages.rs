@@ -1,0 +1,56 @@
+//! The package reports machines' agents send when they start (ADR 34),
+//! kept apart from the machines' records: a machine's record is written on
+//! every heartbeat and listed by the API, a report can hold thousands of
+//! packages. A report is written only when what it says changed.
+
+use super::Pool;
+use paapeos_core::pool::MachineId;
+use paapeos_core::ports::StateStore;
+use paapeos_core::updates::packages::PackageReport;
+use std::sync::Arc;
+
+const PREFIX: &str = "pool.packages/";
+
+fn key(machine: MachineId) -> String {
+    format!("{PREFIX}{}", machine.0)
+}
+
+impl Pool {
+    /// Keeps the package reports agents send in `state`. Without it they
+    /// are dropped: nothing reads them.
+    #[must_use]
+    pub fn with_package_reports(mut self, state: Arc<dyn StateStore>) -> Pool {
+        self.packages = Some(state);
+        self
+    }
+
+    /// Keeps `report` for `machine`, when reports are kept and it says
+    /// something new. A failure to keep it never fails the agent's call.
+    pub(super) async fn keep_packages(&self, machine: MachineId, report: Option<PackageReport>) {
+        let (Some(state), Some(mut report)) = (&self.packages, report) else {
+            return;
+        };
+        let key = key(machine);
+        if let Ok(Some(bytes)) = state.get(&key).await {
+            if let Ok(mut kept) = serde_json::from_slice::<PackageReport>(&bytes) {
+                kept.at = report.at;
+                if kept == report {
+                    return;
+                }
+            }
+        }
+        if report.at == 0 {
+            report.at = self.now();
+        }
+        if let Ok(bytes) = serde_json::to_vec(&report) {
+            let _ = state.put(&key, bytes).await;
+        }
+    }
+
+    /// The last package report of `machine`, when one was kept.
+    pub async fn package_report(&self, machine: MachineId) -> Option<PackageReport> {
+        let state = self.packages.as_ref()?;
+        let bytes = state.get(&key(machine)).await.ok()??;
+        serde_json::from_slice(&bytes).ok()
+    }
+}
