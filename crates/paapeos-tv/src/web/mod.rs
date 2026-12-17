@@ -478,6 +478,10 @@ fn start() {
         .and_then(|window| window.location().search().ok())
         .unwrap_or_default();
     let settings = Settings::read(meta, &query);
+    let mut history = History::new(Place::Home);
+    if settings.start_at_diagnosis {
+        history.open(Place::Diagnosis, Position::default());
+    }
 
     let key_down = Closure::<dyn FnMut(KeyboardEvent)>::new(|event: KeyboardEvent| on_key(&event));
     let _ = document.add_event_listener_with_callback("keydown", key_down.as_ref().unchecked_ref());
@@ -489,7 +493,7 @@ fn start() {
         *app.borrow_mut() = Some(App {
             document,
             settings,
-            history: History::new(Place::Home),
+            history,
             title: String::new(),
             bands: Vec::new(),
             focus: Focus::default(),

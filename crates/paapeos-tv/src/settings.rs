@@ -17,6 +17,9 @@ pub struct Settings {
     pub probe_media: Option<String>,
     /// The id of another application the diagnosis page tries to open.
     pub probe_app: Option<String>,
+    /// Whether the application opens on the diagnosis page (`start` is
+    /// `diagnosis`), with the home screen behind it.
+    pub start_at_diagnosis: bool,
 }
 
 impl Settings {
@@ -45,6 +48,7 @@ impl Settings {
         let mut settings = Settings {
             probe_media: value("probe-media"),
             probe_app: value("probe-app"),
+            start_at_diagnosis: value("start").as_deref() == Some("diagnosis"),
             ..Settings::default()
         };
         // Short names in an address typed by hand.
@@ -146,6 +150,9 @@ mod tests {
             Some("https://media.example.org/film.mkv")
         );
         assert_eq!(settings.probe_app.as_deref(), Some("org.example.player"));
+        assert!(!settings.start_at_diagnosis);
+        assert!(Settings::read(none, "start=diagnosis").start_at_diagnosis);
+        assert!(!Settings::read(none, "start=elsewhere").start_at_diagnosis);
     }
 
     #[test]
