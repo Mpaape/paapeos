@@ -357,6 +357,33 @@ A workflow people may run on an image generator (a `comfyui` service). Each file
 
 Every value is checked before it is written: a prompt of at most 2000 characters without control characters, a seed up to 2^53−1, sides from 64 to 4096 pixels in multiples of 8, 1 to 200 steps, and a model only by a name the generator lists. paapeOS adds no content filter: what the generator makes is the operator's policy.
 
+### `[studio.videos]` and `[[studio.videos.presets]]`
+
+Video jobs: transcode, cut and thumbnail, each a task of the [machine pool](#pool) placed by the scheduler, never pinned to a machine. Arguments are built from the preset's typed values only (FFmpeg 9.1), never from a command line.
+
+| Key | Meaning |
+|---|---|
+| `image` | The container image with FFmpeg, as `[pool.profiles.<profile>] images` allows it, such as `docker.io/jrottenberg/ffmpeg:9.1-ubuntu2404` (its entry point is `ffmpeg`). |
+| `program` | The program to run in the image when its entry point is not `ffmpeg`. |
+| `profile` | The `[pool.profiles.<name>]` jobs run under; it must exist (checked at start). Let it accept only the agent's runners (`runners = ["container"]`): the cluster runner neither fetches the source nor keeps the result. |
+
+A preset:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `id`, `name` | | A lowercase id (letters, digits, `-`); what people read. |
+| `kind` | | `transcode`, `cut` (`start_ms` and `end_ms`) or `thumbnail` (`at_ms`). |
+| `video` | | `h264`, `h265`, `av1` (SVT-AV1), `vp9`, `h264_nvenc`, `hevc_nvenc` (need `gpus = 1`) or `copy`. Not for a thumbnail. |
+| `quality` | the encoder's | The constant rate factor: 0 to 51 (H.264, H.265, NVENC), 0 to 63 (AV1, VP9); for a thumbnail, the JPEG quality, 2 (best) to 31. |
+| `speed` | `medium` | `fastest`, `fast`, `medium`, `slow`, `slowest`, mapped to each encoder's own presets. |
+| `max_height` | | The tallest result, keeping the aspect ratio (`scale=-2:'min(H,ih)'`); an even number. Not with `copy`. |
+| `audio` | | `aac`, `opus`, `copy` or `none`. Not for a thumbnail. |
+| `audio_kbps` | `128` | 32 to 512, for `aac` and `opus`. |
+| `container` | | `mp4` (with `+faststart`), `mkv` or `webm` (VP9 or AV1, Opus or no audio). Not for a thumbnail. |
+| `cpu_millis`, `memory_mb`, `disk_mb`, `gpus`, `timeout_minutes` | `2000`, `2048`, `10240`, `0`, `120` | What the task asks the scheduler for. |
+
+A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
+
 ## `[[services]]`
 
 One block per service. See [add a service](../how-to/add-a-service.md).

@@ -203,6 +203,9 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited |
 | `GET` | `/api/v1/studio/images/{service}/{job}` | api | read | One image job: where it stands, who asked, how many images it made |
 | `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | api | read | One image a job made, through the server, as the job's result names it |
+| `GET` | `/api/v1/studio/videos` | api | read | Video jobs: the presets, and the newest jobs with their progress and results |
+| `GET` | `/api/v1/studio/videos/ui` | api | read | Video jobs as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/videos` | api | act | Apply a preset to a source ({preset, source: {bundle, file}, start_ms?, end_ms?, at_ms?}): a task of the pool; operator only, audited |
 
 ### MCP (AI agents)
 

@@ -3,9 +3,12 @@
 
 use crate::apps::encode;
 use crate::{Client, ClientError};
+use paapeos_core::api::pool::TaskSubmitted;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::studio::images::{GenerateRequest, Generated, ImageJob, ImagesView};
 use paapeos_core::studio::photos::{PhotoSearch, PhotosView};
+use paapeos_core::studio::videos::VideoRequest;
+use paapeos_core::studio::VideosView;
 use reqwest::Method;
 
 impl Client {
@@ -149,5 +152,34 @@ impl Client {
             encode(job)
         ))
         .await
+    }
+
+    /// `GET /api/v1/studio/videos`: the presets and the newest jobs.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_videos(&self) -> Result<VideosView, ClientError> {
+        self.get("api/v1/studio/videos").await
+    }
+
+    /// `GET /api/v1/studio/videos/ui`: the same as a screen.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_videos_screen(&self) -> Result<Screen, ClientError> {
+        self.get("api/v1/studio/videos/ui").await
+    }
+
+    /// `POST /api/v1/studio/videos`: applies a preset to a source, as a
+    /// task of the pool. Needs an operator's token; audited.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_video(&self, request: &VideoRequest) -> Result<TaskSubmitted, ClientError> {
+        self.send_json(Method::POST, "api/v1/studio/videos", Some(request))
+            .await
     }
 }

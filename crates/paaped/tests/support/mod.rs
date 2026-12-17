@@ -149,6 +149,25 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// The test-only container engine, built with the examples of this crate
+/// (`cargo test` builds them).
+///
+/// # Panics
+///
+/// When it was not built: run `cargo build -p paaped --examples`.
+pub fn fake_engine() -> PathBuf {
+    // Examples are built beside the binaries, under `examples/`.
+    let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
+    let name = format!("fake_container_engine{}", std::env::consts::EXE_SUFFIX);
+    let program = server.parent().unwrap().join("examples").join(name);
+    assert!(
+        program.is_file(),
+        "{} is missing: build it with cargo build -p paaped --examples",
+        program.display()
+    );
+    program
+}
+
 /// The program tasks run: this test binary.
 pub fn program_path() -> String {
     std::env::current_exe().unwrap().display().to_string()
@@ -744,6 +763,50 @@ impl RealAgent {
         options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
         let state = setup::join(&paths, options).await.expect("the agent joins");
         RealAgent::run(dir, paths, state, registration).await
+    }
+
+    /// Like [`RealAgent::join`], with a container runner whose engine is
+    /// the test-only fake engine (`examples/fake_container_engine.rs`),
+    /// which does to the scratch directory what the Studio's images would.
+    pub async fn join_with_fake_engine(lab: &Lab, name: &str) -> RealAgent {
+        let program = fake_engine();
+        let dir = Arc::new(TempDir::new(&format!("agent-{name}")));
+        let paths = AgentPaths::new(dir.path());
+        let mut options = JoinOptions::new(&lab.url(), &lab.enrolment().await);
+        options.name = Some(name.to_string());
+        options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
+        let state = setup::join(&paths, options).await.expect("the agent joins");
+        let run = RunOptions {
+            grace: Duration::from_secs(2),
+            engines: Vec::new(),
+            ..RunOptions::default()
+        };
+        let mut agent = setup::agent(&paths, &state, run)
+            .await
+            .expect("the agent is built");
+        let engine = paapeos_agent::exec::Engine {
+            kind: paapeos_agent::exec::EngineKind::Docker,
+            program,
+            platform: None,
+        };
+        let executors = paapeos_agent::exec::Executors::new(vec![
+            Arc::new(paapeos_agent::exec::ProcessExecutor::default()),
+            Arc::new(paapeos_agent::exec::ContainerExecutor::new(
+                engine,
+                Duration::from_secs(2),
+            )),
+        ]);
+        agent.registration.runners = executors.runners();
+        agent.executors = executors;
+        let (stop, shutdown) = watch::channel(false);
+        let run = tokio::spawn(Arc::new(agent).run(shutdown));
+        RealAgent {
+            paths,
+            state,
+            stop,
+            run,
+            _dir: dir,
+        }
     }
 
     async fn run(

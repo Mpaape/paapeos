@@ -102,6 +102,8 @@ own notifications.
 | `studio_photos` | My photos | `GET /api/v1/studio/photos`, or with `query` `GET /api/v1/studio/photos/search`. Only the token's own person's libraries, never another person's, operators included ([ADR 29](../adr/0029-studio.md)). |
 | `studio_images` | Image generators | `GET /api/v1/studio/images`: workflows, models and jobs. Untrusted. |
 | `studio_image_generate` | Generate an image | `POST /api/v1/studio/images`: `workflow`, `prompt` and the parameters the workflow takes. Operators; audited without the prompt. |
+| `studio_videos` | Video jobs | `GET /api/v1/studio/videos`: presets and the newest jobs. Untrusted. |
+| `studio_video_submit` | Start a video job | `POST /api/v1/studio/videos`: `preset`, `source` (`bundle`, `file`), `start_ms`, `end_ms`, `at_ms`. A task of the pool: operators; audited. |
 
 Running an app's own action is not an MCP tool: an action changes something
 in another program, so it stays with an operator on the API or the

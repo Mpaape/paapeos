@@ -8,6 +8,18 @@ use crate::render::{self, Line, Role};
 use crate::CliError;
 use paapeos_client::Client;
 use paapeos_core::studio::images::GenerateRequest;
+use paapeos_core::studio::videos::{Source, VideoRequest};
+
+/// Seconds as typed, in milliseconds.
+fn milliseconds(seconds: f64) -> Result<u64, CliError> {
+    if !(0.0..=1.0e9).contains(&seconds) {
+        return Err(CliError::Usage(format!(
+            "{seconds} is not a time in seconds"
+        )));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok((seconds * 1000.0).round() as u64)
+}
 
 fn write(out: &std::path::Path, bytes: &[u8]) -> Result<(), CliError> {
     std::fs::write(out, bytes)
@@ -107,6 +119,43 @@ pub(crate) async fn run(
             write(out, &bytes)?;
             ctx.lines(&[Line::of(
                 format!("{} ({content_type}, {} bytes)", out.display(), bytes.len()),
+                Role::Muted,
+            )])
+        }
+        Some(StudioCommand::Videos) => {
+            if ctx.json {
+                return ctx.json_value(&json_of(&client.studio_videos().await?));
+            }
+            ctx.lines(&render::screen(&client.studio_videos_screen().await?))
+        }
+        Some(StudioCommand::Video {
+            preset,
+            bundle,
+            file,
+            start,
+            end,
+            at,
+        }) => {
+            let request = VideoRequest {
+                preset: preset.clone(),
+                source: Source {
+                    bundle: bundle.clone(),
+                    file: file.clone(),
+                },
+                start_ms: start.map(milliseconds).transpose()?,
+                end_ms: end.map(milliseconds).transpose()?,
+                at_ms: at.map(milliseconds).transpose()?,
+            };
+            let submitted = client.studio_video(&request).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&submitted));
+            }
+            let id = submitted.task.id;
+            ctx.lines(&[Line::of(
+                format!(
+                    "#{id} {} — paapeos tasks logs {id} --follow · paapeos tasks artifacts {id}",
+                    submitted.task.state.slug()
+                ),
                 Role::Muted,
             )])
         }

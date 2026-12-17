@@ -630,6 +630,32 @@ pub enum StudioCommand {
         #[arg(long)]
         model: Option<String>,
     },
+    /// Video jobs: the presets, and the newest jobs with their progress
+    /// and results.
+    Videos,
+    /// Apply a preset to a source: a task of the machine pool, placed by
+    /// the scheduler. Operator token only; audited. Follow it with
+    /// `paapeos tasks logs`; save its result with `paapeos tasks artifacts`.
+    Video {
+        /// The preset's id, as `paapeos studio videos` lists it.
+        preset: String,
+        /// The source's bundle: its SHA-256 (the agent finds it as
+        /// `sha256-<digest>.tar` in its bundle directory).
+        #[arg(long, value_name = "SHA256")]
+        bundle: String,
+        /// The file in the bundle.
+        #[arg(long, value_name = "PATH")]
+        file: String,
+        /// For a cut: where it starts, in seconds (`61.5`).
+        #[arg(long, value_name = "SECONDS")]
+        start: Option<f64>,
+        /// For a cut: where it ends, in seconds.
+        #[arg(long, value_name = "SECONDS")]
+        end: Option<f64>,
+        /// For a thumbnail: the moment, in seconds.
+        #[arg(long, value_name = "SECONDS")]
+        at: Option<f64>,
+    },
     /// One image job; with `--out`, save one of its images.
     Image {
         /// The generator's service id.

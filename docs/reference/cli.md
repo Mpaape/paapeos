@@ -306,7 +306,7 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
 
-### `paapeos studio [photos|thumbnail|images|generate|image]`
+### `paapeos studio [photos|thumbnail|images|generate|image|videos|video]`
 
 The Studio, where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). `paapeos studio` alone shows what each part holds; the terminal interface has it as the **studio** tab. `--json` prints the data as the server sent it.
 
@@ -315,6 +315,8 @@ The Studio, where a person creates things with the lab's machines ([ADR 29](../a
 - `paapeos studio images`: the image generators, what they are making, their jobs and the workflows the operator offers, with the parameters each takes.
 - `paapeos studio generate <workflow> --prompt TEXT [--negative TEXT] [--seed N] [--width PX] [--height PX] [--steps N] [--model NAME]`: runs a workflow; only the parameters its slots take are accepted. Operator token only, audited without the prompt. paapeOS adds no content filter.
 - `paapeos studio image <service> <job> [--index N] [--out FILE]`: where a job stands; with `--out`, writes its image `N` (from 0).
+- `paapeos studio videos`: the video presets the operator declared, and the newest jobs with their state, progress, who started them and the files they left.
+- `paapeos studio video <preset> --bundle SHA256 --file PATH [--start S --end S | --at S]`: applies a preset to a file of a bundle of the pool (times in seconds, for a cut or a thumbnail). A task of the machine pool, placed by the scheduler: operator token only, audited. Its output with `paapeos tasks logs`, its result with `paapeos tasks artifacts`.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 

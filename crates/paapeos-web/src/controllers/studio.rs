@@ -15,6 +15,8 @@ use paapeos_core::model::Principal;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::studio::images::{GenerateRequest, ImagesView};
 use paapeos_core::studio::photos::PhotosView;
+use paapeos_core::studio::videos::VideoRequest;
+use paapeos_core::studio::VideosView;
 use serde::Deserialize;
 
 /// The caller as a person, when they are one: what the Studio's private
@@ -219,4 +221,48 @@ fn image_response(content_type: String, bytes: Vec<u8>) -> Response {
         HeaderValue::from_static("same-origin"),
     );
     response
+}
+
+// ------------------------------------------------------------------ videos
+
+/// `GET /api/v1/studio/videos`: the presets and the newest jobs.
+pub(crate) async fn videos(State(state): State<Shared>) -> Json<VideosView> {
+    Json(state.service.videos().await)
+}
+
+/// `GET /api/v1/studio/videos/ui`.
+pub(crate) async fn videos_ui(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Json<Screen> {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    Json(screens::videos(&texts, &state.service.videos().await))
+}
+
+/// `POST /api/v1/studio/videos`: an operator applies a preset to a source.
+pub(crate) async fn submit_video(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let actor = match crate::controllers::pool::person(&caller, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let request: VideoRequest = match paapeos_core::strict::json(&body) {
+        Ok(request) => request,
+        Err(why) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!("the body is not what this route takes: {why}"),
+            )
+        }
+    };
+    match state.service.submit_video(&actor, &request).await {
+        Ok(submitted) => (StatusCode::CREATED, Json(submitted)).into_response(),
+        Err(why) => studio_failure(&why),
+    }
 }

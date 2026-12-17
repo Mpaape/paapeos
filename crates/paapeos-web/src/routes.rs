@@ -248,6 +248,28 @@ fn studio_catalog() -> Vec<Route> {
             "One image a job made, through the server, as the job's result names it",
             || get(studio::image_result),
         ),
+        route(
+            "GET",
+            "/api/v1/studio/videos",
+            Api,
+            "Video jobs: the presets, and the newest jobs with their progress and results",
+            || get(studio::videos),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/videos/ui",
+            Api,
+            "Video jobs as a screen of generic blocks, translated",
+            || get(studio::videos_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/studio/videos",
+            Api,
+            "Apply a preset to a source ({preset, source: {bundle, file}, start_ms?, end_ms?, at_ms?}): a task of the pool; operator only, audited",
+            || post(studio::submit_video),
+        )
+        .with(Access::Act),
     ]
 }
 
