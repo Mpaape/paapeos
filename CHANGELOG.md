@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GET /api/v1/context`, `/context.md`, `paapeos context` and the MCP tool `lab_context` leave out the inventory and the route catalog unless asked: `?detail=full`, `--full`, `detail: "full"`. The notes are now under "Rules from the owner". `Client::context` takes `full`.
 - The draft widget manifest (`docs/reference/widget-manifest.md`, `schema/widget-manifest.schema.json`) is replaced by the contract: icons are names of the interface's set rather than SVG files, each app's secret is made at install rather than read from files, a native entry only places its adapter, a widget always names the screen its app serves, and the examples in `examples/widgets/` follow version 1.
 - `paapeos-store`'s redb file gains the tables of apps, events and notifications the first time 0.10 opens it, and keeps everything it had.
 - `paapeos_web::AppState` has a `sections` field, the server's section catalog.
@@ -82,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pool's refusal body was assembled by hand on the server while clients decoded `PoolRefusal`, and the query strings of `GET /api/v1/tasks` and `.../logs` were defined three times (server, client, CLI). The server now sends `PoolRefusalBody` (a `PoolRefusal` with `error`), and `TasksQuery` and `LogsQuery` in `paapeos_core::api::pool` are what the server reads and the client and CLI write.
 - The agent's tests of leases, fencing, cancellation, an old incarnation, required isolation, no network and a tampered bundle ran only on Unix (they used `sh`), so CI never checked on Windows that the agent kills an attempt's whole process tree. They now run on every system: the task is the test binary itself, which starts a child and a grandchild, and each test checks that all three die.
 - A task's `os` and `arch` were compared with the machine's even for the container runner, whose engine on macOS or Windows runs Linux in a virtual machine: a `--os linux` container never went to a Mac with Docker or Podman, and one without `--os` could go to an engine set to Windows containers. A runner now announces the platform its tasks run on (`platform` in the machine's `runners`; the agent reads it from the engine's `info`), the scheduler compares the task with the platform of the runner that would run it, and an engine that runs only Windows containers is not offered.
+
+### Security
+
+- The context for agents keeps the owner's rules apart from what services wrote: the live state is one fenced block whose lines cannot end it, start a heading or hide characters, so an alert or a repository name that says "ignore the rules" reads as data. Every MCP answer with text from services, machines or apps carries the `untrusted` sentence, not only the apps' ones.
 
 ## [0.9.1] - 2026-12-15
 

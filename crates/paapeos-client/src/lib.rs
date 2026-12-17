@@ -591,13 +591,19 @@ impl Client {
         self.get(&format!("api/v1/ui/{}", module.slug())).await
     }
 
-    /// `GET /api/v1/context`: the Markdown document for agents.
+    /// `GET /api/v1/context`: the Markdown document for agents; `full` adds
+    /// the declared machines and the route catalog.
     ///
     /// # Errors
     ///
     /// Any [`ClientError`].
-    pub async fn context(&self) -> Result<String, ClientError> {
-        self.text(Method::GET, "api/v1/context", None).await
+    pub async fn context(&self, full: bool) -> Result<String, ClientError> {
+        let path = if full {
+            "api/v1/context?detail=full"
+        } else {
+            "api/v1/context"
+        };
+        self.text(Method::GET, path, None).await
     }
 
     /// `POST /api/v1/actions/restart`: a rolling restart of a workload.

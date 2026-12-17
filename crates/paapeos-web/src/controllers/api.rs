@@ -1,6 +1,7 @@
 //! The JSON API: what each page shows, as data. Native clients and agents use it.
 
 use crate::auth::Caller;
+use crate::context::Detail;
 use crate::{lang_from, routes, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -164,14 +165,24 @@ pub(crate) async fn api_version(State(state): State<Shared>) -> Json<serde_json:
     Json(serde_json::json!({ "name": "paapeos", "version": state.version }))
 }
 
+/// How much of the context document to answer with.
+#[derive(Deserialize)]
+pub(crate) struct ContextQuery {
+    #[serde(default)]
+    detail: Detail,
+}
+
 /// Everything an agent needs to work on this lab, as one Markdown document.
-pub(crate) async fn api_context(State(state): State<Shared>) -> Response {
+pub(crate) async fn api_context(
+    State(state): State<Shared>,
+    Query(query): Query<ContextQuery>,
+) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        state.context_document().await,
+        state.context_document(query.detail).await,
     )
         .into_response()
 }

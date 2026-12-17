@@ -138,7 +138,9 @@ async fn every_typed_read_decodes_what_the_server_sends() {
     client.inventory().await.unwrap();
     client.adapters().await.unwrap();
     client.audit(10).await.unwrap();
-    assert!(client.context().await.unwrap().starts_with('#'));
+    assert!(client.context(false).await.unwrap().starts_with('#'));
+    let full = client.context(true).await.unwrap();
+    assert!(full.contains("## Routes"), "{full}");
 
     for module in Module::ALL {
         let screen = client.screen(module).await.unwrap();

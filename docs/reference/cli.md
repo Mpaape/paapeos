@@ -136,9 +136,9 @@ The machines and devices as the owner declared them in `[[inventory]]`: address,
 
 The kinds of service this server can talk to, with what each provides. `--json`: `/api/v1/adapters`.
 
-### `paapeos context`
+### `paapeos context [--full]`
 
-The Markdown document for agents (`/api/v1/context`): the owner's notes, then the live state of every module. `--json` wraps it as `{"context": "..."}`.
+The Markdown document for agents (`/api/v1/context`): the owner's rules, then the live state of every module, fenced as data. `--full` adds the declared machines and the route catalog. `--json` wraps it as `{"context": "..."}`.
 
 ### `paapeos alerts`
 

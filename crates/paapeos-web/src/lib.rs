@@ -107,9 +107,11 @@ impl AppState {
         }
     }
 
-    /// The document for agents: the owner's notes, then the live state.
-    pub(crate) async fn context_document(&self) -> String {
-        let snapshot = self.service.snapshot().await;
+    /// The document for agents: the owner's rules, then the live state.
+    pub(crate) async fn context_document(&self, detail: context::Detail) -> String {
+        let mut live = context::Live::default();
+        context::modules(&mut live, &self.service.snapshot().await);
+        context::pool(&mut live, self.pool()).await;
         let notes = match &self.config.context.notes_file {
             Some(path) => Some(match tokio::fs::read_to_string(path).await {
                 Ok(notes) => notes,
@@ -120,15 +122,14 @@ impl AppState {
             }),
             None => None,
         };
-        let mut document = context::render(
+        context::render(
             &self.server.title,
             self.version,
             notes.as_deref(),
-            &snapshot,
-        );
-        document.push_str(&context::inventory(&self.config.inventory));
-        document.push_str(&context::pool(self.pool()).await);
-        document
+            &self.config.inventory,
+            detail,
+            &live,
+        )
     }
 }
 
@@ -862,18 +863,30 @@ mod tests {
             assert!(body.starts_with("# paapeOS: context for agents"), "{path}");
             assert!(body.contains("Nothing needs attention."), "{path}");
             assert!(body.contains("## Machines\n\nNot configured."), "{path}");
+            assert!(!body.contains("## Inventory"), "{path}");
+            assert!(!body.contains("## Routes"), "{path}");
+
+            let full = format!("{path}?detail=full");
+            let (status, body) = get_page(&full, "accept", "text/markdown").await;
+            assert_eq!(status, StatusCode::OK, "{full}");
             assert!(
                 body.contains("## Inventory\n\nNo machine is declared."),
-                "{path}"
+                "{full}"
             );
+            assert!(body.contains("- GET /api/v1/overview:"), "{full}");
         }
+        let (status, _) = get_page("/context.md?detail=some", "accept", "text/markdown").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
     async fn the_owners_notes_come_before_the_live_state() {
         let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(50));
         let snapshot = service.snapshot().await;
-        let body = context::render("Lab", "9.9.9", Some("Never reboot the NAS.\n\n"), &snapshot);
+        let mut live = context::Live::default();
+        context::modules(&mut live, &snapshot);
+        let notes = Some("Never reboot the NAS.\n\n");
+        let body = context::render("Lab", "9.9.9", notes, &[], context::Detail::Full, &live);
         let notes = body
             .find("Never reboot the NAS.")
             .expect("notes are included");

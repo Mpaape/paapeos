@@ -114,8 +114,12 @@ pub enum Command {
     Inventory,
     /// Kinds of service the server can talk to, with their options.
     Adapters,
-    /// The Markdown document for agents: notes, then the live state.
-    Context,
+    /// The Markdown document for agents: rules, then the live state.
+    Context {
+        /// Add the declared machines and the route catalog.
+        #[arg(long)]
+        full: bool,
+    },
     /// Only the alerts firing now.
     Alerts,
     /// The audit log, newest first.

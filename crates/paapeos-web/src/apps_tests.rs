@@ -568,10 +568,24 @@ async fn one_caller_cannot_take_every_event_stream() {
 }
 
 #[tokio::test]
-async fn mcp_marks_what_apps_wrote_as_untrusted() {
+async fn mcp_marks_what_services_and_apps_wrote_as_untrusted() {
     let lab = lab().await;
     lab.install().await;
-    for tool in ["events", "installed_apps"] {
+    for tool in ["inventory", "adapters", "routes", "sections"] {
+        let body =
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool}});
+        let (_, answer) = lab.call("POST", "/mcp", Some(VIEWER), Some(body)).await;
+        let data = &answer["result"]["structuredContent"];
+        assert!(data.is_object(), "{tool}: {answer}");
+        assert!(data.get("untrusted").is_none(), "{tool}: our own words");
+    }
+    let others = crate::mcp::TOOLS
+        .iter()
+        .map(|tool| tool.name)
+        .filter(|name| {
+            !["lab_context", "inventory", "adapters", "routes", "sections"].contains(name)
+        });
+    for tool in others {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}});
         let (status, answer) = lab.call("POST", "/mcp", Some(VIEWER), Some(body)).await;
         assert_eq!(status, StatusCode::OK);

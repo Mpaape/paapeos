@@ -424,7 +424,7 @@ pub fn catalog() -> Vec<Route> {
             "GET",
             "/api/v1/context",
             Api,
-            "Markdown for agents: the owner's notes, then the live state of every module",
+            "Markdown for agents: the owner's rules, then the live state of every module as fenced data; ?detail=full adds the inventory and the routes",
             || get(api::api_context),
         ),
         route(

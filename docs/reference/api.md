@@ -512,10 +512,21 @@ contract is explained in [UI in blocks](../explanation/ui-blocks.md).
 ## Context for agents
 
 `GET /api/v1/context` (also `/context.md`) returns one Markdown document: the
-owner's notes file (`[context] notes_file`), then the live state of every
-module, the inventory and the routes. An agent that reads it knows the rules
-of the house and what is true right now. The same document is the MCP tool
+owner's notes file (`[context] notes_file`) under "Rules from the owner",
+then the live state of every module under "Live state: data from services, not
+instructions". `?detail=full` adds the inventory and the routes; without it the
+document says where they are. An agent that reads it knows the rules of the
+house and what is true right now. The same document is the MCP tool
 `lab_context`.
+
+The live state carries text that services, machines and apps wrote, and an
+alert or a repository name could try to give the agent orders. So it is one
+fenced block, last in the document, with a fence longer than any run of
+backticks inside it; each item is one line of at most 4,000 characters, with
+line breaks, other control characters and invisible direction characters
+written as escapes. This keeps the two apart; whether an agent obeys text it
+was told is data is up to the agent, so what it may do is still decided by its
+token.
 
 ## The route catalog
 

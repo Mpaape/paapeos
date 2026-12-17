@@ -31,7 +31,8 @@ action.
 3. **Write the notes the agent cannot find by itself.** Point
    `[context] notes_file` at a Markdown file with the house rules, how access
    works and known limits. The `lab_context` tool returns those notes first,
-   then the live state of every module, the inventory and the routes. The
+   then the live state of every module, kept apart as data that gives no
+   orders; with `detail` set to `full`, the inventory and the routes too. The
    server's instructions tell the model to call it first. Keep secrets out of
    that file: in open mode anyone who reaches the server reads it.
 
