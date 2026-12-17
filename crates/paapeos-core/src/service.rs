@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// and resolving names ([`AppProber`](crate::ports::AppProber),
 /// [`DnsClient`](crate::ports::DnsClient)) are built in and are not
 /// capabilities of a service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Capability {
@@ -43,6 +43,23 @@ pub enum Capability {
     Wanted,
     /// Requests for films and series waiting for approval.
     Requests,
+    /// Accounts and balances of a personal finance manager. Sensitive: shown
+    /// only by a section the owner declares, to the audience it names
+    /// (ADR 25).
+    Finance,
+    /// Body weight and workouts of a training log. Sensitive, as finance.
+    Fitness,
+    /// Books, comics and manga being read in a reading server.
+    Reading,
+    /// Unread entries of a feed reader.
+    News,
+    /// The devices of a smart home, and the few actions on them (ADR 26).
+    Home,
+    /// A person's own inbox (ADR 26): never shown to anyone else, and never
+    /// granted to an app.
+    Messages,
+    /// A game library: platforms and games.
+    Games,
     /// A person's own photo library (ADR 29): shown only to that person,
     /// never read by an app.
     Photos,
@@ -61,8 +78,10 @@ pub enum Capability {
 }
 
 impl Capability {
-    /// Every capability, in the order the API lists them.
-    pub const ALL: [Capability; 17] = [
+    /// Every capability that feeds a built-in module or a section of the
+    /// system, in the order the API lists them. The personal ones are in
+    /// [`Capability::PERSONAL`].
+    pub const ALL: [Capability; 20] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -75,11 +94,23 @@ impl Capability {
         Capability::Downloads,
         Capability::Wanted,
         Capability::Requests,
+        Capability::Home,
+        Capability::Messages,
+        Capability::Games,
         Capability::Photos,
         Capability::Images,
         Capability::DnsFilter,
         Capability::Access,
         Capability::Firewall,
+    ];
+
+    /// Every personal capability: each feeds no module, and a declared
+    /// section shows it (ADR 25).
+    pub const PERSONAL: [Capability; 4] = [
+        Capability::Finance,
+        Capability::Fitness,
+        Capability::Reading,
+        Capability::News,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -98,6 +129,13 @@ impl Capability {
             Capability::Downloads => "downloads",
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
+            Capability::Finance => "finance",
+            Capability::Fitness => "fitness",
+            Capability::Reading => "reading",
+            Capability::News => "news",
+            Capability::Home => "home",
+            Capability::Messages => "messages",
+            Capability::Games => "games",
             Capability::Photos => "photos",
             Capability::Images => "images",
             Capability::DnsFilter => "dns_filter",
@@ -131,6 +169,14 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
+            // Personal capabilities feed no module: a declared section shows
+            // them (ADR 25).
+            Capability::Finance | Capability::Fitness | Capability::Reading | Capability::News => {
+                &[]
+            }
+            // A declared section shows it (ADR 26); its screen, as every
+            // declared section's, is under the apps.
+            Capability::Home | Capability::Messages | Capability::Games => &[Module::Apps],
             // The Studio's section shows it (ADR 29); its screen, as every
             // declared section's, is under the apps.
             Capability::Photos | Capability::Images => &[Module::Apps],
@@ -153,6 +199,12 @@ impl Capability {
                 | Capability::Downloads
                 | Capability::Wanted
                 | Capability::Requests
+                | Capability::Finance
+                | Capability::Fitness
+                | Capability::Reading
+                | Capability::News
+                | Capability::Messages
+                | Capability::Games
                 | Capability::Photos
                 | Capability::Images
                 | Capability::DnsFilter
@@ -162,14 +214,45 @@ impl Capability {
     }
 
     /// Whether an installed app may be granted it. A person's own data
-    /// (photos) never is: it belongs to its person, not to the server.
+    /// (photos, messages, money, health, reading) never is: it belongs to its person,
+    /// not to the server.
     #[must_use]
     pub fn grantable(self) -> bool {
         // A generator's jobs carry people's prompts; it is not an app's.
-        !matches!(
-            self,
-            Capability::Photos | Capability::Images | Capability::Unknown
-        )
+        !self.personal()
+            && !matches!(
+                self,
+                Capability::Photos
+                    | Capability::Images
+                    | Capability::Messages
+                    | Capability::Unknown
+            )
+    }
+
+    /// Whether it is personal: it feeds no built-in module, and only a
+    /// declared section whose `shows` names it shows its data (ADR 25).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::service::Capability;
+    ///
+    /// assert!(Capability::Finance.personal());
+    /// assert!(!Capability::Media.personal() && !Capability::Unknown.personal());
+    /// ```
+    #[must_use]
+    pub fn personal(self) -> bool {
+        self != Capability::Unknown && self.modules().is_empty()
+    }
+
+    /// Whether its data is sensitive: a section that shows it admits nobody
+    /// until the owner names who, never a reader who did not sign in, and no
+    /// agent unless the owner said so; it never enters the context for
+    /// agents, the logs or the audit's text (ADR 25). Apps are never
+    /// granted it.
+    #[must_use]
+    pub fn sensitive(self) -> bool {
+        matches!(self, Capability::Finance | Capability::Fitness)
     }
 }
 
@@ -294,6 +377,28 @@ mod tests {
         for capability in Capability::ALL {
             assert!(!capability.modules().is_empty(), "{}", capability.slug());
         }
+    }
+
+    #[test]
+    fn personal_capabilities_feed_no_module_and_have_their_own_slugs() {
+        let mut slugs: Vec<&str> = Capability::ALL
+            .iter()
+            .chain(Capability::PERSONAL.iter())
+            .map(|c| c.slug())
+            .collect();
+        slugs.sort_unstable();
+        slugs.dedup();
+        assert_eq!(
+            slugs.len(),
+            Capability::ALL.len() + Capability::PERSONAL.len()
+        );
+        for capability in Capability::PERSONAL {
+            assert!(capability.personal(), "{}", capability.slug());
+            assert!(capability.many(), "{}", capability.slug());
+        }
+        assert!(Capability::ALL
+            .iter()
+            .all(|c| !c.personal() && !c.sensitive()));
     }
 
     #[test]

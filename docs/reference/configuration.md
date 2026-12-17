@@ -126,6 +126,14 @@ provider](../tutorials/sign-in-with-an-identity-provider.md).
 
 See [allow the restart action](../how-to/allow-restart.md).
 
+## `[home]`
+
+Which smart-home devices may be acted on ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). Without it the home is read-only.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `allow` | list of strings | `[]` | Device ids (`light.kitchen`) or whole domains (`light.*`) an operator may act on. A lock, an alarm, a door, a gate, a garage door or a window (a cover that is not a blind) is reached only by its exact id, never by a domain, and every action on it must be confirmed. Anything else is refused when the file loads. |
+
 ## `[state]`
 
 | Key | Type | Default | Meaning |
@@ -247,6 +255,15 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 | `icon` | string | yes | A name of the interface's icon set (`apps`, `media`, `code`...); an unknown name is drawn as a neutral shape. |
 | `order` | integer | yes | Sections are listed by order, then id. The built-in ones are 10, 20, 30... in the order above. |
 | `audience` | string | no | Who sees it ([ADR 22](../adr/0022-credentials-and-audience.md)): `"member"`, `"viewer"` (when absent, as every built-in section) or `"operator"`. Who does not see a section sees none of the apps placed in it. A section for the household says `"member"`. |
+| `shows` | string | no | A personal capability whose data the section shows first ([ADR 25](../adr/0025-personal-modules.md)): `finance`, `fitness`, `reading`, `news`. At most one section shows each. |
+| `readers` | table | no | Only with `shows`: who, among the section's `audience`, may read what it shows. When present it replaces the default whole. |
+| `readers.people` | list of strings | `[]` | Names of people who may read it: an API token's or a credential's `name`, or the name a person signs in with. At most 64. |
+| `readers.roles` | list of strings | `[]` | `member`, `viewer` or `operator`: holders of that role or a higher one may read it. |
+| `readers.agents` | boolean | `false` | Whether an agent may read it over MCP (`section_data`), with the token of someone it admits. The context for agents never carries it. |
+
+A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
+
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
 ## `[events]`
 

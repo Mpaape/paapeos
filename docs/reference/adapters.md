@@ -22,6 +22,13 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
+| `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
+| `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
+| `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
+| `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – |
+| `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – |
+| `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) |
+| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
 | `comfyui` | images | required | refused (ComfyUI has none) | – |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
@@ -180,6 +187,87 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+
+## firefly-iii
+
+Accounts and balances of a [Firefly III](https://www.firefly-iii.org/) personal finance manager, written from its official API specification, Firefly III API v6.7.8 (`firefly-iii-v6.7.8-v1.yaml`, at [api-docs.firefly-iii.org](https://api-docs.firefly-iii.org/)). Sensitive: a section that shows `finance` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/v1/accounts?type=asset&limit=100&page=N`, every page up to 20 (`meta.pagination.total_pages`) |
+| Token | A Personal Access Token (Options, Profile, OAuth), sent as `Authorization: Bearer`; `Accept: application/vnd.api+json` |
+| Shows | Active asset accounts: name, kind (from `account_role`), `current_balance` in `currency_code` with `currency_decimal_places`; a total per currency of the accounts with `include_net_worth`, never converted |
+| Exact | Every amount is read as decimal text (`"1234.560000000000"`); a JSON number is refused as invalid. |
+| Never | An error names the adapter and what was wrong, never an amount, an account's name or the answer's body. |
+| Health | The API specification documents no health route; the service map probes the service's `url`. |
+
+## wger
+
+Body weight and workouts of a [wger Workout Manager](https://wger.de/), written from its official API documentation ([Using the API](https://wger.readthedocs.io/en/latest/api/api.html), REST API v2) and the serializers of wger 2.8. Sensitive: a section that shows `fitness` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/v2/userprofile/` (only `weight_unit`), `GET /api/v2/weightentry/?ordering=-date&limit=30`, `GET /api/v2/workoutsession/?ordering=-datetime_start&limit=20` |
+| Token | A permanent API key (User settings, API key), sent as `Authorization: Token` |
+| Shows | The newest weight and its change since the oldest of the 30 newest weighings; the weighings; the 20 newest workouts with their impression (good, neutral, bad). A session's `date` is read when `datetime_start` is absent (wger before 2.6). |
+| Exact | Weights are read as decimal text (`"80.10"`), in the profile's unit (`kg` or `lb`), never converted; a JSON number is refused. |
+| Never | Workout notes and every other field of the profile are not read. An error names the adapter and what was wrong, never a value or a date. |
+
+## kavita
+
+Titles in progress and libraries of a [Kavita](https://www.kavitareader.com/) reading server, written from its official API description, version 0.9.1.35 (`openapi.json` in [Kareadita/Kavita](https://github.com/Kareadita/Kavita)). Not sensitive: a section that shows `reading` is seen by every reader, people and agents, unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /api/Library/libraries`, `POST /api/Series/on-deck?PageNumber=1&PageSize=20&libraryId=0` |
+| Token | The user's auth key (User settings), sent as `x-api-key`. A server that refuses it (one older than that scheme) is asked `POST /api/Plugin/authenticate` with the key, and the token it answers is sent as `Authorization: Bearer`. |
+| Shows | The 20 series on deck (with progress), most recently read first: name, library, pages read of pages; the libraries with what they hold (`type`: manga, comics, books, images, light novels). |
+
+## miniflux
+
+Unread entries and feeds of a [Miniflux](https://miniflux.app/) feed reader, written from its official REST API reference ([`internal/api/README.md`](https://github.com/miniflux/v2/blob/main/internal/api/README.md), linked from [miniflux.app/docs/api.html](https://miniflux.app/docs/api.html); the reference of the releases after 2.3.6). Not sensitive: a section that shows `news` is seen by every reader unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+
+| | |
+|---|---|
+| Reads | `GET /v1/feeds/counters`, `GET /v1/feeds`, `GET /v1/entries?status=unread&order=published_at&direction=desc&limit=10` |
+| Token | An API key (Settings, API Keys), sent as `X-Auth-Token` |
+| Shows | The unread total of every feed; the 10 newest unread entries (title, linked only when its address is `http` or `https`, feed, date); the 20 feeds with the most unread entries; how many feeds fail to refresh (`parsing_error_count`). |
+| Never | The feeds' fetch credentials that `GET /v1/feeds` returns (`username`, `password`, `cookie`) are not kept. Titles are what the web wrote: the MCP answers mark them untrusted. |
+| Health | `health_path = "/healthcheck"` (documented: `503` when the database is unreachable) |
+
+## home-assistant
+
+A smart home through the [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/) (read for Home Assistant 2026.12). `token_file` holds a long-lived access token (your profile in Home Assistant, Security, Long-lived access tokens). Shown in the section `home` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/home` and with `paapeos home`.
+
+| | |
+|---|---|
+| Reads | `GET /api/states` (every entity: state and attributes) and `POST /api/template`, a template that names each entity's area and device (`areas()`, `area_name`, `device_id`). When the template cannot be rendered the devices show without an area. |
+| Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device; at most 500 devices. |
+| Opens the house | A lock, an alarm panel, and a cover whose `device_class` is not `awning`, `blind`, `curtain`, `damper`, `shade` or `shutter` (a door, gate, garage, window, or none) |
+| Acts | `POST /api/services/<domain>/<service>` with `entity_id`: `turn_on`, `turn_off`, `turn_on` with `brightness_pct`, `climate.set_temperature`, `cover.open_cover` and `close_cover`, `lock.lock` and `unlock`, `alarm_control_panel.alarm_arm_away` and `alarm_disarm`, `scene.turn_on`. Only what `[home] allow` names, for an operator, audited. |
+
+## matrix
+
+One person's inbox on a Matrix homeserver, through the [Client-Server API](https://spec.matrix.org/v1.19/client-server-api/) (specification v1.19). `token_file` holds that person's access token (in Element: Settings, Help & About, Access token). `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever reads it, operators included ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One service per person; several are fine.
+
+| | |
+|---|---|
+| Reads | `GET /_matrix/client/v3/sync?timeout=0` with an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none) |
+| Unread | `unread_notifications`: `notification_count`, and `highlight_count` for mentions |
+| Writes | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` (`m.fully_read` and `m.read`), `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` (`msgtype` `m.text`) |
+| Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
+| Privacy | No error of the adapter quotes a message; nothing is cached, logged, published or audited with what a message says. |
+
+## romm
+
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games` and with `paapeos games`.
+
+| | |
+|---|---|
+| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games |
+| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest |
+| Writes | Nothing |
+
 
 ## immich
 

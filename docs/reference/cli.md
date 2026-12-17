@@ -340,9 +340,9 @@ Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). 
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
 - `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 
-### `paapeos sections [<id>]`
+### `paapeos sections [<id>] [--data]`
 
-Every section of the navigation, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the apps placed in that section and the widgets they put there. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/apps`.
+Every section of the navigation the caller may see, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the section's screen: what it shows first when it shows a personal capability (finance...), then the apps placed in it and the widgets they put there; a section the caller does not see is not found, as for one that does not exist. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/screen`. `--data` prints what a personal section shows as JSON (`/api/v1/sections/{id}/data`), amounts as exact decimal text. See [personal sections](../how-to/set-up-personal-sections.md).
 
 ### `paapeos events [--after N] [--limit N] [--follow]`
 
@@ -360,6 +360,37 @@ Runs a command a screen carries, as a phone or desktop app does (`POST /api/v1/c
 paapeos ui pool --json                                   # find a command in the screen
 paapeos command '{"action": "create_enrolment"}' --field ttl=900 --field note=laptop
 ```
+
+### `paapeos home [act]`
+
+The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). Reading needs a viewer's token (or none in open mode); acting needs an operator's, and every attempt is audited.
+
+- `paapeos home`: how the house is, what needs you (a lock that jammed, an alarm that went off, a device the server lost, a low battery), then every device by area, with what you may do on each. `--json` prints `GET /api/v1/home`.
+- `paapeos home act <device> <action> [value] [--yes]`: `action` is `on`, `off`, `dim` (a value from 1 to 100), `set_temperature` (a value, in the thermostat's unit) or `run_scene`. Only devices `[home] allow` names. A lock, an alarm, a door, a gate, a garage door or a window is read-only unless `[home] allow` names its exact id, and then the command asks first (`--yes` confirms without asking). Exits with 6 when refused or failed.
+
+### `paapeos games`
+
+The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
+
+### `paapeos study [new|add|cards|due|review|answer|delete-deck|delete-card]`
+
+Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), kept in paapeOS's database and scheduled with SM-2 (the algorithm is documented in `paapeos_core::study`). Nobody else's are ever shown. Needs your own token or `paapeos login`.
+
+- `paapeos study`: how many cards are due, then each deck with its cards, due, new and next review, and its id.
+- `paapeos study new <name>`, `paapeos study add <deck> --front TEXT --back TEXT`: make a deck, add a card.
+- `paapeos study cards <deck>`, `paapeos study due <deck>`: every card with its answer; the questions due now.
+- `paapeos study review <deck>`: in a terminal, each due card's question, Enter for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
+- `paapeos study answer <card> <grade>`: the same for one card, for scripts.
+- `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
+
+### `paapeos messages [show|read|reply]`
+
+Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): the inboxes whose `options.person` is your name. Nobody else's are ever shown, whatever their role. Needs your own token or `paapeos login`.
+
+- `paapeos messages`: how much is unread, then each inbox's conversations, with the newest message and the conversation's id. An end-to-end encrypted conversation says so: paapeOS does not decrypt.
+- `paapeos messages show <inbox> <conversation>`: its newest messages, oldest first.
+- `paapeos messages read <inbox> <conversation> [--message ID]`: marks it read, up to that message or its newest.
+- `paapeos messages reply <inbox> <conversation> (--text TEXT | --text-file FILE) [--yes]`: sends as you; asks first. Refused in an encrypted conversation.
 
 ### `paapeos comms [channels|outbox|send|test|retry]`
 

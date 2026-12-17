@@ -95,6 +95,10 @@ pub struct Config {
     /// installation without it sends nothing and behaves as before.
     #[serde(default)]
     pub comms: crate::comms::CommsSettings,
+    /// `[home]`: which smart-home devices may be acted on (ADR 26). None by
+    /// default, so the home is read-only.
+    #[serde(default)]
+    pub home: crate::home::HomeSettings,
     /// `[studio]`: the Studio's workflows, presets, engines and projects
     /// (ADR 29). Empty by default.
     #[serde(default)]
@@ -538,6 +542,7 @@ impl Config {
         SectionCatalog::new(self.sections.clone())
             .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         self.comms.validate().map_err(ConfigError::Invalid)?;
+        self.home.validate().map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
         if !(100..=1_000_000).contains(&self.events.retention) {
             return Err(ConfigError::Invalid(

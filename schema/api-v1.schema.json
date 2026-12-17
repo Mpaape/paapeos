@@ -448,6 +448,136 @@
         }
       ]
     },
+    "Capability": {
+      "description": "What a service can give paapeOS.\n\nEach capability is served by one read port of [`crate::ports`]:\n`Machines` by [`MachineProvider`](crate::ports::MachineProvider), `Alerts`\nby [`AlertProvider`](crate::ports::AlertProvider), and so on. Probing apps\nand resolving names ([`AppProber`](crate::ports::AppProber),\n[`DnsClient`](crate::ports::DnsClient)) are built in and are not\ncapabilities of a service.",
+      "oneOf": [
+        {
+          "const": "machines",
+          "description": "Machines and their filesystems.",
+          "type": "string"
+        },
+        {
+          "const": "alerts",
+          "description": "Alerts that are firing.",
+          "type": "string"
+        },
+        {
+          "const": "checks",
+          "description": "Results of health checks.",
+          "type": "string"
+        },
+        {
+          "const": "cluster",
+          "description": "Cluster nodes, workloads and the apps the cluster exposes.",
+          "type": "string"
+        },
+        {
+          "const": "volumes",
+          "description": "Replicated storage volumes.",
+          "type": "string"
+        },
+        {
+          "const": "models",
+          "description": "Machine-learning models a server holds or serves.",
+          "type": "string"
+        },
+        {
+          "const": "vault",
+          "description": "The status of a password vault (never its secrets).",
+          "type": "string"
+        },
+        {
+          "const": "code",
+          "description": "Repositories of a code host.",
+          "type": "string"
+        },
+        {
+          "const": "media",
+          "description": "Libraries and playback of a media server.",
+          "type": "string"
+        },
+        {
+          "const": "downloads",
+          "description": "What a download client or a media manager is fetching.",
+          "type": "string"
+        },
+        {
+          "const": "wanted",
+          "description": "What a media manager monitors and does not have yet.",
+          "type": "string"
+        },
+        {
+          "const": "requests",
+          "description": "Requests for films and series waiting for approval.",
+          "type": "string"
+        },
+        {
+          "const": "finance",
+          "description": "Accounts and balances of a personal finance manager. Sensitive: shown\nonly by a section the owner declares, to the audience it names\n(ADR 25).",
+          "type": "string"
+        },
+        {
+          "const": "fitness",
+          "description": "Body weight and workouts of a training log. Sensitive, as finance.",
+          "type": "string"
+        },
+        {
+          "const": "reading",
+          "description": "Books, comics and manga being read in a reading server.",
+          "type": "string"
+        },
+        {
+          "const": "news",
+          "description": "Unread entries of a feed reader.",
+          "type": "string"
+        },
+        {
+          "const": "home",
+          "description": "The devices of a smart home, and the few actions on them (ADR 26).",
+          "type": "string"
+        },
+        {
+          "const": "messages",
+          "description": "A person's own inbox (ADR 26): never shown to anyone else, and never\ngranted to an app.",
+          "type": "string"
+        },
+        {
+          "const": "games",
+          "description": "A game library: platforms and games.",
+          "type": "string"
+        },
+        {
+          "const": "photos",
+          "description": "A person's own photo library (ADR 29): shown only to that person,\nnever read by an app.",
+          "type": "string"
+        },
+        {
+          "const": "images",
+          "description": "An image generator: its models, jobs and results (ADR 29).",
+          "type": "string"
+        },
+        {
+          "const": "dns_filter",
+          "description": "A DNS filter (ad blocking): its state, local records and lists.",
+          "type": "string"
+        },
+        {
+          "const": "access",
+          "description": "A way into the lab from outside (a mesh, a tunnel): its devices.",
+          "type": "string"
+        },
+        {
+          "const": "firewall",
+          "description": "A firewall's zones, rules and port forwards, read only.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A capability this build does not know, sent by a newer server. It is\nnot in [`Capability::ALL`], feeds no module and no adapter has it.",
+          "type": "string"
+        }
+      ]
+    },
     "Card": {
       "description": "One card. Only the title is required; a front end leaves out what is `None`.",
       "properties": {
@@ -2198,6 +2328,17 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "shows": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capability"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The personal capability whose data the section shows, above the\napps placed in it, such as `finance` (ADR 25). At most one section\nshows each."
         }
       },
       "required": [

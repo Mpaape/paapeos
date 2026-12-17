@@ -41,6 +41,22 @@ pub const STUDIO_IMAGE: &str = "studio_image_generate";
 pub const STUDIO_VIDEO: &str = "studio_video_submit";
 /// Build a game project.
 pub const STUDIO_BUILD: &str = "studio_build";
+/// Act on a device of the smart home.
+pub const HOME_ACT: &str = "home_act";
+/// Mark a conversation of the caller's inbox read.
+pub const MESSAGES_READ: &str = "messages_read";
+/// Reply in a conversation of the caller's inbox.
+pub const MESSAGES_REPLY: &str = "messages_reply";
+/// Make a study deck.
+pub const STUDY_NEW_DECK: &str = "study_new_deck";
+/// Add a study card.
+pub const STUDY_ADD: &str = "study_add";
+/// Answer a study card.
+pub const STUDY_REVIEW: &str = "study_review";
+/// Remove a study deck.
+pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
+/// Remove a study card.
+pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
 
@@ -128,6 +144,14 @@ impl Native {
             dry_run: false,
             follows: false,
             params: Vec::new(),
+        }
+    }
+
+    /// An action on the caller's own things: any person's.
+    fn own(id: &'static str, title: &'static str, description: &'static str) -> Native {
+        Native {
+            role: Role::Viewer,
+            ..Native::operator(id, title, description)
         }
     }
 
@@ -414,6 +438,88 @@ pub fn native() -> Vec<ActionSpec> {
                 "Build a game project",
                 "Build a project at a commit with one of the exports it lists, never a command line. A task of the machine pool, under the Studio's profile: the scheduler chooses the machine. The operation succeeds once the task is accepted; follow it with tasks. Audited.",
             )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            params: vec![
+                text("device", 255, "The device's id, such as light.kitchen"),
+                choice("action", &["on", "off", "dim", "set_temperature", "run_scene"], "What to do"),
+                object("value", json!({ "type": "number" }), "The brightness from 1 to 100, or the temperature").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed to this exact action: what opens the house needs it").optional(),
+            ],
+            ..Native::operator(
+                HOME_ACT,
+                "Act on a smart-home device",
+                "Turn a device on or off, dim a light, set a thermostat or run a scene. Only devices the owner allowed in [home] allow; what opens the house (locks, alarms, doors, garage doors, windows) only by its exact id there, and with confirm: true, only when the owner asked for exactly that. Use it only when the owner asked. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("inbox", 64, "The inbox's id, as the caller's messages list it"),
+                text("conversation", 255, "The conversation's id"),
+                text("message", 255, "The newest message read; the conversation's newest when absent").optional(),
+            ],
+            ..Native::own(
+                MESSAGES_READ,
+                "Mark a conversation read",
+                "Mark a conversation of the caller's own inbox read, up to a message or its newest. Use it only when the person asked. Audited without content.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Send this reply as you?"),
+            params: vec![
+                text("inbox", 64, "The inbox's id, as the caller's messages list it"),
+                text("conversation", 255, "The conversation's id"),
+                text("text", 4000, "What to send"),
+            ],
+            ..Native::own(
+                MESSAGES_REPLY,
+                "Reply in a conversation",
+                "Send text as the caller, in a conversation of their own inbox. Refused in an encrypted conversation. Send only what the person asked to send. Audited without the text.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("name", 100, "The deck's name")],
+            ..Native::own(STUDY_NEW_DECK, "Make a study deck", "Make a study deck for the caller.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("deck", "The deck, one of the caller's"),
+                text("front", 2000, "What is asked"),
+                text("back", 2000, "The answer"),
+            ],
+            ..Native::own(STUDY_ADD, "Add a card", "Add a card to one of the caller's study decks.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("card", "The card, one of the caller's"),
+                choice("grade", &["again", "hard", "good", "easy"], "How well the person remembered it"),
+            ],
+            ..Native::own(
+                STUDY_REVIEW,
+                "Answer a card",
+                "Record how well the person remembered a card; SM-2 sets when it comes back. Only the person's own answer, never a guess.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove deck {deck} and every card in it?"),
+            params: vec![number("deck", "The deck, one of the caller's")],
+            ..Native::own(STUDY_DELETE_DECK, "Remove a study deck", "Remove one of the caller's study decks and its cards; they cannot be brought back. Use it only when the person asked.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove card {card}?"),
+            params: vec![number("card", "The card, one of the caller's")],
+            ..Native::own(STUDY_DELETE_CARD, "Remove a card", "Remove one of the caller's study cards; it cannot be brought back. Use it only when the person asked.")
         }
         .spec(),
         Native {

@@ -24,9 +24,14 @@ use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
+pub mod games;
+pub mod home;
+pub mod messages;
 pub mod network;
+pub mod personal;
 pub mod pool;
 pub mod studio;
+pub mod study;
 
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]

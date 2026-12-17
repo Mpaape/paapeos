@@ -99,7 +99,7 @@ where a person *creates*. Four parts, each bound by earlier decisions:
     catalog ([ADR 23](0023-action-catalog.md): `studio_image_generate`,
     `studio_video_submit`, `studio_build`), so MCP, the command line and
     `POST /api/v1/actions/{id}` run them the same way, inside an operation.
-    An operation does not hold the arguments, so never the prompt. A
+    An operation holds only a digest of the arguments, so never the prompt. A
     result image is served only when the job's own result
     names it, never by a file name from the request.
 12. **paapeOS adds no content filter.** What a generator will make is the

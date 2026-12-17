@@ -27,13 +27,19 @@ pub mod audit;
 pub mod comms;
 pub mod credentials;
 pub mod device_login;
+pub mod domains;
 pub mod events;
+pub mod games;
+pub mod home;
+pub mod messages;
 pub mod network;
+pub mod personal;
 pub mod pool;
 pub mod screens;
 pub mod sessions;
 pub mod sso;
 pub mod studio;
+pub mod study;
 
 pub use paapeos_core::ports::Providers;
 
@@ -339,6 +345,10 @@ pub struct Service {
     events: Option<Arc<dyn EventSink>>,
     /// Each service's health at the last sample, to publish changes.
     last_health: std::sync::Mutex<HashMap<String, Health>>,
+    /// The smart home: `[home]` and the last read (ADR 26).
+    home: home::HomePart,
+    /// Where study decks and cards are kept (ADR 26).
+    study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
     /// The Studio's workflows, presets, engines and projects (ADR 29).
     studio: studio::Studio,
 }
@@ -392,6 +402,8 @@ impl Service {
             notifier: None,
             events: None,
             last_health: std::sync::Mutex::new(HashMap::new()),
+            home: home::HomePart::default(),
+            study: None,
             studio: studio::Studio::default(),
         }
     }
@@ -458,6 +470,14 @@ impl Service {
         secret: &str,
         capability: Capability,
     ) -> Result<serde_json::Value, apps::AppError> {
+        // Personal data is never an app's to read, whatever it was granted
+        // (ADR 25).
+        if capability.personal() {
+            return Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::NotGranted,
+                "personal data is never read by apps",
+            )));
+        }
         let Some(apps) = &self.apps else {
             return Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::Off,
@@ -502,6 +522,14 @@ impl Service {
             Capability::Downloads => json(serde_json::to_value(self.media().await.downloads)),
             Capability::Wanted => json(serde_json::to_value(self.media().await.wanted)),
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
+            // What the house is like, without the actions of any person.
+            Capability::Home => json(serde_json::to_value(self.home(None).await.home)),
+            Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
+            // An inbox is its person's, never an app's (ADR 26).
+            Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                "a person's messages are never given to an app",
+            ))),
             _ => Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::NotFound,
                 "this build has no such capability",

@@ -13,6 +13,9 @@ pub enum Tui {
     RestartDialog,
     /// The header (who is signed in, the server).
     Header,
+    /// A tab per declared section, after the modules' tabs: what the
+    /// section shows first, then its apps.
+    Section,
     /// Not in the terminal interface; the reason.
     Gap(&'static str),
 }
@@ -63,6 +66,15 @@ const ACTIONS: &str = "the interface runs the restart with its own dialog; any a
 /// Why the communications layer is a command only.
 const COMMS: &str = "no screen yet; paapeos comms, which asks first before it sends";
 
+/// Why acting on the home is a command only.
+const HOME_ACT: &str = "the interface only reads the home; paapeos home act acts, and asks first for what opens the house";
+
+/// Why one conversation is a command only.
+const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
+
+/// Why changing decks is a command only.
+const STUDY: &str =
+    "the interface shows your decks and what is due; paapeos study adds, reviews and removes";
 /// Why a search is a command only.
 const STUDIO_SEARCH: &str = "the tab shows the Studio; paapeos studio photos --search";
 /// Why the Studio's actions are commands only.
@@ -376,7 +388,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/sections/{id}",
         "sections",
-        Tui::Gap("the interface draws the built-in modules; paapeos sections <id> draws a section's apps"),
+        Tui::Section,
     ),
     entry(
         "GET",
@@ -388,8 +400,15 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/sections/{id}/apps",
         "sections",
-        Tui::Gap("the interface draws the built-in modules; paapeos sections <id> draws a section's apps"),
+        Tui::Section,
     ),
+    entry(
+        "GET",
+        "/api/v1/sections/{id}/data",
+        "sections",
+        Tui::Gap("JSON for programs: paapeos sections <id> --data; the section's tab draws its screen"),
+    ),
+    entry("GET", "/api/v1/sections/{id}/screen", "sections", Tui::Section),
     entry(
         "GET",
         "/api/v1/apps/installed",
@@ -543,6 +562,47 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/comms/outbox/{id}/retry",
         "comms retry",
         Tui::Gap(COMMS),
+    ),
+    entry("GET", "/api/v1/home", "home", Tui::Module("home")),
+    entry("GET", "/api/v1/home/ui", "home", Tui::Module("home")),
+    entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
+    entry("GET", "/api/v1/games", "games", Tui::Module("games")),
+    entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
+    entry("GET", "/api/v1/study", "study", Tui::Module("study")),
+    entry("GET", "/api/v1/study/ui", "study", Tui::Module("study")),
+    entry("POST", "/api/v1/study/decks", "study new", Tui::Gap(STUDY)),
+    entry("DELETE", "/api/v1/study/decks/{id}", "study delete-deck", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/cards", "study cards", Tui::Gap(STUDY)),
+    entry("POST", "/api/v1/study/decks/{id}/cards", "study add", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/due", "study due", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Gap(STUDY)),
+    entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Gap(STUDY)),
+    entry("DELETE", "/api/v1/study/cards/{id}", "study delete-card", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
+    entry("GET", "/api/v1/messages/ui", "messages", Tui::Module("messages")),
+    entry(
+        "GET",
+        "/api/v1/messages/{inbox}/thread",
+        "messages show",
+        Tui::Gap(MESSAGES),
+    ),
+    entry(
+        "GET",
+        "/api/v1/messages/{inbox}/thread/ui",
+        "messages show",
+        Tui::Gap(MESSAGES),
+    ),
+    entry(
+        "POST",
+        "/api/v1/messages/{inbox}/read",
+        "messages read",
+        Tui::Gap(MESSAGES),
+    ),
+    entry(
+        "POST",
+        "/api/v1/messages/{inbox}/reply",
+        "messages reply",
+        Tui::Gap(MESSAGES),
     ),
     entry(
         "POST",

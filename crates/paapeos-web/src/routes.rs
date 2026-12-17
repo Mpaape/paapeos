@@ -3,8 +3,8 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, mcp, network, pages, pool,
-    session, sso, system,
+    actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
+    network, pages, personal, pool, session, sso, study, system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -999,6 +999,22 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/sections/{id}/data",
+            Api,
+            "What a personal section shows (finance...), as typed JSON, to whom its audience and readers admit; 404 for anyone else; never logged",
+            || get(personal::data),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/sections/{id}/screen",
+            Api,
+            "A section's screen as blocks, translated: what it shows first, then its apps; 404 for a section the caller does not see",
+            || get(personal::screen),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/apps/installed",
             Api,
             "Every installed app: its manifest, state, grants and health",
@@ -1182,6 +1198,170 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited",
             || post(comms::retry),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/home",
+            Api,
+            "The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26)",
+            || get(home::home),
+        ),
+        route(
+            "GET",
+            "/api/v1/home/ui",
+            Api,
+            "The smart home as a screen of generic blocks, translated",
+            || get(home::home_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/home/actions",
+            Api,
+            "Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited",
+            || post(home::act),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/games",
+            Api,
+            "The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26)",
+            || get(games::games),
+        ),
+        route(
+            "GET",
+            "/api/v1/games/ui",
+            Api,
+            "The game libraries as a screen of generic blocks, translated",
+            || get(games::games_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/messages",
+            Api,
+            "The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26)",
+            || get(messages::list),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/ui",
+            Api,
+            "The caller's own messages as a screen of generic blocks, translated",
+            || get(messages::list_ui),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/{inbox}/thread",
+            Api,
+            "One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one",
+            || get(messages::thread),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/messages/{inbox}/thread/ui",
+            Api,
+            "One conversation of the caller's inbox (?conversation=) as a screen",
+            || get(messages::thread_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/messages/{inbox}/read",
+            Api,
+            "Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content",
+            || post(messages::read),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/messages/{inbox}/reply",
+            Api,
+            "Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content",
+            || post(messages::reply),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study",
+            Api,
+            "The caller's own study decks: cards, how many are due and new, the next review (ADR 26)",
+            || get(study::study),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/ui",
+            Api,
+            "The caller's study decks as a screen of generic blocks, translated",
+            || get(study::study_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/decks",
+            Api,
+            "Make a study deck ({name}) for the caller",
+            || post(study::create_deck),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/study/decks/{id}",
+            Api,
+            "Remove one of the caller's decks and its cards",
+            || delete(study::delete_deck),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/cards",
+            Api,
+            "Every card of one of the caller's decks, with its schedule",
+            || get(study::cards),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/decks/{id}/cards",
+            Api,
+            "Add a card ({front, back}) to one of the caller's decks",
+            || post(study::add_card),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/due",
+            Api,
+            "The cards of one of the caller's decks due now, longest overdue first, at most 50",
+            || get(study::due),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/study/decks/{id}/due/ui",
+            Api,
+            "The due cards of one of the caller's decks as a screen, fronts only",
+            || get(study::due_ui),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/study/cards/{id}/review",
+            Api,
+            "Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back",
+            || post(study::review),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/study/cards/{id}",
+            Api,
+            "Remove one of the caller's cards",
+            || delete(study::delete_card),
         )
         .with(Access::Act),
         route(

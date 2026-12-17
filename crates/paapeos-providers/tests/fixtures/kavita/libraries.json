@@ -1,0 +1,5 @@
+[
+  { "id": 1, "name": "Books", "type": 2, "folders": ["/books"], "lastScanned": "2026-12-16T03:00:00" },
+  { "id": 2, "name": "Manga", "type": 0, "folders": ["/manga"], "lastScanned": "2026-12-16T03:00:00" },
+  { "id": 3, "name": "Comics", "type": 5, "folders": ["/comics"], "lastScanned": "2026-12-16T03:00:00" }
+]

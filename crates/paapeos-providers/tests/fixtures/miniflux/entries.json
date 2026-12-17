@@ -1,0 +1,25 @@
+{
+  "total": 15,
+  "entries": [
+    {
+      "id": 22, "user_id": 1, "feed_id": 2, "status": "unread",
+      "title": "Version 2.0 is out", "url": "https://releases.example.org/2.0",
+      "published_at": "2026-12-16T09:00:00Z", "reading_time": 3, "starred": false,
+      "content": "<p>Long content.</p>", "author": "Example",
+      "feed": { "id": 2, "title": "Release notes", "site_url": "https://releases.example.org/",
+        "category": { "id": 2, "title": "Software", "user_id": 1 } }
+    },
+    {
+      "id": 21, "user_id": 1, "feed_id": 1, "status": "unread",
+      "title": "", "url": "https://blog.example.org/untitled",
+      "published_at": "2026-12-15T09:00:00Z", "reading_time": 1,
+      "feed": { "id": 1, "title": "Example blog" }
+    },
+    {
+      "id": 20, "user_id": 1, "feed_id": 1, "status": "unread",
+      "title": "A post with a strange link", "url": "javascript:alert(1)",
+      "published_at": "2026-12-14T09:00:00Z", "reading_time": 2,
+      "feed": { "id": 1, "title": "Example blog" }
+    }
+  ]
+}

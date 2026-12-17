@@ -9,24 +9,32 @@ use crate::alertmanager::Alertmanager;
 use crate::arr::{Arr, Flavour};
 use crate::comfyui::ComfyUi;
 use crate::dns::UdpDns;
+use crate::firefly::Firefly;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
+use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
+use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
+use crate::matrix::Matrix;
+use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
 use crate::qbittorrent::{Login, QBittorrent};
+use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
+use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
-    VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
+    DownloadProvider, FinanceProvider, FitnessProvider, MachineProvider, MediaProvider,
+    ModelProvider, NewsProvider, Providers, ReadingProvider, RequestProvider, VaultProvider,
+    VolumeProvider, WantedProvider, WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -74,6 +82,20 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// Accounts and balances of a personal finance manager.
+    pub finance: Option<Arc<dyn FinanceProvider>>,
+    /// Body weight and workouts of a training log.
+    pub fitness: Option<Arc<dyn FitnessProvider>>,
+    /// Titles in progress and libraries of a reading server.
+    pub reading: Option<Arc<dyn ReadingProvider>>,
+    /// What a feed reader has not read yet.
+    pub news: Option<Arc<dyn NewsProvider>>,
+    /// A smart home (ADR 26).
+    pub home: Option<Arc<dyn paapeos_core::home::HomeProvider>>,
+    /// A person's inbox (ADR 26).
+    pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
+    /// A game library.
+    pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
     /// One person's photo library (ADR 29).
     pub photos: Option<paapeos_core::studio::photos::PhotoAccount>,
     /// An image generator (ADR 29).
@@ -102,6 +124,13 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::Finance, self.finance.is_some()),
+            (Capability::Fitness, self.fitness.is_some()),
+            (Capability::Reading, self.reading.is_some()),
+            (Capability::News, self.news.is_some()),
+            (Capability::Home, self.home.is_some()),
+            (Capability::Messages, self.inbox.is_some()),
+            (Capability::Games, self.games.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
             (Capability::DnsFilter, self.filter.is_some()),
@@ -261,6 +290,69 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "firefly-iii",
+        summary: "Accounts and balances of a Firefly III personal finance manager (sensitive)",
+        capabilities: &[Capability::Finance],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: firefly,
+    },
+    Adapter {
+        name: "wger",
+        summary: "Body weight and workouts of a wger Workout Manager (sensitive)",
+        capabilities: &[Capability::Fitness],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: wger,
+    },
+    Adapter {
+        name: "kavita",
+        summary: "Titles in progress and libraries of a Kavita reading server",
+        capabilities: &[Capability::Reading],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: kavita,
+    },
+    Adapter {
+        name: "miniflux",
+        summary: "Unread entries and feeds of a Miniflux feed reader",
+        capabilities: &[Capability::News],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: miniflux,
+    },
+    Adapter {
+        name: "home-assistant",
+        summary: "Areas, devices, state and battery of a Home Assistant server; actions only where [home] allows",
+        capabilities: &[Capability::Home],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: home_assistant,
+    },
+    Adapter {
+        name: "matrix",
+        summary: "One person's Matrix inbox (Client-Server API): conversations, unread, read and reply; only that person sees it",
+        capabilities: &[Capability::Messages],
+        needs_url: true,
+        options: &["person"],
+        token: TokenUse::Required,
+        build: matrix,
+    },
+    Adapter {
+        name: "romm",
+        summary: "Platforms and games of a RomM library, with a read-only client API token",
+        capabilities: &[Capability::Games],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: romm,
     },
     Adapter {
         name: "immich",
@@ -568,6 +660,68 @@ fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn firefly(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        finance: Some(Arc::new(Firefly::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn home_assistant(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        home: Some(Arc::new(HomeAssistant::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn wger(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        fitness: Some(Arc::new(Wger::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn matrix(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let person = entry
+        .string("person")
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "options.person is required: the name of the person the inbox belongs to".to_string()
+        })?;
+    let valid = !person.trim().is_empty()
+        && person.chars().count() <= 128
+        && !person.chars().any(char::is_control);
+    if !valid {
+        return Err("options.person is not a person's name".to_string());
+    }
+    Ok(Plug {
+        inbox: Some(Arc::new(Matrix::new(
+            cx.client.clone(),
+            url(entry),
+            &entry.id,
+            entry.name.as_deref(),
+            &person,
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let person = entry
         .string("person")
@@ -656,6 +810,30 @@ fn headscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        games: Some(Arc::new(Romm::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn kavita(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        reading: Some(Arc::new(Kavita::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn wg_easy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let Some(username) = entry.string("username").map_err(|e| e.to_string())? else {
         return Err("options.username (a user of the web interface) is required".into());
@@ -669,6 +847,18 @@ fn wg_easy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 username,
                 password_file: required_token(entry)?,
             },
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn miniflux(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        news: Some(Arc::new(Miniflux::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
         ))),
         ..Plug::default()
     })
@@ -863,12 +1053,19 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     one(&mut providers.control, plug.control, Capability::Cluster)?;
     one(&mut providers.volumes, plug.volumes, Capability::Volumes)?;
     one(&mut providers.vault, plug.vault, Capability::Vault)?;
+    one(&mut providers.home, plug.home, Capability::Home)?;
     providers.models.extend(plug.models);
     providers.code.extend(plug.code);
     providers.media.extend(plug.media);
     providers.downloads.extend(plug.downloads);
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
+    providers.finance.extend(plug.finance);
+    providers.fitness.extend(plug.fitness);
+    providers.reading.extend(plug.reading);
+    providers.news.extend(plug.news);
+    providers.inboxes.extend(plug.inbox);
+    providers.games.extend(plug.games);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
     Ok(())
@@ -1031,5 +1228,44 @@ mod tests {
     fn a_public_hub_needs_an_author() {
         let bare = "[[services]]\nid = \"hf\"\nadapter = \"hf-hub\"\n";
         assert!(built(bare).err().unwrap().contains("options.author"));
+    }
+
+    #[test]
+    fn a_finance_manager_feeds_no_module() {
+        let raw = "[[services]]\nid = \"money\"\nadapter = \"firefly-iii\"\nurl = \"http://192.0.2.40:8080\"\ntoken_file = \"/run/secrets/firefly\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.finance.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Finance]);
+        assert!(services[0].modules.is_empty());
+        let no_token =
+            "[[services]]\nid = \"money\"\nadapter = \"firefly-iii\"\nurl = \"http://m\"\n";
+        assert!(built(no_token).err().unwrap().contains("token_file"));
+    }
+
+    #[test]
+    fn a_training_log_feeds_no_module() {
+        let raw = "[[services]]\nid = \"health\"\nadapter = \"wger\"\nurl = \"http://192.0.2.41:8000\"\ntoken_file = \"/run/secrets/wger\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.fitness.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Fitness]);
+        assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_reading_server_feeds_no_module() {
+        let raw = "[[services]]\nid = \"books\"\nadapter = \"kavita\"\nurl = \"http://192.0.2.42:5000\"\ntoken_file = \"/run/secrets/kavita\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.reading.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Reading]);
+        assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_feed_reader_feeds_no_module() {
+        let raw = "[[services]]\nid = \"news\"\nadapter = \"miniflux\"\nurl = \"http://192.0.2.43:8080\"\ntoken_file = \"/run/secrets/miniflux\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.news.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::News]);
+        assert!(services[0].modules.is_empty());
     }
 }

@@ -37,6 +37,7 @@ crate documentation.
 - [Write an app from zero](how-to/write-an-app-from-zero.md): in Rust, on the app SDK, outside this repository
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
+- [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Set up the Studio](how-to/set-up-the-studio.md): each person's photos, image generation, video jobs and game builds on the machine pool
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))

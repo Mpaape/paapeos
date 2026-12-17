@@ -9,6 +9,10 @@ The example is `rss-reader`: an adapter for any RSS reader with the
 [Miniflux API](https://miniflux.app/docs/api.html). It reads how many entries
 of each feed are unread and shows them on the Media screen.
 
+paapeOS 0.10 ships its own `miniflux` adapter for the News section
+([ADR 25](../adr/0025-personal-modules.md)); this guide keeps `rss-reader`
+as a worked example of adding a capability to a built-in module.
+
 What a widget is, and what 0.10 will add, is in
 [Widgets and apps](../explanation/widgets-and-apps.md).
 

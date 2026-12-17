@@ -20,7 +20,13 @@ The network services map to `paapeos net`: a DNS filter in detail, its query log
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
 
-Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
+The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands.
+
+Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+
+The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; acting on a device is `paapeos home act`, which asks first for what opens the house ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+
+Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. Each declared section the server lets the reader see is a tab after the modules': what it shows first (a personal section's data, [ADR 25](../adr/0025-personal-modules.md)), then its apps; a private one is not listed. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
 
@@ -102,9 +108,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/inventory` | `paapeos inventory` | Gap | no screen yet; paapeos inventory |
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
-| `GET` | `/sections/{id}` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/sections/{id}` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/sections` | `paapeos sections` | Gap | a reference, not a state |
-| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | Gap | the interface draws the built-in modules; paapeos sections <id> draws a section's apps |
+| `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | TUI | a tab per declared section, after the modules |
+| `GET` | `/api/v1/sections/{id}/data` | `paapeos sections` | Gap | JSON for programs: `paapeos sections <id> --data`; the section's tab draws its screen |
+| `GET` | `/api/v1/sections/{id}/screen` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/apps/installed` | `paapeos app list` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `POST` | `/api/v1/apps/installed` | `paapeos app install` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/installed/{id}` | `paapeos app show` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
@@ -134,6 +142,27 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/comms/send` | `paapeos comms send` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/comms/test` | `paapeos comms test` | Gap | no screen yet; paapeos comms, which asks first before it sends |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | `paapeos comms retry` | Gap | no screen yet; paapeos comms, which asks first before it sends |
+| `GET` | `/api/v1/home` | `paapeos home` | TUI | tab **home** |
+| `GET` | `/api/v1/home/ui` | `paapeos home` | TUI | tab **home** |
+| `POST` | `/api/v1/home/actions` | `paapeos home act` | Gap | the interface only reads the home; paapeos home act acts, and asks first for what opens the house |
+| `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
+| `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
+| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/cards` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/due` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/cards/{id}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/messages` | `paapeos messages` | TUI | tab **messages** |
+| `GET` | `/api/v1/messages/ui` | `paapeos messages` | TUI | tab **messages** |
+| `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/api/v1/messages/{inbox}/thread/ui` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `POST` | `/api/v1/messages/{inbox}/read` | `paapeos messages read` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `POST` | `/api/v1/messages/{inbox}/reply` | `paapeos messages reply` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
 | `GET` | `/api/v1/studio/ui` | `paapeos studio` | TUI | tab **studio** |
 | `GET` | `/api/v1/studio/photos` | `paapeos studio photos` | TUI | tab **studio** |
 | `GET` | `/api/v1/studio/photos/ui` | `paapeos studio photos` | TUI | tab **studio** |

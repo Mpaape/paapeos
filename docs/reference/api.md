@@ -41,7 +41,7 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
 `GET /sections/{id}`, `GET /api/v1/whoami`, `GET /api/v1/sessions`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
-`GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`,
+`GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
@@ -173,7 +173,9 @@ only the `app` route, and the use case decides what the app may read (see
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/api/v1/sections` | api | read | Every section of the navigation, built-in and declared, in order |
-| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks |
+| `GET` | `/api/v1/sections/{id}/apps` | api | read | The apps of a section and the widgets they place there, as blocks; `404` for a section the caller does not see (its audience, or its readers for a personal one) |
+| `GET` | `/api/v1/sections/{id}/data` | api | read | What a personal section shows (`{"shows": "finance", "sources": [...]}`), amounts as exact decimal text; `404` for a section the caller does not see (its audience and its readers decide) or that shows nothing personal ([ADR 25](../adr/0025-personal-modules.md)) |
+| `GET` | `/api/v1/sections/{id}/screen` | api | read | A section's screen as blocks, translated: what it shows first, then its apps; `404` for a section the caller does not see |
 | `GET` | `/api/v1/apps/installed` | api | read | Every installed app: its manifest, state, grants and health |
 | `POST` | `/api/v1/apps/installed` | api | act | Install an app (endpoint or manifest, grants); operators; audited; answers its secret once |
 | `GET` | `/api/v1/apps/installed/{id}` | api | read | One installed app and every manifest it was installed with |
@@ -221,6 +223,59 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 | `POST` | `/api/v1/comms/send` | api | act | Send a message ({kind, priority?, recipient, subject, text, html?, dedup_key?}), routed by [comms]; operator only, audited |
 | `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
+
+### Smart home
+
+A declared section with the id `home` shows the home before its apps
+([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). An
+action refused only for want of a confirmation answers `409`; any other
+refusal `403`; a server that failed `502`; too many attempts `429` with
+`Retry-After`.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
+| `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited |
+
+### Games
+
+The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)); a declared section with the id `games` shows them before its apps.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
+| `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+
+### Messages
+
+A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), shown only to the person each names (`options.person` of its service), operators included; a declared section with the id `messages` shows them before its apps. Every route needs a person's token or session in every mode. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`: not one of the caller's inboxes or conversations, whether it exists for someone else is not said), `400` (`invalid`), `409` (`encrypted`: paapeOS does not implement end-to-end encryption, so it neither shows nor answers an encrypted conversation), `429` (`too_many`), `502` (`failed`). Replies and marks are audited as `messages.reply` and `messages.read` with the inbox's id only. Messages are never in `/api/v1/context`, the event log or a capability an app can be granted.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/messages` | api | act | The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26) |
+| `GET` | `/api/v1/messages/ui` | api | act | The caller's own messages as a screen of generic blocks, translated |
+| `GET` | `/api/v1/messages/{inbox}/thread` | api | act | One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one |
+| `GET` | `/api/v1/messages/{inbox}/thread/ui` | api | act | One conversation of the caller's inbox (?conversation=) as a screen |
+| `POST` | `/api/v1/messages/{inbox}/read` | api | act | Mark a conversation of the caller's inbox read ({conversation, message?}); audited without content |
+| `POST` | `/api/v1/messages/{inbox}/reply` | api | act | Reply in a conversation of the caller's inbox ({conversation, text}); refused when it is encrypted; audited without content |
+
+### Study
+
+A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md), [the algorithm](../../crates/paapeos-core/src/study.rs)); kept in paapeOS's own database, with no outside service. Every route needs a person's token or session in every mode and reaches only that person's decks, operators included; a declared section with the id `study` shows them before its apps. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`), `400` (`invalid`), `409` (`full`: 100 decks a person, 10 000 cards a deck), `503` (`unavailable`).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, the next review (ADR 26) |
+| `GET` | `/api/v1/study/ui` | api | act | The caller's study decks as a screen of generic blocks, translated |
+| `POST` | `/api/v1/study/decks` | api | act | Make a study deck ({name}) for the caller |
+| `DELETE` | `/api/v1/study/decks/{id}` | api | act | Remove one of the caller's decks and its cards |
+| `GET` | `/api/v1/study/decks/{id}/cards` | api | act | Every card of one of the caller's decks, with its schedule |
+| `POST` | `/api/v1/study/decks/{id}/cards` | api | act | Add a card ({front, back}) to one of the caller's decks |
+| `GET` | `/api/v1/study/decks/{id}/due` | api | act | The cards of one of the caller's decks due now, longest overdue first, at most 50 |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | api | act | The due cards of one of the caller's decks as a screen, fronts only |
+| `POST` | `/api/v1/study/cards/{id}/review` | api | act | Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back |
+| `DELETE` | `/api/v1/study/cards/{id}` | api | act | Remove one of the caller's cards |
 
 ### Studio
 
@@ -412,7 +467,9 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry`, `network_act`, `studio_image_generate`, `studio_video_submit`,
+`comms_retry`, `network_act`, `home_act`, `messages_read`, `messages_reply`,
+`study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
+`study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build` and `notifications_read`, each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
