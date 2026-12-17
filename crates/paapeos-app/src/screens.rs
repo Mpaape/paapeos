@@ -25,6 +25,7 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub mod pool;
+pub mod studio;
 
 /// Who a screen is written for: the language, and what this installation is.
 #[derive(Clone, Copy)]
