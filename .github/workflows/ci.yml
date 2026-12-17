@@ -299,18 +299,26 @@ jobs:
             valid users = paapeos-test
             follow symlinks = no
           CONF
+          # A second smbd that speaks only SMB 2, on port 446, with state of
+          # its own: the adapter must refuse it before it signs in.
+          mkdir -p "$SMB_DIR/old"
+          sed -e 's/^\[global\]$/[global]\n  smb ports = 446\n  server max protocol = SMB2_10\n  pid directory = \/tmp\/paapeos-smb\/old\n  lock directory = \/tmp\/paapeos-smb\/old\n  state directory = \/tmp\/paapeos-smb\/old\n  cache directory = \/tmp\/paapeos-smb\/old\n  private dir = \/tmp\/paapeos-smb\/old\n  ncalrpc dir = \/tmp\/paapeos-smb\/old/' \
+            -e 's/server smb encrypt = desired/server smb encrypt = off/' \
+            "$SMB_DIR/smb.conf" > "$SMB_DIR/smb2.conf"
           # Debian 12, pinned by digest.
-          docker run -d --name samba -p 127.0.0.1:4450:445 \
+          docker run -d --name samba -p 127.0.0.1:4450:445 -p 127.0.0.1:4451:446 \
             -v "$SMB_DIR:$SMB_DIR" \
             debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
             sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends samba samba-vfs-modules >/dev/null \
               && useradd -M -s /usr/sbin/nologin paapeos-test \
               && pw=$(cat /tmp/paapeos-smb/password) && printf "%s\n%s\n" "$pw" "$pw" | smbpasswd -s -a paapeos-test \
+              && printf "%s\n%s\n" "$pw" "$pw" | smbpasswd -c /tmp/paapeos-smb/smb2.conf -s -a paapeos-test \
+              && smbd -D -s /tmp/paapeos-smb/smb2.conf \
               && exec smbd -F --no-process-group --debug-stdout -s /tmp/paapeos-smb/smb.conf'
           # Docker's port forwarding accepts a connection before smbd does:
           # wait until smbd itself listens on 445 inside the container.
           for i in $(seq 1 90); do
-            if docker exec samba sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\$4 == \"0A\" && \$2 ~ /:01BD\$/' | grep -q ." 2>/dev/null; then
+            if docker exec samba sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\$4 == \"0A\" && \$2 ~ /:01BD\$/' | grep -q . && cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\$4 == \"0A\" && \$2 ~ /:01BE\$/' | grep -q ." 2>/dev/null; then
               echo "Samba listens"; exit 0
             fi
             test "$(docker inspect -f '{{.State.Running}}' samba)" = true || break
@@ -326,6 +334,7 @@ jobs:
           PAAPEOS_SMB_TEST_URL: smb://127.0.0.1:4450/contract
           PAAPEOS_SMB_TEST_USER: paapeos-test
           PAAPEOS_SMB_TEST_PASSWORD_FILE: /tmp/paapeos-smb/password
+          PAAPEOS_SMB_TEST_SMB2_URL: smb://127.0.0.1:4451/contract
         run: cargo test --locked -p paapeos-providers --test smb_samba -- --nocapture
       - name: Samba's log
         if: failure()

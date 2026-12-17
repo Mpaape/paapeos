@@ -196,3 +196,36 @@ async fn a_link_in_a_persons_folder_does_not_lead_to_another_persons() {
     let names: Vec<&str> = listed.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["own.txt"], "a link is listed: {names:?}");
 }
+
+#[tokio::test]
+async fn a_server_of_smb_2_is_refused_before_the_password_is_sent() {
+    let Some(server) = server() else {
+        eprintln!("skipped: no Samba to test against");
+        return;
+    };
+    // The same Samba, speaking only SMB 2, next to it on the following port.
+    let Some(old) = std::env::var("PAAPEOS_SMB_TEST_SMB2_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+    else {
+        eprintln!("skipped: no SMB 2 server to test against");
+        return;
+    };
+    let wrong = std::env::temp_dir().join(format!("paapeos-smb2-wrong-{}", std::process::id()));
+    std::fs::write(&wrong, "not-the-password").expect("a file");
+    let only_smb2 = Server { url: old, ..server };
+    let share = smb(
+        &only_smb2,
+        &only_smb2.user,
+        wrong.clone(),
+        Encryption::WhenOffered,
+    );
+    // With a wrong password, a login would fail first: the answer says SMB 2,
+    // so it was refused before any login.
+    let error = share.item(&RelPath::root()).await.expect_err("refused");
+    assert!(
+        matches!(&error, ProviderError::Invalid(message) if message.contains("SMB 2")),
+        "{error:?}"
+    );
+    std::fs::remove_file(wrong).ok();
+}

@@ -272,8 +272,34 @@ impl Smb {
         }
     }
 
+    /// Which dialect the server takes, asked on a connection of its own that
+    /// signs in as nobody: an SMB 2 server is refused before the account's
+    /// password is ever sent to it.
+    async fn dialect(&self) -> ProviderResult<Dialect> {
+        let mut probe = smb2::client::connection::Connection::connect(
+            &self.settings.addr,
+            self.settings.timeout,
+        )
+        .await
+        .map_err(|e| smb_error(&e))?;
+        tokio::time::timeout(self.settings.timeout, probe.negotiate())
+            .await
+            .map_err(|_| {
+                ProviderError::Timeout(format!("{ADAPTER}: the server did not answer in time"))
+            })?
+            .map_err(|e| smb_error(&e))?;
+        probe.params().map(|params| params.dialect).ok_or_else(|| {
+            ProviderError::Unreachable(format!("{ADAPTER}: the server did not negotiate"))
+        })
+    }
+
     /// Signs in, with what ADR 36 insists on.
     async fn connect(&self) -> ProviderResult<Session> {
+        if self.dialect().await? < Dialect::Smb3_0 {
+            return Err(ProviderError::Invalid(format!(
+                "{ADAPTER}: the server speaks only SMB 2, and SMB 3 is required"
+            )));
+        }
         let password = secret(&self.settings.password_file, "smb password").await?;
         let required = self.settings.encryption == Encryption::Required;
         let mut client = SmbClient::connect(self.config(password.clone(), required))
@@ -282,6 +308,8 @@ impl Smb {
         let params = client.params().ok_or_else(|| {
             ProviderError::Unreachable(format!("{ADAPTER}: the server did not negotiate"))
         })?;
+        // The negotiation of the signed-in connection is checked again: a
+        // server that answered SMB 3 to the probe cannot fall back now.
         if params.dialect < Dialect::Smb3_0 {
             return Err(ProviderError::Invalid(format!(
                 "{ADAPTER}: the server speaks only SMB 2, and SMB 3 is required"
