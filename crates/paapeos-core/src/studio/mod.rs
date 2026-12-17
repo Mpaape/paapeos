@@ -19,6 +19,53 @@ pub mod videos;
 /// The id of the declared section that shows the Studio.
 pub const SECTION: &str = "studio";
 
+/// A part of the Studio, as a place a screen leads to
+/// ([`Target::Studio`](crate::presentation::ui::Target::Studio)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum StudioPart {
+    /// The reader's own photos.
+    Photos,
+    /// Image generation.
+    Images,
+    /// Video jobs.
+    Videos,
+    /// Game projects and their builds.
+    Games,
+    /// A part this build does not know, sent by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+impl StudioPart {
+    /// Every part, in the order the Studio shows them.
+    pub const ALL: [StudioPart; 4] = [
+        StudioPart::Photos,
+        StudioPart::Images,
+        StudioPart::Videos,
+        StudioPart::Games,
+    ];
+
+    /// Its name in addresses and the API.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            StudioPart::Photos => "photos",
+            StudioPart::Images => "images",
+            StudioPart::Videos => "videos",
+            StudioPart::Games => "games",
+            StudioPart::Unknown => "unknown",
+        }
+    }
+
+    /// The part of `slug`, when it is one.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<StudioPart> {
+        StudioPart::ALL.into_iter().find(|part| part.slug() == slug)
+    }
+}
+
 /// `[studio]`: what the Studio offers beyond the services it reads. Empty
 /// by default: each part says it is not configured.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

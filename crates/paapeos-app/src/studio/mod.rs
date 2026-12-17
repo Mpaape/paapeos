@@ -82,28 +82,47 @@ impl Service {
         self
     }
 
-    /// The blocks the Studio shows, for `reader` (the caller as a person,
-    /// for the parts that are theirs alone): what it holds first, then each
-    /// part. A declared section whose id is
-    /// [`SECTION`](paapeos_core::studio::SECTION) shows them before its apps.
-    pub async fn studio_blocks(&self, tx: &Texts<'_>, reader: Option<&Principal>) -> Vec<Block> {
+    /// Everything the Studio's screens are drawn from, for `reader`.
+    async fn studio_view(&self, reader: Option<&Principal>) -> crate::screens::studio::StudioView {
         let (photos, images, videos, games) = tokio::join!(
             self.photos(reader),
             self.images(),
             self.videos(),
             self.games()
         );
-        let videos = (videos.configured || videos.pool).then_some(videos);
-        let games = (games.configured || games.pool).then_some(games);
-        crate::screens::studio::studio_blocks(
-            tx,
-            &crate::screens::studio::StudioView {
-                photos,
-                images,
-                videos,
-                games,
+        crate::screens::studio::StudioView {
+            photos,
+            images,
+            videos: (videos.configured || videos.pool).then_some(videos),
+            games: (games.configured || games.pool).then_some(games),
+        }
+    }
+
+    /// The blocks the Studio shows, for `reader` (the caller as a person,
+    /// for the parts that are theirs alone): one hero, then a card per
+    /// part. A declared section whose id is
+    /// [`SECTION`](paapeos_core::studio::SECTION) shows them before its apps.
+    pub async fn studio_blocks(&self, tx: &Texts<'_>, reader: Option<&Principal>) -> Vec<Block> {
+        crate::screens::studio::studio_blocks(tx, &self.studio_view(reader).await)
+    }
+
+    /// The screen of one part of the Studio, with its details.
+    pub async fn studio_part_screen(
+        &self,
+        tx: &Texts<'_>,
+        reader: Option<&Principal>,
+        part: paapeos_core::studio::StudioPart,
+    ) -> Screen {
+        use paapeos_core::studio::StudioPart;
+        let view = match part {
+            // Only what the part needs is read.
+            StudioPart::Photos => crate::screens::studio::StudioView {
+                photos: self.photos(reader).await,
+                ..Default::default()
             },
-        )
+            _ => self.studio_view(reader).await,
+        };
+        crate::screens::studio::part_screen(tx, part, &view)
     }
 
     /// The Studio as a screen (`GET /api/v1/studio/ui`).

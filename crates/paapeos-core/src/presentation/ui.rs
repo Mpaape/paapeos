@@ -459,6 +459,11 @@ pub enum Target {
     TaskForm,
     /// The form that creates an enrolment token for a machine.
     EnrolmentForm,
+    /// One part of the Studio (ADR 29): its own screen, with its details.
+    Studio {
+        /// The part.
+        part: crate::studio::StudioPart,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

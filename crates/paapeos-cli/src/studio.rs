@@ -39,7 +39,11 @@ pub(crate) async fn run(
             if ctx.json {
                 return ctx.json_value(&json_of(&screen));
             }
-            ctx.lines(&render::screen(&screen))
+            ctx.lines(&render::screen(&screen))?;
+            ctx.lines(&[Line::of(
+                "paapeos studio photos · images · videos · games".to_string(),
+                Role::Muted,
+            )])
         }
         Some(StudioCommand::Photos { search: None }) => {
             if ctx.json {

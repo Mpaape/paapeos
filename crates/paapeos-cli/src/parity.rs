@@ -90,6 +90,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool", "pool", Tui::Module("pool")),
     entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
+    entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
     entry("GET", "/pool/tasks/{id}", "tasks show", Tui::Module("pool")),
     entry(
         "GET",

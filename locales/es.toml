@@ -1054,3 +1054,6 @@
 "studio.games.projects" = "proyectos"
 "studio.games.no_builds" = "Aún no hay compilaciones."
 "studio.games.exports" = "Exportaciones"
+"studio.working" = "Trabajos en curso"
+"studio.working_headline.one" = "{count} trabajo en curso."
+"studio.working_headline.other" = "{count} trabajos en curso."

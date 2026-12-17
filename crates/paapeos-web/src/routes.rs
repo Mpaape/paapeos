@@ -151,6 +151,9 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Task { task } => Some(format!("/pool/tasks/{task}")),
         Target::TaskForm => Some("/pool/tasks/new".to_string()),
         Target::EnrolmentForm => Some("/pool/enrol".to_string()),
+        Target::Studio { part } if paapeos_core::studio::StudioPart::ALL.contains(part) => {
+            Some(format!("/studio/{}", part.slug()))
+        }
         _ => None,
     }
 }
@@ -399,6 +402,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Form that submits a task to the pool (operators)",
             || get(pages::pool_task_form),
+        ),
+        route(
+            "GET",
+            "/studio/{part}",
+            Page,
+            "One part of the Studio (photos, images, videos, games), with its details (ADR 29)",
+            || get(pages::studio_part),
         ),
         route(
             "GET",

@@ -203,7 +203,18 @@ async fn photos_reach_only_their_person_through_the_real_server() {
     let screen = lab.viewer.studio_screen().await.unwrap();
     assert!(serde_json::to_string(&screen)
         .unwrap()
+        .contains("1 photo or video"));
+    let part = paapeos_core::presentation::ui::Target::Studio {
+        part: paapeos_core::studio::StudioPart::Photos,
+    };
+    let opened = lab.viewer.open(&part).await.unwrap();
+    assert!(serde_json::to_string(&opened.screen)
+        .unwrap()
         .contains("lighthouse.jpg"));
+    let opened = lab.operator.open(&part).await.unwrap();
+    assert!(!serde_json::to_string(&opened.screen)
+        .unwrap()
+        .contains("lighthouse"));
     let log = lab.server_log();
     assert!(!log.contains("lighthouse") && !log.contains("viewer-key"));
 }

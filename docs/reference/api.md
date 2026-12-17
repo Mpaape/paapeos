@@ -59,6 +59,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
+| `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
 | `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |

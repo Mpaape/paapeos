@@ -159,6 +159,16 @@ pub(crate) async fn place_screen(
     if let Target::Module { module } = target {
         return Some((StatusCode::OK, state.service.screen(*module, tx).await));
     }
+    if let Target::Studio { part } = target {
+        if !paapeos_core::studio::StudioPart::ALL.contains(part) {
+            return None;
+        }
+        let reader = caller.principal.as_ref().filter(|_| caller.is_person());
+        return Some((
+            StatusCode::OK,
+            state.service.studio_part_screen(tx, reader, *part).await,
+        ));
+    }
     let Some(pool) = state.pool() else {
         // Like a module's page: what is missing, not an error.
         let status = match target {
@@ -199,6 +209,20 @@ pub(crate) async fn place_screen(
         }
         _ => return None,
     })
+}
+
+/// `GET /studio/{part}`: one part of the Studio (ADR 29), with its details.
+pub(crate) async fn studio_part(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(part): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Some(part) = paapeos_core::studio::StudioPart::from_slug(&part) else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    place_page(&state, &caller, &cx, &Target::Studio { part }, false).await
 }
 
 /// `GET /pool/tasks/{id}`: one task of the pool.

@@ -1054,3 +1054,6 @@
 "studio.games.projects" = "projects"
 "studio.games.no_builds" = "No build yet."
 "studio.games.exports" = "Exports"
+"studio.working" = "Jobs on their way"
+"studio.working_headline.one" = "{count} job on its way."
+"studio.working_headline.other" = "{count} jobs on their way."

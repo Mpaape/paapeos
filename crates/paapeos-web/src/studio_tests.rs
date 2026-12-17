@@ -206,15 +206,53 @@ async fn photos_never_reach_the_context_or_another_persons_agent() {
 }
 
 #[tokio::test]
-async fn the_studio_section_shows_the_persons_own_photos_first() {
+async fn the_studio_section_is_calm_and_each_part_has_its_own_page() {
     let lab = lab();
     let (status, screen) = json_of(&lab, "/api/v1/sections/studio/apps", ALICE).await;
     assert_eq!(status, StatusCode::OK);
+    // One hero, then one card per part that leads to its details.
     assert_eq!(screen["blocks"][0]["type"], "hero");
-    assert!(screen.to_string().contains("42 photos and videos"));
+    assert_eq!(screen["blocks"][1]["type"], "cards");
+    let cards = screen["blocks"][1]["cards"].as_array().unwrap();
+    let parts: Vec<&str> = cards
+        .iter()
+        .map(|card| card["target"]["part"].as_str().unwrap())
+        .collect();
+    assert_eq!(parts, ["photos", "images", "videos", "games"]);
+    assert_eq!(cards[0]["subtitle"], "42 photos and videos");
+    assert!(
+        !screen.to_string().contains("private-birthday"),
+        "details stay on the part's page"
+    );
     let (_, screen) = json_of(&lab, "/api/v1/sections/studio/apps", ROOT).await;
-    assert!(!screen.to_string().contains("birthday"));
+    assert!(!screen.to_string().contains("42 photos"));
+
     let (status, bytes, _) = get(&lab, "/sections/studio", ALICE).await;
     assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&bytes).contains("href=\"/studio/photos\""));
+    let (status, bytes, _) = get(&lab, "/studio/photos", ALICE).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&bytes).contains("private-birthday.jpg"));
+    let (status, bytes, _) = get(&lab, "/studio/photos", ROOT).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!String::from_utf8_lossy(&bytes).contains("private-birthday"));
+    let (status, _, _) = get(&lab, "/studio/nothing", ALICE).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Any front end opens a part as the card carried it.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/ui/open")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {ALICE}"))
+        .body(Body::from(
+            json!({ "kind": "studio", "part": "photos" }).to_string(),
+        ))
+        .unwrap();
+    let response = lab.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains("private-birthday.jpg"));
 }

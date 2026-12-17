@@ -4,11 +4,13 @@ use super::Texts;
 use paapeos_core::model::{Health, Module};
 use paapeos_core::pool::TaskState;
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::Target;
+use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen, Tone};
+use paapeos_core::presentation::ui::{Card, CardStyle, Status, Target};
 use paapeos_core::studio::games::GamesView;
 use paapeos_core::studio::images::{ImageJob, ImagesView, JobState};
 use paapeos_core::studio::photos::{MediaKind, PhotoSearch, PhotosView};
+use paapeos_core::studio::StudioPart;
 use paapeos_core::studio::{PoolJob, VideosView};
 use paapeos_core::Section;
 
@@ -629,14 +631,38 @@ pub struct StudioView {
     pub games: Option<GamesView>,
 }
 
-/// Adds a fact to the Studio's hero, the first block.
-fn facts_push(blocks: &mut [Block], fact: Fact) {
-    if let Some(Block::Hero { facts, .. }) = blocks.first_mut() {
-        facts.push(fact);
+/// One part's card on the Studio's first screen: its main line, taken
+/// from the first block of its own screen, and the way to its details.
+fn part_card(tx: &Texts, part: StudioPart, blocks: &[Block]) -> Card {
+    let (subtitle, health) = match blocks.first() {
+        Some(Block::Hero {
+            headline, health, ..
+        }) => (headline.clone(), *health),
+        Some(Block::Notice {
+            tone: Tone::NotConfigured,
+            ..
+        }) => (tx.t("state.not_configured"), Health::Unknown),
+        Some(Block::Notice {
+            tone: Tone::Failed, ..
+        }) => (tx.t("state.failed"), Health::Down),
+        Some(Block::Notice { text, .. }) => (text.clone(), Health::Unknown),
+        _ => (String::new(), Health::Unknown),
+    };
+    Card {
+        title: tx.t(&format!("studio.{}.title", part.slug())),
+        subtitle: (!subtitle.is_empty()).then_some(subtitle),
+        status: (health != Health::Unknown).then(|| Status {
+            health,
+            label: tx.t(health.text_key()),
+        }),
+        target: Some(Target::Studio { part }),
+        ..Card::default()
     }
 }
 
-/// The Studio's first screen: one line per part first, then the parts.
+/// The Studio's first screen: one hero with a number per part, then one
+/// card per part that leads to its details. Calm by design: the tables
+/// are on each part's own screen.
 #[must_use]
 pub fn studio_blocks(tx: &Texts, view: &StudioView) -> Vec<Block> {
     let mut facts = Vec::new();
@@ -655,56 +681,92 @@ pub fn studio_blocks(tx: &Texts, view: &StudioView) -> Vec<Block> {
             label: tx.t("studio.photos.title"),
         });
     }
-    let mut blocks = vec![Block::Hero {
-        eyebrow: tx.t("studio.title"),
-        headline: tx.t("studio.headline"),
-        health: Health::Up,
-        facts: Vec::new(),
-    }];
-    if !view.images.generators.is_empty() {
-        let making = view
-            .images
-            .generators
-            .iter()
-            .filter_map(|generator| match &generator.jobs {
-                Section::Ready(jobs) => Some(
-                    jobs.iter()
-                        .filter(|job| matches!(job.state, JobState::Running | JobState::Queued))
-                        .count() as u64,
-                ),
-                _ => None,
-            })
-            .sum::<u64>();
-        facts.push(Fact {
-            value: making.to_string(),
-            label: tx.t("studio.images.making_fact"),
-        });
-    }
-    if let Some(Block::Hero { facts: hero, .. }) = blocks.first_mut() {
-        *hero = facts;
-    }
-    blocks.extend(photos_blocks(tx, &view.photos));
-    blocks.extend(images_blocks(tx, &view.images));
-    if let Some(videos) = &view.videos {
-        if let Section::Ready(jobs) = &videos.jobs {
-            facts_push(
-                &mut blocks,
-                Fact {
-                    value: jobs
-                        .iter()
-                        .filter(|job| active(job.state))
-                        .count()
-                        .to_string(),
-                    label: tx.t("studio.videos.working_fact"),
-                },
-            );
+    let mut working = 0u64;
+    for generator in &view.images.generators {
+        if let Section::Ready(jobs) = &generator.jobs {
+            working += jobs
+                .iter()
+                .filter(|job| matches!(job.state, JobState::Running | JobState::Queued))
+                .count() as u64;
         }
-        blocks.extend(videos_blocks(tx, videos));
+    }
+    if let Some(Section::Ready(jobs)) = view.videos.as_ref().map(|videos| &videos.jobs) {
+        working += jobs.iter().filter(|job| active(job.state)).count() as u64;
     }
     if let Some(games) = &view.games {
-        blocks.extend(games_blocks(tx, games));
+        working += games
+            .projects
+            .iter()
+            .flat_map(|project| project.builds.iter())
+            .filter(|job| active(job.state))
+            .count() as u64;
     }
-    blocks
+    facts.push(Fact {
+        value: working.to_string(),
+        label: tx.t("studio.working"),
+    });
+    let parts = [
+        (StudioPart::Photos, photos_blocks(tx, &view.photos)),
+        (StudioPart::Images, images_blocks(tx, &view.images)),
+        (
+            StudioPart::Videos,
+            view.videos.as_ref().map_or_else(
+                || vec![tx.not_configured(String::new(), VIDEOS_HINT.into())],
+                |videos| videos_blocks(tx, videos),
+            ),
+        ),
+        (
+            StudioPart::Games,
+            view.games.as_ref().map_or_else(
+                || vec![tx.not_configured(String::new(), GAMES_HINT.into())],
+                |games| games_blocks(tx, games),
+            ),
+        ),
+    ];
+    vec![
+        Block::Hero {
+            eyebrow: tx.t("studio.title"),
+            headline: if working == 0 {
+                tx.t("studio.headline")
+            } else {
+                tx.count("studio.working_headline", working)
+            },
+            health: Health::Up,
+            facts,
+        },
+        Block::Cards {
+            title: String::new(),
+            style: CardStyle::Panel,
+            cards: parts
+                .iter()
+                .map(|(part, blocks)| part_card(tx, *part, blocks))
+                .collect(),
+        },
+    ]
+}
+
+/// The screen of one part of the Studio, with its details.
+#[must_use]
+pub fn part_screen(tx: &Texts, part: StudioPart, view: &StudioView) -> Screen {
+    match part {
+        StudioPart::Photos => photos(tx, &view.photos),
+        StudioPart::Images => images(tx, &view.images),
+        StudioPart::Videos => match &view.videos {
+            Some(videos) => self::videos(tx, videos),
+            None => screen(
+                tx.t("studio.videos.title"),
+                vec![tx.not_configured(tx.t("studio.videos.title"), VIDEOS_HINT.into())],
+            ),
+        },
+        StudioPart::Games => match &view.games {
+            Some(games) => self::games(tx, games),
+            None => screen(
+                tx.t("studio.games.title"),
+                vec![tx.not_configured(tx.t("studio.games.title"), GAMES_HINT.into())],
+            ),
+        },
+        _ => screen(tx.t("studio.title"), Vec::new()),
+    }
 }
 
 #[cfg(test)]
