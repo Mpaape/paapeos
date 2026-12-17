@@ -18,7 +18,9 @@ front end draws it. Why the contract exists is in
 > `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,
 > `LogLine` and `Stream` types, the module `pool` and the commands
 > `create_enrolment`, `submit_task`, `cancel_task`, `retry_task` and
-> `drain_machine`. The machine pool's page is built from them.
+> `drain_machine`. The machine pool's page is built from them. Later, the
+> commands `network` and `network_form` and the place `network_filter`
+> (ADR 28).
 
 ## Where screens come from
 
@@ -512,6 +514,8 @@ An action a `command` cell asks for. Tagged by `action`.
 | `cancel_task` | `task: TaskId` | Cancels a task; one that runs stops when its machine confirms. | An `operator`. |
 | `retry_task` | `task: TaskId` | Runs again a task whose last attempt's outcome is not known, knowing that it may then have run twice. | An `operator`. |
 | `drain_machine` | `machine: MachineId`, `drain: bool` | Drains a machine (it finishes what it runs and takes nothing new), or lets it take work again. | An `operator`. |
+| `network` | `act: NetworkAction` (as `POST /api/v1/network/actions` takes it) | Acts on a network service: pause or resume filtering, remove a local record, take a name off the lists. The button's confirmation is the person's. | An `operator` ([ADR 28](../adr/0028-network-services.md)). |
+| `network_form` | `source: String`, `form: add_record \| list_name`; its arguments are the fields of a `form` (`name` and `answer`, or `name` and `list`) | Adds a local record, or allows or blocks a name. Sending the form is the confirmation. | An `operator`. |
 
 The kernel only puts a command on a screen built for a caller who may carry
 it out. The server checks again when it is pressed, and writes the request
@@ -544,6 +548,7 @@ never writes a route.
 | `task` | `task: TaskId` | One task of the pool: its attempts and its output. | `/pool/tasks/{task}` |
 | `task_form` | none | The form that submits a task. | `/pool/tasks/new` |
 | `enrolment_form` | none | The form that creates an enrolment token. | `/pool/enrol` |
+| `network_filter` | `source: String` | One DNS filter: what it blocks most, its local records, its lists, its leases, and forms for operators. | `/network/filters/{source}` |
 
 ```json
 [
