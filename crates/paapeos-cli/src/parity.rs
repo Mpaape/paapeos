@@ -433,6 +433,8 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/home", "home", Tui::Module("home")),
     entry("GET", "/api/v1/home/ui", "home", Tui::Module("home")),
     entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
+    entry("GET", "/api/v1/games", "games", Tui::Module("games")),
+    entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
     entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
     entry("GET", "/api/v1/messages/ui", "messages", Tui::Module("messages")),
     entry(

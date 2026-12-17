@@ -18,6 +18,8 @@ The machine pool's routes for operators and viewers map to `paapeos pool` and `p
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
 
+The game libraries map to `paapeos games`, with a tab of their own.
+
 Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
 The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; acting on a device is `paapeos home act`, which asks first for what opens the house ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
@@ -118,6 +120,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/home` | `paapeos home` | TUI | tab **home** |
 | `GET` | `/api/v1/home/ui` | `paapeos home` | TUI | tab **home** |
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | Gap | the interface only reads the home; paapeos home act acts, and asks first for what opens the house |
+| `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/messages` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/ui` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |

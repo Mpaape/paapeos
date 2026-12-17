@@ -26,6 +26,7 @@ pub mod comms;
 pub mod device_login;
 pub mod domains;
 pub mod events;
+pub mod games;
 pub mod home;
 pub mod messages;
 pub mod pool;
@@ -494,6 +495,7 @@ impl Service {
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
             // What the house is like, without the actions of any person.
             Capability::Home => json(serde_json::to_value(self.home(None).await.home)),
+            Capability::Games => json(serde_json::to_value(self.games().await)),
             // An inbox is its person's, never an app's (ADR 26).
             Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::Forbidden,

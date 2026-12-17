@@ -1065,3 +1065,18 @@
 "cli.messages.sent" = "Enviada"
 "cli.messages.no_text" = "Diga o que enviar com --text ou --text-file."
 "cli.confirm.reply" = "Enviar esta resposta para {conversation}, como você? [y/N] "
+
+# Games (ADR 26)
+"capability.games" = "Jogos"
+"adapter.romm" = "Plataformas e jogos de uma biblioteca RomM, com um token de cliente só de leitura"
+"games.title" = "Jogos"
+"games.count.one" = "{count} jogo"
+"games.count.other" = "{count} jogos"
+"games.platforms" = "plataformas"
+"games.size" = "Tamanho"
+"games.platforms_title" = "Plataformas"
+"games.recent" = "Adicionados recentemente"
+"games.col.platform" = "Plataforma"
+"games.col.games" = "Jogos"
+"games.col.game" = "Jogo"
+"games.col.added" = "Adicionado"

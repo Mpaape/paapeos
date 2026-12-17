@@ -19,6 +19,7 @@ use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
 use crate::qbittorrent::{Login, QBittorrent};
+use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
@@ -77,6 +78,8 @@ pub struct Plug {
     pub home: Option<Arc<dyn paapeos_core::home::HomeProvider>>,
     /// A person's inbox (ADR 26).
     pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
+    /// A game library.
+    pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
 }
 
 impl Plug {
@@ -97,6 +100,7 @@ impl Plug {
             (Capability::Requests, self.requests.is_some()),
             (Capability::Home, self.home.is_some()),
             (Capability::Messages, self.inbox.is_some()),
+            (Capability::Games, self.games.is_some()),
         ];
         present
             .into_iter()
@@ -269,6 +273,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &["person"],
         token: TokenUse::Required,
         build: matrix,
+    },
+    Adapter {
+        name: "romm",
+        summary: "Platforms and games of a RomM library, with a read-only client API token",
+        capabilities: &[Capability::Games],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: romm,
     },
     Adapter {
         name: "web",
@@ -551,6 +564,18 @@ fn matrix(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        games: Some(Arc::new(Romm::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -715,6 +740,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
     providers.inboxes.extend(plug.inbox);
+    providers.games.extend(plug.games);
     Ok(())
 }
 

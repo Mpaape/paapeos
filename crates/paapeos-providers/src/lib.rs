@@ -20,5 +20,6 @@ pub mod probe;
 pub mod prometheus;
 pub mod qbittorrent;
 pub mod registry;
+pub mod romm;
 pub mod seerr;
 pub mod vaultwarden;

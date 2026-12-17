@@ -45,11 +45,13 @@ pub enum Place {
     Home,
     /// The reader's own messages.
     Messages,
+    /// The game libraries.
+    Games,
 }
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 2] = [Place::Home, Place::Messages];
+    pub const ALL: [Place; 3] = [Place::Home, Place::Messages, Place::Games];
 
     /// Its slug, as `paapeos tui` takes it, and its command.
     #[must_use]
@@ -57,6 +59,7 @@ impl Place {
         match self {
             Place::Home => "home",
             Place::Messages => "messages",
+            Place::Games => "games",
         }
     }
 
@@ -66,6 +69,7 @@ impl Place {
         match self {
             Place::Home => "home.title",
             Place::Messages => "messages.title",
+            Place::Games => "games.title",
         }
     }
 
@@ -75,6 +79,7 @@ impl Place {
         match self {
             Place::Home => "api/v1/home/ui",
             Place::Messages => "api/v1/messages/ui",
+            Place::Games => "api/v1/games/ui",
         }
     }
 }

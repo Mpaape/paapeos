@@ -1390,6 +1390,8 @@ pub struct Providers {
     /// Every person's inbox, in configuration order (ADR 26). The use case
     /// shows each only to its own person.
     pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
+    /// Every game library, in configuration order.
+    pub games: Vec<Arc<dyn crate::games::GameLibrary>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

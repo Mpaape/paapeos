@@ -198,6 +198,15 @@ refusal `403`; a server that failed `502`; too many attempts `429` with
 | `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
 | `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): operator only, only what [home] allow names, confirmed for what opens the house, audited |
 
+### Games
+
+The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)); a declared section with the id `games` shows them before its apps.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
+| `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+
 ### Messages
 
 A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), shown only to the person each names (`options.person` of its service), operators included; a declared section with the id `messages` shows them before its apps. Every route needs a person's token or session in every mode. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`: not one of the caller's inboxes or conversations, whether it exists for someone else is not said), `400` (`invalid`), `409` (`encrypted`: paapeOS does not implement end-to-end encryption, so it neither shows nor answers an encrypted conversation), `429` (`too_many`), `502` (`failed`). Replies and marks are audited as `messages.reply` and `messages.read` with the inbox's id only. Messages are never in `/api/v1/context`, the event log or a capability an app can be granted.

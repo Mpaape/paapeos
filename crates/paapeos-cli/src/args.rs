@@ -256,6 +256,8 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
+    /// The game libraries: platforms, how many games, the newest ones.
+    Games,
     /// The smart home: how the house is, what needs you, every device; or
     /// an action on one device (operators; audited).
     Home {

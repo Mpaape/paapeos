@@ -5,6 +5,7 @@ pub mod apps;
 pub mod comms;
 pub mod config;
 pub mod events;
+pub mod games;
 pub mod home;
 pub mod identity;
 pub mod messages;

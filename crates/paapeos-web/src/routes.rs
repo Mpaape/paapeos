@@ -3,7 +3,8 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, comms, device, home, mcp, messages, pages, pool, session, sso, system,
+    actions, api, apps, comms, device, games, home, mcp, messages, pages, pool, session, sso,
+    system,
 };
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
@@ -830,6 +831,20 @@ pub fn catalog() -> Vec<Route> {
             || post(home::act),
         )
         .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/games",
+            Api,
+            "The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26)",
+            || get(games::games),
+        ),
+        route(
+            "GET",
+            "/api/v1/games/ui",
+            Api,
+            "The game libraries as a screen of generic blocks, translated",
+            || get(games::games_ui),
+        ),
         route(
             "GET",
             "/api/v1/messages",

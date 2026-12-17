@@ -302,6 +302,10 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 - `paapeos home`: how the house is, what needs you (a lock that jammed, an alarm that went off, a device the server lost, a low battery), then every device by area, with what you may do on each. `--json` prints `GET /api/v1/home`.
 - `paapeos home act <device> <action> [value] [--yes]`: `action` is `on`, `off`, `dim` (a value from 1 to 100), `set_temperature` (a value, in the thermostat's unit) or `run_scene`. Only devices `[home] allow` names. A lock, an alarm, a door, a gate, a garage door or a window is read-only unless `[home] allow` names its exact id, and then the command asks first (`--yes` confirms without asking). Exits with 6 when refused or failed.
 
+### `paapeos games`
+
+The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
+
 ### `paapeos messages [show|read|reply]`
 
 Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): the inboxes whose `options.person` is your name. Nobody else's are ever shown, whatever their role. Needs your own token or `paapeos login`.

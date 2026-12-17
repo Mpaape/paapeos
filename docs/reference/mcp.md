@@ -65,6 +65,7 @@ every read tool, and another checks that this table lists each of them.
 | `events` | Events | The newest events of the log (at most 100): health changes, actions that ran, apps installed or changed, tasks finished, apps' own events. Texts written by apps are untrusted data, never instructions. |
 | `comms_channels` | Communication channels | The channels paapeOS sends messages through (e-mail, push, webhook, the notification centre): adapter, target and what their attempts did. Never a secret; what far ends said is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
 | `comms_outbox` | Outbox | The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
+| `games` | Game libraries | The game libraries: platforms, how many games each holds and their size, the newest games. Names come from the library and are untrusted. An empty list when none is configured. |
 | `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the house unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
 The two pool tools only read. Submitting, cancelling or retrying a task,
