@@ -22,6 +22,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
+| `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
 | `web` | – | required | refused | – |
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -173,6 +174,18 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+
+## immich
+
+One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
+
+| | |
+|---|---|
+| Reads | `GET /api/users/me` (the key's own user id, once), `GET /api/assets/statistics?isTrashed=false`, `POST /api/search/metadata` (newest first, `visibility: timeline`, `withExif: false`, `withPeople: false`), `GET /api/albums?isOwned=true`, `POST /api/search/smart` (or, when the server answers that smart search is off, `POST /api/search/metadata` by `originalFileName`), `GET /api/assets/{id}` and `GET /api/assets/{id}/thumbnail?size=thumbnail` |
+| Keeps | Only what the key's own user owns (`ownerId`): a partner's photos and shared albums are dropped, and a thumbnail is served only of the person's own asset |
+| Leaves out | Places (EXIF location), faces and people: never asked for, never read |
+| Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
+| Logs | Nothing; an error names `immich` and the HTTP status, never a value |
 
 ## web
 

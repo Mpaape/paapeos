@@ -171,7 +171,7 @@ async fn counts_recent_and_albums_are_the_persons_own() {
     assert_eq!(recent[0].duration_ms, Some(65_000));
     assert_eq!(recent[1].duration_ms, None);
     // Nothing about places or people is asked for or kept.
-    let body = &seen.bodies.lock().unwrap()[0];
+    let body = seen.bodies.lock().unwrap()[0].clone();
     assert_eq!(body["withExif"], json!(false));
     assert_eq!(body["withPeople"], json!(false));
     let text = serde_json::to_string(&recent).unwrap();
@@ -193,7 +193,7 @@ async fn search_falls_back_to_file_names_without_smart_search() {
     let (url, seen) = fake(true).await;
     let found = library(&url).search("beach", 5).await.unwrap();
     assert_eq!(found.len(), 2);
-    let bodies = seen.bodies.lock().unwrap();
+    let bodies = seen.bodies.lock().unwrap().clone();
     assert_eq!(bodies[0]["query"], json!("beach"));
     assert_eq!(bodies[1]["originalFileName"], json!("beach"));
     let (url, _) = fake(false).await;

@@ -1,6 +1,6 @@
 //! One person's photo library on an Immich server (ADR 29), read only.
 //!
-//! Written from Immich's OpenAPI specification, version 3.4.3
+//! Written from Immich's `OpenAPI` specification, version 3.4.3
 //! (`open-api/immich-openapi-specs.json`, the source of
 //! <https://api.immich.app/>). The key is the person's own API key, sent as
 //! `x-api-key`, with the permissions `user.read`, `asset.read`,
