@@ -38,7 +38,7 @@ use paapeos_core::identity::{
     ClaimValue, Claims, CodeExchange, IdentityProvider, JwkSet, ProviderMetadata,
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
-use paapeos_core::ports::{AuditLog, ProviderError};
+use paapeos_core::ports::{AuditLog, ProviderError, StateStore};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -471,6 +471,13 @@ pub struct Sso {
     config: SsoConfig,
     provider: Arc<dyn IdentityProvider>,
     audit: Arc<dyn AuditLog>,
+    /// Which subject each name belongs to: a name is bound to the first
+    /// subject that signs in with it.
+    names: Arc<dyn StateStore>,
+    /// Held while a name is looked up and bound.
+    naming: tokio::sync::Mutex<()>,
+    /// The fingerprint of the issuer and the client id.
+    provider_id: String,
     /// `oidc:<fingerprint of issuer and client id>:<fingerprint of the
     /// role mapping and the name claim>:`.
     prefix: String,
@@ -487,22 +494,24 @@ pub struct Sso {
 
 impl Sso {
     /// Single sign-on with the provider `config` names, reached through
-    /// `provider`, recording refusals in `audit`.
+    /// `provider`, recording refusals in `audit` and which subject each name
+    /// belongs to in `names`.
     #[must_use]
     pub fn new(
         config: SsoConfig,
         provider: Arc<dyn IdentityProvider>,
         audit: Arc<dyn AuditLog>,
+        names: Arc<dyn StateStore>,
     ) -> Sso {
-        let prefix = format!(
-            "oidc:{}:{}:",
-            fingerprint(&format!("{}\n{}", config.issuer, config.client_id)),
-            config.policy_fingerprint()
-        );
+        let provider_id = fingerprint(&format!("{}\n{}", config.issuer, config.client_id));
+        let prefix = format!("oidc:{provider_id}:{}:", config.policy_fingerprint());
         Sso {
             config,
             provider,
             audit,
+            names,
+            naming: tokio::sync::Mutex::new(()),
+            provider_id,
             prefix,
             metadata: Mutex::new(Metadata::default()),
             keys: Mutex::new(Keys::default()),
@@ -940,6 +949,10 @@ impl Sso {
         let authenticated_now = number(&claims, "auth_time").is_some_and(|at| {
             at.saturating_add(LEEWAY) >= pending.started_at && at <= now + LEEWAY
         });
+        let name = self
+            .bind_name(name, &subject)
+            .await
+            .map_err(|error| ("unknown".to_string(), error))?;
         if pending.fresh && !authenticated_now {
             return Err((
                 name,
@@ -1126,9 +1139,39 @@ impl Sso {
         subject(claims)
     }
 
+    /// `name`, if it belongs to `subject`: the first subject that signs in
+    /// with a name keeps it. Another subject with the same name (a provider
+    /// that lets people change their username, a name freed and taken
+    /// again, two upstream directories with the same user) gets
+    /// `sso-` and a fingerprint of its subject instead, so it never shares
+    /// sessions, notifications or limits with the first.
+    ///
+    /// OpenID Connect Core 5.1 says a relying party must not rely on
+    /// `preferred_username` being unique; the subject is.
+    async fn bind_name(&self, name: String, subject: &str) -> Result<String, SsoError> {
+        let fallback = fallback_name(subject);
+        if name == fallback {
+            return Ok(name);
+        }
+        let owner = fingerprint(subject);
+        let key = format!("sso/names/{}/{name}", self.provider_id);
+        let _naming = self.naming.lock().await;
+        match self.names.get(&key).await.map_err(SsoError::Provider)? {
+            None => {
+                self.names
+                    .put(&key, owner.into_bytes())
+                    .await
+                    .map_err(SsoError::Provider)?;
+                Ok(name)
+            }
+            Some(bound) if bound == owner.as_bytes() => Ok(name),
+            Some(_) => Ok(fallback),
+        }
+    }
+
     /// The name of the person in `claims`: the configured claim when it is
-    /// a plain name (letters, digits, `- _ . @`, at most 64), else
-    /// `sso-` and a fingerprint of the subject.
+    /// a plain name (letters, digits, `- _ . @`, at most 64, not starting
+    /// with `sso-`), else `sso-` and a fingerprint of the subject.
     fn name_for(&self, claims: &Claims, subject: &str) -> String {
         let named = claim_texts(claims, &self.config.name_claim)
             .first()
@@ -1136,13 +1179,14 @@ impl Sso {
             .unwrap_or_else(|| subject.to_string());
         let plain = !named.is_empty()
             && named.len() <= 64
+            && !named.to_ascii_lowercase().starts_with("sso-")
             && named
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
         if plain {
             named
         } else {
-            format!("sso-{}", &fingerprint(subject)[..12])
+            fallback_name(subject)
         }
     }
 
@@ -1287,6 +1331,13 @@ fn fingerprint(text: &str) -> String {
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The name of a subject whose own name cannot be used: `sso-` and 12
+/// hexadecimal digits of its fingerprint. No claimed name starts with
+/// `sso-`, so nobody can take another person's.
+fn fallback_name(subject: &str) -> String {
+    format!("sso-{}", &fingerprint(subject)[..12])
 }
 
 /// A whole number of seconds a claim holds.

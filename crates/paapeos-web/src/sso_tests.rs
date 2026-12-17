@@ -206,7 +206,7 @@ fn state_from(
             .with_sessions(store.clone(), store.clone(), true);
     if let Some(oidc) = &settings.oidc {
         let config = oidc.config(Some("https://paapeos.example.com")).unwrap();
-        auth = auth.with_sso(Sso::new(config, fake.clone(), store.clone()));
+        auth = auth.with_sso(Sso::new(config, fake.clone(), store.clone(), store.clone()));
     }
     AppState {
         service: Arc::new(service),
@@ -536,6 +536,27 @@ async fn a_session_ends_when_the_owner_moves_its_group_to_another_role() {
     // Signing in again gives the role the mapping gives now.
     let browser = sign_in(&restarted, &fake, json!(["lab-admins"])).await;
     assert_eq!(whoami(&restarted, &browser).await["role"], "viewer");
+}
+
+#[tokio::test]
+async fn a_token_given_a_signed_in_name_later_ends_that_name_s_sessions() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let server = server(&store, &fake, true);
+    let browser = sign_in(&server, &fake, json!(["family"])).await;
+    assert_eq!(whoami(&server, &browser).await["name"], "alex");
+    // The owner adds a token named "alex" and restarts.
+    let with_token = OIDC.replace(
+        "[oidc]",
+        &format!(
+            "[[tokens]]\nname = \"alex\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\n[oidc]",
+            auth::hash_token("paapeos_alex-token-0123456789abcdef")
+        ),
+    );
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone());
+    let restarted = router(state_from(&with_token, &store, &fake, true, service));
+    assert_ne!(whoami(&restarted, &browser).await["name"], "alex");
 }
 
 #[tokio::test]

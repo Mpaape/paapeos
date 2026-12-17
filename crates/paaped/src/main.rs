@@ -180,7 +180,12 @@ async fn main() -> anyhow::Result<()> {
     );
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
-        auth = auth.with_sso(Sso::new(config, Arc::new(provider), stores.audit.clone()));
+        auth = auth.with_sso(Sso::new(
+            config,
+            Arc::new(provider),
+            stores.audit.clone(),
+            stores.state.clone(),
+        ));
     }
     match auth.mode() {
         AuthMode::Open => tracing::warn!(

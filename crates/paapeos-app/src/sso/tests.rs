@@ -274,7 +274,7 @@ fn lab_with(config: SsoConfig, keys: &[&Signer]) -> Lab {
     let provider = Arc::new(FakeProvider::new(keys));
     let audit = Arc::new(MemoryStore::default());
     Lab {
-        sso: Sso::new(config, provider.clone(), audit.clone()),
+        sso: Sso::new(config, provider.clone(), audit.clone(), audit.clone()),
         provider,
         audit,
     }
@@ -456,7 +456,7 @@ async fn a_session_ends_when_the_owner_changes_who_gets_which_role() {
     let with = |change: &dyn Fn(&mut SsoConfig)| {
         let mut config = config();
         change(&mut config);
-        Sso::new(config, lab.provider.clone(), audit.clone())
+        Sso::new(config, lab.provider.clone(), audit.clone(), audit.clone())
     };
     // The same mapping, written in another order: the session goes on.
     let same = with(&|config| {
@@ -1026,7 +1026,12 @@ async fn mix_up_answers_naming_another_issuer_are_refused() {
         .unwrap()
         .authorization_response_iss_parameter_supported = Some(true);
     let lab2 = Lab {
-        sso: Sso::new(config(), lab.provider.clone(), lab.audit.clone()),
+        sso: Sso::new(
+            config(),
+            lab.provider.clone(),
+            lab.audit.clone(),
+            lab.audit.clone(),
+        ),
         provider: lab.provider.clone(),
         audit: lab.audit.clone(),
     };
@@ -1242,6 +1247,69 @@ async fn a_name_that_is_not_plain_becomes_a_fingerprint_of_the_subject() {
         odd.principal.name
     );
     assert_eq!(odd.principal.name.len(), 16);
+}
+
+#[tokio::test]
+async fn a_name_belongs_to_the_first_subject_that_signs_in_with_it() {
+    let key = Signer::ed("k1", 1);
+    let lab = lab(&[&key]);
+    let as_subject = |sub: &'static str, name: String| {
+        let key = key.clone();
+        move |nonce: &str| {
+            let mut claims = good_claims(nonce);
+            claims["sub"] = json!(sub);
+            claims["preferred_username"] = json!(name);
+            key.sign(&claims)
+        }
+    };
+    let alex = round_trip(&lab, 1, as_subject("subject-of-alex", "alex".into()))
+        .await
+        .unwrap();
+    assert_eq!(alex.principal.name, "alex");
+    // Someone else renames themselves "alex" at the provider: they get a
+    // name of their own, not alex's sessions, notifications or limits.
+    let mallory = round_trip(&lab, 2, as_subject("subject-of-mallory", "alex".into()))
+        .await
+        .unwrap();
+    assert_eq!(mallory.principal.name, fallback_name("subject-of-mallory"));
+    assert_ne!(mallory.principal.name, alex.principal.name);
+    // Alex keeps the name, and may hold more than one.
+    let again = round_trip(&lab, 3, as_subject("subject-of-alex", "alex".into()))
+        .await
+        .unwrap();
+    assert_eq!(again.principal.name, "alex");
+    let renamed = round_trip(&lab, 4, as_subject("subject-of-alex", "alex2".into()))
+        .await
+        .unwrap();
+    assert_eq!(renamed.principal.name, "alex2");
+    // Nobody can claim another person's fallback name, nor any `sso-` one.
+    let copy = round_trip(
+        &lab,
+        5,
+        as_subject("subject-of-eve", fallback_name("subject-of-mallory")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(copy.principal.name, fallback_name("subject-of-eve"));
+    // The binding survives a new instance over the same store (a restart).
+    let restarted = Lab {
+        sso: Sso::new(
+            config(),
+            lab.provider.clone(),
+            lab.audit.clone(),
+            lab.audit.clone(),
+        ),
+        provider: lab.provider.clone(),
+        audit: lab.audit.clone(),
+    };
+    let mallory = round_trip(
+        &restarted,
+        6,
+        as_subject("subject-of-mallory", "alex".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(mallory.principal.name, fallback_name("subject-of-mallory"));
 }
 
 #[tokio::test]

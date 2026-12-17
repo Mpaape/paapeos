@@ -802,6 +802,11 @@ impl Auth {
             // while after that sign-in. The role was the one the provider's
             // groups gave then, and never grows.
             let trusted = match &self.sso {
+                // A token given the same name later: the name now means
+                // the token's holder, so the session cannot keep it.
+                Some(_) if self.is_token_name(&record.principal.name) => {
+                    Err("an API token now has the same name".to_string())
+                }
                 Some(sso) => sso.still_trusted(&record.origin, now),
                 None => Err("single sign-on is off".to_string()),
             };
