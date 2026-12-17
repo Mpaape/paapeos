@@ -33,6 +33,7 @@ pub mod pool;
 pub mod settings;
 pub mod studio;
 pub mod study;
+pub mod topology;
 pub mod workload;
 
 /// Who a screen is written for: the language, and what this installation is.
@@ -1042,7 +1043,17 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
             }
         },
     );
-    let mut blocks = vec![machines_block(tx, &data.machines), nodes, workloads];
+    let map = Block::Cards {
+        title: String::new(),
+        style: CardStyle::Panel,
+        cards: vec![Card {
+            title: tx.t("topology.title"),
+            subtitle: Some(tx.t("topology.subtitle")),
+            url: Some("/infra/topology".into()),
+            ..Card::default()
+        }],
+    };
+    let mut blocks = vec![map, machines_block(tx, &data.machines), nodes, workloads];
     blocks.extend(jobs_blocks(tx, &data.jobs));
     blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Infra, blocks)
