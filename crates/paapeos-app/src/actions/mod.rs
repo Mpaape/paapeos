@@ -199,6 +199,8 @@ fn check(
     arguments: Map<String, Value>,
 ) -> Result<Map<String, Value>, ErrorBody> {
     let bad = |name: &str, message: String| ErrorBody::new(ErrorKind::Invalid, message).needs(name);
+    let mut arguments = arguments;
+    arguments.retain(|_, value| !value.is_null());
     if let Some(unknown) = arguments
         .keys()
         .find(|name| !spec.params.iter().any(|param| param.name == **name))
@@ -210,7 +212,6 @@ fn check(
         ));
     }
     let mut checked = Map::new();
-    let mut arguments = arguments;
     for param in &spec.params {
         let name = param.name.as_str();
         let Some(value) = arguments.remove(name).filter(|value| !value.is_null()) else {

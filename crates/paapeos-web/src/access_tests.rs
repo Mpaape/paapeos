@@ -564,3 +564,168 @@ fn redirects_after_sign_in_stay_on_the_site() {
     }
     assert_eq!(percent_encode("/a b?c=d&e"), "/a%20b%3Fc%3Dd%26e");
 }
+
+/// `POST /api/v1/actions/restart_workload` with `headers` and `body`.
+async fn call_restart(lab: &Lab, headers: &[(&str, &str)], body: &str) -> Answer {
+    let mut all = vec![("content-type", "application/json")];
+    all.extend_from_slice(headers);
+    call(lab, "POST", "/api/v1/actions/restart_workload", &all, body).await
+}
+
+fn restart_call(dry_run: bool) -> String {
+    format!(r#"{{"arguments":{RESTART},"dry_run":{dry_run}}}"#)
+}
+
+#[tokio::test]
+async fn the_catalog_lists_the_actions_and_runs_a_call_once_per_key() {
+    let lab = lab("token");
+    let viewer = bearer(VIEWER);
+    let operator = bearer(OPERATOR);
+    let listed = call(
+        &lab,
+        "GET",
+        "/api/v1/actions",
+        &[("authorization", &viewer)],
+        "",
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    let restart = listed.json()["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["id"] == "restart_workload")
+        .cloned()
+        .expect("the restart is in the catalog");
+    assert_eq!(restart["role"], "operator");
+    assert_eq!(restart["dry_run"], true);
+    let key = ("idempotency-key", "restart-site-2026-12-17");
+    let first = call_restart(
+        &lab,
+        &[("authorization", &operator), key],
+        &restart_call(false),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+    let operation = first.json()["operation"].clone();
+    assert_eq!(operation["state"], "running");
+    assert_eq!(operation["result"]["outcome"]["result"], "succeeded");
+    let again = call_restart(
+        &lab,
+        &[("authorization", &operator), key],
+        &restart_call(false),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json()["replayed"], true);
+    assert_eq!(again.json()["operation"]["id"], operation["id"]);
+    assert_eq!(lab.control.0.lock().unwrap().len(), 1, "restarted once");
+    // The operation is its caller's.
+    let path = format!("/api/v1/operations/{}", operation["id"].as_str().unwrap());
+    let read = call(&lab, "GET", &path, &[("authorization", &operator)], "").await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.json()["id"], operation["id"]);
+    let other = call(&lab, "GET", &path, &[("authorization", &viewer)], "").await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    assert_eq!(other.json()["kind"], "not_found");
+    let nobody = call(&lab, "GET", &path, &[], "").await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+    // The requested event carries the operation's id.
+    let events = lab.audit.recent(10).await.unwrap();
+    assert!(events
+        .iter()
+        .any(|event| event.outcome == AuditOutcome::Requested
+            && event.operation.as_deref() == operation["id"].as_str()));
+}
+
+#[tokio::test]
+async fn calling_an_action_is_as_strict_as_its_own_route() {
+    let lab = lab("open");
+    // Nobody: open reading does not open actions (the access layer says
+    // so before the route runs).
+    let nobody = call_restart(&lab, &[], &restart_call(false)).await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+    // A viewer: refused by the use case, and audited.
+    let viewer = bearer(VIEWER);
+    let refused = call_restart(&lab, &[("authorization", &viewer)], &restart_call(false)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let body = refused.json();
+    assert_eq!(body["kind"], "forbidden");
+    assert_eq!(body["needs"], "role operator");
+    assert!(body["hint"].as_str().is_some_and(|hint| !hint.is_empty()));
+    assert_eq!(body["error"], body["message"]);
+    let audited = lab.audit.recent(10).await.unwrap();
+    assert!(audited.iter().any(
+        |event| matches!(event.outcome, AuditOutcome::Refused(_)) && event.operation.is_some()
+    ));
+    // A viewer may not dry run an operator's action either.
+    let dry = call_restart(&lab, &[("authorization", &viewer)], &restart_call(true)).await;
+    assert_eq!(dry.status, StatusCode::FORBIDDEN);
+    // A browser session must send its CSRF token, from this site.
+    let cookie = sign_in(&lab, OPERATOR).await;
+    let page = call(&lab, "GET", "/infra", &[("cookie", &cookie)], "").await;
+    let csrf = csrf_in(&page.body);
+    let without = call_restart(&lab, &[("cookie", &cookie)], &restart_call(false)).await;
+    assert_eq!(without.status, StatusCode::FORBIDDEN);
+    assert_eq!(without.json()["needs"], "X-CSRF-Token");
+    let forged = call_restart(
+        &lab,
+        &[("cookie", &cookie), ("x-csrf-token", "forged")],
+        &restart_call(false),
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let cross_site = call_restart(
+        &lab,
+        &[
+            ("cookie", &cookie),
+            ("x-csrf-token", &csrf),
+            ("host", "lab.test"),
+            ("origin", "https://evil.test"),
+        ],
+        &restart_call(false),
+    )
+    .await;
+    assert_eq!(cross_site.status, StatusCode::FORBIDDEN);
+    assert!(lab.control.0.lock().unwrap().is_empty());
+    let done = call_restart(
+        &lab,
+        &[("cookie", &cookie), ("x-csrf-token", &csrf)],
+        &restart_call(false),
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::ACCEPTED, "{}", done.body);
+    assert_eq!(lab.control.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_dry_run_restarts_nothing_and_a_flood_is_told_when_to_come_back() {
+    let lab = lab("token");
+    let operator = bearer(OPERATOR);
+    let dry = call_restart(&lab, &[("authorization", &operator)], &restart_call(true)).await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.body);
+    assert_eq!(dry.json()["dry_run"], true);
+    assert_eq!(dry.json()["plan"]["ready"], 1);
+    assert!(lab.control.0.lock().unwrap().is_empty());
+    assert!(lab.audit.recent(10).await.unwrap().is_empty());
+    let mut last = None;
+    for _ in 0..12 {
+        last =
+            Some(call_restart(&lab, &[("authorization", &operator)], &restart_call(false)).await);
+    }
+    let last = last.unwrap();
+    assert_eq!(last.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(last.json()["kind"], "too_many");
+    assert!(last.json()["retry_after"].as_u64().is_some());
+    assert!(last.headers.contains_key(header::RETRY_AFTER));
+    let unknown = call(
+        &lab,
+        "POST",
+        "/api/v1/actions/format_disk",
+        &[("authorization", &operator)],
+        "{}",
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.json()["kind"], "unknown_action");
+}
