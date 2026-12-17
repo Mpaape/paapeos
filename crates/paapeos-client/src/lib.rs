@@ -8,6 +8,7 @@ mod games;
 mod home;
 mod messages;
 mod pool;
+mod study;
 mod types;
 
 pub use commands::{Opened, Ran};

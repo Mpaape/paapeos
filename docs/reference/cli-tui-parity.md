@@ -18,7 +18,7 @@ The machine pool's routes for operators and viewers map to `paapeos pool` and `p
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again. It has no screen in the terminal interface yet; sending asks first.
 
-The game libraries map to `paapeos games`, with a tab of their own.
+The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands.
 
 Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
@@ -122,6 +122,16 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | Gap | the interface only reads the home; paapeos home act acts, and asks first for what opens the house |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
+| `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
+| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/cards` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/due` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/cards/{id}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/api/v1/messages` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/ui` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |

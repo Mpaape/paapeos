@@ -1103,3 +1103,16 @@
 "study.col.next" = "Próxima revisão"
 "study.col.id" = "Id"
 "study.col.front" = "Pergunta"
+
+# Study, command line (ADR 26)
+"cli.study.deck_made" = "Baralho {id} criado"
+"cli.study.card_added" = "Cartão adicionado"
+"cli.study.grades" = "A nota é again (1), hard (2), good (3) ou easy (4)."
+"cli.study.next" = "Volta em {days} dias"
+"cli.study.needs_tty" = "Revisar precisa de um terminal; use paapeos study answer <card> <grade> em scripts."
+"cli.study.show" = "Enter para ver a resposta "
+"cli.study.ask" = "Como foi? 1 again, 2 hard, 3 good, 4 easy, q sair: "
+"cli.study.done" = "Pronto por agora"
+"cli.study.deleted" = "Removido"
+"cli.confirm.delete_deck" = "Remover este baralho e todos os seus cartões? [y/N] "
+"cli.confirm.delete_card" = "Remover este cartão? [y/N] "

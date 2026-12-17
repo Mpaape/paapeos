@@ -136,6 +136,14 @@ impl ClientError {
                 };
             }
         }
+        if path.contains("/study") {
+            if let Ok(refusal) = serde_json::from_str::<paapeos_core::study::StudyRefusal>(body) {
+                return ClientError::Status {
+                    status,
+                    message: refusal.message,
+                };
+            }
+        }
         let about_apps = ["/apps/", "/apps?", "/sections", "/events", "/notifications"]
             .iter()
             .any(|part| path.contains(part));

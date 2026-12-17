@@ -66,6 +66,10 @@ const HOME_ACT: &str = "the interface only reads the home; paapeos home act acts
 /// Why one conversation is a command only.
 const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
 
+/// Why changing decks is a command only.
+const STUDY: &str =
+    "the interface shows your decks and what is due; paapeos study adds, reviews and removes";
+
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
@@ -435,6 +439,16 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/home/actions", "home act", Tui::Gap(HOME_ACT)),
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
+    entry("GET", "/api/v1/study", "study", Tui::Module("study")),
+    entry("GET", "/api/v1/study/ui", "study", Tui::Module("study")),
+    entry("POST", "/api/v1/study/decks", "study new", Tui::Gap(STUDY)),
+    entry("DELETE", "/api/v1/study/decks/{id}", "study delete-deck", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/cards", "study cards", Tui::Gap(STUDY)),
+    entry("POST", "/api/v1/study/decks/{id}/cards", "study add", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/due", "study due", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Gap(STUDY)),
+    entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Gap(STUDY)),
+    entry("DELETE", "/api/v1/study/cards/{id}", "study delete-card", Tui::Gap(STUDY)),
     entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
     entry("GET", "/api/v1/messages/ui", "messages", Tui::Module("messages")),
     entry(

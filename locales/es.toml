@@ -1103,3 +1103,16 @@
 "study.col.next" = "Próximo repaso"
 "study.col.id" = "Id"
 "study.col.front" = "Pregunta"
+
+# Study, command line (ADR 26)
+"cli.study.deck_made" = "Mazo {id} creado"
+"cli.study.card_added" = "Tarjeta añadida"
+"cli.study.grades" = "La nota es again (1), hard (2), good (3) o easy (4)."
+"cli.study.next" = "Vuelve en {days} días"
+"cli.study.needs_tty" = "Repasar necesita una terminal; usa paapeos study answer <card> <grade> en scripts."
+"cli.study.show" = "Enter para ver la respuesta "
+"cli.study.ask" = "¿Qué tal? 1 again, 2 hard, 3 good, 4 easy, q salir: "
+"cli.study.done" = "Listo por ahora"
+"cli.study.deleted" = "Eliminado"
+"cli.confirm.delete_deck" = "¿Eliminar este mazo y todas sus tarjetas? [y/N] "
+"cli.confirm.delete_card" = "¿Eliminar esta tarjeta? [y/N] "

@@ -258,6 +258,13 @@ pub enum Command {
     },
     /// The game libraries: platforms, how many games, the newest ones.
     Games,
+    /// Your own study decks: what is due, adding cards, and reviewing them
+    /// with spaced repetition (SM-2).
+    Study {
+        /// What to do; nothing to list your decks.
+        #[command(subcommand)]
+        command: Option<StudyCommand>,
+    },
     /// The smart home: how the house is, what needs you, every device; or
     /// an action on one device (operators; audited).
     Home {
@@ -622,6 +629,66 @@ pub enum MessagesCommand {
         /// A file holding what to send.
         #[arg(long, conflicts_with = "text")]
         text_file: Option<std::path::PathBuf>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos study` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum StudyCommand {
+    /// Make a deck.
+    New {
+        /// Its name.
+        name: String,
+    },
+    /// Add a card to a deck.
+    Add {
+        /// The deck's id, as `paapeos study` lists it.
+        deck: u64,
+        /// What is asked.
+        #[arg(long)]
+        front: String,
+        /// The answer.
+        #[arg(long)]
+        back: String,
+    },
+    /// Every card of a deck, with its answer.
+    Cards {
+        /// The deck's id.
+        deck: u64,
+    },
+    /// The cards of a deck due now, questions only.
+    Due {
+        /// The deck's id.
+        deck: u64,
+    },
+    /// Review the cards of a deck due now, in the terminal: the question,
+    /// Enter for the answer, then how well you remembered it (1 to 4).
+    Review {
+        /// The deck's id.
+        deck: u64,
+    },
+    /// Answer one card without the terminal dialog.
+    Answer {
+        /// The card's id.
+        card: u64,
+        /// `again` (1), `hard` (2), `good` (3) or `easy` (4).
+        grade: String,
+    },
+    /// Remove a deck and its cards. Asks first.
+    DeleteDeck {
+        /// The deck's id.
+        deck: u64,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Remove a card. Asks first.
+    DeleteCard {
+        /// The card's id.
+        card: u64,
         /// Do not ask first.
         #[arg(long, short = 'y')]
         yes: bool,

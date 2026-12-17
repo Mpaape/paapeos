@@ -1103,3 +1103,16 @@
 "study.col.next" = "Next review"
 "study.col.id" = "Id"
 "study.col.front" = "Question"
+
+# Study, command line (ADR 26)
+"cli.study.deck_made" = "Deck {id} made"
+"cli.study.card_added" = "Card added"
+"cli.study.grades" = "The grade is again (1), hard (2), good (3) or easy (4)."
+"cli.study.next" = "Back in {days} days"
+"cli.study.needs_tty" = "Reviewing needs a terminal; use paapeos study answer <card> <grade> in scripts."
+"cli.study.show" = "Enter to see the answer "
+"cli.study.ask" = "How well? 1 again, 2 hard, 3 good, 4 easy, q stop: "
+"cli.study.done" = "Done for now"
+"cli.study.deleted" = "Removed"
+"cli.confirm.delete_deck" = "Remove this deck and every card in it? [y/N] "
+"cli.confirm.delete_card" = "Remove this card? [y/N] "
