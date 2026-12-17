@@ -66,6 +66,7 @@ readers = ["ana", "bruno"]
      read only = yes
      guest ok = no
      valid users = paapeos
+     follow symlinks = no
      # names with " : ? and the like, as Windows and macOS clients write them
      vfs objects = catia
      catia:mappings = 0x22:0xf020,0x2a:0xf021,0x3a:0xf022,0x3c:0xf023,0x3e:0xf024,0x3f:0xf025,0x5c:0xf026,0x7c:0xf027
@@ -74,6 +75,11 @@ readers = ["ana", "bruno"]
 3. What the account may read is what paapeOS may read: a person's private
    folder on a shared box needs its own share, or its own account, with
    `person` set to them.
+4. A source whose url names a folder inside a share (`smb://server/people/ana`)
+   stays in that folder only when the share does not follow links: Samba
+   follows them by default and shows a link as the folder it leads to, so
+   a link in Ana's folder to Bruno's would be read as hers. Give such a
+   share `follow symlinks = no`, or each person a share of their own.
 
 ## Show it
 
@@ -114,7 +120,8 @@ paaped --config config.toml --check
   open in the browser; anything else, and always HTML, SVG and XML, is
   downloaded. Every answer says `nosniff` and runs no script.
 - Files are streamed a piece at a time and resume with `Range`; at most 8
-  are read at once on a server.
+  reads run at once on a server, 3 for one person (a search counts), and a
+  read nobody takes for a minute gives its place up.
 - A search looks at names only, at most 8 folders deep, 20 000 entries,
   100 results and 10 seconds, and says when it stopped early.
 

@@ -73,10 +73,16 @@ folder, and files far larger than the server's memory.
      would lead out (on Linux with `openat2(RESOLVE_BENEATH)`, elsewhere by
      a checked walk). Each piece of a file is resolved again, so a link
      swapped for one that leads out during a download fails that piece. A
-     link that leads out is left out of listings and is "no such file".
+     link that leads out is left out of listings and is "no such file". On
+     Windows a `:` is refused in any name (`D:x` names a drive,
+     `notes.txt::$DATA` a stream of a file). A folder holds at most
+     `THREADS_MAX` threads of the blocking pool: a call its caller gave up
+     on keeps its thread until the system answers, so a network mount that
+     hangs cannot take the pool the internal database shares.
    - `smb`: an SMB server, through `smb2` (below). Only **SMB 3.0 or
-     newer** is accepted, checked after the negotiation (SMB 1 is never
-     offered by the library, SMB 2.x is refused). Every session is
+     newer** is accepted, checked on a connection of its own that only
+     negotiates, before the account's password is sent (SMB 1 is never
+     offered by the library, SMB 2.x is refused), and again once signed in. Every session is
      **signed** (the library signs every authenticated session and refuses
      an unsigned or wrongly signed answer). The session is **encrypted
      whenever the server offers a cipher**: a connection whose negotiation
@@ -86,8 +92,17 @@ folder, and files far larger than the server's memory.
      required and may not be `guest`, and the library fails the login when
      a server answers an account with a guest session (what a wrong
      password on a `map to guest` server looks like). DFS referrals are not
-     followed, so a server cannot send the credential elsewhere; links
-     (reparse points) on the share are left out.
+     followed, so a server cannot send the credential elsewhere. A link the
+     server marks as one (a reparse point: a junction or a symbolic link of
+     a Windows server) is left out of listings and refused at any component
+     of a path. A link the server follows by itself (Samba's default) is
+     shown to every client as what it leads to, and no request reveals it:
+     a source whose root is a folder inside a share is a boundary only when
+     the share does not follow links (`follow symlinks = no`) or gives each
+     person a share of their own. A listing is read a batch at a time and
+     stops past `LIST_MAX`. Every call runs within the HTTP time limit,
+     below the use cases' own, and a call that is cancelled drops its
+     session.
 
 5. **The SMB library is `smb2` (0.44, MIT OR Apache-2.0), pure Rust.**
    Compared in December 2026:
@@ -131,8 +146,12 @@ folder, and files far larger than the server's memory.
      bytes=` (a start, an end, or the last bytes); a range that cannot be
      satisfied is `416`, a malformed or multiple one is ignored and the
      whole file served. A file never sits whole in memory;
-   - at most `READS_MAX` files are read at the same time on a server; the
-     next is `429`;
+   - at most `READS_MAX` reads run at the same time on a server, and
+     `READS_PER_PERSON` for one person; a search takes one while it walks;
+     a read that goes `READ_IDLE_SECONDS` without a piece asked for gives
+     its place up; the next past a limit is `429`;
+   - a read compares the file's size and date with what they were when it
+     was opened, and stops when either changed;
    - a source that does not answer reads as "did not answer", never as an
      empty folder; a download whose source fails half way is cut, never
      ended as if it were complete.
@@ -157,7 +176,11 @@ folder, and files far larger than the server's memory.
 - A share's own permissions are those of the one account its service
   signs in with: paapeOS decides which people see a source, the server
   decides what the account reads. An owner who wants a person's private
-  folder on a shared box gives it its own account or share.
+  folder on a shared box gives it its own account or share, or a share
+  that does not follow links (see 4).
+- A service whose address is not HTTP (`smb://`) has no health address:
+  whether it answers reads as unknown, never as down, and the Security
+  module does not ask it for a page.
 - Search walks folders, so it is as fast as the source lists them; on a
   very large tree it stops at its limits and says so.
 - Two new dependencies: `smb2` and `cap-std` (both permissive, pure Rust).

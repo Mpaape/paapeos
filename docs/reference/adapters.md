@@ -342,6 +342,8 @@ it belongs to, or `options.readers` the people it is shared with.
 | Reads | Each operation opens the root again and resolves the path beneath it through a directory handle that cannot be left (`cap-std`: `openat2(RESOLVE_BENEATH)` on Linux, a checked walk elsewhere); each piece of a file is resolved again |
 | Leaves out | A link that leads out of the root (from listings; "no such entry" when asked), devices, sockets and pipes, names that are not text or not a valid component (a backslash, a name Windows keeps) |
 | Did not answer | A root that cannot be opened (a disk not mounted) is "the folder cannot be opened", never an empty folder |
+| Windows | A `:` in any name is refused (a drive, or a stream of a file) |
+| Threads | At most 4 at a time per folder: a mount that hangs keeps its threads, not the server's |
 | Writes | Nothing |
 | Logs | Nothing; an error names `folder`, never a path |
 
@@ -358,7 +360,8 @@ reads it.
 | | |
 |---|---|
 | Insists on | SMB 3.0 or newer (SMB 1 is never offered, SMB 2.x is refused); signing of every message (an unsigned or wrongly signed answer is refused); encryption whenever the server offers a cipher (`encryption = "required"` refuses a server that offers none); an account, never a guest or anonymous session, even when the server would map a bad password to its guest |
-| Does not follow | DFS referrals (a server cannot send the credential elsewhere), links (reparse points), entries the server lists but refuses to open |
+| Does not follow | DFS referrals (a server cannot send the credential elsewhere), links the server marks as links (reparse points), at any component of a path. A link Samba follows by itself shows as the folder it leads to: a source rooted in a folder of a share stays there only when the share says `follow symlinks = no` |
+| Limits | SMB 2 is refused on a connection that only negotiates, before the password is sent; a listing is read a batch at a time and stops past 10 000 entries; each call runs within `[http] timeout_seconds`, and a call cut short drops its session |
 | Names | Characters Windows forbids are carried the way macOS and Windows clients carry them (U+F0xx); on Samba, give the share `vfs objects = catia` (or `fruit`) with the same mapping, or those names are shown mangled |
 | Permissions | Those of the one account it signs in with; paapeOS decides which people see the source, the server what the account reads |
 | Writes | Nothing |
