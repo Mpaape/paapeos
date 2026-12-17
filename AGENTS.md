@@ -47,6 +47,7 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-client` | Rust client for the API |
 | `crates/paapeos-cli` | `paapeos` command line and terminal UI |
 | `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
+| `crates/paapeos-service` | installs the two binaries as services of any system: a pure plan per system (systemd, OpenRC, launchd, Windows) and an executor that undoes a failed run |
 | `crates/paaped` | the server binary; its `tests/` hold the end-to-end tests (a real server and real agents) |
 | `docs/` | Diátaxis: tutorials, how-to, reference, explanation, ADRs |
 | `docs/roadmap.md` | what comes next and in which order |
