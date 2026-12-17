@@ -37,6 +37,7 @@ a new status.
 | [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed |
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
+| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed |
 
 ## Writing a new record
 
