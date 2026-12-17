@@ -38,7 +38,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 28] = [
+pub const TOOLS: [Tool; 29] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -83,6 +83,11 @@ pub const TOOLS: [Tool; 28] = [
         "monitoring",
         "Monitoring",
         "Alerts firing now and every health check.",
+    ),
+    tool(
+        "updates",
+        "Updates",
+        "What is installed (images, machines' packages, paapeOS), what newer version each could take, the known vulnerabilities and whether they were checked at all, and when each update will be applied or why it waits for a person. Act with the updates_* tools.",
     ),
     tool(
         "media",
@@ -802,6 +807,10 @@ async fn call_tool(
                 tasks: Vec::new(),
                 next: None,
             }),
+        },
+        "updates" => match service.updates_overview().await {
+            Ok(overview) => serde_json::to_value(overview),
+            Err(error) => return Ok(tool_error(&error.to_string())),
         },
         "comms_channels" => match service.comms() {
             Some(comms) => match comms.channels().await {

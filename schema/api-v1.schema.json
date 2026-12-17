@@ -2682,6 +2682,24 @@
           "type": "object"
         },
         {
+          "description": "One item of updates in detail: what changes, which advisories it\nfixes, its history and what can be done (ADR 34).",
+          "properties": {
+            "item": {
+              "description": "The item, `kind:source/scope/name[/part]`.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "updates_item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One conversation of one of the reader's own inboxes (ADR 26, 31):\nits newest messages, marking it read and replying.",
           "properties": {
             "conversation": {

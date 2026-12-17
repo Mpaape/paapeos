@@ -459,6 +459,48 @@ machine_labels = { trust = "builds" }
 # priority = "high"
 # to = ["ana"]
 
+# Updates (ADR 34): off by default. On, it is read-only: it says what is
+# old or vulnerable. Applying is a second switch, and changing a cluster
+# needs the opt-in manifest deploy/kubernetes/updates.yaml and its token.
+# Every outbound source is its own switch. Times are UTC.
+# [updates]
+# enabled = true
+# apply = false
+# notify = ["ana"]                 # the monthly summary, through [comms]
+# [updates.sources]
+# registries = true                # newer tags and digests
+# image_contents = true            # read images' layers for their packages
+# osv = true                       # advisories from OSV.dev
+# kev = true                       # CISA's known exploited catalogue
+# epss = true                      # FIRST's exploit prediction
+# [updates.window]                 # the monthly window
+# week = 1
+# weekday = "sun"
+# start = "03:00"
+# hours = 3
+# [updates.nights]                 # urgent fixes: exploited, or critical and exposed
+# start = "02:00"
+# end = "05:00"
+# [[updates.rules]]
+# pattern = "image:cluster/media/*"
+# track = "minor"                  # digest, patch (default), minor, major or none
+# [[updates.rules]]
+# pattern = "image:cluster/db/*"
+# auto = false
+# [[updates.clusters]]
+# service = "cluster"
+# namespaces = ["web", "media"]
+# token_file = "/run/secrets/paapeos-updater-token"
+# [[updates.managed]]
+# pattern = "image:cluster/web/*"
+# forge = "forge"
+# repository = "lab/infra"
+# path = "apps/web.yaml"
+# branch = "main"
+# [[updates.registries]]
+# host = "registry.example.org"
+# token_file = "/run/secrets/registry-token"
+
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.
 # [context]

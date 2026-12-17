@@ -142,9 +142,13 @@ folder, and files far larger than the server's memory.
    pages `/files/{source}?path=`, the shell (the same places), the command
    line (`paapeos files ls|find|get`), the terminal interface (the roots)
    and MCP (`files_list`, `files_search`, and `files_read_text` for text
-   only, at most `MCP_TEXT_MAX` bytes). A folder shows a name, an icon and
-   a date per entry; size and type are shown on opening a file. There is no
-   button that writes.
+   only, at most `MCP_TEXT_MAX` bytes; as every tool but `sections`, not
+   shown to members, ADR 31). A folder shows a name, an icon and a date per
+   entry; size and type are shown on opening a file. There is no button
+   that writes. A file's screen links to its content by the API's address
+   (`/api/v1/files/{source}/content?path=`), the one route a screen names:
+   a browser opens content by its address, and no place of the block
+   contract carries bytes.
 
 ## Consequences
 

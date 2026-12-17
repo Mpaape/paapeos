@@ -84,6 +84,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
+| `GET` | `/updates/items/{*item}` | page | read | One item of updates: what changes, the vulnerabilities it fixes, its history and the actions |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
@@ -298,9 +300,9 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
 | `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
 
-### Messages
+### Files
 
-A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), shown only to the person each names (`options.person` of its service), operators included; a declared section with the id `messages` shows them before its apps. Every route needs a person's token or session in every mode. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`: not one of the caller's inboxes or conversations, whether it exists for someone else is not said), `400` (`invalid`), `409` (`encrypted`: paapeOS does not implement end-to-end encryption, so it neither shows nor answers an encrypted conversation), `429` (`too_many`), `502` (`failed`). Replies and marks are audited as `messages.reply` and `messages.read` with the inbox's id only. Messages are never in `/api/v1/context`, the event log or a capability an app can be granted.
+A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)), read only: a source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 files are read at once on a server), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
@@ -310,6 +312,13 @@ A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-mess
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
+
+### Messages
+
+A person's own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), shown only to the person each names (`options.person` of its service), operators included; a declared section with the id `messages` shows them before its apps. Every route needs a person's token or session in every mode. A refusal is `{"error": true, "kind", "message"}`: `401` (`anonymous`), `404` (`not_found`: not one of the caller's inboxes or conversations, whether it exists for someone else is not said), `400` (`invalid`), `409` (`encrypted`: paapeOS does not implement end-to-end encryption, so it neither shows nor answers an encrypted conversation), `429` (`too_many`), `502` (`failed`). Replies and marks are audited as `messages.reply` and `messages.read` with the inbox's id only. Messages are never in `/api/v1/context`, the event log or a capability an app can be granted.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
 | `GET` | `/api/v1/messages` | api | act | The caller's own inboxes: conversations, unread, the newest message; nobody else's, operators included (ADR 26) |
 | `GET` | `/api/v1/messages/ui` | api | act | The caller's own messages as a screen of generic blocks, translated |
 | `GET` | `/api/v1/messages/{inbox}/thread` | api | act | One conversation of the caller's inbox (?conversation=) with its newest messages; none of an encrypted one |
@@ -323,6 +332,9 @@ A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-h
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/updates` | api | read | Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision |
+| `GET` | `/api/v1/updates/ui` | api | read | Updates as a screen of generic blocks, translated |
+| `GET` | `/api/v1/updates/runs` | api | read | The runs of updates, newest first ({item, limit} in the query) |
 | `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, the next review (ADR 26) |
 | `GET` | `/api/v1/study/ui` | api | act | The caller's study decks as a screen of generic blocks, translated |
 | `POST` | `/api/v1/study/decks` | api | act | Make a study deck ({name}) for the caller |
@@ -588,7 +600,8 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `home_act`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build` and `notifications_read`, each listed while its module is on.
+`studio_build`, `notifications_read` and the nine `updates_*` actions
+(ADR 34), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
 ### `POST /api/v1/actions/{id}`

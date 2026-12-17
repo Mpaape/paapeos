@@ -34,5 +34,6 @@ pub mod registry;
 pub mod romm;
 pub mod seerr;
 pub mod smb;
+pub mod updates;
 pub mod vaultwarden;
 pub mod wger;

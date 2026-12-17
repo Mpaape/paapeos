@@ -432,6 +432,7 @@ fn describe_node(
         allocatable: Some(offered),
         storage_group: None,
         agent_version: None,
+        packages: None,
     };
     let base = Amounts {
         cpu_millis: offered.cpu_millis,

@@ -66,7 +66,7 @@ minor versions.
 ```json
 {
   "name": "paapeos",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "api": 1,
   "min_client": "0.10.0",
   "features": ["apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
