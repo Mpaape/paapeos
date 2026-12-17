@@ -26,7 +26,7 @@ pub trait Registry: Send + Sync {
     /// # Errors
     ///
     /// When the registry cannot be read, refuses, or limits the rate
-    /// ([`ProviderError::Unavailable`](crate::ports::ProviderError) with the
+    /// ([`ProviderError::Unreachable`](crate::ports::ProviderError) with the
     /// time to wait).
     async fn tags(&self, image: &ImageRef) -> ProviderResult<Vec<String>>;
 

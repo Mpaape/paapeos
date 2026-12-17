@@ -53,6 +53,10 @@ pub struct UpdatesSettings {
     /// The image paapeOS itself is published as, to compare the server's
     /// version with (`registry.example.org/paapeos`). None by default.
     pub self_image: Option<String>,
+    /// The users of paapeOS who get the monthly summary and the alert for
+    /// an exploited advisory that could not be fixed alone, through
+    /// `[comms]`. None by default.
+    pub notify: Vec<String>,
 }
 
 impl Default for UpdatesSettings {
@@ -71,6 +75,7 @@ impl Default for UpdatesSettings {
             clusters: Vec::new(),
             limits: Limits::default(),
             self_image: None,
+            notify: Vec::new(),
         }
     }
 }

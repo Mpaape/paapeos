@@ -43,6 +43,7 @@ pub mod shell;
 pub mod sso;
 pub mod studio;
 pub mod study;
+pub mod updates;
 pub mod workloads;
 
 pub use paapeos_core::ports::Providers;

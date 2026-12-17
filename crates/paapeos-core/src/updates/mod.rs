@@ -24,6 +24,7 @@ pub mod run;
 pub mod settings;
 pub mod slots;
 pub mod version;
+pub mod view;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -430,13 +431,18 @@ pub struct ItemHealth {
     /// Whether its latest change has rolled out (every instance ready,
     /// updated and its definition seen).
     pub rolled_out: bool,
+    /// Whether an instance of its latest version cannot start (its image
+    /// cannot be pulled, it crashes in a loop, its rollout gave up): no
+    /// need to wait for the deadline to know it got worse.
+    #[serde(default)]
+    pub failing: bool,
 }
 
 impl ItemHealth {
     /// Whether it is healthy: rolled out and every instance ready.
     #[must_use]
     pub fn healthy(&self) -> bool {
-        self.rolled_out && self.ready >= self.desired
+        !self.failing && self.rolled_out && self.ready >= self.desired
     }
 
     /// Whether `self`, after a change, is no worse than `before`: rolled
@@ -448,14 +454,15 @@ impl ItemHealth {
     /// ```
     /// use paapeos_core::updates::ItemHealth;
     ///
-    /// let before = ItemHealth { ready: 2, desired: 2, rolled_out: true };
-    /// assert!(ItemHealth { ready: 2, desired: 2, rolled_out: true }.no_worse_than(&before));
-    /// assert!(!ItemHealth { ready: 1, desired: 2, rolled_out: true }.no_worse_than(&before));
-    /// assert!(!ItemHealth { ready: 2, desired: 2, rolled_out: false }.no_worse_than(&before));
+    /// let before = ItemHealth { ready: 2, desired: 2, rolled_out: true, failing: false };
+    /// assert!(ItemHealth { ready: 2, desired: 2, rolled_out: true, failing: false }.no_worse_than(&before));
+    /// assert!(!ItemHealth { ready: 1, desired: 2, rolled_out: true, failing: false }.no_worse_than(&before));
+    /// assert!(!ItemHealth { ready: 2, desired: 2, rolled_out: false, failing: false }.no_worse_than(&before));
     /// ```
     #[must_use]
     pub fn no_worse_than(&self, before: &ItemHealth) -> bool {
-        self.rolled_out
+        !self.failing
+            && self.rolled_out
             && self.ready >= before.ready.min(self.desired)
             && (!before.healthy() || self.ready >= self.desired)
     }
