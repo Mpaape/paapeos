@@ -7,6 +7,7 @@ pub mod config;
 pub mod events;
 pub mod identity;
 pub mod model;
+pub mod personal;
 pub mod pool;
 pub mod ports;
 pub mod presentation;

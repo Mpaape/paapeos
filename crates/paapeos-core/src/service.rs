@@ -43,6 +43,10 @@ pub enum Capability {
     Wanted,
     /// Requests for films and series waiting for approval.
     Requests,
+    /// Accounts and balances of a personal finance manager. Sensitive: shown
+    /// only by a section the owner declares, to the audience it names
+    /// (ADR 25).
+    Finance,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -50,7 +54,8 @@ pub enum Capability {
 }
 
 impl Capability {
-    /// Every capability, in the order the API lists them.
+    /// Every capability that feeds a built-in module, in the order the API
+    /// lists them. The personal ones are in [`Capability::PERSONAL`].
     pub const ALL: [Capability; 12] = [
         Capability::Machines,
         Capability::Alerts,
@@ -65,6 +70,10 @@ impl Capability {
         Capability::Wanted,
         Capability::Requests,
     ];
+
+    /// Every personal capability: each feeds no module, and a declared
+    /// section shows it (ADR 25).
+    pub const PERSONAL: [Capability; 1] = [Capability::Finance];
 
     /// The name of the capability in the JSON API and in error messages.
     #[must_use]
@@ -82,6 +91,7 @@ impl Capability {
             Capability::Downloads => "downloads",
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
+            Capability::Finance => "finance",
             Capability::Unknown => "unknown",
         }
     }
@@ -110,7 +120,9 @@ impl Capability {
             | Capability::Downloads
             | Capability::Wanted
             | Capability::Requests => &[Module::Media],
-            Capability::Unknown => &[],
+            // Personal capabilities feed no module: a declared section shows
+            // them (ADR 25).
+            Capability::Finance | Capability::Unknown => &[],
         }
     }
 
@@ -128,7 +140,34 @@ impl Capability {
                 | Capability::Downloads
                 | Capability::Wanted
                 | Capability::Requests
+                | Capability::Finance
         )
+    }
+
+    /// Whether it is personal: it feeds no built-in module, and only a
+    /// declared section whose `shows` names it shows its data (ADR 25).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::service::Capability;
+    ///
+    /// assert!(Capability::Finance.personal());
+    /// assert!(!Capability::Media.personal() && !Capability::Unknown.personal());
+    /// ```
+    #[must_use]
+    pub fn personal(self) -> bool {
+        self != Capability::Unknown && self.modules().is_empty()
+    }
+
+    /// Whether its data is sensitive: a section that shows it admits nobody
+    /// until the owner names who, never a reader who did not sign in, and no
+    /// agent unless the owner said so; it never enters the context for
+    /// agents, the logs or the audit's text (ADR 25). Apps are never
+    /// granted it.
+    #[must_use]
+    pub fn sensitive(self) -> bool {
+        matches!(self, Capability::Finance)
     }
 }
 
@@ -253,6 +292,28 @@ mod tests {
         for capability in Capability::ALL {
             assert!(!capability.modules().is_empty(), "{}", capability.slug());
         }
+    }
+
+    #[test]
+    fn personal_capabilities_feed_no_module_and_have_their_own_slugs() {
+        let mut slugs: Vec<&str> = Capability::ALL
+            .iter()
+            .chain(Capability::PERSONAL.iter())
+            .map(|c| c.slug())
+            .collect();
+        slugs.sort_unstable();
+        slugs.dedup();
+        assert_eq!(
+            slugs.len(),
+            Capability::ALL.len() + Capability::PERSONAL.len()
+        );
+        for capability in Capability::PERSONAL {
+            assert!(capability.personal(), "{}", capability.slug());
+            assert!(capability.many(), "{}", capability.slug());
+        }
+        assert!(Capability::ALL
+            .iter()
+            .all(|c| !c.personal() && !c.sensitive()));
     }
 
     #[test]
