@@ -59,6 +59,24 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// Add a service, or change one (ADR 30).
+pub const SETTINGS_SERVICE: &str = "settings_service_set";
+/// Leave a service out, or take it back.
+pub const SETTINGS_DISABLE: &str = "settings_service_disable";
+/// Remove a service added from paapeOS.
+pub const SETTINGS_REMOVE: &str = "settings_service_remove";
+/// Change the DNS servers and the names compared.
+pub const SETTINGS_NETWORK: &str = "settings_network_set";
+/// Change what every interface starts from.
+pub const SETTINGS_INTERFACE: &str = "settings_interface_set";
+/// Back to the file's value.
+pub const SETTINGS_RESET: &str = "settings_reset";
+/// Go back to an earlier version of the settings.
+pub const SETTINGS_RESTORE: &str = "settings_restore";
+/// End a signed-in session.
+pub const PEOPLE_END_SESSION: &str = "people_end_session";
+/// Revoke a program's credential.
+pub const PEOPLE_REVOKE: &str = "people_revoke_credential";
 
 fn text(name: &str, max: u32, description: &str) -> ActionParam {
     let mut param = ActionParam::new(name, ParamKind::String, description);
@@ -171,6 +189,138 @@ impl Native {
             source: ActionSource::Native,
         }
     }
+}
+
+/// The version of the settings the caller read, for compare-and-swap.
+fn version() -> ActionParam {
+    from(
+        0,
+        "version",
+        "The version of the settings the change is based on (GET /api/v1/settings answers it); a newer one refuses the change with conflict",
+    )
+}
+
+fn optional_text(name: &str, max: u32, description: &str) -> ActionParam {
+    text(name, max, description).optional()
+}
+
+/// The actions of settings (ADR 30) and of people.
+fn settings() -> Vec<ActionSpec> {
+    let id = || {
+        text(
+            "id",
+            64,
+            "The service's id: lowercase letters, digits and -",
+        )
+    };
+    vec![
+        Native {
+            dry_run: true,
+            params: vec![
+                id(),
+                optional_text("adapter", 32, "Its adapter (paaped --adapters lists them); required for a new service"),
+                optional_text("name", 120, "The name people read; empty clears it"),
+                optional_text("url", 2048, "Where it answers, http:// or https://; empty clears it"),
+                optional_text("token_file", 4096, "The file that holds its credential, never the credential itself. Required again whenever url or adapter changes on a service that has one; empty sends none"),
+                optional_text("runs_on", 120, "Where it runs, in the owner's words"),
+                optional_text("category", 64, "When set, it is also an app, in this group"),
+                optional_text("health_path", 512, "The path asked to learn whether it answers"),
+                object("options", json!({ "type": "object" }), "The adapter's own options, whole").optional(),
+                version(),
+            ],
+            ..Native::operator(
+                SETTINGS_SERVICE,
+                "Add or change a service",
+                "Add a service of the registry, or change one field by field; the whole configuration is checked first. A dry run tries the service and changes nothing. Settings changed here win over the configuration file.",
+            )
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                id(),
+                ActionParam::new("disabled", ParamKind::Boolean, "true leaves it out; false takes it back"),
+                version(),
+            ],
+            ..Native::operator(SETTINGS_DISABLE, "Disable or enable a service", "Leave a service out of the registry, or take it back, without forgetting it.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            dry_run: true,
+            confirm: Some("Remove service {id}? It was added here; the configuration file is not changed."),
+            params: vec![id(), version()],
+            ..Native::operator(SETTINGS_REMOVE, "Remove a service", "Remove a service that was added from paapeOS. One declared in the configuration file can only be disabled.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                object(
+                    "resolvers",
+                    json!({ "type": ["array", "string"], "items": { "type": "object", "properties": { "name": { "type": "string" }, "address": { "type": "string" } }, "required": ["name", "address"], "additionalProperties": false } }),
+                    "The DNS servers, whole: a list of {name, address}, or lines of \"name address\"",
+                )
+                .optional(),
+                object(
+                    "names",
+                    json!({ "type": ["array", "string"], "items": { "type": "string" } }),
+                    "The names to resolve, whole: a list, or one per line",
+                )
+                .optional(),
+                version(),
+            ],
+            ..Native::operator(SETTINGS_NETWORK, "Change the DNS servers and names", "Replace the DNS servers compared and the names resolved on each.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                choice("default_lang", &["en", "es", "pt"], "The language for whoever asks for none").optional(),
+                optional_text("theme", 32, "auto, or a built-in theme: light, dark, cyberpunk..."),
+                ActionParam::new("shell", ParamKind::Boolean, "The visual shell at /shell, on or off").optional(),
+                object(
+                    "sections",
+                    json!({ "type": "object", "additionalProperties": { "type": "object", "properties": { "order": { "type": "integer", "minimum": 0 }, "hidden": { "type": "boolean" } }, "additionalProperties": false } }),
+                    "By section id: {order, hidden}",
+                )
+                .optional(),
+                version(),
+            ],
+            ..Native::operator(SETTINGS_INTERFACE, "Change the interface", "What every interface starts from: language, theme, the shell, the sections' order and visibility. A person's own choice still wins for them.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                text("key", 128, "The key changed here, such as services.films or server.default_lang"),
+                version(),
+            ],
+            ..Native::operator(SETTINGS_RESET, "Back to the file's value", "Forget what was changed here for one key: the configuration file's value, or the default, applies again.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            confirm: Some("Go back to the settings of version {to}?"),
+            params: vec![from(0, "to", "The version to go back to"), version()],
+            ..Native::operator(SETTINGS_RESTORE, "Go back to an earlier version", "Save the settings as they were at an earlier version, as a new version.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("End this session? Its device must sign in again."),
+            params: vec![text("id", 128, "The session's id, as GET /api/v1/sessions lists it")],
+            ..Native::operator(PEOPLE_END_SESSION, "End a session", "Sign a session out, and the devices it approved.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Revoke this credential? The program holding it is refused from now on."),
+            params: vec![text("id", 64, "The credential's id, as GET /api/v1/credentials lists it")],
+            ..Native::operator(PEOPLE_REVOKE, "Revoke a credential", "Revoke a program's credential. The last way an operator has in is never revoked.")
+        }
+        .spec(),
+    ]
 }
 
 /// Every native action, in a stable order.
@@ -545,6 +695,9 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
     ]
+    .into_iter()
+    .chain(settings())
+    .collect()
 }
 
 /// The catalog id of the action `action` of the app `app`.

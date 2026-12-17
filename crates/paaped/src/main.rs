@@ -1,29 +1,28 @@
 #![doc = include_str!("../README.md")]
 
+mod compose;
 mod service;
 mod settings;
 
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand};
+use compose::{Applier, Runtime};
 use paapeos_app::apps::{Apps, AppsSettings};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::pool::{Pool, RunnerOptions};
 use paapeos_app::sso::Sso;
 use paapeos_app::ActionLimit;
-use paapeos_app::Service;
 use paapeos_core::comms::CommsSettings;
 use paapeos_core::config::{AppEntry, Config};
 use paapeos_core::model::{time, Role};
 use paapeos_core::ports::{Channel, SystemClock};
-use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::sections::SectionCatalog;
 use paapeos_providers::app_protocol::HttpAppClient;
 use paapeos_providers::kubernetes_jobs::KubernetesJobs;
 use paapeos_providers::oidc::OidcHttp;
 use paapeos_providers::{legacy, registry};
 use paapeos_web::auth::{self, Auth, AuthMode};
-use paapeos_web::AppState;
 use settings::Settings;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -47,6 +46,10 @@ struct Cli {
     /// List the kinds of service this build can talk to and exit.
     #[arg(long)]
     adapters: bool,
+    /// Start on the configuration file alone, leaving out the settings
+    /// changed from paapeOS (they are kept, and shown as not applied).
+    #[arg(long)]
+    ignore_settings: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -83,6 +86,11 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// The settings changed from paapeOS, kept in the state store (ADR 30).
+    Settings {
+        #[command(subcommand)]
+        action: SettingsAction,
+    },
     /// Run as a Windows service (the service control manager starts this).
     #[command(hide = true)]
     Service,
@@ -92,6 +100,13 @@ enum Command {
         #[arg(value_name = "DIR")]
         dir: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum SettingsAction {
+    /// Forget every setting changed from paapeOS: saves an empty version,
+    /// keeping the history. Run it with the server stopped.
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -187,6 +202,12 @@ async fn serve(
     }
     let raw = std::fs::read_to_string(&cli.config)
         .with_context(|| format!("cannot read {}", cli.config.display()))?;
+    let file: toml::Table = toml::from_str(&raw)
+        .map_err(|error| paapeos_core::config::ConfigError::Parse(error.to_string()))?;
+    let file_settings = Settings::from_table(file.clone())?;
+    if let Some(Command::Settings { action }) = &cli.command {
+        return settings_command(action, &file_settings).await;
+    }
     let Settings {
         config,
         server,
@@ -195,12 +216,12 @@ async fn serve(
         state: state_settings,
         pool_kubernetes,
         uses_legacy_providers,
-    } = Settings::from_toml(&raw)?;
+        policy,
+    } = file_settings.clone();
     if uses_legacy_providers {
         tracing::warn!("{}: {}", cli.config.display(), legacy::DEPRECATION);
     }
-    let (providers, services) =
-        registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
+    let (_, services) = registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
     let public_base = server.public_base().map_err(anyhow::Error::msg)?;
     // Single sign-on: checked here, secret file included, so `--check`
@@ -234,7 +255,7 @@ async fn serve(
     }
     // The Studio's workflow files are read and checked now, so a typo in a
     // pointer stops `--check` and the start, not someone's first job.
-    let studio = studio_settings(&config, &services).map_err(anyhow::Error::msg)?;
+    studio_settings(&config, &services).map_err(anyhow::Error::msg)?;
     if cli.check {
         for warning in &warnings {
             eprintln!("warning: {}: {warning}", cli.config.display());
@@ -255,6 +276,28 @@ async fn serve(
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
+    // The settings changed from paapeOS (ADR 30): over the file, through
+    // the same checks. A bad overlay never stops the server: it starts on
+    // the file alone and the settings screens say why.
+    let (loaded, ignored) = overlay(&cli, &policy, stores.state.as_ref()).await;
+    let effective = match (&ignored, loaded.overlay.is_empty()) {
+        (None, false) => match merged_settings(&file, &loaded.overlay, &http) {
+            Ok(settings) => Ok(settings),
+            Err(error) => {
+                tracing::error!(
+                    "the settings changed from paapeOS (version {}) do not pass the checks, so the server runs on the file alone: {error}",
+                    loaded.version
+                );
+                Err(error)
+            }
+        },
+        _ => Err(String::new()),
+    };
+    let (effective, ignored) = match effective {
+        Ok(settings) => (settings, None),
+        Err(error) if error.is_empty() => (file_settings.clone(), ignored),
+        Err(error) => (file_settings.clone(), Some(error)),
+    };
     let mut auth = auth
         .with_sessions(
             stores.sessions.clone(),
@@ -289,26 +332,11 @@ async fn serve(
     // The events the pool, the apps and the communications layer write
     // while an action of the catalog runs carry its operation's id (ADR 23).
     let tagged_audit = paapeos_app::actions::tagged(stores.audit.clone());
-    let mut service = Service::new(providers, declared_apps(&config), limit)
-        .with_agents(config.agents.clone())
-        .with_network(config.network.clone())
-        .with_services(services)
-        .with_actions(config.actions.clone())
-        .with_home(config.home.clone())
-        .with_study(stores.study.clone())
-        .with_audit(stores.audit.clone())
-        .with_history(stores.history.clone(), state_settings.retention())
-        .with_shell(Arc::new(paapeos_app::shell::Shell::new(
-            stores.state.clone(),
-        )))
-        .with_studio(studio);
     // The event bus and the notification centre are always there; nobody is
     // subscribed to anything until they choose to be, so a server from
     // before 0.10 notifies nobody (ADR 15).
     let sections = SectionCatalog::new(config.sections.clone())
         .map_err(|error| anyhow::anyhow!("[[sections]]: {error}"))?;
-    // Who among the household sees the home and the games (ADR 31).
-    service = service.with_sections(sections.clone());
     let bus = Arc::new(
         Bus::new(
             stores.events.clone(),
@@ -325,7 +353,6 @@ async fn serve(
         Some(stores.apps.clone()),
     ));
     tokio::spawn(notifier.clone().run(Duration::from_secs(5)));
-    service = service.with_notifier(notifier);
     let app_client = HttpAppClient::new(&http, env!("CARGO_PKG_VERSION"))
         .map_err(|error| anyhow::anyhow!("[http]: {error}"))?;
     let apps = Arc::new(
@@ -337,7 +364,12 @@ async fn serve(
                 platform: config.app_platform.clone(),
                 sections: sections.clone(),
                 adapters: registry::adapters(),
-                services: config.services.iter().map(|s| s.id.clone()).collect(),
+                services: effective
+                    .config
+                    .services
+                    .iter()
+                    .map(|s| s.id.clone())
+                    .collect(),
                 core: env!("CARGO_PKG_VERSION")
                     .parse()
                     .map_err(|error| anyhow::anyhow!("the build's version: {error}"))?,
@@ -360,7 +392,7 @@ async fn serve(
         );
         tokio::spawn(apps_tick(apps.clone()));
     }
-    service = service.with_apps(apps);
+    let mut comms_built = None;
     if let Some(mut channels) = comms_channels {
         if !stores.persistent {
             tracing::warn!(
@@ -409,8 +441,9 @@ async fn serve(
             Some(stores.apps.clone()),
         ));
         tokio::spawn(relay.run(Duration::from_secs(5)));
-        service = service.with_comms(comms);
+        comms_built = Some(comms);
     }
+    let mut pool_built = None;
     if config.pool.enabled {
         if !stores.persistent {
             tracing::warn!(
@@ -455,36 +488,58 @@ async fn serve(
             tokio::spawn(run_on_the_cluster(pool.clone()));
         }
         tokio::spawn(schedule(pool.clone()));
-        service = service.with_pool(pool);
+        pool_built = Some(pool);
     }
-    let service = Arc::new(service);
+    let runtime = Arc::new(Runtime {
+        http: http.clone(),
+        state_settings: state_settings.clone(),
+        limit,
+        state: stores.state.clone(),
+        audit: stores.audit.clone(),
+        history: stores.history.clone(),
+        study: stores.study.clone(),
+        auth,
+        notifier,
+        apps,
+        comms: comms_built,
+        pool: pool_built,
+        app_platform: config.app_platform.enabled,
+        settings: std::sync::OnceLock::new(),
+        live: std::sync::OnceLock::new(),
+        current: std::sync::RwLock::new(None),
+    });
+    let use_cases = Arc::new(paapeos_app::settings::Settings::new(
+        stores.state.clone(),
+        stores.audit.clone(),
+        file,
+        policy,
+        Arc::new(Applier(runtime.clone())),
+        loaded,
+        ignored,
+    ));
+    let _ = runtime.settings.set(use_cases);
+    let state = runtime.assemble(&effective).map_err(anyhow::Error::msg)?;
     // Health is sampled for the history and to publish what changed, only
     // when one of them is on: with neither, the server asks the services
     // nothing between pages, as in 0.9.
     if samples_health(state_settings.retention().is_some(), &config) {
         tokio::spawn(sample_health(
-            service.clone(),
+            runtime.clone(),
             state_settings.sample_every(),
         ));
     }
-    let state = AppState {
-        service,
-        adapters: registry::adapters(),
-        i18n: I18n::load()?,
-        sections: sections.clone(),
-        config,
-        server,
-        auth,
-        version: env!("CARGO_PKG_VERSION"),
-    };
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!(%listen, version = env!("CARGO_PKG_VERSION"), "paapeOS is serving");
+    if let Ok(mut current) = runtime.current.write() {
+        *current = Some(state.service.clone());
+    }
+    let (router, live) = paapeos_web::live_router(state);
+    let _ = runtime.live.set(live);
     // The peer's address tells a person approving a new device where the
     // request came from.
-    let app =
-        paapeos_web::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let app = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(stop)
         .await?;
@@ -499,16 +554,91 @@ fn samples_health(keeps_history: bool, config: &Config) -> bool {
 }
 
 /// Samples the health of every service once per cycle, for the history and
-/// the events.
-async fn sample_health(service: Arc<Service>, every: Duration) {
+/// the events: the services the router serves now, settings included.
+async fn sample_health(runtime: Arc<Runtime>, every: Duration) {
     let mut ticker = tokio::time::interval(every);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
+        let Some(service) = runtime.service() else {
+            continue;
+        };
         if let Err(error) = service.sample_health(time::now_unix()).await {
             tracing::warn!(%error, "could not store the health history");
         }
     }
+}
+
+/// The overlay kept in the store, and why it is not applied when it is
+/// not: `--ignore-settings`, `[settings] enabled = false`, or a record that
+/// cannot be read.
+async fn overlay(
+    cli: &Cli,
+    policy: &paapeos_core::settings::Policy,
+    store: &dyn paapeos_core::ports::StateStore,
+) -> (paapeos_core::settings::Version, Option<String>) {
+    use paapeos_core::settings::Version;
+    let loaded = paapeos_app::settings::load(store).await;
+    match loaded {
+        Err(error) => {
+            tracing::error!(
+                "{error}; the server runs on the file alone (paaped settings reset forgets them)"
+            );
+            (Version::empty(), Some(error))
+        }
+        Ok(version) if cli.ignore_settings => {
+            tracing::warn!("--ignore-settings: the settings changed from paapeOS are left out");
+            (
+                version,
+                Some("the server was started with --ignore-settings".to_string()),
+            )
+        }
+        Ok(version) if !policy.enabled => (
+            version,
+            Some("[settings] enabled = false in the file".to_string()),
+        ),
+        Ok(version) => (version, None),
+    }
+}
+
+/// The file with `overlay` over it, read and checked as the file is, and
+/// the parts built live checked too.
+fn merged_settings(
+    file: &toml::Table,
+    overlay: &paapeos_core::settings::Overlay,
+    http: &paapeos_providers::http::HttpSettings,
+) -> Result<Settings, String> {
+    let merged = paapeos_core::settings::merge(file, overlay)?;
+    let settings = Settings::from_table(merged).map_err(|error| error.to_string())?;
+    let (_, services) = registry::build(&settings.config.services, http)?;
+    studio_settings(&settings.config, &services)?;
+    SectionCatalog::new(settings.config.sections.clone()).map_err(|error| error.to_string())?;
+    Ok(settings)
+}
+
+/// `paaped settings ...`: with the server stopped, on the store the file
+/// names.
+async fn settings_command(action: &SettingsAction, settings: &Settings) -> anyhow::Result<()> {
+    match action {
+        SettingsAction::Reset => {
+            let stores = paapeos_store::open(&settings.state)
+                .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
+            anyhow::ensure!(
+                stores.persistent,
+                "[state] has no path: nothing is kept, so there is nothing to reset"
+            );
+            match paapeos_app::settings::reset(stores.state.as_ref(), "paaped settings reset")
+                .await
+                .map_err(anyhow::Error::msg)?
+            {
+                Some(version) => println!(
+                    "the settings changed from paapeOS are forgotten (version {version}); the history is kept"
+                ),
+                None => println!("no setting was changed from paapeOS"),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How many publishes the event bus lets wait on the log at once.

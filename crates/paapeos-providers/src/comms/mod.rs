@@ -148,7 +148,10 @@ pub fn build(
 
 /// Reads the extra certificate authorities of `[http]` and a channel's own
 /// `ca_file`, as rustls roots.
-fn roots(http: &HttpSettings, extra: Option<&Path>) -> Result<rustls::RootCertStore, String> {
+pub(crate) fn roots(
+    http: &HttpSettings,
+    extra: Option<&Path>,
+) -> Result<rustls::RootCertStore, String> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::CertificateDer;
     let mut roots = rustls::RootCertStore::empty();

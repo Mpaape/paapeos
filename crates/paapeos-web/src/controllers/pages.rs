@@ -172,6 +172,19 @@ pub(crate) async fn place_screen(
                 .await,
         ));
     }
+    if let Target::Settings { part, item } = target {
+        if !paapeos_core::settings::SettingsPart::ALL.contains(part) {
+            return None;
+        }
+        let (status, screen) = state
+            .service
+            .settings_screen(tx, Some(*part), item.as_deref())
+            .await;
+        return Some((
+            StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+            screen,
+        ));
+    }
     if let Target::NetworkFirewall { source } = target {
         return Some(
             match state.service.network_firewall_screen(source, tx).await {

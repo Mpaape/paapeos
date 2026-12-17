@@ -24,16 +24,30 @@ pub struct AuditContext {
     /// Why, in the caller's words, already cleaned ([`clean_reason`]).
     /// Untrusted.
     pub reason: Option<String>,
+    /// What kind of caller it is, when known: a person, or the kind of
+    /// program its credential was issued for (ADR 22). Use cases that
+    /// treat programs apart (settings, ADR 30) read it here.
+    pub kind: Option<paapeos_core::credentials::ActorKind>,
 }
 
 impl AuditContext {
-    /// A context for `via`, with `reason` cleaned.
+    /// A context for `via`, with `reason` cleaned. The kind of caller is
+    /// the one of the request already running, if any: a context made
+    /// inside another (MCP's, inside the request's) keeps who is calling.
     #[must_use]
     pub fn new(via: AuditVia, reason: Option<&str>) -> AuditContext {
         AuditContext {
             via,
             reason: reason.and_then(clean_reason),
+            kind: current().and_then(|context| context.kind),
         }
+    }
+
+    /// The same context, for a caller of `kind`.
+    #[must_use]
+    pub fn with_kind(mut self, kind: Option<paapeos_core::credentials::ActorKind>) -> AuditContext {
+        self.kind = kind;
+        self
     }
 }
 

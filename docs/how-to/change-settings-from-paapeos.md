@@ -1,0 +1,83 @@
+# How to change settings from paapeOS
+
+Change the services, the DNS servers and names, and what the interface
+starts from without touching `config.toml`, which may be read only. paapeOS
+keeps the change in its own store, lays it over the file, and applies it at
+once ([ADR 30](../adr/0030-settings.md)).
+
+You need an operator's token or session. A viewer reads the settings; an
+agent's credential reads them, and changes them only if `[settings] agents`
+names it.
+
+## Add a service
+
+1. Open **Settings → Services** (`/settings/services`, or Settings in the
+   shell). Every service is listed with its state and where it comes from:
+   *file* or *changed here*.
+2. Under **Add a service**, choose its adapter. The form asks only what
+   that adapter reads.
+3. Fill it in, keep **Then: Test, change nothing**, and send it. The notice
+   says what would change and whether the service answered.
+4. Send it again with **Save and apply**. It is served at once, and is
+   still there after a restart.
+
+From a terminal:
+
+```sh
+paapeos settings service wiki --adapter web --url https://wiki.example.org --test
+paapeos settings service wiki --adapter web --url https://wiki.example.org
+```
+
+## Move a service that has a credential
+
+A service whose `token_file` (or `ca_file`, or any `*_file` option) is set
+keeps its credential only while its address stays. To move it, say again
+which file goes with it, or `""` for none:
+
+```sh
+paapeos settings service films --url http://192.0.2.21:32400 \
+  --token-file /etc/paapeos/plex.token
+```
+
+The file must be the one the configuration already gives that service, or
+one inside `[settings] files_dir`, which you set in the file:
+
+```toml
+[settings]
+files_dir = "/etc/paapeos/secrets"
+```
+
+paapeOS never takes, stores or shows the secret itself.
+
+## Go back
+
+- **Back to the file's value**, on any value changed here
+  (`paapeos settings reset services.films`), forgets that change.
+- **Settings → History** lists every version saved; **Go back to this**
+  (`paapeos settings restore 3`) saves that version again as a new one.
+- Two people saving at once: the second is refused (`conflict`); read the
+  settings again and repeat.
+
+## When a change no longer fits the file
+
+If the file changes so that the settings changed here no longer fit (a
+service they change left the file), the server starts on the file alone,
+logs why, and the settings screens say so. Then either fix it from the
+screens, or, with the server stopped:
+
+```sh
+paaped --config /etc/paapeos/config.toml settings reset   # forget every change, keep the history
+paaped --config /etc/paapeos/config.toml --ignore-settings # or start without them, once
+```
+
+## What stays in the file
+
+Authentication, the listen address, the state path, `[http]`, the pool,
+installed apps, communications, and everything listed in
+[the configuration reference](../reference/configuration.md#settings-changed-here)
+can only be changed in the file. To turn changes from paapeOS off entirely:
+
+```toml
+[settings]
+enabled = false
+```

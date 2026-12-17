@@ -56,6 +56,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/study/decks/{deck}` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/study/decks/{deck}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
+| `GET` | `/settings` | `paapeos settings show` | TUI | tab **settings**: every part, one after the other; Enter runs a button, asking first when it removes something or ends an access |
+| `GET` | `/settings/{part}` | `paapeos settings open` | TUI | tab **settings** |
+| `GET` | `/settings/{part}/{item}` | `paapeos settings open` | TUI | tab **settings**; forms with `paapeos settings service`, `network` and `interface` |
 | `GET` | `/pool/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/lang/{code}` | `--lang` | Gap | chosen once with --lang when the interface starts |
 | `GET` | `/theme/{mode}` | `paapeos theme use` | Gap | the terminal's own themes, with `t` |
@@ -87,6 +90,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
+| `GET` | `/api/v1/settings/history` | `paapeos settings history` | TUI | tab **settings**: the History part |
 | `GET` | `/api/v1/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
 | `DELETE` | `/api/v1/sessions/{id}` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
 | `GET` | `/api/v1/audit` | `paapeos audit` | Gap | no screen yet; paapeos audit |

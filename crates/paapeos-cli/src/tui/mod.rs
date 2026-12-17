@@ -123,6 +123,23 @@ async fn studio(
     Ok(screen)
 }
 
+/// The settings in a terminal: every part's screen, one after the other.
+async fn settings(
+    client: &Client,
+) -> Result<paapeos_core::presentation::ui::Screen, paapeos_client::ClientError> {
+    use paapeos_core::presentation::ui::{Screen, Target};
+    use paapeos_core::settings::SettingsPart;
+    let mut screen: Option<Screen> = None;
+    for part in SettingsPart::ALL {
+        let opened = client.open(&Target::Settings { part, item: None }).await?;
+        match &mut screen {
+            None => screen = Some(opened.screen),
+            Some(screen) => screen.blocks.extend(opened.screen.blocks),
+        }
+    }
+    screen.ok_or_else(|| paapeos_client::ClientError::Config("no settings".into()))
+}
+
 /// Loads what a view shows, as the message that carries it.
 async fn load(client: &Client, view: View, section: Option<String>) -> Msg {
     match view {
@@ -149,6 +166,7 @@ async fn load(client: &Client, view: View, section: Option<String>) -> Msg {
                 .map_err(|e| e.to_string()),
         ),
         View::Studio => Msg::Studio(studio(client).await.map_err(|e| e.to_string())),
+        View::Settings => Msg::Settings(settings(client).await.map_err(|e| e.to_string())),
         View::Pool => Msg::Pool(
             crate::pool::load_pool(client, app::POOL_TASKS)
                 .await

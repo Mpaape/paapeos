@@ -139,6 +139,9 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/study/decks/{deck}", "study cards", Tui::Gap(STUDY)),
     entry("GET", "/study/decks/{deck}/review", "study review", Tui::Gap(STUDY)),
     entry("GET", "/outbox", "comms outbox", Tui::Gap(COMMS)),
+    entry("GET", "/settings", "settings show", Tui::Module("settings")),
+    entry("GET", "/settings/{part}", "settings open", Tui::Module("settings")),
+    entry("GET", "/settings/{part}/{item}", "settings open", Tui::Module("settings")),
     entry("GET", "/pool/tasks/{id}", "tasks show", Tui::Module("pool")),
     entry(
         "GET",
@@ -304,6 +307,13 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/device/token",
         "login",
         Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry("GET", "/api/v1/settings", "settings show", Tui::Module("settings")),
+    entry(
+        "GET",
+        "/api/v1/settings/history",
+        "settings history",
+        Tui::Module("settings"),
     ),
     entry(
         "GET",

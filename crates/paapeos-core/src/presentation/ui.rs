@@ -675,6 +675,15 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<String>,
     },
+    /// A part of the settings (ADR 30), or one item of it (a service by
+    /// id, or `new:<adapter>` for the form that adds one).
+    Settings {
+        /// The part.
+        part: crate::settings::SettingsPart,
+        /// The item, when the place is one item of the part.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

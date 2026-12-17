@@ -344,6 +344,14 @@ pub enum Command {
         #[command(subcommand)]
         command: NetCommand,
     },
+    /// The settings changed from paapeOS over the configuration file
+    /// (ADR 30): see them, change them (operators), go back. Alone, the
+    /// values and where each comes from.
+    Settings {
+        /// What to do; nothing to show the values.
+        #[command(subcommand)]
+        command: Option<SettingsCommand>,
+    },
     /// The action catalog: every action the server offers, run one, or
     /// follow what became of it. Alone, the list.
     Actions {
@@ -980,6 +988,120 @@ pub enum StudioCommand {
         /// Where to write the image.
         #[arg(long, short = 'o', value_name = "FILE")]
         out: Option<PathBuf>,
+    },
+}
+
+/// What `paapeos settings` does. Every change reads the current version
+/// first, so a change made meanwhile by someone else is refused.
+#[derive(Debug, Clone, Subcommand)]
+pub enum SettingsCommand {
+    /// Every value that can be changed here, where it comes from (default,
+    /// file, here), and the file's value.
+    Show,
+    /// One part's screen: services, network, certificates, people,
+    /// interface or history; with an item, a service by id.
+    Open {
+        /// The part.
+        part: String,
+        /// A service's id.
+        item: Option<String>,
+    },
+    /// The versions saved, newest first.
+    History,
+    /// Add a service, or change one: only the fields given change.
+    Service {
+        /// The service's id.
+        id: String,
+        /// Its adapter (`paaped --adapters`); required for a new one.
+        #[arg(long)]
+        adapter: Option<String>,
+        /// The name people read.
+        #[arg(long)]
+        name: Option<String>,
+        /// Where it answers.
+        #[arg(long)]
+        url: Option<String>,
+        /// The file holding its credential; give it again when --url
+        /// changes, or "" to send none.
+        #[arg(long, value_name = "PATH")]
+        token_file: Option<String>,
+        /// Where it runs, in your words.
+        #[arg(long)]
+        runs_on: Option<String>,
+        /// List it among the apps, in this group.
+        #[arg(long)]
+        category: Option<String>,
+        /// The path asked to learn whether it answers.
+        #[arg(long)]
+        health_path: Option<String>,
+        /// An option of the adapter, `KEY=VALUE` (VALUE as JSON, or text).
+        #[arg(long = "option", value_name = "KEY=VALUE")]
+        options: Vec<String>,
+        /// Try it: check everything and ask the service, change nothing.
+        #[arg(long)]
+        test: bool,
+    },
+    /// Leave a service out.
+    Disable {
+        /// The service's id.
+        id: String,
+    },
+    /// Take a disabled service back.
+    Enable {
+        /// The service's id.
+        id: String,
+    },
+    /// Remove a service added here.
+    Remove {
+        /// The service's id.
+        id: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Replace the DNS servers or the names compared.
+    Network {
+        /// A DNS server, as `NAME ADDRESS`; repeat for each.
+        #[arg(long = "resolver", value_name = "NAME ADDRESS")]
+        resolvers: Vec<String>,
+        /// A name to resolve; repeat for each.
+        #[arg(long = "name", value_name = "NAME")]
+        names: Vec<String>,
+    },
+    /// What every interface starts from.
+    Interface {
+        /// The default language: en, es or pt.
+        #[arg(long)]
+        lang: Option<String>,
+        /// The default theme: auto or a built-in theme.
+        #[arg(long)]
+        theme: Option<String>,
+        /// The visual shell: on or off.
+        #[arg(long, value_name = "on|off")]
+        shell: Option<String>,
+        /// A section's place, `ID=ORDER`.
+        #[arg(long = "order", value_name = "ID=ORDER")]
+        orders: Vec<String>,
+        /// Hide a section from the navigation.
+        #[arg(long = "hide", value_name = "ID")]
+        hide: Vec<String>,
+        /// Show a hidden section again.
+        #[arg(long = "show", value_name = "ID")]
+        show: Vec<String>,
+    },
+    /// Back to the file's value for one key, such as `services.films`.
+    Reset {
+        /// The key.
+        key: String,
+    },
+    /// Go back to the settings of an earlier version (saved as a new one).
+    Restore {
+        /// The version.
+        #[arg(value_name = "VERSION")]
+        to: u64,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 

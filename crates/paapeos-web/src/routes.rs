@@ -4,7 +4,7 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, games, home, mcp, messages,
-    network, pages, personal, pool, session, sso, study, system, workloads,
+    network, pages, personal, pool, session, settings_pages, sso, study, system, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -269,6 +269,15 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Outbox { state: Some(state) } => {
             Some(format!("/outbox?state={}", query_value(state)))
         }
+        Target::Settings { part, item } => {
+            let slug = paapeos_core::settings::SettingsPart::ALL
+                .contains(part)
+                .then(|| part.slug())?;
+            match item {
+                None => Some(format!("/settings/{slug}")),
+                Some(item) => settings_item(item).then(|| format!("/settings/{slug}/{item}")),
+            }
+        }
         _ => None,
     }
 }
@@ -292,6 +301,13 @@ pub fn query_value(text: &str) -> String {
         }
     }
     out
+}
+
+/// Whether `item` can be an item of the settings: a service's id, or
+/// `new:` and an adapter's name.
+fn settings_item(item: &str) -> bool {
+    let id = item.strip_prefix("new:").unwrap_or(item);
+    service_id(id)
 }
 
 /// Whether `id` can be a service's id: lowercase letters, digits and
@@ -580,6 +596,30 @@ fn core_catalog() -> Vec<Route> {
             "Form that submits a task to the pool (operators)",
             || get(pages::pool_task_form),
         ),
+        route(
+            "GET",
+            "/settings",
+            Page,
+            "Settings: services, network, certificates, people, interface and history, changed here over the configuration file (ADR 30)",
+            || get(settings_pages::settings_index),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/settings/{part}",
+            Page,
+            "One part of the settings, with where each value comes from and, for operators, its forms",
+            || get(settings_pages::settings_part),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/settings/{part}/{item}",
+            Page,
+            "One item of the settings: a service, or the form that adds one of an adapter",
+            || get(settings_pages::settings_item),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/studio/{part}",
@@ -875,6 +915,22 @@ fn core_catalog() -> Vec<Route> {
             || post(device::api_token),
         )
         .with(Access::Public),
+        route(
+            "GET",
+            "/api/v1/settings",
+            Api,
+            "The settings that can be changed here (ADR 30): the version, each key's value now, its origin (default, file, here) and the file's value; viewers and operators",
+            || get(settings_pages::api_settings),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/settings/history",
+            Api,
+            "The versions of the settings kept, newest first: when, who and which keys",
+            || get(settings_pages::api_history),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/sessions",

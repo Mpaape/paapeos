@@ -20,7 +20,8 @@ front end draws it. Why the contract exists is in
 > `create_enrolment`, `submit_task`, `cancel_task`, `retry_task` and
 > `drain_machine`. The machine pool's page is built from them. Later, the
 > `secret` block, the commands `network` and `network_form` and the places
-> `network_filter`, `network_access` and `network_firewall` (ADR 28).
+> `network_filter`, `network_access` and `network_firewall` (ADR 28), and
+> `settings` (ADR 30).
 
 ## Where screens come from
 
@@ -584,6 +585,7 @@ never writes a route.
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
+| `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `interface` or `history`; `item` is a service's id, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
 
 ```json
 [

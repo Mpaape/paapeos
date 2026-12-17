@@ -31,8 +31,9 @@ pub fn reader_of(asker: &Asker) -> Reader {
 }
 
 impl Service {
-    /// The sections, built-in and declared, for deciding who among the
-    /// household sees the home and the games.
+    /// The sections, built-in and declared, as laid out (`[interface]`):
+    /// who among the household sees the home and the games, and the
+    /// settings' screens.
     #[must_use]
     pub fn with_sections(mut self, sections: SectionCatalog) -> Service {
         self.sections = sections;
