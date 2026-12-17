@@ -1,7 +1,7 @@
 //! Whose data a household section shows (ADR 31).
 //!
 //! Some sections show what belongs to one person: their messages, their
-//! photos, their study decks. Who may read them is decided here, from who
+//! photos, their study decks, their folders. Who may read them is decided here, from who
 //! asks and how, by the use cases and never by a front end:
 //!
 //! - **A person** (a session, a sign-in with the identity provider, a token
@@ -32,6 +32,8 @@ pub enum Own {
     Photos,
     /// Their study decks (ADR 26).
     Study,
+    /// Their folders and the folders shared with them (ADR 36).
+    Files,
     /// A kind this build does not know, sent by a newer server; never
     /// granted.
     #[serde(other)]
@@ -40,7 +42,7 @@ pub enum Own {
 
 impl Own {
     /// Every kind a credential may be granted.
-    pub const ALL: [Own; 3] = [Own::Messages, Own::Photos, Own::Study];
+    pub const ALL: [Own; 4] = [Own::Messages, Own::Photos, Own::Study, Own::Files];
 
     /// The kind as one word.
     #[must_use]
@@ -49,6 +51,7 @@ impl Own {
             Own::Messages => "messages",
             Own::Photos => "photos",
             Own::Study => "study",
+            Own::Files => "files",
             Own::Unknown => "unknown",
         }
     }
