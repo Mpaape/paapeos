@@ -11,7 +11,7 @@ use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
 use paapeos_core::updates::{Coverage, Installed, Severity};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
 pub const TURN_ON: &str = "[updates]\nenabled = true\n\n[updates.sources]\nregistries = true\nimage_contents = true\nosv = true\nkev = true\nepss = true";
@@ -22,13 +22,7 @@ fn day_and_time(unix: u64) -> (String, String) {
 }
 
 fn call(id: &str, arguments: Value) -> Command {
-    Command::Call {
-        action: id.to_string(),
-        arguments: match arguments {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        },
-    }
+    Command::call(id, arguments)
 }
 
 fn may_act(tx: &Texts<'_>) -> bool {
@@ -261,6 +255,10 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
                             command: call(
                                 "updates_apply",
                                 json!({"item": status.installed.item.to_string()}),
+                            )
+                            .confirmed(
+                                tx.t("updates.confirm.apply")
+                                    .replace("{item}", &status.installed.item.to_string()),
                             ),
                         }
                     } else {
@@ -628,7 +626,8 @@ pub fn item(
         if apply && status.appliable && candidate.is_some() {
             actions.push((
                 tx.t("updates.action.update"),
-                call("updates_apply", target.clone()),
+                call("updates_apply", target.clone())
+                    .confirmed(tx.t("updates.confirm.apply").replace("{item}", &name)),
             ));
         }
         if candidate.is_some() {
@@ -666,7 +665,8 @@ pub fn item(
         if apply && runs.iter().any(|r| r.state == RunState::Succeeded) {
             actions.push((
                 tx.t("updates.action.restore"),
-                call("updates_restore", target),
+                call("updates_restore", target)
+                    .confirmed(tx.t("updates.confirm.restore").replace("{item}", &name)),
             ));
         }
         blocks.push(Block::Table {
@@ -675,7 +675,11 @@ pub fn item(
             columns: vec![Column::text(tx.t("updates.col.action"))],
             rows: actions
                 .into_iter()
-                .map(|(label, command)| vec![Cell::Command { label, command }])
+                .map(|(label, command)| {
+                    // After an action, the item's page again.
+                    let command = command.then(Target::UpdatesItem { item: name.clone() });
+                    vec![Cell::Command { label, command }]
+                })
                 .collect(),
         });
     }

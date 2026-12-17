@@ -9,6 +9,7 @@
 
 use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::people::{Own, OwnGrant};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::session::SecretDigest;
 use std::sync::Arc;
@@ -78,6 +79,10 @@ pub struct Issue {
     pub id: String,
     /// The digest of the token's secret.
     pub secret: SecretDigest,
+    /// Whether the issuer is a person signing in for themselves (ADR 31):
+    /// only a person may grant what is their own (`reads`), never a
+    /// program issuing for another.
+    pub by_person: bool,
 }
 
 /// The credentials use case.
@@ -112,12 +117,12 @@ impl Credentials {
         id: &str,
         presented: &SecretDigest,
         now: u64,
-    ) -> Result<Option<(Principal, ActorKind)>, CredentialError> {
+    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
         Ok((record.secret.matches(presented) && record.live(now))
-            .then(|| (record.principal(), record.kind)))
+            .then(|| (record.principal(), record.kind, record.grant())))
     }
 
     /// Every credential, live or expired, newest first, for an operator.
@@ -202,6 +207,27 @@ impl Credentials {
                 )))
             }
         };
+        let mut reads = request.reads.clone();
+        reads.sort_unstable();
+        reads.dedup();
+        if !reads.is_empty() {
+            if reads.contains(&Own::Unknown) {
+                return Err(CredentialError::Invalid(
+                    "reads names messages, photos or study".into(),
+                ));
+            }
+            if !issue.by_person {
+                return Err(CredentialError::NotAllowed(
+                    "only a person may grant a program what is their own, signed in as themselves"
+                        .into(),
+                ));
+            }
+            if request.kind == ActorKind::Machine {
+                return Err(CredentialError::Invalid(
+                    "a machine's credential reads nobody's own things".into(),
+                ));
+            }
+        }
         let id_ok = issue.id.len() == 32 && issue.id.bytes().all(|b| b.is_ascii_hexdigit());
         if !id_ok {
             return Err(CredentialError::Invalid(
@@ -239,6 +265,7 @@ impl Credentials {
             created_at: now,
             expires_at,
             secret: issue.secret,
+            reads,
         };
         let target = describe(&record);
         self.audit
@@ -381,8 +408,14 @@ fn name_key(name: &str) -> String {
 
 /// The credential as the audit log names it.
 fn describe(record: &CredentialRecord) -> String {
+    let reads = if record.reads.is_empty() {
+        String::new()
+    } else {
+        let what: Vec<&str> = record.reads.iter().map(|own| own.slug()).collect();
+        format!(", reading {}'s {}", record.owner, what.join(" and "))
+    };
     format!(
-        "{} credential {} ({}, {})",
+        "{} credential {} ({}, {}{reads})",
         record.kind.slug(),
         record.name,
         record.role.slug(),
@@ -424,9 +457,11 @@ mod tests {
                 kind: ActorKind::Agent,
                 role: Role::Viewer,
                 expires_in_days: None,
+                reads: Vec::new(),
             },
             id: format!("{id:032x}"),
             secret: SecretDigest([id; 32]),
+            by_person: true,
         }
     }
 
@@ -443,7 +478,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(record.owner, "phone");
-        let (who, kind) = credentials
+        let (who, kind, _) = credentials
             .verify(&record.id, &SecretDigest([1; 32]), 101)
             .await
             .unwrap()
@@ -576,5 +611,58 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn only_a_person_grants_what_is_their_own_and_only_theirs() {
+        let (credentials, store) = use_case();
+        let mut granted = issue("ana-helper", 7);
+        granted.request.reads = vec![Own::Study, Own::Messages, Own::Study];
+        let record = credentials
+            .issue(&operator(), granted, |_| false, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(record.reads, vec![Own::Messages, Own::Study]);
+        let grant = record.grant().unwrap();
+        // The grant is for its issuer, never a person named in the request.
+        assert_eq!(grant.person, "phone");
+        let (_, kind, verified) = credentials
+            .verify(&record.id, &SecretDigest([7; 32]), 1_001)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(kind, ActorKind::Agent);
+        assert_eq!(verified, Some(grant));
+        let events = store.recent(10).await.unwrap();
+        assert!(events[0]
+            .target
+            .contains("reading phone's messages and study"));
+
+        // A program cannot pass on its issuer's things.
+        let mut laundered = issue("second-hand", 8);
+        laundered.request.reads = vec![Own::Photos];
+        laundered.by_person = false;
+        assert!(matches!(
+            credentials
+                .issue(&operator(), laundered, |_| false, 1_000)
+                .await,
+            Err(CredentialError::NotAllowed(_))
+        ));
+        // A machine's credential reads nobody's things.
+        let mut machine = issue("backup", 9);
+        machine.request.kind = ActorKind::Machine;
+        machine.request.reads = vec![Own::Photos];
+        assert!(matches!(
+            credentials
+                .issue(&operator(), machine, |_| false, 1_000)
+                .await,
+            Err(CredentialError::Invalid(_))
+        ));
+        // Without reads there is no grant.
+        let plain = credentials
+            .issue(&operator(), issue("plain", 10), |_| false, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(plain.grant(), None);
     }
 }

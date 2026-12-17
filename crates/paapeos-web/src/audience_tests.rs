@@ -23,16 +23,26 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 25] = [
+const FOR_MEMBERS: [(&str, &str); 56] = [
+    // The places of a person's own conversation and decks, with their
+    // buttons (ADR 32): their use cases show each person only theirs.
+    ("GET", "/messages/{inbox}/thread"),
+    ("GET", "/study/decks/{deck}"),
+    ("GET", "/study/decks/{deck}/review"),
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
     ("POST", "/sessions/revoke"),
     ("GET", "/device"),
     ("POST", "/device"),
+    // The buttons of the household's screens (ADR 31): the use case of
+    // each action decides.
+    ("POST", "/actions/command"),
     ("GET", "/api/v1/whoami"),
     ("GET", "/api/v1/sessions"),
     ("DELETE", "/api/v1/sessions/{id}"),
+    ("POST", "/api/v1/actions/{id}"),
+    ("GET", "/api/v1/operations/{id}"),
     ("GET", "/api/v1/ui/{module}"),
     ("GET", "/api/v1/sections"),
     ("GET", "/api/v1/sections/{id}/apps"),
@@ -50,9 +60,38 @@ const FOR_MEMBERS: [(&str, &str); 25] = [
     ("POST", "/api/v1/shell/themes/check"),
     ("POST", "/api/v1/ui/open"),
     ("POST", "/api/v1/commands"),
+    // The household (ADR 31): the home and the games through their
+    // declared sections, a person's own messages and decks.
+    ("GET", "/api/v1/home"),
+    ("GET", "/api/v1/home/ui"),
+    ("POST", "/api/v1/home/actions"),
+    ("GET", "/api/v1/games"),
+    ("GET", "/api/v1/games/ui"),
+    ("GET", "/api/v1/messages"),
+    ("GET", "/api/v1/messages/ui"),
+    ("GET", "/api/v1/messages/{inbox}/thread"),
+    ("GET", "/api/v1/messages/{inbox}/thread/ui"),
+    ("POST", "/api/v1/messages/{inbox}/read"),
+    ("POST", "/api/v1/messages/{inbox}/reply"),
+    ("GET", "/api/v1/study"),
+    ("GET", "/api/v1/study/ui"),
+    ("POST", "/api/v1/study/decks"),
+    ("DELETE", "/api/v1/study/decks/{id}"),
+    ("GET", "/api/v1/study/decks/{id}/cards"),
+    ("POST", "/api/v1/study/decks/{id}/cards"),
+    ("GET", "/api/v1/study/decks/{id}/due"),
+    ("GET", "/api/v1/study/decks/{id}/due/ui"),
+    ("POST", "/api/v1/study/cards/{id}/review"),
+    ("DELETE", "/api/v1/study/cards/{id}"),
     ("POST", "/mcp"),
     ("GET", "/shell"),
     ("GET", "/shell/theme.css"),
+    // A person's own photos (ADR 29, 31): their use case shows each person
+    // only theirs.
+    ("GET", "/api/v1/studio/photos"),
+    ("GET", "/api/v1/studio/photos/ui"),
+    ("GET", "/api/v1/studio/photos/search"),
+    ("GET", "/api/v1/studio/photos/{service}/{id}/thumbnail"),
 ];
 
 /// A lab in token mode with an operator, a viewer and a member, the app

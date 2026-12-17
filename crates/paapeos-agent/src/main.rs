@@ -574,6 +574,8 @@ async fn run(paths: &AgentPaths, args: RunArgs, stop_source: Stop) -> anyhow::Re
         engines: args.container_engine.kinds().to_vec(),
         bundles: args.bundles,
         log_buffer_bytes: args.log_buffer_bytes,
+        // A real machine announces what it measures.
+        ..RunOptions::default()
     };
     let agent = Arc::new(setup::agent(paths, &state, options).await?);
     tracing::info!(

@@ -367,6 +367,7 @@ pub const CREDENTIAL_TOOLS: [(PersonTool, bool); 3] = [
                     "kind": { "type": "string", "enum": ["agent", "client", "machine", "app"] },
                     "role": { "type": "string", "enum": ["member", "viewer", "operator"], "default": "viewer" },
                     "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+                    "reads": { "type": "array", "items": { "type": "string", "enum": ["messages", "photos", "study"] }, "description": "What the program may read of the caller's own things; nothing when absent" },
                     "reason": { "type": "string", "maxLength": 200, "description": "Why, for the audit log" },
                 },
                 "required": ["name", "kind"],
@@ -709,8 +710,8 @@ async fn call_tool(
         "code" => serde_json::to_value(service.code().await),
         "machine_learning" => serde_json::to_value(service.machine_learning().await),
         "vault" => serde_json::to_value(service.vault().await),
-        "home" => serde_json::to_value(service.home(caller.principal.as_ref()).await),
-        "games" => serde_json::to_value(service.game_libraries().await),
+        "home" => serde_json::to_value(service.home(&caller.asker()).await),
+        "games" => serde_json::to_value(service.game_libraries_for(&caller.asker()).await),
         "services" => serde_json::to_value(service.services().await)
             .map(|services| json!({ "services": services })),
         "inventory" => serde_json::to_value(&state.config.inventory)
@@ -948,6 +949,8 @@ struct CreateCredential {
     #[serde(default)]
     expires_in_days: Option<u64>,
     #[serde(default)]
+    reads: Vec<paapeos_core::people::Own>,
+    #[serde(default)]
     reason: Option<String>,
 }
 
@@ -1001,10 +1004,15 @@ async fn credential_tool(
                 kind: create.kind,
                 role: create.role,
                 expires_in_days: create.expires_in_days,
+                reads: create.reads,
             };
-            within(context, state.auth.issue_credential(principal, request))
-                .await
-                .map(|issued| serde_json::to_value(issued).unwrap_or_default())
+            let by_person = caller.kind == Some(paapeos_core::credentials::ActorKind::Person);
+            within(
+                context,
+                state.auth.issue_credential(principal, by_person, request),
+            )
+            .await
+            .map(|issued| serde_json::to_value(issued).unwrap_or_default())
         }
         _ => {
             let revoke: RevokeCredential = arguments(name, params)?;
@@ -1128,11 +1136,12 @@ async fn run_action(
             options.reason = Some(reason.to_string());
         }
     }
-    let Some(principal) = caller
+    if caller
         .principal
         .as_ref()
         .filter(|_| caller.via == Via::Token && caller.is_person())
-    else {
+        .is_none()
+    {
         return Ok(failed(
             &ErrorBody::new(
                 ErrorKind::Unauthorized,
@@ -1149,9 +1158,13 @@ async fn run_action(
     let context = AuditContext::new(AuditVia::Mcp, options.reason.as_deref());
     let called = paapeos_app::audit::within(
         context,
-        state
-            .service
-            .call(principal, &spec.id, request, options.key.as_deref(), "en"),
+        state.service.call(
+            &caller.asker(),
+            &spec.id,
+            request,
+            options.key.as_deref(),
+            "en",
+        ),
     )
     .await;
     Ok(match called {

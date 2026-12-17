@@ -89,7 +89,8 @@ pub(crate) async fn api_ui(
         return not_shown();
     }
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     Json(state.service.screen(module, &texts).await).into_response()
 }
 
@@ -118,7 +119,8 @@ pub(crate) async fn api_open(
         return not_shown();
     }
     let lang = lang_from(&headers, state.server.default_lang);
-    let texts = state.texts(lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
     match crate::controllers::pages::place_screen(&state, &caller, &texts, &target).await {
         Some((status, screen)) => (status, Json(screen)).into_response(),
         None => (

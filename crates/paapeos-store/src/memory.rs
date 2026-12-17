@@ -628,6 +628,10 @@ impl OutboxStore for MemoryStore {
         let channel = channel.to_string();
         self.pool(move |tables| outbox::stats(tables, &channel))
     }
+
+    async fn prune(&self, before: u64, limit: usize) -> ProviderResult<usize> {
+        self.pool_write(move |tables| outbox::prune(tables, before, limit))
+    }
 }
 
 #[cfg(test)]
@@ -637,6 +641,11 @@ mod tests {
     use crate::pool::contract as pool;
     use paapeos_core::model::AuditOutcome;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn prunes_only_what_settled_long_ago() {
+        crate::comms::contract::prune(&MemoryStore::default()).await;
+    }
 
     #[tokio::test]
     async fn keeps_an_outbox() {

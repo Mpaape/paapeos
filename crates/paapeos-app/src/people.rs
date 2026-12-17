@@ -96,6 +96,7 @@ mod tests {
             name: format!("program-{id}"),
             kind,
             role,
+            reads: Vec::new(),
             owner: "ops".into(),
             created_at: 0,
             expires_at: None,

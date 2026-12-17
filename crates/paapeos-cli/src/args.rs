@@ -512,6 +512,10 @@ pub enum AgentsCommand {
         /// How many days it works; forever when absent.
         #[arg(long, value_name = "DAYS")]
         expires_in_days: Option<u64>,
+        /// What it may read of your own things: messages, photos, study
+        /// (comma separated). Nothing when absent.
+        #[arg(long, value_delimiter = ',', value_parser = parse_own)]
+        reads: Vec<paapeos_core::people::Own>,
         /// Why, for the audit log.
         #[arg(long)]
         reason: Option<String>,
@@ -534,6 +538,11 @@ fn parse_kind(text: &str) -> Result<ActorKind, String> {
     ActorKind::parse(text)
         .filter(|kind| kind.for_programs())
         .ok_or_else(|| format!("{text:?} is not one of agent, client, machine, app"))
+}
+
+fn parse_own(text: &str) -> Result<paapeos_core::people::Own, String> {
+    paapeos_core::people::Own::parse(text.trim())
+        .ok_or_else(|| format!("{text:?} is not one of messages, photos, study"))
 }
 
 fn parse_person_role(text: &str) -> Result<CoreRole, String> {

@@ -404,6 +404,7 @@ machine_labels = { trust = "builds" }
 # [comms]
 # enabled = true
 # dedup_seconds = 86400
+# outbox_days = 30          # settled messages leave after this; 0 keeps all
 # [comms.channels.mail]
 # adapter = "smtp"
 # host = "mail.example.com"
@@ -516,6 +517,7 @@ machine_labels = { trust = "builds" }
 # token_file = "/run/secrets/paapeos/home-assistant"   # a long-lived access token
 # [home]
 # allow = ["light.*", "scene.*", "climate.living_room"]
+# people = ["ana"]          # members who may switch these too, never a lock
 # [[sections]]
 # id = "home"
 # icon = "home"

@@ -219,6 +219,34 @@ async fn a_server_killed_mid_delivery_never_sends_it_twice() {
     // Several passes of the worker later, it was still not sent again.
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert_eq!(receiver.received.lock().unwrap().len(), 1);
+    // The outbox screen says it needs a person: to an operator with the
+    // subject and a button that asks first, saying it may arrive twice; to
+    // a viewer with neither (ADR 18, 32).
+    let operated: serde_json::Value = lab
+        .operator
+        .get_json("api/v1/comms/outbox/ui?state=uncertain")
+        .await
+        .unwrap();
+    let text = operated.to_string();
+    assert!(text.contains("Backup failed"), "{text}");
+    assert!(
+        text.contains("comms_retry") && text.contains("twice"),
+        "{text}"
+    );
+    let viewed: serde_json::Value = lab
+        .viewer
+        .get_json("api/v1/comms/outbox/ui?state=uncertain")
+        .await
+        .unwrap();
+    let text = viewed.to_string();
+    assert!(
+        text.contains("needs you") || text.contains("need you"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Backup failed") && !text.contains("comms_retry"),
+        "{text}"
+    );
     // The operator decides: the copy carries the same delivery header.
     lab.operator.comms_retry(hook.delivery.id).await.unwrap();
     until("the second request", Duration::from_secs(20), || async {

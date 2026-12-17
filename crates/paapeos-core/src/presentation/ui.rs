@@ -358,6 +358,15 @@ pub enum Command {
         /// Arguments fixed by the screen; a form's fields are added.
         #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
         arguments: serde_json::Map<String, serde_json::Value>,
+        /// The question a front end asks before sending it, already
+        /// translated; without one, pressing the button sends it at once
+        /// (ADR 32). An action that opens the house always has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
+        /// Where to go once it succeeded, such as the next card to review;
+        /// a front end otherwise says that it was done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        then: Option<Box<Target>>,
     },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
@@ -399,6 +408,59 @@ impl Command {
                 ))
             }
             _ => None,
+        }
+    }
+
+    /// A call of the catalog's action `action` with `arguments`, sent at
+    /// once when pressed, and nowhere to go after.
+    #[must_use]
+    pub fn call(action: impl Into<String>, arguments: serde_json::Value) -> Command {
+        Command::Call {
+            action: action.into(),
+            arguments: match arguments {
+                serde_json::Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            },
+            confirm: None,
+            then: None,
+        }
+    }
+
+    /// The same call, asking `question` first.
+    #[must_use]
+    pub fn confirmed(self, question: impl Into<String>) -> Command {
+        match self {
+            Command::Call {
+                action,
+                arguments,
+                then,
+                ..
+            } => Command::Call {
+                action,
+                arguments,
+                confirm: Some(question.into()),
+                then,
+            },
+            other => other,
+        }
+    }
+
+    /// The same call, going to `target` once it succeeded.
+    #[must_use]
+    pub fn then(self, target: Target) -> Command {
+        match self {
+            Command::Call {
+                action,
+                arguments,
+                confirm,
+                ..
+            } => Command::Call {
+                action,
+                arguments,
+                confirm,
+                then: Some(Box::new(target)),
+            },
+            other => other,
         }
     }
 
@@ -589,6 +651,36 @@ pub enum Target {
         /// The item, `kind:source/scope/name[/part]`.
         item: String,
     },
+    /// One conversation of one of the reader's own inboxes (ADR 26, 31):
+    /// its newest messages, marking it read and replying.
+    Conversation {
+        /// The inbox's service id.
+        inbox: String,
+        /// The conversation's id in it.
+        conversation: String,
+    },
+    /// One of the reader's own study decks: what is due, adding a card,
+    /// removing the deck (ADR 26, 31).
+    StudyDeck {
+        /// The deck.
+        deck: u64,
+    },
+    /// Reviewing a deck one card at a time: the first due card's front,
+    /// or, with `card`, that card's answer and the grades.
+    StudyReview {
+        /// The deck.
+        deck: u64,
+        /// The card whose answer is shown; none for the next card's front.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<u64>,
+    },
+    /// The outbox of communications (ADR 18, 32): every delivery, by state.
+    Outbox {
+        /// Only deliveries in this state (`pending`, `dead`...); every one
+        /// when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+    },
     /// A part of the settings (ADR 30), or one item of it (a service by
     /// id, or `new:<adapter>` for the form that adds one).
     Settings {
@@ -605,12 +697,18 @@ pub enum Target {
 }
 
 impl Target {
-    /// Who may open it (ADR 22): a module's audience; viewers for the
-    /// pool's task and forms, and for a place this build does not know.
+    /// Who may open it (ADR 22): a module's audience; members for a
+    /// person's own conversation and decks (ADR 31), whose use cases show
+    /// each person only theirs; viewers for the pool's task and forms, the
+    /// outbox, and a place this build does not know.
     #[must_use]
     pub fn audience(&self) -> crate::model::Audience {
         match self {
             Target::Module { module } => module.audience(),
+            // A person's own things: the use case shows each only theirs.
+            Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. } => {
+                crate::model::Audience::Member
+            }
             _ => crate::model::Audience::Viewer,
         }
     }

@@ -443,6 +443,7 @@ mod tests {
             site: "Home lab",
             adapters: &[],
             caller: None,
+            asker: &paapeos_core::people::NOBODY,
         })
     }
 
@@ -694,6 +695,7 @@ mod tests {
             site: "x",
             adapters: &[],
             caller: Some(&alice),
+            asker: &paapeos_core::people::NOBODY,
         };
         assert_ne!(
             serde_json::to_string(&refused(&tx, PersonalRefusal::Private)).unwrap(),
