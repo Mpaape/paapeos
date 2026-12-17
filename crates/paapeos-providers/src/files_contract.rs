@@ -18,11 +18,16 @@ pub const BIG: usize = 3 * CHUNK_MAX + 1234;
 /// The text of `docs/notes.txt`.
 pub const NOTES: &str = "hello files\nsecond line\n";
 /// The names of `weird/`: a line break, quotes, Unicode.
+#[cfg(not(windows))]
 pub const WEIRD: [&str; 3] = [
     "line\nbreak.txt",
     "\"quoted\" 'name'.txt",
     "ação 日本 🎉.txt",
 ];
+/// The names of `weird/`: Windows refuses a line break and double quotes
+/// in a name, so single quotes, symbols and Unicode.
+#[cfg(windows)]
+pub const WEIRD: [&str; 3] = ["it's & that;.txt", "'quoted' name.txt", "ação 日本 🎉.txt"];
 
 /// The byte at `offset` of `docs/big.bin`.
 #[must_use]

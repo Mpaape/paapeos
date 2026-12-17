@@ -106,10 +106,12 @@ async fn a_person_lists_finds_and_downloads_their_own_files() {
     let weird = run(&url, ANA, &["files", "ls", "ana-files:weird"], &config)
         .await
         .unwrap();
-    assert!(
-        weird.contains("line\\nbreak.txt"),
-        "a name breaks a line: {weird}"
-    );
+    if cfg!(not(windows)) {
+        assert!(
+            weird.contains("line\\nbreak.txt"),
+            "a name breaks a line: {weird}"
+        );
+    }
     let found = run(&url, ANA, &["files", "find", "BEACH"], &config)
         .await
         .unwrap();

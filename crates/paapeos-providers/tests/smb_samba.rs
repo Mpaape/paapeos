@@ -24,12 +24,22 @@ struct Server {
 
 fn server() -> Option<Server> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    Some(Server {
-        dir: PathBuf::from(var("PAAPEOS_SMB_TEST_DIR")?),
-        url: var("PAAPEOS_SMB_TEST_URL")?,
-        user: var("PAAPEOS_SMB_TEST_USER")?,
-        password_file: PathBuf::from(var("PAAPEOS_SMB_TEST_PASSWORD_FILE")?),
-    })
+    // The CI job that starts Samba sets this: there, a missing server is a
+    // failure, never a skip.
+    let required = var("PAAPEOS_SMB_TEST_REQUIRED").is_some();
+    let server = (|| {
+        Some(Server {
+            dir: PathBuf::from(var("PAAPEOS_SMB_TEST_DIR")?),
+            url: var("PAAPEOS_SMB_TEST_URL")?,
+            user: var("PAAPEOS_SMB_TEST_USER")?,
+            password_file: PathBuf::from(var("PAAPEOS_SMB_TEST_PASSWORD_FILE")?),
+        })
+    })();
+    assert!(
+        server.is_some() || !required,
+        "PAAPEOS_SMB_TEST_REQUIRED is set but the Samba to test against is not"
+    );
+    server
 }
 
 fn smb(server: &Server, user: &str, password_file: PathBuf, encryption: Encryption) -> Smb {
