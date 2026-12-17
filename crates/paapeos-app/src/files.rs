@@ -20,6 +20,7 @@ use paapeos_core::files::{
 };
 use paapeos_core::people::{Asker, Own};
 use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::presentation::ui::{Screen, Target};
 use paapeos_core::Section;
 use std::sync::Arc;
 use std::time::Duration;
@@ -409,6 +410,49 @@ impl Service {
             found,
             complete,
             failed: failed_sources,
+        })
+    }
+}
+
+impl Service {
+    /// The reader's roots as a screen (`GET /api/v1/files/ui`), built for
+    /// the asker of `tx`.
+    pub async fn files_screen(&self, tx: &crate::screens::Texts<'_>) -> Screen {
+        crate::screens::files::files(tx, &self.files(tx.asker).await)
+    }
+
+    /// The screen of a place of files (a folder or a file), built for the
+    /// asker of `tx`; `None` for any other place. A file's place that is a
+    /// folder shows the folder.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_folder`] and [`Service::file_item`].
+    pub async fn files_place_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        target: &Target,
+    ) -> Option<Result<Screen, FilesRefusal>> {
+        Some(match target {
+            Target::Folder {
+                source,
+                path,
+                offset,
+            } => self
+                .file_folder(tx.asker, source, path.as_str(), offset.unwrap_or(0), None)
+                .await
+                .map(|folder| crate::screens::files::folder(tx, &folder)),
+            Target::File { source, path } => {
+                match self.file_item(tx.asker, source, path.as_str()).await {
+                    Ok(item) if item.entry.is_folder() => self
+                        .file_folder(tx.asker, source, path.as_str(), 0, None)
+                        .await
+                        .map(|folder| crate::screens::files::folder(tx, &folder)),
+                    Ok(item) => Ok(crate::screens::files::file(tx, &item)),
+                    Err(refused) => Err(refused),
+                }
+            }
+            _ => return None,
         })
     }
 }

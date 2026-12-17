@@ -25,6 +25,7 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub mod comms;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod messages;
