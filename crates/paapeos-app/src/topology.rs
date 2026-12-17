@@ -1,93 +1,555 @@
-//! Join exact device names, keeping devices even when a source is down.
+//! A single, read-only graph over the existing service registry, agent
+//! snapshots and observations. No new targets are contacted from this layer.
 
-use crate::{Infra, Service};
+use crate::{section, Infra, Service, Storage};
+use futures::future::join_all;
 use paapeos_core::config::Config;
-use paapeos_core::model::Health;
+use paapeos_core::model::{time, App, DnsOutcome, Health};
+use paapeos_core::network::{Lease, LocalRecord};
+use paapeos_core::pool::{Connectivity, InterfaceAddress};
+use paapeos_core::section::SourceOutcome;
 use paapeos_core::service::ServiceInfo;
-use paapeos_core::topology::{Device, Topology};
-use std::collections::BTreeMap;
+use paapeos_core::topology::{Device, Entity, Layer, Link, Relation, Topology};
+use paapeos_core::Section;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+#[derive(Clone)]
+pub(super) struct Batch {
+    id: String,
+    part: &'static str,
+    rows: Section<Vec<Relation>>,
+}
 
 impl Service {
-    /// The infrastructure map, using the same cached observations as Infra.
+    /// Supplemental provider reads share the same expiry and concurrency
+    /// behaviour as Infra. No query logs, workload logs or service secrets.
+    async fn discover(&self) -> Vec<Batch> {
+        let p = &self.providers;
+        let machine = join_all(p.machines.iter().map(|s| async {
+            Batch {
+                id: s.source.clone(),
+                part: "hardware",
+                rows: section(Some(s.relations()), self.limit).await,
+            }
+        }));
+        let clusters = join_all(p.cluster.iter().map(|s| async {
+            Batch {
+                id: s.source.clone(),
+                part: "placement",
+                rows: section(Some(s.relations()), self.limit).await,
+            }
+        }));
+        let filters = join_all(p.filters.iter().map(|s| async {
+            let (leases, records) = tokio::join!(
+                section(Some(s.port.leases()), self.limit),
+                section(Some(s.port.records()), self.limit)
+            );
+            [
+                lease_batch(&s.id, leases),
+                Batch {
+                    id: s.id.clone(),
+                    part: "records",
+                    rows: convert(records, record),
+                },
+            ]
+        }));
+        let firewalls = join_all(p.firewalls.iter().map(|s| async {
+            lease_batch(&s.id, section(Some(s.port.leases()), self.limit).await)
+        }));
+        let (mut rows, clusters, filters, firewalls) =
+            tokio::join!(machine, clusters, filters, firewalls);
+        rows.extend(clusters);
+        rows.extend(filters.into_iter().flatten());
+        rows.extend(firewalls);
+        rows
+    }
+
+    /// All views are projections of one graph. Reuse the same cached data
+    /// shown by the existing screens and refresh independent inputs together.
     pub async fn topology(&self, config: &Config) -> Topology {
-        assemble(config, self.registry(), self.infra().await)
+        let (infra, apps, storage, dns, extra, pool) = tokio::join!(
+            self.infra(),
+            self.apps(),
+            self.storage(),
+            self.dns_cache.get(|| self.compare_dns()),
+            self.caches.relations.get(|| self.discover()),
+            async {
+                match self.pool() {
+                    Some(pool) => Some(pool.machines().await),
+                    None => None,
+                }
+            }
+        );
+        let mut graph = Graph::base(config, self.registry(), infra);
+        graph.storage(storage);
+        for batch in extra {
+            graph.batch(batch);
+        }
+        if let Some(result) = pool {
+            match result {
+                Ok(list) => {
+                    for view in list.machines {
+                        let m = view.machine;
+                        let state = match view.connectivity {
+                            Connectivity::Online => Health::Up,
+                            Connectivity::Stale => Health::Degraded,
+                            Connectivity::Offline => Health::Down,
+                            _ => Health::Unknown,
+                        };
+                        let host = Entity::host(&m.name).state(state);
+                        let id = graph.node("pool", Layer::Compute, &host);
+                        let d = graph.devices.get_mut(&id).expect("just inserted");
+                        d.layers.insert(Layer::Physical);
+                        d.runs.push(format!(
+                            "{} · {} · {} CPU · {} MiB RAM",
+                            m.os.slug(),
+                            m.arch.slug(),
+                            m.cpu_cores,
+                            m.memory_bytes >> 20
+                        ));
+                        for gpu in &m.gpus {
+                            graph.edge(
+                                "pool",
+                                Relation::new(
+                                    Layer::Physical,
+                                    host.clone(),
+                                    Entity::new(
+                                        "gpu",
+                                        &m.name,
+                                        format!("{} ({})", gpu.name, gpu.id),
+                                    ),
+                                    "GPU",
+                                ),
+                            );
+                        }
+                        if let Some(sample) = m.sample {
+                            for interface in sample.interfaces {
+                                graph.interface(&m.name, &interface);
+                            }
+                        }
+                    }
+                }
+                Err(_) => graph.failure("pool", "machines", "pool unavailable".into()),
+            }
+        }
+        match apps {
+            Section::Ready(apps) => {
+                for app in apps {
+                    graph.application(&app);
+                }
+            }
+            Section::Failed(error) => graph.failure("apps", "apps", error),
+            Section::NotConfigured => {}
+        }
+        match dns {
+            Section::Ready(data) => {
+                for name in data.names {
+                    for answer in name.answers {
+                        if let DnsOutcome::Addresses(ips) = answer.outcome {
+                            for ip in ips {
+                                if let Ok(ip) = ip.parse::<IpAddr>() {
+                                    graph.edge(&answer.resolver, resolve(&name.name, ip));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Section::Failed(error) => graph.failure("dns", "dns", error),
+            Section::NotConfigured => {}
+        }
+        graph.finish()
     }
 }
 
-fn assemble(config: &Config, services: &[ServiceInfo], infra: Infra) -> Topology {
-    let mut devices = BTreeMap::new();
-    for host in &config.inventory {
-        devices.insert(
-            host.name.clone(),
-            Device {
-                kind: "machine".into(),
-                caption: host.name.clone(),
-                sources: Default::default(),
-                layers: Default::default(),
-                name: host.name.clone(),
-                role: host.role.clone(),
-                address: host.address.clone(),
-                runs: host.runs.clone(),
-                health: Health::Unknown,
-            },
-        );
+fn convert<T>(
+    section: Section<Vec<T>>,
+    f: impl Fn(T) -> Option<Relation>,
+) -> Section<Vec<Relation>> {
+    match section {
+        Section::Ready(values) => Section::Ready(values.into_iter().filter_map(f).collect()),
+        Section::Failed(err) => Section::Failed(err),
+        Section::NotConfigured => Section::NotConfigured,
     }
-    let mut observe = |name: &str, up: bool, role: Option<String>| {
-        let state = if up { Health::Up } else { Health::Down };
-        let d = devices.entry(name.to_owned()).or_insert_with(|| Device {
-            kind: "machine".into(),
-            caption: name.to_owned(),
-            sources: Default::default(),
-            layers: Default::default(),
-            name: name.to_owned(),
+}
+
+fn address(ip: IpAddr) -> Entity {
+    Entity::new("address", "", ip.to_string())
+}
+fn hostname(name: &str) -> Entity {
+    Entity::new("dns", "", name.trim_end_matches('.').to_ascii_lowercase())
+}
+fn resolve(name: &str, ip: IpAddr) -> Relation {
+    Relation::new(Layer::Logical, hostname(name), address(ip), "DNS")
+}
+fn record(r: LocalRecord) -> Option<Relation> {
+    Some(resolve(&r.name, r.answer.parse().ok()?))
+}
+fn lease_batch(id: &str, leases: Section<Vec<Lease>>) -> Batch {
+    let now = time::now_unix();
+    Batch {
+        id: id.into(),
+        part: "leases",
+        rows: convert(leases, |lease| {
+            if lease.expires.is_some_and(|end| end <= now) {
+                return None;
+            }
+            let ip = lease.address.parse::<IpAddr>().ok()?;
+            let name = lease
+                .host
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| ip.to_string());
+            // A client-supplied hostname is not proof that this is an agent
+            // or an inventory machine with that name.
+            Some(Relation::new(
+                Layer::Logical,
+                Entity::new("lease", ip.to_string(), name),
+                address(ip),
+                "DHCP",
+            ))
+        }),
+    }
+}
+
+/// Joined vectors keep source order and report each contribution's length.
+fn tagged<'a, T>(
+    section: &'a Section<Vec<T>>,
+    sources: &'a [SourceOutcome],
+    part: &'a str,
+) -> impl Iterator<Item = (&'a str, &'a T)> {
+    let ids = sources
+        .iter()
+        .filter(move |s| s.part == part)
+        .flat_map(|s| {
+            std::iter::repeat_n(s.source.as_str(), s.section.ready().copied().unwrap_or(0))
+        });
+    ids.chain(std::iter::repeat(part))
+        .zip(section.ready().into_iter().flatten())
+}
+
+#[derive(Default)]
+struct Graph {
+    devices: BTreeMap<String, Device>,
+    links: Vec<Link>,
+    seen: BTreeSet<(String, Layer, String, String, String, [Option<String>; 2])>,
+    sources: Vec<SourceOutcome>,
+}
+
+fn segment(value: &str) -> String {
+    value.replace('%', "%25").replace('/', "%2F")
+}
+
+impl Graph {
+    fn node(&mut self, source: &str, layer: Layer, entity: &Entity) -> String {
+        let name = &entity.name;
+        let key = match entity.kind {
+            "machine" => name.clone(),
+            "dns" => format!("dns:{}", name.trim_end_matches('.').to_ascii_lowercase()),
+            "address" | "subnet" => format!("{}:{name}", entity.kind),
+            _ => format!(
+                "{}:{}/{}/{}",
+                entity.kind,
+                segment(source),
+                segment(&entity.scope),
+                segment(name)
+            ),
+        };
+        let d = self.devices.entry(key.clone()).or_insert_with(|| Device {
+            kind: entity.kind.into(),
+            caption: name.clone(),
+            sources: BTreeSet::new(),
+            layers: BTreeSet::new(),
+            name: key.clone(),
             address: None,
             role: None,
             runs: Vec::new(),
             health: Health::Unknown,
         });
-        d.health = if d.health == Health::Unknown {
-            state
-        } else {
-            d.health.worst(state)
-        };
-        if d.role.is_none() {
-            d.role = role;
+        d.sources.insert(source.to_owned());
+        d.layers.insert(layer);
+        if entity.health != Health::Unknown {
+            d.health = if d.health == Health::Unknown {
+                entity.health
+            } else {
+                d.health.worst(entity.health)
+            };
         }
-    };
-    if let Some(machines) = infra.machines.ready() {
-        for m in machines {
-            observe(&m.name, m.up, None);
+        key
+    }
+
+    fn edge(&mut self, source: &str, r: Relation) {
+        if r.from.name.trim().is_empty() || r.to.name.trim().is_empty() {
+            return;
+        }
+        let from = self.node(source, r.layer, &r.from);
+        let to = self.node(source, r.layer, &r.to);
+        if from == to {
+            return;
+        }
+        if self.seen.insert((
+            source.into(),
+            r.layer,
+            from.clone(),
+            to.clone(),
+            r.label.clone(),
+            r.ports.clone(),
+        )) {
+            let [from_port, to_port] = r.ports;
+            self.links.push(Link {
+                from,
+                to,
+                from_port,
+                to_port,
+                source: Some(source.into()),
+                layer: r.layer,
+                label: Some(r.label),
+            });
         }
     }
-    if let Some(nodes) = infra.nodes.ready() {
-        for n in nodes {
-            observe(
-                &n.name,
-                n.ready,
-                (!n.roles.is_empty()).then(|| n.roles.join(", ")),
-            );
+
+    fn failure(&mut self, id: &str, part: &str, error: paapeos_core::section::Failure) {
+        self.sources.push(SourceOutcome {
+            source: id.into(),
+            part: part.into(),
+            section: Section::Failed(error),
+        });
+    }
+
+    fn batch(&mut self, batch: Batch) {
+        match batch.rows {
+            Section::Ready(rows) => {
+                self.sources.push(SourceOutcome {
+                    source: batch.id.clone(),
+                    part: batch.part.into(),
+                    section: Section::Ready(rows.len()),
+                });
+                for r in rows {
+                    self.edge(&batch.id, r);
+                }
+            }
+            Section::Failed(error) => self.failure(&batch.id, batch.part, error),
+            Section::NotConfigured => {}
         }
     }
-    for service in services {
-        if let Some(d) = service
-            .runs_on
-            .as_ref()
-            .and_then(|name| devices.get_mut(name))
-        {
-            if !d.runs.contains(&service.name) {
-                d.runs.push(service.name.clone());
+
+    fn base(config: &Config, services: &[ServiceInfo], infra: Infra) -> Self {
+        let mut g = Self::default();
+        for host in &config.inventory {
+            let id = g.node("inventory", Layer::Physical, &Entity::host(&host.name));
+            let d = g.devices.get_mut(&id).expect("inserted");
+            d.role = host.role.clone();
+            d.address = host.address.clone();
+            d.runs = host.runs.clone();
+            if let Some(ip) = host.address.as_deref().and_then(|s| s.parse().ok()) {
+                g.edge(
+                    "inventory",
+                    Relation::new(Layer::Logical, Entity::host(&id), address(ip), "IP"),
+                );
+            }
+            for name in &host.runs {
+                g.edge(
+                    "inventory",
+                    Relation::new(
+                        Layer::Applications,
+                        Entity::host(&id),
+                        Entity::new("application", &id, name),
+                        "runs",
+                    ),
+                );
             }
         }
+        for l in &config.topology.links {
+            for endpoint in [&l.from, &l.to] {
+                g.node("inventory", l.layer, &Entity::host(endpoint));
+            }
+            g.links.push(l.clone());
+        }
+        for (source, m) in tagged(&infra.machines, &infra.sources, "machines") {
+            let host = Entity::host(&m.name).state(if m.up { Health::Up } else { Health::Down });
+            g.node(source, Layer::Physical, &host);
+            // The scrape target may be a proxy. It is not proof of a NIC.
+        }
+        for (source, n) in tagged(&infra.nodes, &infra.sources, "nodes") {
+            let id = g.node(
+                source,
+                Layer::Compute,
+                &Entity::host(&n.name).state(if n.ready { Health::Up } else { Health::Down }),
+            );
+            if let Some(d) = g.devices.get_mut(&id) {
+                if d.role.is_none() && !n.roles.is_empty() {
+                    d.role = Some(n.roles.join(", "));
+                }
+            }
+        }
+        for w in infra.workloads.ready().into_iter().flatten() {
+            let item = Entity::new(w.kind.as_str(), &w.scope, &w.name).state(w.health());
+            g.node(&w.source, Layer::Compute, &item);
+        }
+        g.sources
+            .extend(infra.sources.into_iter().filter(|s| s.part != "jobs"));
+        for service in services {
+            let item = Entity::new("registered", "", &service.name);
+            if let Some(location) = service.runs_on.as_ref() {
+                let from = if let Some(d) = g.devices.get_mut(location) {
+                    if !d.runs.contains(&service.name) {
+                        d.runs.push(service.name.clone());
+                    }
+                    Entity::host(location)
+                } else {
+                    Entity::new("location", "", location)
+                };
+                g.edge(
+                    &service.id,
+                    Relation::new(Layer::Applications, from, item.clone(), "runs"),
+                );
+            }
+            if let Some(target) = service.url.as_deref().and_then(endpoint) {
+                g.edge(
+                    &service.id,
+                    Relation::new(Layer::Applications, item, target, "endpoint"),
+                );
+            }
+        }
+        g
     }
-    Topology {
-        devices: devices.into_values().collect(),
-        links: config.topology.links.clone(),
-        sources: infra
-            .sources
-            .into_iter()
-            .filter(|s| matches!(s.part.as_str(), "nodes" | "machines"))
-            .collect(),
+
+    fn application(&mut self, app: &App) {
+        let item = Entity::new("application", &app.category, &app.name).state(app.health);
+        if let Some(target) = endpoint(&app.url) {
+            self.edge(
+                "apps",
+                Relation::new(Layer::Applications, item, target, "endpoint"),
+            );
+        } else {
+            self.node("apps", Layer::Applications, &item);
+        }
     }
+
+    fn interface(&mut self, host: &str, i: &InterfaceAddress) {
+        if !i.valid() {
+            return;
+        }
+        let nic = Entity::new("interface", host, &i.name);
+        let ip = address(i.address);
+        self.edge(
+            "pool",
+            Relation::new(
+                Layer::Physical,
+                Entity::host(host),
+                nic.clone(),
+                "interface",
+            ),
+        );
+        self.edge("pool", Relation::new(Layer::Logical, nic, ip.clone(), "IP"));
+        let prefix = i.prefix;
+        let network = match i.address {
+            IpAddr::V4(v) => IpAddr::V4(Ipv4Addr::from(
+                u32::from(v) & u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0),
+            )),
+            IpAddr::V6(v) => IpAddr::V6(Ipv6Addr::from(
+                u128::from(v) & u128::MAX.checked_shl(u32::from(128 - prefix)).unwrap_or(0),
+            )),
+        };
+        self.edge(
+            "pool",
+            Relation::new(
+                Layer::Logical,
+                Entity::new("subnet", "", format!("{network}/{prefix}")),
+                ip,
+                "CIDR",
+            ),
+        );
+    }
+
+    fn storage(&mut self, data: Storage) {
+        for (s, d) in tagged(&data.disks, &data.sources, "disks") {
+            self.edge(
+                s,
+                Relation::new(
+                    Layer::Storage,
+                    Entity::host(&d.machine),
+                    Entity::new("disk", &d.machine, &d.device).state(d.health()),
+                    "disk",
+                ),
+            );
+        }
+        for (s, p) in tagged(&data.pools, &data.sources, "pools") {
+            self.edge(
+                s,
+                Relation::new(
+                    Layer::Storage,
+                    Entity::host(&p.machine),
+                    Entity::new("pool", &p.machine, &p.name).state(p.health()),
+                    "pool",
+                ),
+            );
+        }
+        for (s, fs) in tagged(&data.filesystems, &data.sources, "filesystems") {
+            self.edge(
+                s,
+                Relation::new(
+                    Layer::Storage,
+                    Entity::host(&fs.machine),
+                    Entity::new("filesystem", &fs.machine, &fs.mountpoint),
+                    &fs.fstype,
+                ),
+            );
+        }
+        for (s, c) in tagged(&data.claims, &data.sources, "claims") {
+            let claim = Entity::new("claim", &c.namespace, &c.name).state(c.health());
+            self.node(s, Layer::Storage, &claim);
+            if let Some(volume) = &c.volume {
+                self.edge(
+                    s,
+                    Relation::new(
+                        Layer::Storage,
+                        claim,
+                        Entity::new("volume", "", volume),
+                        "bound",
+                    ),
+                );
+            }
+        }
+        for (s, v) in tagged(&data.volumes, &data.sources, "volumes") {
+            let volume = Entity::new("volume", "", &v.name);
+            self.node(s, Layer::Storage, &volume);
+            if let (Some(ns), Some(claim)) = (&v.namespace, &v.claim) {
+                self.edge(
+                    s,
+                    Relation::new(
+                        Layer::Storage,
+                        Entity::new("claim", ns, claim),
+                        volume,
+                        "bound",
+                    ),
+                );
+            }
+        }
+        self.sources.extend(data.sources);
+    }
+
+    fn finish(self) -> Topology {
+        Topology {
+            devices: self.devices.into_values().collect(),
+            links: self.links,
+            sources: self.sources,
+        }
+    }
+}
+
+// Retain only a host, never user information, paths, query parameters or fragments.
+fn endpoint(url: &str) -> Option<Entity> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    if let Some(v6) = authority.strip_prefix('[') {
+        return Some(address(v6.split_once(']')?.0.parse().ok()?));
+    }
+    let host = authority.split(':').next()?.trim_end_matches('.');
+    if host.is_empty() || host.contains(['\\', ' ']) {
+        return None;
+    }
+    Some(host.parse().map_or_else(|_| hostname(host), address))
 }
 
 #[cfg(test)]
@@ -131,7 +593,7 @@ mod tests {
                 section: Section::Failed("offline".into()),
             }],
         };
-        let mut map = assemble(&config, &[], infra);
+        let mut map = Graph::base(&config, &[], infra).finish();
         assert_eq!(map.sources[0].section.error(), Some("offline"));
         assert_eq!(map.devices.len(), 3);
         assert_eq!(map.devices[0].health, Health::Unknown);
