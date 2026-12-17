@@ -87,7 +87,31 @@ Not promises; the order the work makes sense in. What has shipped is in
    opening a conversation and a deck.
 7. **Native clients** (desktop, Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract.
-8. **Updates, further.** Applying a machine's security packages through
+8. **paapeOS on Samsung TVs** (Tizen), under study. One app installed
+   once, from which the household opens everything it watches:
+   - **Its own media plays inside the app.** Libraries, what is being
+     watched, requests and photos come from the services paapeOS already
+     reads (Plex first, then Jellyfin and Immich), and play with the TV's
+     own decoder.
+   - **New services appear without installing again.** The app draws the
+     block contract the server sends, so it changes when the server does.
+   - **Streaming services that only exist as TV apps** open in their own
+     app, from paapeOS, when the TV allows it.
+   - **Rust compiled to WebAssembly**, the way a TV app can be written in
+     Rust: the platform asks for a web package, so a manifest, one page
+     and the generated glue around the module stay as small as they can
+     be. Packing, signing and installing are the `paapeos` command's work.
+   - It signs in with the short code or QR code of
+     [ADR 12](adr/0012-remembered-devices.md), and is driven by the remote
+     control alone.
+
+   A prototype decides it, on a real TV: the module runs and draws fast
+   enough; the player opens a large HEVC file and changes audio and
+   subtitles; another app opens from it; it reaches the server over a
+   certificate the TV accepts; and how long an installation made in
+   developer mode lasts. The Android TV client shares everything but the
+   player and the packaging.
+9. **Updates, further.** Applying a machine's security packages through
    its agent (one machine at a time, never two control planes together,
    draining first), a snapshot adapter (CSI volume snapshots) so stateful
    items can be updated alone, the agent reporting its packages
