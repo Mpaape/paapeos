@@ -9,6 +9,7 @@ pub mod firefly;
 pub mod forgejo;
 pub mod gatus;
 pub mod http;
+pub mod kavita;
 pub mod kubernetes;
 pub mod kubernetes_jobs;
 pub mod legacy;

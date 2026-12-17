@@ -12,6 +12,7 @@ use crate::firefly::Firefly;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
 use crate::http::{self, HttpSettings};
+use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
@@ -25,8 +26,8 @@ use paapeos_core::config::ServiceEntry;
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, FinanceProvider, FitnessProvider, MachineProvider, MediaProvider,
-    ModelProvider, Providers, RequestProvider, VaultProvider, VolumeProvider, WantedProvider,
-    WorkloadControl,
+    ModelProvider, Providers, ReadingProvider, RequestProvider, VaultProvider, VolumeProvider,
+    WantedProvider, WorkloadControl,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -78,6 +79,8 @@ pub struct Plug {
     pub finance: Option<Arc<dyn FinanceProvider>>,
     /// Body weight and workouts of a training log.
     pub fitness: Option<Arc<dyn FitnessProvider>>,
+    /// Titles in progress and libraries of a reading server.
+    pub reading: Option<Arc<dyn ReadingProvider>>,
 }
 
 impl Plug {
@@ -98,6 +101,7 @@ impl Plug {
             (Capability::Requests, self.requests.is_some()),
             (Capability::Finance, self.finance.is_some()),
             (Capability::Fitness, self.fitness.is_some()),
+            (Capability::Reading, self.reading.is_some()),
         ];
         present
             .into_iter()
@@ -270,6 +274,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: wger,
+    },
+    Adapter {
+        name: "kavita",
+        summary: "Titles in progress and libraries of a Kavita reading server",
+        capabilities: &[Capability::Reading],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: kavita,
     },
     Adapter {
         name: "web",
@@ -538,6 +551,18 @@ fn wger(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn kavita(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        reading: Some(Arc::new(Kavita::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -702,6 +727,7 @@ fn plug_in(providers: &mut Providers, plug: Plug) -> Result<(), String> {
     providers.requests.extend(plug.requests);
     providers.finance.extend(plug.finance);
     providers.fitness.extend(plug.fitness);
+    providers.reading.extend(plug.reading);
     Ok(())
 }
 
@@ -848,6 +874,15 @@ mod tests {
         let (providers, services) = built(raw).expect("builds");
         assert_eq!(providers.fitness.len(), 1);
         assert_eq!(services[0].capabilities, vec![Capability::Fitness]);
+        assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_reading_server_feeds_no_module() {
+        let raw = "[[services]]\nid = \"books\"\nadapter = \"kavita\"\nurl = \"http://192.0.2.42:5000\"\ntoken_file = \"/run/secrets/kavita\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.reading.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Reading]);
         assert!(services[0].modules.is_empty());
     }
 }
