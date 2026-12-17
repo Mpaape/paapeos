@@ -323,6 +323,8 @@ fn program_name(approver: &str, pending: &Pending, name: Option<&str>) -> String
     if pending.kind != SessionKind::Device {
         return approver.to_string();
     }
+    // A program approving another acts for the same person.
+    let approver = paapeos_core::credentials::holder(approver);
     match name.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("{approver}/{name}"),
         None => format!(

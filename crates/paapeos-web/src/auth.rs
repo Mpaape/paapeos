@@ -804,7 +804,11 @@ impl Auth {
             let trusted = match &self.sso {
                 // A token given the same name later: the name now means
                 // the token's holder, so the session cannot keep it.
-                Some(_) if self.is_token_name(&record.principal.name) => {
+                Some(_)
+                    if self.is_token_name(paapeos_core::credentials::holder(
+                        &record.principal.name,
+                    )) =>
+                {
                     Err("an API token now has the same name".to_string())
                 }
                 Some(sso) => sso.still_trusted(&record.origin, now),
@@ -821,11 +825,13 @@ impl Auth {
                 )),
             };
         }
-        let name = &record.principal.name;
+        // A program approved from another device acts as
+        // `<approver>/<program>`: it lives as long as its approver's token.
+        let name = paapeos_core::credentials::holder(&record.principal.name);
         let Some(token) = self
             .tokens
             .iter()
-            .find(|token| &token.principal.name == name)
+            .find(|token| token.principal.name == name)
         else {
             return Err(format!(
                 "the token \"{name}\" is no longer in the configuration: its sessions are ended"
@@ -844,7 +850,7 @@ impl Auth {
             ));
         }
         Ok(Principal {
-            name: token.principal.name.clone(),
+            name: record.principal.name.clone(),
             role: record.principal.role.min(token.principal.role),
         })
     }

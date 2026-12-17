@@ -497,7 +497,9 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
     result.unwrap();
     assert_eq!(decided, 200);
     assert!(printed.contains(&format!("{url}/device")), "{printed}");
-    assert!(printed.contains("laptop (viewer)"), "{printed}");
+    // The program acts as an actor of its own, under its approver (ADR 22).
+    assert!(printed.contains("as laptop/program-"), "{printed}");
+    assert!(printed.contains(" (viewer)"), "{printed}");
     let file = UserConfig::load(&config).unwrap();
     assert_eq!(file.url.as_deref(), Some(url.as_str()));
     let credential = file.token.expect("the credential is saved");
@@ -513,16 +515,20 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    // With the file alone, commands act as the approver, with the role
-    // granted.
+    // With the file alone, commands act as a program of the approver's,
+    // an actor of its own (ADR 22), with the role granted.
     let me: Value =
         serde_json::from_str(&run(&["whoami", "--json"], &config).await.unwrap()).unwrap();
-    assert_eq!(
-        (me["name"].as_str(), me["role"].as_str()),
-        (Some("laptop"), Some("viewer"))
+    assert!(
+        me["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("laptop/program-")),
+        "{me}"
     );
+    assert_eq!(me["role"].as_str(), Some("viewer"));
     let list = run(&["sessions", "list"], &config).await.unwrap();
-    assert!(list.contains("laptop · viewer"), "{list}");
+    assert!(list.contains("laptop/program-"), "{list}");
+    assert!(list.contains(" · viewer"), "{list}");
     assert!(list.contains("in memory"), "{list}");
     let value: Value =
         serde_json::from_str(&run(&["sessions", "list", "--json"], &config).await.unwrap())

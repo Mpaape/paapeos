@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 pub mod apps;
+pub mod audit;
 pub mod comms;
 pub mod credentials;
 pub mod device_login;
@@ -711,8 +712,21 @@ impl Service {
 
     /// The last `limit` audited actions, newest first.
     pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
+        self.audit_query(&paapeos_core::model::AuditFilter::default(), limit)
+            .await
+    }
+
+    /// The newest `limit` events `filter` lets through, newest first
+    /// (see [`audit::query`]).
+    pub async fn audit_query(
+        &self,
+        filter: &paapeos_core::model::AuditFilter,
+        limit: usize,
+    ) -> Section<Vec<AuditEvent>> {
         section(
-            self.audit_log.as_ref().map(|audit| audit.recent(limit)),
+            self.audit_log
+                .as_ref()
+                .map(|log| audit::query(log.as_ref(), filter, limit)),
             self.limit,
         )
         .await
@@ -2133,7 +2147,16 @@ mod tests {
             event.outcome,
             AuditOutcome::Failed("kubernetes: HTTP 403".to_string())
         );
-        assert_eq!(store.recent(10).await.unwrap()[0], event);
+        // The log gives the event its id as it writes it.
+        let written = store.recent(10).await.unwrap().remove(0);
+        assert!(!written.id.is_empty());
+        assert_eq!(
+            AuditEvent {
+                id: String::new(),
+                ..written
+            },
+            event
+        );
     }
 
     #[tokio::test]

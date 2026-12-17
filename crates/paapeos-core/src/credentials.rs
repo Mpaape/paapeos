@@ -57,7 +57,12 @@ pub enum ActorKind {
 
 impl ActorKind {
     /// The kinds an issued credential may have.
-    pub const PROGRAMS: [ActorKind; 3] = [ActorKind::Agent, ActorKind::Client, ActorKind::App];
+    pub const PROGRAMS: [ActorKind; 4] = [
+        ActorKind::Agent,
+        ActorKind::Client,
+        ActorKind::Machine,
+        ActorKind::App,
+    ];
 
     /// The kind as one word.
     #[must_use]
@@ -87,7 +92,9 @@ impl ActorKind {
     }
 
     /// Whether an issued credential may have this kind: an agent, a
-    /// client or an app.
+    /// client, a machine or an app. A credential of kind `machine` is a
+    /// program on a machine (a backup job, a monitor) with a role of a
+    /// person; a machine of the pool joins with its own enrolment instead.
     #[must_use]
     pub fn for_programs(self) -> bool {
         Self::PROGRAMS.contains(&self)
@@ -118,6 +125,21 @@ pub fn valid_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The person a name acts for: the name itself, or what comes before the
+/// first `/` of a program approved from another device
+/// (`<approver>/<program>`, ADR 22).
+///
+/// ```
+/// use paapeos_core::credentials::holder;
+///
+/// assert_eq!(holder("phone"), "phone");
+/// assert_eq!(holder("phone/hermes"), "phone");
+/// ```
+#[must_use]
+pub fn holder(name: &str) -> &str {
+    name.split_once('/').map_or(name, |(holder, _)| holder)
 }
 
 /// What paapeOS keeps about one issued credential. Never the token: only

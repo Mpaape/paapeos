@@ -187,8 +187,11 @@ async fn main() -> anyhow::Result<()> {
 
     let listen = server.listen.clone();
     let limit = Duration::from_secs(http.timeout_seconds.max(1) + 1);
-    let stores = paapeos_store::open(&state_settings)
+    let mut stores = paapeos_store::open(&state_settings)
         .map_err(|error| anyhow::anyhow!("[state]: {error}"))?;
+    // Every event says which front end it came through, and the caller's
+    // reason (ADR 22).
+    stores.audit = paapeos_app::audit::stamped(stores.audit);
     if !stores.persistent {
         tracing::warn!(
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
