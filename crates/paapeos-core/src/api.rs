@@ -137,6 +137,10 @@ pub struct Network {
     /// it can work; empty when none is configured.
     #[serde(default)]
     pub access: Vec<crate::network::AccessView>,
+    /// Every firewall, with what it leaves open to the outside; empty when
+    /// none is configured.
+    #[serde(default)]
+    pub firewalls: Vec<crate::network::FirewallView>,
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.

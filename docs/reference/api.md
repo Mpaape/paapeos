@@ -53,6 +53,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
 | `GET` | `/monitoring` | page | read | Firing alerts and health checks |
 | `GET` | `/ml` | page | read | Models served and published |
@@ -181,6 +182,7 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/api/v1/network/filters/{id}` | api | read | One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases |
+| `GET` | `/api/v1/network/firewalls/{id}` | api | read | One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates |
 | `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
 | `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
 | `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |

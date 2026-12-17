@@ -124,6 +124,46 @@ impl AccessPath for Mesh {
     }
 }
 
+/// A firewall in memory, for these tests only.
+struct Edge;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::network::Firewall for Edge {
+    async fn zones(&self) -> ProviderResult<Vec<paapeos_core::network::firewall::Zone>> {
+        Ok(vec![paapeos_core::network::firewall::Zone {
+            id: "wan".into(),
+            name: "WAN".into(),
+            outside: true,
+        }])
+    }
+    async fn rules(&self) -> ProviderResult<Vec<paapeos_core::network::firewall::FirewallRule>> {
+        Ok(Vec::new())
+    }
+    async fn forwards(&self) -> ProviderResult<Vec<paapeos_core::network::firewall::PortForward>> {
+        Ok(vec![paapeos_core::network::firewall::PortForward {
+            id: "f1".into(),
+            enabled: true,
+            zone: "wan".into(),
+            protocol: "tcp".into(),
+            source: "any".into(),
+            port: "443".into(),
+            target: "192.0.2.10".into(),
+            target_port: String::new(),
+            description: "web".into(),
+        }])
+    }
+    async fn certificates(
+        &self,
+    ) -> ProviderResult<Vec<paapeos_core::network::firewall::Certificate>> {
+        Ok(vec![paapeos_core::network::firewall::Certificate {
+            name: "Web GUI".into(),
+            subject: "fw.example.org".into(),
+            expires: paapeos_core::model::time::now_unix() + 86_400,
+            in_use: Some(true),
+        }])
+    }
+}
+
 struct Lab {
     router: Router,
     store: Arc<MemoryStore>,
@@ -153,6 +193,11 @@ fn lab_with(query_log: bool, remote_access: bool) -> Lab {
             "vpn",
             "Family mesh",
             Arc::new(Mesh) as Arc<dyn AccessPath>,
+        )],
+        firewalls: vec![Source::new(
+            "edge",
+            "Edge firewall",
+            Arc::new(Edge) as Arc<dyn paapeos_core::network::Firewall>,
         )],
         ..Providers::default()
     };
@@ -608,6 +653,65 @@ async fn the_network_screen_counts_devices_and_says_why_a_way_in_cannot_work() {
         &lab,
         "GET",
         "/api/v1/network/access/nope",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_firewall_is_shown_in_plain_words_and_never_changed() {
+    let lab = lab(false);
+    let (_, body) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/firewalls/edge",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await;
+    let view = json_of(&body);
+    assert_eq!(view["exposure"]["data"][0]["to"], "192.0.2.10");
+    assert_eq!(view["leases"]["state"], "not_configured");
+    let (_, screen) = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/network",
+        Some(OPERATOR),
+        &Value::Null,
+    )
+    .await;
+    assert!(screen.contains("Edge firewall"), "{screen}");
+    let (status, place) = call(
+        &lab,
+        "POST",
+        "/api/v1/ui/open",
+        Some(OPERATOR),
+        &json!({ "kind": "network_firewall", "source": "edge" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        place.contains("Anyone on the internet can reach 192.0.2.10 on TCP port 443, through WAN."),
+        "{place}"
+    );
+    assert!(place.contains("does not change it"));
+    assert!(place.contains("ends soon"));
+    assert!(
+        !place.contains("\"command\""),
+        "no button or form on a firewall: {place}"
+    );
+    let (_, context) = call(&lab, "GET", "/context.md", Some(VIEWER), &Value::Null).await;
+    assert!(
+        context.contains("open to the outside on WAN: tcp 443 from any to 192.0.2.10"),
+        "{context}"
+    );
+    assert!(context.contains("certificate Web GUI (fw.example.org) ends"));
+    let (status, _) = call(
+        &lab,
+        "GET",
+        "/api/v1/network/firewalls/nope",
         Some(VIEWER),
         &Value::Null,
     )

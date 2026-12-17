@@ -497,6 +497,12 @@ pub enum Target {
         /// The service id.
         source: String,
     },
+    /// One firewall, read only: what is open to the outside, its rules,
+    /// forwards, leases and certificates (ADR 28).
+    NetworkFirewall {
+        /// The service id.
+        source: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

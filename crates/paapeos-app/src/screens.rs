@@ -1856,6 +1856,7 @@ mod tests {
                         ingresses: Section::NotConfigured,
                         filters: Vec::new(),
                         access: Vec::new(),
+                        firewalls: Vec::new(),
                     },
                 ),
                 infra(
@@ -2229,6 +2230,7 @@ mod tests {
                     ingresses: Section::Failed("kubernetes: HTTP 403".into()),
                     filters: Vec::new(),
                     access: Vec::new(),
+                    firewalls: Vec::new(),
                 },
             )
         });

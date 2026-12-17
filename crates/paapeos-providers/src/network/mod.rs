@@ -5,6 +5,7 @@
 
 pub mod adguard;
 pub mod headscale;
+pub mod opnsense;
 pub mod pihole;
 pub mod wg_easy;
 

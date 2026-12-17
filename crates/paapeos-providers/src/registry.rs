@@ -20,7 +20,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::seerr::Seerr;
 use crate::vaultwarden::Vaultwarden;
 use paapeos_core::config::ServiceEntry;
-use paapeos_core::network::{AccessPath, DnsFilter, Source};
+use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
     DownloadProvider, MachineProvider, MediaProvider, ModelProvider, Providers, RequestProvider,
@@ -76,6 +76,8 @@ pub struct Plug {
     pub filter: Option<Arc<dyn DnsFilter>>,
     /// A way into the lab from outside.
     pub access: Option<Arc<dyn AccessPath>>,
+    /// A firewall, read only.
+    pub firewall: Option<Arc<dyn Firewall>>,
 }
 
 impl Plug {
@@ -96,6 +98,7 @@ impl Plug {
             (Capability::Requests, self.requests.is_some()),
             (Capability::DnsFilter, self.filter.is_some()),
             (Capability::Access, self.access.is_some()),
+            (Capability::Firewall, self.firewall.is_some()),
         ];
         present
             .into_iter()
@@ -286,6 +289,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &["username", "endpoint"],
         token: TokenUse::Required,
         build: wg_easy,
+    },
+    Adapter {
+        name: "opnsense",
+        summary: "Zones, rules, port forwards, what is open to the outside, DHCP leases and certificates of an OPNsense firewall; read only",
+        capabilities: &[Capability::Firewall],
+        needs_url: true,
+        options: &["outside"],
+        token: TokenUse::Required,
+        build: opnsense,
     },
     Adapter {
         name: "web",
@@ -601,6 +613,22 @@ fn wg_easy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn opnsense(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let outside = entry
+        .strings("outside")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| vec!["wan".to_string()]);
+    Ok(Plug {
+        firewall: Some(Arc::new(crate::network::opnsense::OpnSense::new(
+            cx.client.clone(),
+            url(entry),
+            required_token(entry)?,
+            outside,
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -717,6 +745,13 @@ pub fn build(
         }
         let mut plug = (adapter.build)(entry, &cx).map_err(&fail)?;
         let capabilities = plug.capabilities();
+        if let Some(firewall) = plug.firewall.take() {
+            providers.firewalls.push(Source::new(
+                entry.id.clone(),
+                entry.display_name(),
+                firewall,
+            ));
+        }
         if let Some(access) = plug.access.take() {
             providers
                 .access

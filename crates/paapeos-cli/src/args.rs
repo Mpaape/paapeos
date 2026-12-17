@@ -661,6 +661,12 @@ pub enum NetCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// One firewall, read only: what is open to the outside, then its
+    /// certificates, rules and port forwards.
+    Firewall {
+        /// The service id.
+        id: String,
+    },
     /// One way into the lab from outside: its devices and whether it can
     /// work from outside, with why not.
     Access {
@@ -705,9 +711,10 @@ impl NetCommand {
     #[must_use]
     pub fn yes(&self) -> bool {
         match self {
-            NetCommand::Filter { .. } | NetCommand::Queries { .. } | NetCommand::Access { .. } => {
-                false
-            }
+            NetCommand::Filter { .. }
+            | NetCommand::Queries { .. }
+            | NetCommand::Access { .. }
+            | NetCommand::Firewall { .. } => false,
             NetCommand::Enrol { yes, .. } | NetCommand::Revoke { yes, .. } => *yes,
             NetCommand::Pause { yes, .. }
             | NetCommand::Resume { yes, .. }

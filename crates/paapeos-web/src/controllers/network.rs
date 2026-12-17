@@ -29,6 +29,14 @@ pub(crate) async fn filter(State(state): State<Shared>, Path(id): Path<String>) 
     }
 }
 
+/// `GET /api/v1/network/firewalls/{id}`.
+pub(crate) async fn firewall(State(state): State<Shared>, Path(id): Path<String>) -> Response {
+    match state.service.network_firewall(&id).await {
+        Some(view) => Json(view).into_response(),
+        None => error(StatusCode::NOT_FOUND, "no firewall has that id"),
+    }
+}
+
 /// `GET /api/v1/network/access/{id}`.
 pub(crate) async fn access(State(state): State<Shared>, Path(id): Path<String>) -> Response {
     match state.service.network_access(&id).await {

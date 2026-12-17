@@ -915,6 +915,7 @@ impl Service {
             ingresses,
             filters: self.filter_views().await,
             access: self.access_views().await,
+            firewalls: self.firewall_views().await,
         }
     }
 
@@ -1131,6 +1132,13 @@ impl Service {
                 let may_act = self.may_act_on_network(tx.caller);
                 let mut blocks =
                     screens::network::services(tx, &data.filters, &data.access, may_act);
+                let alone = blocks.is_empty();
+                blocks.extend(screens::network::firewall::blocks(
+                    tx,
+                    &data.firewalls,
+                    paapeos_core::model::time::now_unix(),
+                    alone,
+                ));
                 blocks.append(&mut screen.blocks);
                 screen.blocks = blocks;
                 screen

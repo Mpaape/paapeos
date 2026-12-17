@@ -18,9 +18,10 @@ use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::network::access::{probe, valid_device, valid_peer};
 use paapeos_core::network::action::{PAUSE_MAX_MINUTES, PAUSE_MIN_MINUTES};
 use paapeos_core::network::address::{normal_name, valid_name};
+use paapeos_core::network::firewall::exposure;
 use paapeos_core::network::{
     find, AccessPath, AccessView, ActionAnswer, ActionRequest, DnsFilter, Enrolment, FilterDetail,
-    FilterView, ListKind, LocalRecord, NetworkAction, QueryEntry, Source,
+    FilterView, FirewallView, ListKind, LocalRecord, NetworkAction, QueryEntry, Source,
 };
 use paapeos_core::ports::ProviderResult;
 use paapeos_core::Section;
@@ -121,6 +122,75 @@ impl Service {
             .await
             .into_iter()
             .find(|view| view.id == wanted)
+    }
+
+    /// Every firewall: what it leaves open to the outside, its zones,
+    /// rules, port forwards, leases and certificates. Read only.
+    pub(crate) async fn firewall_views(&self) -> Vec<FirewallView> {
+        join_all(self.providers.firewalls.iter().map(|source| async move {
+            let port = &source.port;
+            let (zones, rules, forwards, leases, certificates) = tokio::join!(
+                section(Some(port.zones()), self.limit),
+                section(Some(port.rules()), self.limit),
+                section(Some(port.forwards()), self.limit),
+                section(Some(port.leases()), self.limit),
+                section(Some(port.certificates()), self.limit),
+            );
+            let exposure = match (&zones, &rules) {
+                (Section::Ready(zones), Section::Ready(rules)) => {
+                    let none = Vec::new();
+                    let forwards = forwards.ready().unwrap_or(&none);
+                    Section::Ready(exposure(zones, rules, forwards))
+                }
+                (Section::Failed(error), _) | (_, Section::Failed(error)) => {
+                    Section::Failed(error.clone())
+                }
+                _ => Section::NotConfigured,
+            };
+            let certificates = match certificates {
+                Section::Ready(mut list) => {
+                    list.sort_by_key(|certificate| certificate.expires);
+                    Section::Ready(list)
+                }
+                other => other,
+            };
+            FirewallView {
+                id: source.id.clone(),
+                name: source.name.clone(),
+                exposure,
+                zones,
+                rules,
+                forwards,
+                leases,
+                certificates,
+            }
+        }))
+        .await
+    }
+
+    /// One firewall; `None` when none has the id `id`.
+    pub async fn network_firewall(&self, id: &str) -> Option<FirewallView> {
+        let wanted = find(&self.providers.firewalls, id)?.id.clone();
+        self.network()
+            .await
+            .firewalls
+            .into_iter()
+            .find(|view| view.id == wanted)
+    }
+
+    /// The place of one firewall, as a screen; `None` when none has the id
+    /// `id`.
+    pub async fn network_firewall_screen(
+        &self,
+        id: &str,
+        tx: &crate::screens::Texts<'_>,
+    ) -> Option<paapeos_core::presentation::ui::Screen> {
+        let view = self.network_firewall(id).await?;
+        Some(crate::screens::network::firewall::place(
+            tx,
+            &view,
+            time::now_unix(),
+        ))
     }
 
     /// Whether the owner lets operators enrol devices.

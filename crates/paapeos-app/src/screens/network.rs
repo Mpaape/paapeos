@@ -3,6 +3,7 @@
 //! source, and the details of a source on demand, as a place of its own.
 
 pub mod access;
+pub mod firewall;
 
 use super::Texts;
 use paapeos_core::model::{Health, Module};
@@ -193,7 +194,7 @@ pub fn filters(tx: &Texts, filters: &[FilterView], may_act: bool) -> Vec<Block> 
     ]
 }
 
-fn map<T>(data: &Section<T>, ready: impl FnOnce(&T) -> Block) -> Section<Block> {
+pub(super) fn map<T>(data: &Section<T>, ready: impl FnOnce(&T) -> Block) -> Section<Block> {
     match data {
         Section::Ready(value) => Section::Ready(ready(value)),
         Section::NotConfigured => Section::NotConfigured,

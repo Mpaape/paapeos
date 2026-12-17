@@ -1388,6 +1388,8 @@ pub struct Providers {
     pub filters: Vec<crate::network::Source<dyn crate::network::DnsFilter>>,
     /// Every way into the lab from outside, in configuration order.
     pub access: Vec<crate::network::Source<dyn crate::network::AccessPath>>,
+    /// Every firewall, in configuration order. Read only.
+    pub firewalls: Vec<crate::network::Source<dyn crate::network::Firewall>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

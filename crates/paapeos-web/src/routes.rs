@@ -159,6 +159,9 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::NetworkAccess { source } => {
             service_id(source).then(|| format!("/network/access/{source}"))
         }
+        Target::NetworkFirewall { source } => {
+            service_id(source).then(|| format!("/network/firewalls/{source}"))
+        }
         _ => None,
     }
 }
@@ -248,6 +251,13 @@ pub fn catalog() -> Vec<Route> {
             Page,
             "One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators",
             || get(pages::network_filter),
+        ),
+        route(
+            "GET",
+            "/network/firewalls/{id}",
+            Page,
+            "One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases",
+            || get(pages::network_firewall),
         ),
         route(
             "GET",
@@ -845,6 +855,13 @@ pub fn catalog() -> Vec<Route> {
             Api,
             "One DNS filter in detail: state, counts, top blocked names, local records, allow and block lists, DHCP leases",
             || get(network::filter),
+        ),
+        route(
+            "GET",
+            "/api/v1/network/firewalls/{id}",
+            Api,
+            "One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates",
+            || get(network::firewall),
         ),
         route(
             "GET",

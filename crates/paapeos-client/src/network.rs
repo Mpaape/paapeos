@@ -3,7 +3,9 @@
 
 use crate::apps::encode;
 use crate::{Client, ClientError};
-use paapeos_core::network::{AccessView, ActionAnswer, ActionRequest, FilterDetail, QueryEntry};
+use paapeos_core::network::{
+    AccessView, ActionAnswer, ActionRequest, FilterDetail, FirewallView, QueryEntry,
+};
 use reqwest::Method;
 use serde::Deserialize;
 
@@ -29,6 +31,16 @@ impl Client {
     /// Any [`ClientError`]; [`ClientError::NotFound`] for an unknown id.
     pub async fn network_filter(&self, id: &str) -> Result<FilterDetail, ClientError> {
         self.get(&format!("api/v1/network/filters/{}", encode(id)))
+            .await
+    }
+
+    /// `GET /api/v1/network/firewalls/{id}`: one firewall, read only.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::NotFound`] for an unknown id.
+    pub async fn network_firewall(&self, id: &str) -> Result<FirewallView, ClientError> {
+        self.get(&format!("api/v1/network/firewalls/{}", encode(id)))
             .await
     }
 

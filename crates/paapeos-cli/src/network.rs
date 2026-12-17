@@ -44,6 +44,7 @@ pub(crate) async fn run(
     let action = match command {
         NetCommand::Filter { id } => return filter(client, id, ctx).await,
         NetCommand::Access { id } => return access(client, id, ctx).await,
+        NetCommand::Firewall { id } => return firewall(client, id, ctx).await,
         NetCommand::Enrol { source, device, .. } => NetworkAction::EnrolDevice {
             source: source.clone(),
             device: device.clone(),
@@ -213,6 +214,81 @@ fn issues(issues: &[paapeos_core::network::access::ProbeIssue]) -> String {
         })
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// `paapeos net firewall ID`: what is open to the outside first.
+async fn firewall(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let view = client.network_firewall(id).await?;
+    if ctx.json {
+        return ctx.json_value(&json_of(&view));
+    }
+    let open = table(
+        ctx,
+        "cli.net.open",
+        &[
+            "cli.net.zone",
+            "cli.net.protocol",
+            "cli.net.port",
+            "cli.net.from",
+            "cli.net.to",
+            "cli.net.description",
+        ],
+        rows(ctx, &view.exposure, |opening| {
+            vec![
+                Cell::text(clean(&opening.zone)),
+                Cell::text(clean(&opening.protocol)),
+                Cell::text(clean(&opening.port)),
+                Cell::text(clean(&opening.from)),
+                Cell::text(clean(&opening.to)),
+                Cell::text(clean(&opening.description)),
+            ]
+        }),
+    );
+    let certificates = table(
+        ctx,
+        "cli.net.certificates",
+        &["cli.net.name", "cli.net.subject", "cli.net.expires"],
+        rows(ctx, &view.certificates, |certificate| {
+            vec![
+                Cell::text(clean(&certificate.name)),
+                Cell::text(clean(&certificate.subject)),
+                Cell::text(time::rfc3339(certificate.expires)),
+            ]
+        }),
+    );
+    let rules = table(
+        ctx,
+        "cli.net.firewall_rules",
+        &[
+            "cli.net.description",
+            "cli.net.list",
+            "cli.net.zone",
+            "cli.net.protocol",
+            "cli.net.from",
+            "cli.net.to",
+            "cli.net.port",
+        ],
+        rows(ctx, &view.rules, |rule| {
+            vec![
+                Cell::text(clean(&rule.description)),
+                Cell::text(if rule.enabled {
+                    format!("{:?}", rule.action).to_lowercase()
+                } else {
+                    "off".to_string()
+                }),
+                Cell::text(clean(&rule.zones.join(","))),
+                Cell::text(clean(&rule.protocol)),
+                Cell::text(clean(&rule.source)),
+                Cell::text(clean(&rule.destination)),
+                Cell::text(clean(&rule.port)),
+            ]
+        }),
+    );
+    ctx.lines(&[
+        Line::of(clean(&view.name), Role::Strong),
+        Line::of(ctx.t("cli.net.read_only"), Role::Muted),
+    ])?;
+    draw(ctx, vec![open, certificates, rules])
 }
 
 /// `paapeos net access ID`: devices first, then whether it can work.

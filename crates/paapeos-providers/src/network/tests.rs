@@ -602,3 +602,132 @@ fn hosts_and_ports_are_read_from_urls_and_pairs() {
     );
     assert_eq!(host_and_port("192.0.2.1", 7), Some(("192.0.2.1".into(), 7)));
 }
+
+// OPNsense 26.7, as docs.opnsense.org/development/api describes its core API.
+fn opnsense_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
+    // "key:secret" in base64.
+    if seen.auth.as_deref() != Some("Basic a2V5OnNlY3JldA==") {
+        return (
+            StatusCode::UNAUTHORIZED,
+            json!({"status": 401, "message": "Authentication Failed"}),
+        );
+    }
+    if seen.method != "GET" {
+        return (StatusCode::METHOD_NOT_ALLOWED, Value::Null);
+    }
+    match seen.path.as_str() {
+        "/api/firewall/filter/get_interface_list" => (
+            StatusCode::OK,
+            json!({"floating": {"label": "Floating", "items": [{"value": "", "label": "Any"}]},
+                   "groups": {"label": "Groups", "items": []},
+                   "interfaces": {"label": "Interfaces", "items": [
+                       {"value": "wan", "label": "WAN", "type": "interface"},
+                       {"value": "lan", "label": "LAN", "type": "interface"}]}}),
+        ),
+        "/api/firewall/filter/search_rule" => (
+            StatusCode::OK,
+            json!({"total": 3, "rowCount": 3, "current": 1, "rows": [
+                {"uuid": "r1", "enabled": "1", "action": "pass", "interface": "wan", "direction": "in",
+                 "protocol": "TCP", "source_net": "any", "source_not": "0", "destination_net": "192.0.2.10",
+                 "destination_not": "0", "destination_port": "443", "description": "web"},
+                {"uuid": "r2", "enabled": "1", "action": "pass", "interface": "lan", "direction": "in",
+                 "protocol": "any", "source_net": "lan", "source_not": "0", "destination_net": "any",
+                 "destination_not": "0", "destination_port": "", "description": "LAN out"},
+                {"uuid": "r3", "enabled": "0", "action": "pass", "interface": "wan", "direction": "in",
+                 "protocol": "TCP", "source_net": "any", "destination_net": "192.0.2.11",
+                 "destination_port": "22", "description": "old ssh"}]}),
+        ),
+        "/api/firewall/d_nat/search_rule" => (
+            StatusCode::OK,
+            json!({"rows": [{"uuid": "f1", "disabled": "0", "interface": "wan", "protocol": "udp",
+                   "source.network": "any", "destination.port": "51820", "target": "192.0.2.61",
+                   "local-port": "51820", "descr": "WireGuard"}]}),
+        ),
+        "/api/kea/leases4/search" => (
+            StatusCode::OK,
+            json!({"total": 1, "rows": [{"address": "192.0.2.30", "hwaddr": "00:11:22:33:44:77",
+                   "hostname": "printer", "expire": 1_800_000_000u64, "state": 0}]}),
+        ),
+        "/api/trust/cert/search" => (
+            StatusCode::OK,
+            json!({"rows": [
+                {"descr": "Web GUI", "commonname": "fw.example.org", "valid_to": "1800000000", "in_use": "1"},
+                {"descr": "No dates", "commonname": "x"}]}),
+        ),
+        _ => (
+            StatusCode::NOT_FOUND,
+            json!({"errorMessage": "Endpoint not found"}),
+        ),
+    }
+}
+
+#[tokio::test]
+async fn opnsense_reads_rules_forwards_leases_and_certificates_and_says_what_is_open() {
+    use super::opnsense::OpnSense;
+    use paapeos_core::network::firewall::{exposure, RuleAction};
+    use paapeos_core::network::Firewall;
+    let (url, fake) = serve(opnsense_answer, &[]).await;
+    let file = password_file("opnsense", "");
+    std::fs::write(&file, "key=key\nsecret=secret\n").unwrap();
+    let firewall = OpnSense::new(reqwest::Client::new(), &url, file, vec!["wan".into()]);
+    let zones = firewall.zones().await.unwrap();
+    assert_eq!(zones.len(), 2, "the floating entry is not a zone");
+    assert!(zones[0].outside && !zones[1].outside);
+    let rules = firewall.rules().await.unwrap();
+    assert_eq!(rules[0].action, RuleAction::Pass);
+    assert!(!rules[2].enabled);
+    let forwards = firewall.forwards().await.unwrap();
+    assert_eq!(forwards[0].target_port, "51820");
+    let open = exposure(&zones, &rules, &forwards);
+    assert_eq!(
+        open.len(),
+        2,
+        "the forward and the web rule; not the LAN rule nor the old one"
+    );
+    assert_eq!(open[1].to, "192.0.2.10");
+    assert_eq!(
+        firewall.leases().await.unwrap()[0].host.as_deref(),
+        Some("printer")
+    );
+    let certificates = firewall.certificates().await.unwrap();
+    assert_eq!(
+        certificates.len(),
+        1,
+        "a certificate without dates is left out"
+    );
+    assert_eq!(certificates[0].expires, 1_800_000_000);
+    assert!(
+        fake.seen().iter().all(|seen| seen.method == "GET"),
+        "it only reads"
+    );
+}
+
+#[tokio::test]
+async fn an_older_opnsense_has_no_forwards_and_a_wrong_key_is_unauthorized() {
+    use super::opnsense::{credentials, OpnSense};
+    use paapeos_core::network::Firewall;
+    fn older(fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
+        if seen.path == "/api/firewall/d_nat/search_rule" {
+            return (StatusCode::NOT_FOUND, Value::Null);
+        }
+        opnsense_answer(fake, seen)
+    }
+    let (url, _) = serve(older, &[]).await;
+    let file = password_file("opnsense-old", "key:secret");
+    let firewall = OpnSense::new(reqwest::Client::new(), &url, file, vec!["wan".into()]);
+    assert!(matches!(
+        firewall.forwards().await,
+        Err(ProviderError::Unsupported(_))
+    ));
+    let wrong = OpnSense::new(
+        reqwest::Client::new(),
+        &url,
+        password_file("opnsense-wrong", "key:nope"),
+        Vec::new(),
+    );
+    assert!(matches!(
+        wrong.rules().await,
+        Err(ProviderError::Unauthorized(_))
+    ));
+    assert!(credentials("nothing here").is_err());
+}

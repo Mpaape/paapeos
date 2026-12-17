@@ -20,6 +20,7 @@ pub mod access;
 pub mod action;
 pub mod address;
 pub mod filter;
+pub mod firewall;
 
 pub use access::{AccessKind, AccessPath, AccessView, Enrolment, Peer, Probe};
 pub use action::{ActionAnswer, ActionRequest, NetworkAction};
@@ -27,6 +28,7 @@ pub use filter::{
     DnsFilter, FilterDetail, FilterStatus, FilterView, Lease, ListKind, LocalRecord, NameCount,
     NameRule, Protection, QueryEntry,
 };
+pub use firewall::{Firewall, FirewallView};
 
 use std::sync::Arc;
 
