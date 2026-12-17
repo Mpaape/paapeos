@@ -661,3 +661,34 @@ impl Comms {
         })
     }
 }
+
+impl crate::Service {
+    /// The outbox as a screen for the reader of `tx` (ADR 32), filtered by
+    /// `state` when given: subjects and the buttons that send again only
+    /// for an operator. A server without `[comms]` says how to turn it on.
+    ///
+    /// # Errors
+    ///
+    /// [`CommsRefusalKind::Invalid`] for an unknown state,
+    /// [`CommsError::Unavailable`] when the outbox cannot be read.
+    pub async fn outbox_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        state: Option<&str>,
+    ) -> Result<paapeos_core::presentation::ui::Screen, CommsError> {
+        let filter = state
+            .map(str::parse::<DeliveryState>)
+            .transpose()
+            .map_err(|error| refused(CommsRefusalKind::Invalid, error))?;
+        let operator = tx.caller.is_some_and(|caller| caller.role.may_act());
+        let list = match self.comms() {
+            Some(comms) => comms.outbox(tx.caller, state, None, 100).await?,
+            None => OutboxList {
+                enabled: false,
+                entries: Vec::new(),
+                next: None,
+            },
+        };
+        Ok(crate::screens::comms::outbox(tx, &list, filter, operator))
+    }
+}

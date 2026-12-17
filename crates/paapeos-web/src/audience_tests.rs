@@ -23,7 +23,12 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 53] = [
+const FOR_MEMBERS: [(&str, &str); 56] = [
+    // The places of a person's own conversation and decks, with their
+    // buttons (ADR 32): their use cases show each person only theirs.
+    ("GET", "/messages/{inbox}/thread"),
+    ("GET", "/study/decks/{deck}"),
+    ("GET", "/study/decks/{deck}/review"),
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),

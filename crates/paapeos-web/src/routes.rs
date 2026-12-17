@@ -250,8 +250,48 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::NetworkFirewall { source } => {
             service_id(source).then(|| format!("/network/firewalls/{source}"))
         }
+        Target::Conversation {
+            inbox,
+            conversation,
+        } => service_id(inbox).then(|| {
+            format!(
+                "/messages/{inbox}/thread?conversation={}",
+                query_value(conversation)
+            )
+        }),
+        Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
+        Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
+        Target::StudyReview {
+            deck,
+            card: Some(card),
+        } => Some(format!("/study/decks/{deck}/review?card={card}")),
+        Target::Outbox { state: None } => Some("/outbox".to_string()),
+        Target::Outbox { state: Some(state) } => {
+            Some(format!("/outbox?state={}", query_value(state)))
+        }
         _ => None,
     }
+}
+
+/// `text` as a value of a query string: every byte but the unreserved
+/// ones of RFC 3986 percent-encoded.
+///
+/// ```
+/// use paapeos_web::routes::query_value;
+///
+/// assert_eq!(query_value("!family:example.org"), "%21family%3Aexample.org");
+/// ```
+#[must_use]
+pub fn query_value(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Whether `id` can be a service's id: lowercase letters, digits and
@@ -553,6 +593,40 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One task of the pool: its attempts, how the scheduler saw each machine, its output",
             || get(pages::pool_task),
+        ),
+        route(
+            "GET",
+            "/messages/{inbox}/thread",
+            Page,
+            "One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32)",
+            || get(pages::conversation),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/study/decks/{deck}",
+            Page,
+            "One of the caller's study decks: what is due, add a card, remove it (ADR 32)",
+            || get(pages::study_deck),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/study/decks/{deck}/review",
+            Page,
+            "Review a deck one card at a time (?card= shows its answer and the grades)",
+            || get(pages::study_review),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/outbox",
+            Page,
+            "The outbox of communications (?state=): each delivery's state and why it failed; subjects and sending again for operators (ADR 32)",
+            || get(pages::outbox),
         ),
         route(
             "GET",
@@ -1231,6 +1305,13 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The channels of the communications layer: adapter, target (never a secret), and what their attempts did",
             || get(comms::channels),
+        ),
+        route(
+            "GET",
+            "/api/v1/comms/outbox/ui",
+            Api,
+            "The outbox as a screen of generic blocks (?state=), translated; subjects and sending again for operators",
+            || get(comms::outbox_ui),
         ),
         route(
             "GET",

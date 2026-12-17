@@ -343,6 +343,24 @@ impl Service {
     }
 }
 
+impl Service {
+    /// One conversation of `inbox` for the asker of `tx`, as a place with
+    /// its buttons (ADR 32).
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::thread`].
+    pub async fn conversation_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        inbox: &str,
+        conversation: &str,
+    ) -> Result<paapeos_core::presentation::ui::Screen, MessagesRefusal> {
+        let thread = self.thread(tx.asker, inbox, conversation).await?;
+        Ok(crate::screens::messages::conversation(tx, inbox, &thread))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

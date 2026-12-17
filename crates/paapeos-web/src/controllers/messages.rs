@@ -20,7 +20,7 @@ use paapeos_core::messages::{MessagesRefusal, MessagesRefusalKind, ReadRequest, 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
-fn status_of(kind: MessagesRefusalKind) -> StatusCode {
+pub(crate) fn status_of(kind: MessagesRefusalKind) -> StatusCode {
     match kind {
         MessagesRefusalKind::Anonymous => StatusCode::UNAUTHORIZED,
         MessagesRefusalKind::NotFound => StatusCode::NOT_FOUND,

@@ -148,9 +148,11 @@ impl Native {
     }
 
     /// An action on the caller's own things: any person's.
+    /// An action on the caller's own things: a member's too (ADR 31); the
+    /// use case decides whose things they are.
     fn own(id: &'static str, title: &'static str, description: &'static str) -> Native {
         Native {
-            role: Role::Viewer,
+            role: Role::Member,
             ..Native::operator(id, title, description)
         }
     }

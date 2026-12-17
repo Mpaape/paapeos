@@ -37,6 +37,9 @@ pub(crate) struct PageInput<'a> {
     pub kept: bool,
     /// Whether the machine pool is on (its forms are places to search).
     pub pool: bool,
+    /// Whether the outbox is a place to search: communications are on and
+    /// the person reads the lab (ADR 32).
+    pub outbox: bool,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
     /// The service registry, with health.
@@ -219,6 +222,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
         ("on_accent", "shell.pair.on_accent"),
         ("text_on_wallpaper", "shell.pair.text_on_wallpaper"),
         ("settings", "shell.settings"),
+        ("call_hint", "action.confirm_call_hint"),
+        ("call_yes", "action.confirm_call_yes"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
@@ -258,6 +263,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
     if input.pool {
         actions.push(json!({ "id": "place:enrolment_form", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
         actions.push(json!({ "id": "place:task_form", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
+    }
+    if input.outbox {
+        actions.push(json!({ "id": "place:outbox", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
     }
     let data = json!({
         "lang": input.lang.code(),

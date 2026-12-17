@@ -244,6 +244,64 @@ impl Service {
     }
 }
 
+impl Service {
+    /// The deck `deck` of the asker of `tx`, as a screen (ADR 32).
+    ///
+    /// # Errors
+    ///
+    /// A [`StudyRefusal`]: anonymous, not the asker's deck, or the store
+    /// failed.
+    pub async fn study_deck_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        deck: DeckId,
+    ) -> Result<paapeos_core::presentation::ui::Screen, StudyRefusal> {
+        let summary = self.deck_summary(tx.asker, deck).await?;
+        let cards = self.deck_cards(tx.asker, deck).await?;
+        Ok(crate::screens::study::deck(tx, &summary, &cards))
+    }
+
+    /// One step of reviewing `deck` for the asker of `tx`: the next due
+    /// card's front, or `card`'s answer and grades.
+    ///
+    /// # Errors
+    ///
+    /// A [`StudyRefusal`]: anonymous, not the asker's deck or card, or the
+    /// store failed.
+    pub async fn study_review_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        deck: DeckId,
+        card: Option<CardId>,
+    ) -> Result<paapeos_core::presentation::ui::Screen, StudyRefusal> {
+        let summary = self.deck_summary(tx.asker, deck).await?;
+        let screen = match card {
+            Some(card) => {
+                let cards = self.deck_cards(tx.asker, deck).await?;
+                let Some(found) = cards.iter().find(|candidate| candidate.id == card) else {
+                    return Err(refused(StudyRefusalKind::NotFound, "you have no such card"));
+                };
+                crate::screens::study::review(tx, &summary, Some(found), true)
+            }
+            None => {
+                let due = self.due_cards(tx.asker, deck).await?;
+                crate::screens::study::review(tx, &summary, due.first(), false)
+            }
+        };
+        Ok(screen)
+    }
+
+    /// The summary of one of the asker's decks.
+    async fn deck_summary(&self, asker: &Asker, deck: DeckId) -> Result<DeckSummary, StudyRefusal> {
+        self.study(asker)
+            .await?
+            .decks
+            .into_iter()
+            .find(|summary| summary.deck.id == deck)
+            .ok_or_else(|| refused(StudyRefusalKind::NotFound, "you have no such deck"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

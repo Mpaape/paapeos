@@ -205,6 +205,9 @@ pub(crate) async fn place_screen(
             },
         );
     }
+    if let Some(answer) = household_place(state, tx, target).await {
+        return Some(answer);
+    }
     let Some(pool) = state.pool() else {
         // Like a module's page: what is missing, not an error.
         let status = match target {
@@ -259,6 +262,165 @@ pub(crate) async fn studio_part(
         return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
     };
     place_page(&state, &caller, &cx, &Target::Studio { part }, false).await
+}
+
+/// A screen that says why a place could not be shown.
+fn refused_screen(title: String, message: String) -> Screen {
+    Screen {
+        module: Module::Apps,
+        title: title.clone(),
+        blocks: vec![paapeos_core::presentation::ui::Block::Notice {
+            title,
+            tone: paapeos_core::presentation::ui::Tone::Failed,
+            text: message,
+            detail: None,
+            code: None,
+        }],
+    }
+}
+
+/// The places of the household and of the outbox (ADR 32), each built for
+/// the asker of `tx` by its use case; `None` for any other place.
+async fn household_place(
+    state: &Shared,
+    tx: &paapeos_app::screens::Texts<'_>,
+    target: &Target,
+) -> Option<(StatusCode, Screen)> {
+    use paapeos_core::study::{CardId, DeckId};
+    let study_status = |kind: paapeos_core::study::StudyRefusalKind| match kind {
+        paapeos_core::study::StudyRefusalKind::Anonymous => StatusCode::UNAUTHORIZED,
+        paapeos_core::study::StudyRefusalKind::NotFound => StatusCode::NOT_FOUND,
+        paapeos_core::study::StudyRefusalKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    Some(match target {
+        Target::Conversation {
+            inbox,
+            conversation,
+        } => match state
+            .service
+            .conversation_screen(tx, inbox, conversation)
+            .await
+        {
+            Ok(screen) => (StatusCode::OK, screen),
+            Err(refused) => (
+                crate::controllers::messages::status_of(refused.kind),
+                refused_screen(tx.t("messages.title"), refused.message),
+            ),
+        },
+        Target::StudyDeck { deck } => {
+            match state.service.study_deck_screen(tx, DeckId(*deck)).await {
+                Ok(screen) => (StatusCode::OK, screen),
+                Err(refused) => (
+                    study_status(refused.kind),
+                    refused_screen(tx.t("study.title"), refused.message),
+                ),
+            }
+        }
+        Target::StudyReview { deck, card } => match state
+            .service
+            .study_review_screen(tx, DeckId(*deck), card.map(CardId))
+            .await
+        {
+            Ok(screen) => (StatusCode::OK, screen),
+            Err(refused) => (
+                study_status(refused.kind),
+                refused_screen(tx.t("study.title"), refused.message),
+            ),
+        },
+        Target::Outbox { state: filter } => {
+            match state.service.outbox_screen(tx, filter.as_deref()).await {
+                Ok(screen) => (StatusCode::OK, screen),
+                Err(error) => (
+                    StatusCode::BAD_REQUEST,
+                    refused_screen(tx.t("outbox.title"), error.to_string()),
+                ),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// `?conversation=` of a conversation's page.
+#[derive(serde::Deserialize)]
+pub(crate) struct ConversationQuery {
+    conversation: String,
+}
+
+/// `GET /messages/{inbox}/thread?conversation=`: one conversation of the
+/// caller's own inbox, with its buttons (ADR 32).
+pub(crate) async fn conversation(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(inbox): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<ConversationQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let target = Target::Conversation {
+        inbox,
+        conversation: query.conversation,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /study/decks/{deck}`: one of the caller's decks (ADR 32).
+pub(crate) async fn study_deck(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(deck): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Ok(deck) = deck.parse::<u64>() else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    place_page(&state, &caller, &cx, &Target::StudyDeck { deck }, false).await
+}
+
+/// `?card=` of a review's page.
+#[derive(serde::Deserialize)]
+pub(crate) struct ReviewQuery {
+    #[serde(default)]
+    card: Option<u64>,
+}
+
+/// `GET /study/decks/{deck}/review?card=`: one step of a review (ADR 32).
+pub(crate) async fn study_review(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(deck): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<ReviewQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Ok(deck) = deck.parse::<u64>() else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    let target = Target::StudyReview {
+        deck,
+        card: query.card,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `?state=` of the outbox's page.
+#[derive(serde::Deserialize)]
+pub(crate) struct OutboxQuery {
+    #[serde(default)]
+    state: Option<String>,
+}
+
+/// `GET /outbox?state=`: the outbox (ADR 32).
+pub(crate) async fn outbox(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<OutboxQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Services));
+    let target = Target::Outbox { state: query.state };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// `GET /pool/tasks/{id}`: one task of the pool.

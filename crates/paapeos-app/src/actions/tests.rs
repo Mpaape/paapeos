@@ -197,6 +197,8 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
         Command::Call {
             action: RESTART.into(),
             arguments: Map::new(),
+            confirm: None,
+            then: None,
         },
     ];
     for command in commands {

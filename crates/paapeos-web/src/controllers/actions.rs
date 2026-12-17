@@ -339,8 +339,19 @@ pub(crate) async fn run_command(
         }
         _ => {}
     }
-    if let Command::Call { action, arguments } = command {
-        return call_from_screen(state, tx, &action, arguments, values).await;
+    if let Command::Call {
+        action,
+        arguments,
+        then,
+        ..
+    } = command
+    {
+        let ran = call_from_screen(state, tx, &action, arguments, values).await;
+        return match (ran, then) {
+            // Done: where the screen said to go next.
+            (Ran::Screen(status, _), Some(then)) if status == StatusCode::OK => Ran::Done(*then),
+            (ran, _) => ran,
+        };
     }
     if matches!(command, Command::Unknown) {
         return Ran::Screen(

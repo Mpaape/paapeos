@@ -24,6 +24,7 @@ use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
+pub mod comms;
 pub mod games;
 pub mod home;
 pub mod messages;
