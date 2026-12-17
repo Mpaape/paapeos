@@ -296,8 +296,13 @@ jobs:
               && useradd -M -s /usr/sbin/nologin paapeos-test \
               && pw=$(cat /tmp/paapeos-smb/password) && printf "%s\n%s\n" "$pw" "$pw" | smbpasswd -s -a paapeos-test \
               && exec smbd -F --no-process-group --debug-stdout -s /tmp/paapeos-smb/smb.conf'
+          # Docker's port forwarding accepts a connection before smbd does:
+          # wait until smbd itself listens on 445 inside the container.
           for i in $(seq 1 90); do
-            if (exec 3<>/dev/tcp/127.0.0.1/4450) 2>/dev/null; then echo "Samba answers"; exit 0; fi
+            if docker exec samba sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\$4 == \"0A\" && \$2 ~ /:01BD\$/' | grep -q ." 2>/dev/null; then
+              echo "Samba listens"; exit 0
+            fi
+            test "$(docker inspect -f '{{.State.Running}}' samba)" = true || break
             sleep 2
           done
           docker logs samba
