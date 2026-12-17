@@ -374,3 +374,112 @@ async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_w
     let (_, context) = get_text(&open, "/context.md?detail=full", Some(VIEWER)).await;
     assert!(!context.contains("77"));
 }
+
+/// A server in `mode` whose section `books` shows reading from a fake
+/// Kavita server.
+async fn reading_lab(mode: &str, audience: &str) -> Router {
+    let kavita = axum::Router::new()
+        .route(
+            "/api/Library/libraries",
+            get(|| async { axum::Json(json!([{ "id": 1, "name": "Shelf-Marker", "type": 2 }])) }),
+        )
+        .route(
+            "/api/Series/on-deck",
+            axum::routing::post(|| async {
+                axum::Json(json!([{ "id": 9, "name": "Title-Marker", "pages": 200,
+                    "pagesRead": 50, "libraryName": "Shelf-Marker",
+                    "latestReadDate": "2026-12-16T21:40:00" }]))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, kavita).await.unwrap() });
+    let raw = format!(
+        "mode = \"{mode}\"\n\
+         [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        auth::hash_token(OPERATOR),
+        auth::hash_token(VIEWER)
+    );
+    let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
+    let books: paapeos_core::sections::SectionDeclaration = toml::from_str(&format!(
+        "id = \"books\"\nicon = \"book\"\norder = 37\nnames = {{ en = \"Library\", es = \"Biblioteca\", pt = \"Biblioteca\" }}\nshows = \"reading\"\n{audience}"
+    ))
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "paapeos-reading-{}-{}",
+        std::process::id(),
+        rand_suffix()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("key"), "key").unwrap();
+    let provider: Arc<dyn paapeos_core::ports::ReadingProvider> =
+        Arc::new(paapeos_providers::kavita::Kavita::new(
+            reqwest::Client::new(),
+            &format!("http://{address}"),
+            None,
+            dir.join("key"),
+        ));
+    let service = Service::new(
+        Providers {
+            reading: vec![provider],
+            ..Providers::default()
+        },
+        Vec::new(),
+        Duration::from_secs(2),
+    );
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings).unwrap(),
+        i18n: I18n::load().unwrap(),
+        sections: SectionCatalog::new(vec![books]).unwrap(),
+        version: "test",
+    })
+}
+
+#[tokio::test]
+async fn a_reading_section_is_seen_as_every_module_unless_its_owner_narrows_it() {
+    let everyone = reading_lab("token", "").await;
+    for token in [OPERATOR, VIEWER] {
+        let (status, page) = get_text(&everyone, "/sections/books", Some(token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains("Title-Marker") && page.contains("25%"),
+            "{page}"
+        );
+        let answer = mcp_tool(
+            &everyone,
+            Some(token),
+            "section_data",
+            json!({ "section": "books" }),
+        )
+        .await;
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        assert!(answer.to_string().contains("Title-Marker"));
+    }
+    // Not sensitive: an open server shows it, as it shows every module.
+    let open = reading_lab("open", "").await;
+    let (status, body) = get_text(&open, "/api/v1/sections/books/data", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("\"reading\""));
+    // The owner may still narrow it.
+    let narrowed = reading_lab("token", "[audience]\npeople = [\"tv\"]\n").await;
+    let (status, _) = get_text(&narrowed, "/api/v1/sections/books/data", Some(OPERATOR)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = get_text(&narrowed, "/api/v1/sections/books/data", Some(VIEWER)).await;
+    assert_eq!(status, StatusCode::OK);
+    let answer = mcp_tool(
+        &narrowed,
+        Some(VIEWER),
+        "section_data",
+        json!({ "section": "books" }),
+    )
+    .await;
+    assert_eq!(
+        answer["result"]["isError"], true,
+        "agents only when the table says so"
+    );
+}

@@ -111,6 +111,15 @@ impl Service {
                 }))
                 .await,
             },
+            Capability::Reading => SectionData::Reading {
+                sources: join_all(p.reading.iter().map(|provider| async move {
+                    Source {
+                        name: provider.name(),
+                        data: section(Some(provider.library()), limit).await,
+                    }
+                }))
+                .await,
+            },
             _ => SectionData::Unknown,
         }
     }

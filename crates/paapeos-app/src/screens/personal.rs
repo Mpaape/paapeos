@@ -8,6 +8,7 @@ use paapeos_core::personal::finance::Finance;
 use paapeos_core::personal::fitness::Fitness;
 use paapeos_core::personal::money::Decimal;
 use paapeos_core::personal::money::Money;
+use paapeos_core::personal::reading::Library;
 use paapeos_core::personal::{SectionData, Source};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Tone};
@@ -38,6 +39,11 @@ pub fn blocks(tx: &Texts<'_>, data: &SectionData) -> Vec<Block> {
         SectionData::Fitness { sources } => {
             each(tx, Capability::Fitness, sources, |tx, source, fitness| {
                 fitness_blocks(tx, &source.name, fitness)
+            })
+        }
+        SectionData::Reading { sources } => {
+            each(tx, Capability::Reading, sources, |tx, source, library| {
+                reading_blocks(tx, &source.name, library)
             })
         }
         _ => vec![tx.note(String::new(), Tone::Empty, "common.empty")],
@@ -253,6 +259,91 @@ fn fitness_blocks(tx: &Texts<'_>, name: &str, fitness: &Fitness) -> Vec<Block> {
     blocks
 }
 
+fn reading_blocks(tx: &Texts<'_>, name: &str, library: &Library) -> Vec<Block> {
+    let headline = match library.reading.first() {
+        Some(latest) => match latest.percent() {
+            Some(percent) => tx
+                .t("reading.headline")
+                .replace("{name}", &latest.name)
+                .replace("{percent}", &percent.to_string()),
+            None => tx
+                .t("reading.headline_no_pages")
+                .replace("{name}", &latest.name),
+        },
+        None => tx.t("reading.nothing"),
+    };
+    let mut blocks = vec![Block::Hero {
+        eyebrow: name.to_string(),
+        headline,
+        health: Health::Up,
+        facts: vec![
+            Fact {
+                value: library.reading.len().to_string(),
+                label: tx.t("reading.in_progress"),
+            },
+            Fact {
+                value: library.shelves.len().to_string(),
+                label: tx.t("reading.libraries"),
+            },
+        ],
+    }];
+    if !library.reading.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("reading.in_progress"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("reading.title")),
+                Column::text(tx.t("reading.library")),
+                Column::text(tx.t("reading.progress")),
+                Column::text(tx.t("reading.last_read")),
+            ],
+            rows: library
+                .reading
+                .iter()
+                .map(|title| {
+                    let progress = match title.percent() {
+                        Some(percent) => Cell::Meter {
+                            percent: f64::from(percent),
+                            label: tx
+                                .t("reading.pages")
+                                .replace("{read}", &title.pages_read.to_string())
+                                .replace("{pages}", &title.pages.to_string()),
+                        },
+                        None => Cell::Empty,
+                    };
+                    vec![
+                        Cell::text(title.name.as_str()),
+                        Cell::optional(title.library.as_deref()),
+                        progress,
+                        Cell::optional(title.last_read.as_deref().and_then(|date| date.get(..10))),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    if !library.shelves.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("reading.libraries"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("reading.library")),
+                Column::text(tx.t("reading.holds")),
+            ],
+            rows: library
+                .shelves
+                .iter()
+                .map(|shelf| {
+                    vec![
+                        Cell::text(shelf.name.as_str()),
+                        Cell::text(tx.known("reading.kind", shelf.kind.slug())),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    blocks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,6 +499,44 @@ mod tests {
         assert_eq!(shown.len(), 3, "weighings, then workouts");
         let json = serde_json::to_string(&shown[2]).unwrap();
         assert!(json.contains("Bom") || json.contains("Boa"), "{json}");
+    }
+
+    #[test]
+    fn the_latest_title_comes_first_with_its_progress() {
+        use paapeos_core::personal::reading::{Reading, Shelf, ShelfKind};
+        let data = SectionData::Reading {
+            sources: vec![Source {
+                name: "Books".into(),
+                data: Section::Ready(Library {
+                    reading: vec![Reading {
+                        name: "The Example Saga".into(),
+                        library: Some("Books".into()),
+                        pages_read: 140,
+                        pages: 350,
+                        last_read: Some("2026-12-16T21:40:00".into()),
+                    }],
+                    shelves: vec![Shelf {
+                        name: "Books".into(),
+                        kind: ShelfKind::Books,
+                    }],
+                }),
+            }],
+        };
+        let shown = with(Lang::En, |tx| blocks(tx, &data));
+        let Block::Hero { headline, .. } = &shown[0] else {
+            panic!("a hero first: {shown:?}");
+        };
+        assert!(
+            headline.contains("The Example Saga") && headline.contains("40%"),
+            "{headline}"
+        );
+        let Block::Table { rows, .. } = &shown[1] else {
+            panic!("then the titles");
+        };
+        assert!(
+            matches!(rows[0][2], Cell::Meter { percent, .. } if (percent - 40.0).abs() < f64::EPSILON)
+        );
+        assert_eq!(shown.len(), 3);
     }
 
     #[test]
