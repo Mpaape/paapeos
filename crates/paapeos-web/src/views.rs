@@ -819,7 +819,7 @@ pub(crate) enum ApproveView<'a> {
 
 /// The roles `approver` may grant, the lowest first.
 fn grantable(approver: &Principal) -> Vec<Role> {
-    [Role::Viewer, Role::Operator]
+    [Role::Member, Role::Viewer, Role::Operator]
         .into_iter()
         .filter(|role| *role <= approver.role)
         .collect()

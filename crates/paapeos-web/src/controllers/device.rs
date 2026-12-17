@@ -519,6 +519,10 @@ pub(crate) async fn decide(
     let remember = form.remember.is_some();
     let decision = match (form.decision.as_str(), form.role.as_str()) {
         ("deny", _) => Decision::Deny,
+        ("approve", "member") => Decision::Approve {
+            role: Role::Member,
+            remember,
+        },
         ("approve", "viewer") => Decision::Approve {
             role: Role::Viewer,
             remember,
