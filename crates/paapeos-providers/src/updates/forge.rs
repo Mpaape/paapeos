@@ -63,6 +63,13 @@ fn encode_path(path: &str) -> String {
 ///     "image: registry.example.org/lab/site:1.0.1@sha256:00\n",
 /// );
 /// assert!(replaced(file, "other:1", "other:2").is_err());
+/// // A version that is the start of another is not it.
+/// let two = "a: registry.example.org/x:1.25\nb: registry.example.org/x:1.2\n";
+/// assert_eq!(
+///     replaced(two, "registry.example.org/x:1.2", "registry.example.org/x:1.3").unwrap(),
+///     "a: registry.example.org/x:1.25\nb: registry.example.org/x:1.3\n",
+/// );
+/// assert!(replaced("image: registry.example.org/x:1.25\n", "registry.example.org/x:1.2", "y").is_err());
 /// ```
 ///
 /// # Errors
@@ -74,15 +81,46 @@ pub fn replaced(file: &str, old: &str, new: &str) -> ProviderResult<String> {
     let short = old
         .strip_prefix("docker.io/library/")
         .or_else(|| old.strip_prefix("docker.io/"));
-    if file.contains(old) {
-        return Ok(file.replace(old, new));
-    }
-    if let Some(short) = short.filter(|s| file.contains(s)) {
-        return Ok(file.replace(short, new));
+    for text in std::iter::once(old).chain(short) {
+        if let Some(changed) = replace_whole(file, text, new) {
+            return Ok(changed);
+        }
     }
     Err(ProviderError::NotFound(format!(
         "the file does not hold {old}: change it by hand, or correct [[updates.managed]]"
     )))
+}
+
+/// Whether `c` may be part of an image reference: what decides that a
+/// match is the whole reference, not the start of a longer one.
+fn reference_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@')
+}
+
+/// `file` with every whole occurrence of `old` replaced by `new` (`x:1.2`
+/// is not in `x:1.25`, nor in `my-x:1.2`); `None` when there is none.
+fn replace_whole(file: &str, old: &str, new: &str) -> Option<String> {
+    if old.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(file.len());
+    let mut rest = file;
+    let mut found = false;
+    while let Some(at) = rest.find(old) {
+        let before = rest[..at].chars().next_back().or(out.chars().next_back());
+        let after = rest[at + old.len()..].chars().next();
+        let whole = !before.is_some_and(reference_char) && !after.is_some_and(reference_char);
+        if whole {
+            out.push_str(&rest[..at]);
+            out.push_str(new);
+            found = true;
+        } else {
+            out.push_str(&rest[..at + old.len()]);
+        }
+        rest = &rest[at + old.len()..];
+    }
+    out.push_str(rest);
+    found.then_some(out)
 }
 
 #[paapeos_core::async_trait]
