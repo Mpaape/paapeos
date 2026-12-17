@@ -13,15 +13,17 @@ use paapeos_core::Section;
 
 /// One opening, as a sentence.
 fn sentence(tx: &Texts, opening: &Opening) -> String {
-    let port = if opening.port.is_empty() {
-        tx.t("network.every_port")
-    } else {
-        opening.port.clone()
-    };
     let protocol = if opening.protocol.eq_ignore_ascii_case("any") || opening.protocol.is_empty() {
         tx.t("network.any_protocol")
     } else {
         opening.protocol.to_uppercase()
+    };
+    let what = if opening.port.is_empty() {
+        tx.t("network.port_all").replace("{protocol}", &protocol)
+    } else {
+        tx.t("network.port_one")
+            .replace("{protocol}", &protocol)
+            .replace("{port}", &opening.port)
     };
     let key = if opening.from == "any" {
         "network.open_any"
@@ -31,8 +33,7 @@ fn sentence(tx: &Texts, opening: &Opening) -> String {
     tx.t(key)
         .replace("{from}", &opening.from)
         .replace("{to}", &opening.to)
-        .replace("{protocol}", &protocol)
-        .replace("{port}", &port)
+        .replace("{what}", &what)
         .replace("{zone}", &opening.zone)
 }
 

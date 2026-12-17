@@ -152,3 +152,115 @@ fn the_detail_lists_and_offers_forms_to_operators() {
         }));
     });
 }
+
+fn mesh(online: usize, probe: Probe) -> paapeos_core::network::AccessView {
+    paapeos_core::network::AccessView {
+        id: "vpn".into(),
+        name: "Mesh".into(),
+        kind: paapeos_core::network::AccessKind::Mesh,
+        peers: Section::Ready(
+            (0..online + 1)
+                .map(|n| paapeos_core::network::Peer {
+                    id: n.to_string(),
+                    name: format!("device-{n}"),
+                    owner: None,
+                    addresses: Vec::new(),
+                    online: Some(n < online),
+                    last_seen: None,
+                    enabled: true,
+                })
+                .collect(),
+        ),
+        probe: Section::Ready(probe),
+    }
+}
+
+use paapeos_core::network::Probe;
+
+#[test]
+fn with_only_a_way_in_the_main_thing_is_how_many_devices_are_in() {
+    let works = Probe {
+        works: true,
+        issues: Vec::new(),
+    };
+    with(Lang::En, |tx| {
+        let blocks = services(tx, &[], &[mesh(2, works.clone())], true);
+        assert_eq!(headline_of(&blocks).0, "2 devices connected");
+        let with_filter = services(
+            tx,
+            &[view("dns", Protection::On)],
+            &[mesh(1, works.clone())],
+            true,
+        );
+        let Some(Block::Hero {
+            headline, facts, ..
+        }) = with_filter.first()
+        else {
+            panic!("a hero first");
+        };
+        assert_eq!(headline, "Everything is being filtered");
+        assert_eq!(facts.last().unwrap().value, "1");
+        let refused = Probe {
+            works: false,
+            issues: vec![paapeos_core::network::access::ProbeIssue::PrivateAddress {
+                address: "192.168.1.2".into(),
+            }],
+        };
+        let place = access::place(tx, &mesh(0, refused), true, false);
+        let json = serde_json::to_string(&place).unwrap();
+        assert!(json.contains("192.168.1.2 is a private address"), "{json}");
+        assert!(
+            json.contains("remote_access = true"),
+            "the form is replaced by how to turn it on"
+        );
+        assert!(!json.contains("enrol_device"));
+        let open = access::place(tx, &mesh(0, works), true, true);
+        assert!(serde_json::to_string(&open)
+            .unwrap()
+            .contains("enrol_device"));
+    });
+}
+
+#[test]
+fn a_firewall_alone_says_what_is_open_and_offers_nothing_to_press() {
+    use paapeos_core::network::firewall::{Certificate, Opening};
+    let view = paapeos_core::network::FirewallView {
+        id: "edge".into(),
+        name: "Edge".into(),
+        exposure: Section::Ready(vec![Opening {
+            id: "1".into(),
+            zone: "WAN".into(),
+            protocol: "tcp".into(),
+            port: String::new(),
+            from: "198.51.100.7".into(),
+            to: "192.0.2.10".into(),
+            forward: false,
+            description: "admin".into(),
+        }]),
+        zones: Section::Ready(Vec::new()),
+        rules: Section::Ready(Vec::new()),
+        forwards: Section::NotConfigured,
+        leases: Section::NotConfigured,
+        certificates: Section::Ready(vec![Certificate {
+            name: "old".into(),
+            subject: "fw.example.org".into(),
+            expires: 10,
+            in_use: None,
+        }]),
+    };
+    with(Lang::En, |tx| {
+        let blocks = firewall::blocks(tx, std::slice::from_ref(&view), 100, true);
+        assert_eq!(
+            headline_of(&blocks),
+            (
+                "1 thing is open to the outside".to_string(),
+                Health::Degraded
+            )
+        );
+        let place = firewall::place(tx, &view, 100);
+        assert!(commands(&place.blocks).is_empty());
+        let json = serde_json::to_string(&place).unwrap();
+        assert!(json.contains("198.51.100.7 can reach 192.0.2.10 on every TCP port, through WAN."));
+        assert!(json.contains("\"ended\""));
+    });
+}
