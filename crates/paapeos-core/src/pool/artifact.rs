@@ -1,8 +1,9 @@
 //! Artifacts: files a task leaves behind (ADR 29), kept per attempt like
 //! its output.
 //!
-//! A task names a directory of its scratch space ([`TaskRequest::artifacts`]
-//! (super::TaskRequest::artifacts)); after a successful run the agent
+//! A task names a directory of its scratch space
+//! ([`TaskRequest::artifacts`](super::TaskRequest::artifacts)); after a
+//! successful run the agent
 //! uploads every regular file in it, in numbered pieces, with the attempt's
 //! fencing token. Only the task's current attempt is heard. Each file is
 //! checked against its SHA-256 when its last piece arrives.
