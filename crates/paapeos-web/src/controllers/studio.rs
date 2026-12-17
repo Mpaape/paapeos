@@ -13,6 +13,7 @@ use paapeos_app::studio::photos::PhotoError;
 use paapeos_app::studio::{StudioError, StudioErrorKind};
 use paapeos_core::model::Principal;
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::studio::games::{BuildRequest, GamesView};
 use paapeos_core::studio::images::{GenerateRequest, ImagesView};
 use paapeos_core::studio::photos::PhotosView;
 use paapeos_core::studio::videos::VideoRequest;
@@ -262,6 +263,52 @@ pub(crate) async fn submit_video(
         }
     };
     match state.service.submit_video(&actor, &request).await {
+        Ok(submitted) => (StatusCode::CREATED, Json(submitted)).into_response(),
+        Err(why) => studio_failure(&why),
+    }
+}
+
+// ------------------------------------------------------------------- games
+
+/// `GET /api/v1/studio/games`: the projects and their builds.
+pub(crate) async fn games(State(state): State<Shared>) -> Json<GamesView> {
+    Json(state.service.games().await)
+}
+
+/// `GET /api/v1/studio/games/ui`.
+pub(crate) async fn games_ui(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Json<Screen> {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let texts = state.texts(lang, caller.principal.as_ref());
+    Json(screens::games(&texts, &state.service.games().await))
+}
+
+/// `POST /api/v1/studio/games/{project}/builds`: an operator builds a
+/// project at a commit.
+pub(crate) async fn build_game(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    body: Bytes,
+) -> Response {
+    let actor = match crate::controllers::pool::person(&caller, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let request: BuildRequest = match paapeos_core::strict::json(&body) {
+        Ok(request) => request,
+        Err(why) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!("the body is not what this route takes: {why}"),
+            )
+        }
+    };
+    match state.service.build_game(&actor, &project, &request).await {
         Ok(submitted) => (StatusCode::CREATED, Json(submitted)).into_response(),
         Err(why) => studio_failure(&why),
     }

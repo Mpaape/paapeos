@@ -124,6 +124,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/studio/videos` | `paapeos studio videos` | TUI | tab **studio** |
 | `GET` | `/api/v1/studio/videos/ui` | `paapeos studio videos` | TUI | tab **studio** |
 | `POST` | `/api/v1/studio/videos` | `paapeos studio video` | Gap | the tab only reads the Studio; the command acts |
+| `GET` | `/api/v1/studio/games` | `paapeos studio games` | TUI | tab **studio** |
+| `GET` | `/api/v1/studio/games/ui` | `paapeos studio games` | TUI | tab **studio** |
+| `POST` | `/api/v1/studio/games/{project}/builds` | `paapeos studio build` | Gap | the tab only reads the Studio; the command acts |
 | `POST` | `/api/v1/pool/enrolments` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/api/v1/pool/machines` | `paapeos pool machines` | TUI | tab **pool**: the machines, with CPU and memory meters |
 | `GET` | `/api/v1/pool/machines/{id}` | `paapeos pool show` | TUI | tab **pool**: Enter on a machine |

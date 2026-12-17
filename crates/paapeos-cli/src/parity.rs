@@ -562,6 +562,14 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/studio/videos", "studio videos", Tui::Module("studio")),
     entry("GET", "/api/v1/studio/videos/ui", "studio videos", Tui::Module("studio")),
     entry("POST", "/api/v1/studio/videos", "studio video", Tui::Gap(STUDIO_ACTS)),
+    entry("GET", "/api/v1/studio/games", "studio games", Tui::Module("studio")),
+    entry("GET", "/api/v1/studio/games/ui", "studio games", Tui::Module("studio")),
+    entry(
+        "POST",
+        "/api/v1/studio/games/{project}/builds",
+        "studio build",
+        Tui::Gap(STUDIO_ACTS),
+    ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
     entry("GET", "/healthz", "ping", Tui::Header),
     entry(

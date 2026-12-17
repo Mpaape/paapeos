@@ -384,6 +384,34 @@ A preset:
 
 A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
 
+### `[studio.games]`, `[[studio.games.engines]]` and `[[studio.games.projects]]`
+
+Game projects and their builds, each a task of the [machine pool](#pool). **Engines are data**: another engine needs configuration, not code.
+
+| Key | Meaning |
+|---|---|
+| `[studio.games] profile` | The `[pool.profiles.<name>]` builds run under; it must exist (checked at start) and allow each engine's image. Let it accept only the agent's runners: the cluster runner fetches no commit and keeps no build. |
+
+An engine:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `id`, `name` | | A lowercase id; what people read. |
+| `image` | | The container image, such as `docker.io/barichello/godot-ci:4.8`. |
+| `program` | the image's entry point | The program in it, such as `godot`. |
+| `args` | | The arguments. Each is fixed text in which only `{project}` (`/work/project`, or the project's `path` in it), `{preset}` (the export's preset) and `{output}` (`/work/out/<file>`) are replaced; any other `{` or `}` is refused, and `{output}` is required. Godot 4.8: `["--headless", "--path", "{project}", "--export-release", "{preset}", "{output}"]`; its export templates must be in the image. |
+| `cpu_millis`, `memory_mb`, `disk_mb`, `timeout_minutes` | `2000`, `4096`, `10240`, `60` | What a build asks the scheduler for. |
+
+A project:
+
+| Key | Meaning |
+|---|---|
+| `id`, `name` | A lowercase id; what people read. |
+| `engine` | An engine's id. |
+| `repository` | Its git address, over `https`, `http`, `ssh` or `git`; the agent fetches the commit a build names, by its full id. |
+| `path` | The directory of the repository that holds the project, when it is not the root. |
+| `exports` | 1 to 16 `{ preset, file }`: the engine's name for the export (Godot: a preset of `export_presets.cfg`: letters, digits, spaces, `. _ - ( )`) and the file the build writes, kept as its artifact. |
+
 ## `[[services]]`
 
 One block per service. See [add a service](../how-to/add-a-service.md).

@@ -5,6 +5,7 @@ use crate::apps::encode;
 use crate::{Client, ClientError};
 use paapeos_core::api::pool::TaskSubmitted;
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::studio::games::{BuildRequest, GamesView};
 use paapeos_core::studio::images::{GenerateRequest, Generated, ImageJob, ImagesView};
 use paapeos_core::studio::photos::{PhotoSearch, PhotosView};
 use paapeos_core::studio::videos::VideoRequest;
@@ -181,5 +182,42 @@ impl Client {
     pub async fn studio_video(&self, request: &VideoRequest) -> Result<TaskSubmitted, ClientError> {
         self.send_json(Method::POST, "api/v1/studio/videos", Some(request))
             .await
+    }
+
+    /// `GET /api/v1/studio/games`: the projects and their builds.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_games(&self) -> Result<GamesView, ClientError> {
+        self.get("api/v1/studio/games").await
+    }
+
+    /// `GET /api/v1/studio/games/ui`: the same as a screen.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_games_screen(&self) -> Result<Screen, ClientError> {
+        self.get("api/v1/studio/games/ui").await
+    }
+
+    /// `POST /api/v1/studio/games/{project}/builds`: builds a project at a
+    /// commit, as a task of the pool. Needs an operator's token; audited.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn studio_build(
+        &self,
+        project: &str,
+        request: &BuildRequest,
+    ) -> Result<TaskSubmitted, ClientError> {
+        self.send_json(
+            Method::POST,
+            &format!("api/v1/studio/games/{}/builds", encode(project)),
+            Some(request),
+        )
+        .await
     }
 }

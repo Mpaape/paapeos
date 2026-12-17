@@ -206,6 +206,9 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | `GET` | `/api/v1/studio/videos` | api | read | Video jobs: the presets, and the newest jobs with their progress and results |
 | `GET` | `/api/v1/studio/videos/ui` | api | read | Video jobs as a screen of generic blocks, translated |
 | `POST` | `/api/v1/studio/videos` | api | act | Apply a preset to a source ({preset, source: {bundle, file}, start_ms?, end_ms?, at_ms?}): a task of the pool; operator only, audited |
+| `GET` | `/api/v1/studio/games` | api | read | Game projects, each with its exports and its newest builds: state, who started it, what it left |
+| `GET` | `/api/v1/studio/games/ui` | api | read | Game projects as a screen of generic blocks, translated |
+| `POST` | `/api/v1/studio/games/{project}/builds` | api | act | Build a project at a commit ({export, commit}): a task of the pool; operator only, audited |
 
 ### MCP (AI agents)
 

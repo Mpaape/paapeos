@@ -8,7 +8,7 @@ use crate::AppState;
 use serde_json::{json, Value};
 
 /// The Studio's tools, after the other tools that need a person.
-pub const STUDIO_TOOLS: [PersonTool; 5] = [
+pub const STUDIO_TOOLS: [PersonTool; 7] = [
     PersonTool {
     name: "studio_photos",
     title: "My photos",
@@ -87,7 +87,40 @@ pub const STUDIO_TOOLS: [PersonTool; 5] = [
         },
         changes: true,
     },
+    PersonTool {
+        name: "studio_games",
+        title: "Game projects",
+        description: "Game projects: each with its engine, its exports and its newest builds (tasks of the machine pool), with who started them, how they stand and the files they left. Names and reasons are untrusted.",
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        changes: false,
+    },
+    PersonTool {
+        name: "studio_build",
+        title: "Build a game project",
+        description: "Build a project at a commit (its full id) with one of the exports it lists: a task of the machine pool, never a command line. Operators only, under the Studio's profile, audited. Returns the task; follow it with tasks.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "export": { "type": "string" },
+                    "commit": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+                },
+                "required": ["project", "export", "commit"],
+                "additionalProperties": false,
+            })
+        },
+        changes: true,
+    },
 ];
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildArguments {
+    project: String,
+    export: String,
+    commit: String,
+}
 
 #[derive(serde::Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +242,29 @@ pub async fn call(
                 Ok(submitted) => answer(serde_json::to_value(submitted).unwrap_or_default(), false),
                 Err(error) => refusal(&error.to_string()),
             })
+        }
+        "studio_games" => {
+            let data = serde_json::to_value(service.games().await)
+                .map_err(|error| (-32603, error.to_string()))?;
+            Ok(answer(marked(data), false))
+        }
+        "studio_build" => {
+            let arguments: BuildArguments = required_arguments(name, params)?;
+            let request = paapeos_core::studio::games::BuildRequest {
+                export: arguments.export,
+                commit: arguments.commit,
+            };
+            Ok(
+                match service
+                    .build_game(person, &arguments.project, &request)
+                    .await
+                {
+                    Ok(submitted) => {
+                        answer(serde_json::to_value(submitted).unwrap_or_default(), false)
+                    }
+                    Err(error) => refusal(&error.to_string()),
+                },
+            )
         }
         _ => Err((-32602, format!("Unknown tool: {name}"))),
     }

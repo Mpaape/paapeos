@@ -14,6 +14,7 @@ use support::{Lab, LabOptions, RealAgent};
 
 const SOON: Duration = Duration::from_secs(30);
 const IMAGE: &str = "registry.example.org/studio/ffmpeg:9.1";
+const GODOT: &str = "registry.example.org/studio/godot:4.8";
 
 /// A tar archive holding one file.
 fn bundle(name: &str, content: &[u8]) -> Vec<u8> {
@@ -33,10 +34,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn extra() -> String {
+fn extra(git: &str) -> String {
     format!(
         r#"[pool.profiles.studio]
-images = ["{IMAGE}"]
+images = ["{IMAGE}", "{GODOT}"]
 runners = ["container"]
 max_disk_bytes = 1099511627776
 
@@ -67,15 +68,102 @@ container = "mkv"
 cpu_millis = 100
 memory_mb = 64
 disk_mb = 64
+
+[studio.games]
+profile = "studio"
+
+[[studio.games.engines]]
+id = "godot-4"
+name = "Godot 4.8"
+image = "{GODOT}"
+program = "godot"
+args = ["--headless", "--path", "{{project}}", "--export-release", "{{preset}}", "{{output}}"]
+cpu_millis = 100
+memory_mb = 64
+disk_mb = 64
+
+[[studio.games.projects]]
+id = "space-rocks"
+name = "Space Rocks"
+engine = "godot-4"
+repository = "{git}/space-rocks.git"
+exports = [{{ preset = "Linux", file = "space-rocks.x86_64" }}]
 "#
     )
 }
 
-async fn lab() -> (Lab, RealAgent, String) {
+/// Runs git in `dir`.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A Godot project in a bare repository served over HTTP as static files
+/// (git's dumb protocol), and its commit.
+async fn repository(dir: &std::path::Path) -> (String, String) {
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q"]);
+    std::fs::write(work.join("project.godot"), "config_version=5\n").unwrap();
+    git(&work, &["add", "project.godot"]);
+    git(&work, &["commit", "-qm", "a game"]);
+    let commit = git(&work, &["rev-parse", "HEAD"]);
+    let bare = dir.join("space-rocks.git");
+    git(
+        dir,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            work.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    git(&bare, &["update-server-info"]);
+    let root = dir.to_path_buf();
+    let app = axum::Router::new().route(
+        "/{*path}",
+        axum::routing::get(
+            move |axum::extract::Path(path): axum::extract::Path<String>| {
+                let root = root.clone();
+                async move {
+                    if path.split('/').any(|part| part == "..") {
+                        return Err(axum::http::StatusCode::NOT_FOUND);
+                    }
+                    std::fs::read(root.join(path)).map_err(|_| axum::http::StatusCode::NOT_FOUND)
+                }
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, commit)
+}
+
+async fn lab(git: &str) -> (Lab, RealAgent, String) {
     let lab = Lab::start_with(
         "studio-jobs",
         LabOptions {
-            extra: extra(),
+            extra: extra(git),
             ..LabOptions::default()
         },
     )
@@ -107,7 +195,7 @@ fn request(preset: &str, digest: &str) -> VideoRequest {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_video_job_runs_on_the_pool_and_leaves_its_result() {
-    let (lab, agent, digest) = lab().await;
+    let (lab, agent, digest) = lab("http://127.0.0.1:9").await;
     let view = lab.viewer.studio_videos().await.unwrap();
     assert!(view.configured && view.pool);
     assert_eq!(view.presets.len(), 2);
@@ -182,5 +270,68 @@ async fn a_video_job_runs_on_the_pool_and_leaves_its_result() {
         .await
         .unwrap();
     assert_eq!(bytes, b"fake cut of moving pictures");
+    agent.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_build_checks_out_its_commit_and_leaves_its_export() {
+    let dir = support::TempDir::new("studio-git");
+    let (url, commit) = repository(dir.path()).await;
+    let (lab, agent, _) = lab(&url).await;
+    let view = lab.viewer.studio_games().await.unwrap();
+    assert!(view.configured && view.pool);
+    assert_eq!(view.projects[0].exports, ["Linux"]);
+    assert!(view.projects[0].builds.is_empty());
+
+    let request = paapeos_core::studio::games::BuildRequest {
+        export: "Linux".into(),
+        commit: commit.clone(),
+    };
+    let refused = lab
+        .viewer
+        .studio_build("space-rocks", &request)
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, ClientError::Forbidden(_)), "{refused}");
+    let mut other = request.clone();
+    other.export = "--script evil.gd".into();
+    assert!(lab
+        .operator
+        .studio_build("space-rocks", &other)
+        .await
+        .is_err());
+    other = request.clone();
+    other.commit = "main".into();
+    assert!(lab
+        .operator
+        .studio_build("space-rocks", &other)
+        .await
+        .is_err());
+
+    let id = lab
+        .operator
+        .studio_build("space-rocks", &request)
+        .await
+        .unwrap()
+        .task
+        .id;
+    let done = lab.until_state(id, TaskState::Succeeded, SOON).await;
+    assert_eq!(done.task.kind, "studio-build");
+    let bytes = lab
+        .viewer
+        .task_artifact(id, 1, "space-rocks.x86_64")
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"fake export Linux");
+    let output = lab.output(id).await;
+    assert!(output.contains("Exporting preset \"Linux\""), "{output}");
+
+    let view = lab.viewer.studio_games().await.unwrap();
+    let build = &view.projects[0].builds[0];
+    assert_eq!((build.task, build.state), (id, TaskState::Succeeded));
+    assert_eq!(build.submitted_by, "operator");
+    assert_eq!(build.artifacts[0].name, "space-rocks.x86_64");
+    let screen = serde_json::to_string(&lab.viewer.studio_games_screen().await.unwrap()).unwrap();
+    assert!(screen.contains("space-rocks.x86_64"), "{screen}");
     agent.stop().await.unwrap();
 }

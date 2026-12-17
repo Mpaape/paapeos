@@ -270,6 +270,28 @@ fn studio_catalog() -> Vec<Route> {
             || post(studio::submit_video),
         )
         .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/studio/games",
+            Api,
+            "Game projects, each with its exports and its newest builds: state, who started it, what it left",
+            || get(studio::games),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/games/ui",
+            Api,
+            "Game projects as a screen of generic blocks, translated",
+            || get(studio::games_ui),
+        ),
+        route(
+            "POST",
+            "/api/v1/studio/games/{project}/builds",
+            Api,
+            "Build a project at a commit ({export, commit}): a task of the pool; operator only, audited",
+            || post(studio::build_game),
+        )
+        .with(Access::Act),
     ]
 }
 

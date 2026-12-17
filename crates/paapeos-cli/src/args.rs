@@ -656,6 +656,22 @@ pub enum StudioCommand {
         #[arg(long, value_name = "SECONDS")]
         at: Option<f64>,
     },
+    /// Game projects and their newest builds: who started them, how they
+    /// stand, what they left.
+    Games,
+    /// Build a project at a commit with one of its exports: a task of the
+    /// machine pool. Operator token only; audited. Its log with
+    /// `paapeos tasks logs`, its build with `paapeos tasks artifacts`.
+    Build {
+        /// The project's id, as `paapeos studio games --json` lists it.
+        project: String,
+        /// The export, as the project lists it (`Linux`).
+        #[arg(long)]
+        export: String,
+        /// The commit, by its full id (`git rev-parse HEAD`).
+        #[arg(long)]
+        commit: String,
+    },
     /// One image job; with `--out`, save one of its images.
     Image {
         /// The generator's service id.

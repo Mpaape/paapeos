@@ -7,6 +7,7 @@ use crate::commands::Ctx;
 use crate::render::{self, Line, Role};
 use crate::CliError;
 use paapeos_client::Client;
+use paapeos_core::studio::games::BuildRequest;
 use paapeos_core::studio::images::GenerateRequest;
 use paapeos_core::studio::videos::{Source, VideoRequest};
 
@@ -147,6 +148,34 @@ pub(crate) async fn run(
                 at_ms: at.map(milliseconds).transpose()?,
             };
             let submitted = client.studio_video(&request).await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&submitted));
+            }
+            let id = submitted.task.id;
+            ctx.lines(&[Line::of(
+                format!(
+                    "#{id} {} — paapeos tasks logs {id} --follow · paapeos tasks artifacts {id}",
+                    submitted.task.state.slug()
+                ),
+                Role::Muted,
+            )])
+        }
+        Some(StudioCommand::Games) => {
+            if ctx.json {
+                return ctx.json_value(&json_of(&client.studio_games().await?));
+            }
+            ctx.lines(&render::screen(&client.studio_games_screen().await?))
+        }
+        Some(StudioCommand::Build {
+            project,
+            export,
+            commit,
+        }) => {
+            let request = BuildRequest {
+                export: export.clone(),
+                commit: commit.clone(),
+            };
+            let submitted = client.studio_build(project, &request).await?;
             if ctx.json {
                 return ctx.json_value(&json_of(&submitted));
             }
