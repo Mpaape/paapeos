@@ -39,6 +39,8 @@ pub enum Refusal {
     },
     /// The house's networks are not declared.
     NoHouseNetworks,
+    /// The VPN's networks are not declared.
+    NoVpnNetworks,
     /// The enforcer cannot find what runs the service.
     NotFound,
     /// Applying is off (`[exposure] apply = false`).
@@ -53,6 +55,7 @@ impl Refusal {
             Refusal::ClientAddressNotPreserved { .. } => "client_address_not_preserved",
             Refusal::ClientAddressNotKnown { .. } => "client_address_not_known",
             Refusal::NoHouseNetworks => "no_house_networks",
+            Refusal::NoVpnNetworks => "no_vpn_networks",
             Refusal::NotFound => "not_found",
             Refusal::Off => "off",
         }

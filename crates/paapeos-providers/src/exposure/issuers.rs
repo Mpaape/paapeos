@@ -81,7 +81,7 @@ impl AuthoritySource {
 
 /// cert-manager in a Kubernetes cluster.
 pub struct CertManager {
-    cluster: Kubernetes,
+    cluster: std::sync::Arc<Kubernetes>,
     authority: AuthoritySource,
 }
 
@@ -89,7 +89,7 @@ impl CertManager {
     /// The adapter over `cluster`, with the authority's certificate from
     /// `authority`.
     #[must_use]
-    pub fn new(cluster: Kubernetes, authority: AuthoritySource) -> CertManager {
+    pub fn new(cluster: std::sync::Arc<Kubernetes>, authority: AuthoritySource) -> CertManager {
         CertManager { cluster, authority }
     }
 

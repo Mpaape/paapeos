@@ -237,3 +237,67 @@ pub fn place(house: &House, address: IpAddr) -> Place {
         Reach::Public | Reach::Reserved => Place::Internet,
     }
 }
+
+/// `[exposure]` (ADR 33): the house's names and networks, the VPN's
+/// networks, and whether a reach may be applied.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::config::Config;
+///
+/// let config = Config::from_toml(
+///     "[exposure]\nhouse_domains = [\"home.example.org\"]\nhouse_networks = [\"192.0.2.0/24\"]\n",
+/// ).unwrap();
+/// assert!(config.exposure.house().owns_name("nas.home.example.org"));
+/// assert!(!config.exposure.apply);
+/// assert!(Config::from_toml("[exposure]\nhouse_networks = [\"192.0.2.0/33\"]\n").is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// Domains that are the house's, such as `home.example.org`.
+    #[serde(default)]
+    pub house_domains: Vec<String>,
+    /// Networks that are the house's, such as `192.0.2.0/24`.
+    #[serde(default)]
+    pub house_networks: Vec<Network>,
+    /// Networks of the house's VPN, let in for a service declared `vpn`.
+    #[serde(default)]
+    pub vpn_networks: Vec<Network>,
+    /// Whether an operator may apply a reach (write network policies and
+    /// allow-lists). Off by default.
+    #[serde(default)]
+    pub apply: bool,
+    /// Whether each service's page is asked once to see whether it asks for
+    /// sign-in. On by default.
+    #[serde(default = "yes")]
+    pub probe: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            house_domains: Vec::new(),
+            house_networks: Vec::new(),
+            vpn_networks: Vec::new(),
+            apply: false,
+            probe: true,
+        }
+    }
+}
+
+impl Settings {
+    /// The house these settings declare.
+    #[must_use]
+    pub fn house(&self) -> House {
+        House {
+            domains: self.house_domains.iter().map(|d| normal(d)).collect(),
+            networks: self.house_networks.clone(),
+        }
+    }
+}

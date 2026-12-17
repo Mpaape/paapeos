@@ -353,6 +353,7 @@ fn builtin_names(module: Module) -> [&'static str; 3] {
         Module::Pool => ["Machine pool", "Grupo de máquinas", "Pool de máquinas"],
         Module::Storage => ["Storage", "Almacenamiento", "Armazenamento"],
         Module::Network => ["Network", "Red", "Rede"],
+        Module::Security => ["Security", "Seguridad", "Segurança"],
         Module::Monitoring => ["Monitoring", "Monitoreo", "Monitoramento"],
         Module::Ml => [
             "Machine learning",

@@ -190,13 +190,13 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
 
 /// What a cluster publishes, and applying a reach to it.
 pub struct ClusterReach {
-    cluster: Kubernetes,
+    cluster: std::sync::Arc<Kubernetes>,
 }
 
 impl ClusterReach {
     /// Over `cluster`.
     #[must_use]
-    pub fn new(cluster: Kubernetes) -> ClusterReach {
+    pub fn new(cluster: std::sync::Arc<Kubernetes>) -> ClusterReach {
         ClusterReach { cluster }
     }
 }
@@ -395,6 +395,10 @@ impl ReachEnforcer for ClusterReach {
         };
         if target.reach != Reach::Internet && target.house.networks.is_empty() {
             plan.refusal = Some(Refusal::NoHouseNetworks);
+            return Ok(plan);
+        }
+        if target.reach == Reach::Vpn && target.vpn.is_empty() {
+            plan.refusal = Some(Refusal::NoVpnNetworks);
             return Ok(plan);
         }
         let Some(host) = target.url.as_deref().and_then(host_of) else {
