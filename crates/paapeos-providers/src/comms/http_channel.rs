@@ -114,12 +114,17 @@ fn url(name: &str, text: &str, rules: TargetRules) -> Result<Url, String> {
     Ok(url)
 }
 
-/// The URL without its query and fragment, for people.
+/// The URL for people: its scheme, host and port only. The path, query
+/// and fragment are hidden, since many services carry their credential
+/// in them (`/services/<id>/<token>`, `?token=`); `/…` says there was a
+/// path.
 fn shown(url: &Url) -> String {
-    let mut shown = url.clone();
-    shown.set_query(None);
-    shown.set_fragment(None);
-    shown.to_string()
+    let origin = url.origin().ascii_serialization();
+    if url.path() == "/" && url.query().is_none() && url.fragment().is_none() {
+        format!("{origin}/")
+    } else {
+        format!("{origin}/…")
+    }
 }
 
 /// A request ready to go.

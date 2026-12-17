@@ -315,3 +315,33 @@ fn hmac_matches_rfc_4231() {
         "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
     );
 }
+
+#[tokio::test]
+async fn a_token_in_the_url_path_is_never_shown() {
+    // Many webhook services carry their credential in the path
+    // (`/services/<id>/<token>`); the channel's target and what a failed
+    // attempt says are read by viewers, so neither may hold it.
+    let dir = Dir::new("path-token");
+    let channel = local(
+        &dir,
+        "http://127.0.0.1:1/services/T0/pathsecret123?token=abc",
+    );
+    assert!(
+        !channel.target().contains("pathsecret123"),
+        "{}",
+        channel.target()
+    );
+    assert!(
+        channel.target().contains("127.0.0.1:1"),
+        "{}",
+        channel.target()
+    );
+    let outcome = send(&channel, "user:ana").await;
+    assert_eq!(outcome.reason(), Some(Reason::Unreachable), "{outcome:?}");
+    assert!(
+        !outcome.detail().contains("pathsecret123") && !outcome.detail().contains("token=abc"),
+        "{}",
+        outcome.detail()
+    );
+    assert!(!format!("{channel:?}").contains("pathsecret123"));
+}
