@@ -62,8 +62,7 @@ rules:
 #   metadata: {name: paapeos-restart, namespace: <allowed namespace>}
 #   rules:
 #     - apiGroups: [apps]
-#       # ReplicaSets resolve a pod's owning deployment in the topology.
-    resources: [deployments, statefulsets, daemonsets, replicasets]
+#       resources: [deployments, statefulsets, daemonsets]
 #       verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
