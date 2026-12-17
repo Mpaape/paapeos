@@ -567,7 +567,13 @@ impl PreparedDelivery for ReadyMail {
         if let Err(stop) = self.talk.send(b".\r\n").await {
             return maybe(format!("sending the end of the data failed ({stop:?})"));
         }
-        let outcome = match self.talk.reply().await {
+        // A deadline for the whole answer, as for the conversation before
+        // it, so a server that drips its answer cannot hold the worker.
+        let deadline = self.talk.timeout.saturating_mul(4);
+        let answer = tokio::time::timeout(deadline, self.talk.reply())
+            .await
+            .unwrap_or(Err(Stop::Timeout));
+        let outcome = match answer {
             Ok(reply) if reply.code == 250 => Outcome::delivered(reply.text),
             Ok(reply) => outcome(Step::Data, Stop::Reply(reply.code, reply.text)),
             Err(Stop::Timeout) => {

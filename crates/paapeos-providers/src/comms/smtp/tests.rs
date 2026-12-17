@@ -541,3 +541,45 @@ async fn an_invalid_address_is_never_sent() {
     };
     assert_eq!(reason(&outcome), ("failed", Some(Reason::Policy)));
 }
+
+#[tokio::test]
+async fn a_server_that_drips_its_answer_to_the_dot_cannot_hold_the_worker() {
+    // Polite up to the data, then one line of the answer to the final dot
+    // every half second: each read is in time, the answer never ends.
+    let port = hostile(|tcp| async move {
+        let mut io: Box<dyn Io> = Box::new(tcp);
+        let mut buffer = Vec::new();
+        say(&mut io, "220 hi".into()).await;
+        let mut in_data = false;
+        while let Some(line) = read_line(&mut io, &mut buffer).await {
+            if in_data {
+                if line == "." {
+                    for _ in 0..60 {
+                        say(&mut io, "250-still thinking".into()).await;
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                    return;
+                }
+                continue;
+            }
+            let upper = line.to_ascii_uppercase();
+            if upper.starts_with("DATA") {
+                in_data = true;
+                say(&mut io, "354 go".into()).await;
+            } else {
+                say(&mut io, "250 ok".into()).await;
+            }
+        }
+    })
+    .await;
+    let channel = channel(port, "none", None, None, 1);
+    let ready = channel.prepare(&envelope()).await.expect("prepared");
+    let started = std::time::Instant::now();
+    let outcome = ready.commit().await;
+    assert_eq!(reason(&outcome), ("deferred", Some(Reason::Interrupted)));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
