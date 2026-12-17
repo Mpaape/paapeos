@@ -13,6 +13,7 @@ pub mod audience;
 pub mod finance;
 pub mod fitness;
 pub mod money;
+pub mod news;
 pub mod reading;
 
 use crate::service::Capability;
@@ -50,6 +51,11 @@ pub enum SectionData {
         /// One per reading server.
         sources: Vec<Source<reading::Library>>,
     },
+    /// What feed readers have not read yet.
+    News {
+        /// One per feed reader.
+        sources: Vec<Source<news::News>>,
+    },
     /// Data of a kind this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
@@ -63,6 +69,7 @@ impl SectionData {
             SectionData::Finance { .. } => Capability::Finance,
             SectionData::Fitness { .. } => Capability::Fitness,
             SectionData::Reading { .. } => Capability::Reading,
+            SectionData::News { .. } => Capability::News,
             SectionData::Unknown => Capability::Unknown,
         }
     }

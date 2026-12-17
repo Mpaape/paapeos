@@ -51,6 +51,8 @@ pub enum Capability {
     Fitness,
     /// Books, comics and manga being read in a reading server.
     Reading,
+    /// Unread entries of a feed reader.
+    News,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -77,10 +79,11 @@ impl Capability {
 
     /// Every personal capability: each feeds no module, and a declared
     /// section shows it (ADR 25).
-    pub const PERSONAL: [Capability; 3] = [
+    pub const PERSONAL: [Capability; 4] = [
         Capability::Finance,
         Capability::Fitness,
         Capability::Reading,
+        Capability::News,
     ];
 
     /// The name of the capability in the JSON API and in error messages.
@@ -102,6 +105,7 @@ impl Capability {
             Capability::Finance => "finance",
             Capability::Fitness => "fitness",
             Capability::Reading => "reading",
+            Capability::News => "news",
             Capability::Unknown => "unknown",
         }
     }
@@ -135,6 +139,7 @@ impl Capability {
             Capability::Finance
             | Capability::Fitness
             | Capability::Reading
+            | Capability::News
             | Capability::Unknown => &[],
         }
     }
@@ -156,6 +161,7 @@ impl Capability {
                 | Capability::Finance
                 | Capability::Fitness
                 | Capability::Reading
+                | Capability::News
         )
     }
 
