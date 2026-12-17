@@ -24,8 +24,9 @@ On any computer with the `paapeos` command, signed in as an operator:
 paapeos pool enroll --note "attic workstation"
 ```
 
-It prints a token, valid for one hour and for one machine, and the line to
-run on the machine:
+It prints a token, valid for one hour and for one machine, and a line that
+joins and runs the agent in the foreground (handy for a try); step 3
+installs it as a service instead:
 
 ```text
 paapeos-agent join --url https://paapeos.example.org --token paapeos_enrol_... && paapeos-agent run
@@ -37,7 +38,7 @@ reaches the server at one different from yours. The web interface does the
 same on `/pool/enrol`. The token is shown once; treat it like a password
 until it is used.
 
-## 2. Install the agent
+## 2. Get the agent
 
 Each release has the agent ready to run, from 0.10.0 on:
 `paapeos-agent-<version>-<target>.tar.gz` for Linux
@@ -51,97 +52,59 @@ it. Or build it with Rust (1.90 or newer):
 cargo install --locked --path crates/paapeos-agent   # from a clone of this repository
 ```
 
-## 3. Join and start it
+## 3. Install it as a service, join and start it
 
-Run the agent as **a dedicated user without privileges**: tasks run as that
-user and can read what it can, including the machine's credential. What
-follows creates that user, joins and starts the agent at boot. Each system
-keeps the agent's directory, with its credential, readable only by that
-user.
-
-### Linux
-
-With [the Debian package](install-on-debian.md#a-machine-of-the-pool) the
-user, the directory and the unit are already there: only join and enable it.
+One command, as root or administrator, the same on every system. It
+copies the agent to the system's place, creates an account with no login
+and no password for it, makes its directory readable only by that account,
+joins the pool as that account and starts it at boot with the system's
+service manager. The token goes through the environment only: never into a
+unit, an argument or a file.
 
 ```sh
-sudo install -m 0755 paapeos-agent /usr/local/bin/
-sudo useradd --system --home-dir /var/lib/paapeos-agent --shell /usr/sbin/nologin paapeos-agent
-sudo install -d -m 0700 -o paapeos-agent -g paapeos-agent /var/lib/paapeos-agent
-sudo -u paapeos-agent env PAAPEOS_AGENT_DIR=/var/lib/paapeos-agent \
-  PAAPEOS_ENROLMENT_TOKEN='paapeos_enrol_...' \
-  paapeos-agent join --url https://paapeos.example.org --label zone=attic
-sudo install -m 0644 deploy/agent/paapeos-agent.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now paapeos-agent
+export PAAPEOS_ENROLMENT_TOKEN='paapeos_enrol_...'
+sudo --preserve-env=PAAPEOS_ENROLMENT_TOKEN \
+  ./paapeos-agent install --url https://paapeos.example.org --label zone=attic
 ```
 
-The unit, in [`deploy/agent`](../../deploy/agent/README.md), runs the agent
-as that user with its directory in `/var/lib/paapeos-agent`, gives a task
-its grace period on stop, and does not restart after exit code 3 (the
-machine was removed). Its hardening lets tasks write only in that directory
-(their scratch directories and the user's home are there) and in their own
-`/tmp`; loosen it if they must write elsewhere. For container tasks, install rootless Podman for that
-user (it needs entries in `/etc/subuid` and `/etc/subgid`); the `docker`
-group would work too, but it is equivalent to root.
-
-### macOS
-
-Create a standard user `paapeos-agent` that nobody signs in as (System
-Settings, Users & Groups), then:
-
-```sh
-sudo install -m 0755 paapeos-agent /usr/local/bin/
-sudo install -d -m 0700 -o paapeos-agent /usr/local/var/paapeos-agent
-sudo -u paapeos-agent env PAAPEOS_ENROLMENT_TOKEN='paapeos_enrol_...' \
-  paapeos-agent --dir /usr/local/var/paapeos-agent join --url https://paapeos.example.org
-```
-
-Then install the launchd daemon of [`deploy/agent`](../../deploy/agent/README.md#macos-launchd)
-as `/Library/LaunchDaemons/paapeos-agent.plist` and start it:
-
-```sh
-sudo launchctl bootstrap system /Library/LaunchDaemons/paapeos-agent.plist
-```
-
-launchd cannot skip restarting on one exit code, so after exit code 3 it keeps
-trying until the machine joins again or you remove the daemon
-(`sudo launchctl bootout system/paapeos-agent`). GPUs are not detected on
-macOS, so the machine takes no task that asks for one.
-
-### Windows
-
-In PowerShell, as an administrator:
-
-```powershell
-New-LocalUser -Name paapeos-agent -Password (Read-Host -AsSecureString "Password")
-New-Item -ItemType Directory "C:\Program Files\paapeos-agent"
-Copy-Item paapeos-agent.exe "C:\Program Files\paapeos-agent\"
-New-Item -ItemType Directory C:\ProgramData\paapeos-agent
-icacls C:\ProgramData\paapeos-agent /inheritance:r /grant:r "paapeos-agent:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
-```
-
-The `icacls` line matters: `C:\ProgramData` is readable by every user
-unless its permissions are narrowed, and the agent does not change Windows
-permissions itself. Then, as that user (`runas /user:paapeos-agent
-powershell`):
+On Windows, in an elevated PowerShell:
 
 ```powershell
 $env:PAAPEOS_ENROLMENT_TOKEN = 'paapeos_enrol_...'
-& "C:\Program Files\paapeos-agent\paapeos-agent.exe" --dir C:\ProgramData\paapeos-agent join --url https://paapeos.example.org
+.\paapeos-agent.exe install --url https://paapeos.example.org
 ```
 
-To start it at boot, create a Task Scheduler task triggered *At startup*,
-run as that user *whether the user is logged on or not*, with the action
-`"C:\Program Files\paapeos-agent\paapeos-agent.exe" --dir C:\ProgramData\paapeos-agent run`
-and *If the task is already running: do not start a new instance*. Or use a
-service wrapper that stops it with Ctrl-C or Ctrl-Break, so what runs gets
-its grace period.
+`install` takes the same options as `join`. `--dry-run` prints what it
+would do and changes nothing; it always prints the plan before doing it,
+and if a step fails it undoes what it did and says what was left.
 
-On Windows the agent stops a task by terminating it and every descendant
-it finds, with no grace period for the task itself, and GPUs are not
-detected. See [deploy/agent](../../deploy/agent/README.md#windows) for the
-details.
+| System | Service | Account | Directory |
+|---|---|---|---|
+| Linux, systemd | `paapeos-agent.service` | `paapeos-agent` | `/var/lib/paapeos-agent` |
+| Linux, OpenRC | `/etc/init.d/paapeos-agent` | `paapeos-agent` | `/var/lib/paapeos-agent` |
+| macOS | `/Library/LaunchDaemons/paapeos-agent.plist` | `_paapeos-agent` (hidden) | `/Library/Application Support/paapeos-agent` |
+| Windows | the service `paapeos-agent` | `NT SERVICE\paapeos-agent` | `C:\ProgramData\paapeos-agent` |
+
+The binary goes to `/usr/local/bin` (Linux, macOS) or
+`C:\Program Files\paapeOS`. On Linux without systemd or OpenRC it refuses,
+changes nothing and says what to run at boot by hand. With [the Debian
+package](install-on-debian.md#a-machine-of-the-pool) the service is already
+there: `install` says so and leaves it; join and enable it as that page
+says.
+
+To **upgrade**, run `install` again with the new binary; no token is needed
+once the machine joined. The service restarts, giving what runs its grace
+period.
+
+The units come from [`deploy/agent`](../../deploy/agent/README.md). The
+systemd unit lets tasks write only in the agent's directory and their own
+`/tmp`; loosen it if they must write elsewhere. For container tasks,
+install rootless Podman for the agent's account (it needs entries in
+`/etc/subuid` and `/etc/subgid`); the `docker` group would work too, but it
+is equivalent to root. launchd and OpenRC restart the agent even after
+exit code 3 (the machine was removed), until it joins again or is
+uninstalled. GPUs are not detected on macOS and Windows: declare them with
+`--gpu`.
 
 ## 4. Check it
 
@@ -152,8 +115,9 @@ paapeos pool show 3        # its id, as the list shows it
 
 The machine shows `online` once its first heartbeat arrives, with its
 architecture, system, processors, memory, GPUs, the runners it offers and
-the limits each enforces. On the machine, `paapeos-agent status` says
-whether it works and what it holds.
+the limits each enforces. On the machine,
+`sudo paapeos-agent --dir /var/lib/paapeos-agent status` (the directory of
+the table above) says whether it works and what it holds.
 
 ## 5. Give it the labels a profile trusts
 
@@ -192,7 +156,9 @@ paapeos pool drain 3     # finishes what it runs, takes nothing new
 paapeos pool remove 3    # revokes its credential
 ```
 
-Then stop the service and delete its directory, or run
-`paapeos-agent leave` there. What a removed machine was running becomes
+Then, on the machine, `sudo paapeos-agent uninstall --purge` removes the
+service, its binary, its directory (with the credential) and its account;
+without `--purge` the directory and the account stay, for a later
+`install`. What a removed machine was running becomes
 uncertain and follows its lease; see
 [the pool and its scheduler](../explanation/pool-and-scheduler.md#when-things-fail).

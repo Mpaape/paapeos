@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod service;
 mod settings;
 
 use anyhow::Context;
@@ -57,6 +58,34 @@ enum Command {
         #[command(subcommand)]
         action: TokenAction,
     },
+    /// Install paapeOS as a service of this system (systemd or `OpenRC` on
+    /// Linux, launchd on macOS, a Windows service) and start it. A new
+    /// configuration listens only on this machine; an existing one is
+    /// kept. Running it again upgrades it. As root or administrator.
+    Install {
+        /// Where the service reads its configuration [default: the
+        /// system's, such as /etc/paapeos/config.toml].
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Print the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove the service and its binary; the configuration, the state and
+    /// the account stay unless `--purge` is given. As root or
+    /// administrator.
+    Uninstall {
+        /// Also delete the configuration, the state (the audit log, the
+        /// history) and the account.
+        #[arg(long)]
+        purge: bool,
+        /// Print the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Run as a Windows service (the service control manager starts this).
+    #[command(hide = true)]
+    Service,
     /// Write the manual pages, one per command, into a directory.
     Man {
         /// The directory; made when it does not exist.
@@ -119,17 +148,34 @@ fn token_command(action: TokenAction) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    match cli.command {
+        Some(Command::Install { config, dry_run }) => {
+            std::process::exit(service::install(config.as_deref(), dry_run))
+        }
+        Some(Command::Uninstall { purge, dry_run }) => {
+            std::process::exit(service::uninstall(purge, dry_run))
+        }
+        Some(Command::Service) => std::process::exit(service::run(cli)),
+        _ => {}
+    }
+    tracing_subscriber::fmt::init();
+    tokio::runtime::Runtime::new()?.block_on(serve(cli, shutdown()))
+}
+
+/// Serves until `stop` completes (or runs a command that needs no server).
+async fn serve(
+    cli: Cli,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     match cli.command {
         Some(Command::Token { action }) => return token_command(action),
         Some(Command::Man { dir }) => {
             std::fs::create_dir_all(&dir)?;
             return Ok(clap_mangen::generate_to(Cli::command(), &dir)?);
         }
-        None => {}
+        _ => {}
     }
     if cli.adapters {
         for adapter in registry::adapters() {
@@ -407,7 +453,7 @@ async fn main() -> anyhow::Result<()> {
     let app =
         paapeos_web::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
+        .with_graceful_shutdown(stop)
         .await?;
     Ok(())
 }

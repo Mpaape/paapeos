@@ -53,6 +53,7 @@ paapeos-web = { path = "crates/paapeos-web" }
 paapeos-store = { path = "crates/paapeos-store" }
 paapeos-client = { path = "crates/paapeos-client" }
 paapeos-agent = { path = "crates/paapeos-agent" }
+paapeos-service = { path = "crates/paapeos-service" }
 
 # Lints shared by every crate (each manifest has `lints.workspace = true`).
 # Every public item is documented, and no crate opts out.

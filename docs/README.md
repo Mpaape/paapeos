@@ -40,7 +40,7 @@ crate documentation.
 - [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
 - [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent
-- [Run with systemd](how-to/run-with-systemd.md)
+- [Run as a service](how-to/run-with-systemd.md): systemd, OpenRC, launchd or a Windows service, with `paaped install`
 - [Install without a registry](how-to/install-offline.md)
 - [Update paapeOS](how-to/update.md)
 - [Verify a release](how-to/verify-a-release.md): checksums, signatures, SBOM and provenance
