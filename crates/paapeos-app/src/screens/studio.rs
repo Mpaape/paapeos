@@ -11,7 +11,8 @@ use paapeos_core::Section;
 pub const PHOTOS_HINT: &str = "[[services]]\nid = \"photos-alice\"\nadapter = \"immich\"\nurl = \"http://192.0.2.41:2283\"\ntoken_file = \"/run/secrets/paapeos/immich-alice\"   # alice's own API key: user.read, asset.read, asset.view, asset.statistics, album.read\n[services.options]\nperson = \"alice\"   # the name alice signs in with";
 
 /// A screen of the Studio (its title, its blocks).
-fn screen(title: String, blocks: Vec<Block>) -> Screen {
+#[must_use]
+pub fn screen(title: String, blocks: Vec<Block>) -> Screen {
     Screen {
         module: Module::Apps,
         title,
@@ -31,7 +32,12 @@ fn kind(tx: &Texts, kind: MediaKind) -> String {
 fn clock(ms: u64) -> String {
     let seconds = ms / 1000;
     if seconds >= 3600 {
-        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
     } else {
         format!("{}:{:02}", seconds / 60, seconds % 60)
     }
@@ -78,8 +84,10 @@ pub fn photos_blocks(tx: &Texts, view: &PhotosView) -> Vec<Block> {
                 continue;
             }
         }
-        if let Some(block) = tx.extra(tx.t("studio.photos.recent"), &library.recent, |title, items| {
-            Block::Table {
+        if let Some(block) = tx.extra(
+            tx.t("studio.photos.recent"),
+            &library.recent,
+            |title, items| Block::Table {
                 title,
                 note: None,
                 columns: vec![
@@ -108,12 +116,14 @@ pub fn photos_blocks(tx: &Texts, view: &PhotosView) -> Vec<Block> {
                         ]
                     })
                     .collect(),
-            }
-        }) {
+            },
+        ) {
             blocks.push(block);
         }
-        if let Some(block) = tx.extra(tx.t("studio.photos.albums"), &library.albums, |title, albums| {
-            Block::Table {
+        if let Some(block) = tx.extra(
+            tx.t("studio.photos.albums"),
+            &library.albums,
+            |title, albums| Block::Table {
                 title,
                 note: None,
                 columns: vec![
@@ -134,8 +144,8 @@ pub fn photos_blocks(tx: &Texts, view: &PhotosView) -> Vec<Block> {
                         ]
                     })
                     .collect(),
-            }
-        }) {
+            },
+        ) {
             blocks.push(block);
         }
     }
@@ -154,7 +164,9 @@ pub fn photo_search(tx: &Texts, found: &PhotoSearch) -> Screen {
     let mut blocks = Vec::new();
     for library in &found.libraries {
         match &library.found {
-            Section::Ready(items) if items.is_empty() => blocks.push(tx.empty(library.name.clone())),
+            Section::Ready(items) if items.is_empty() => {
+                blocks.push(tx.empty(library.name.clone()))
+            }
             Section::Ready(items) => blocks.push(Block::Table {
                 title: library.name.clone(),
                 note: None,
@@ -185,9 +197,46 @@ pub fn photo_search(tx: &Texts, found: &PhotoSearch) -> Screen {
         blocks.push(tx.empty(tx.t("studio.photos.title")));
     }
     screen(
-        tx.t("studio.photos.search_title").replace("{query}", &found.query),
+        tx.t("studio.photos.search_title")
+            .replace("{query}", &found.query),
         blocks,
     )
+}
+
+/// Everything the Studio's first screen is drawn from.
+#[derive(Debug, Clone, Default)]
+pub struct StudioView {
+    /// The reader's own photos.
+    pub photos: PhotosView,
+}
+
+/// The Studio's first screen: one line per part first, then the parts.
+#[must_use]
+pub fn studio_blocks(tx: &Texts, view: &StudioView) -> Vec<Block> {
+    let mut facts = Vec::new();
+    let photos: u64 = view
+        .photos
+        .libraries
+        .iter()
+        .filter_map(|library| match &library.counts {
+            Section::Ready(counts) => Some(counts.total()),
+            _ => None,
+        })
+        .sum();
+    if !view.photos.libraries.is_empty() {
+        facts.push(Fact {
+            value: photos.to_string(),
+            label: tx.t("studio.photos.title"),
+        });
+    }
+    let mut blocks = vec![Block::Hero {
+        eyebrow: tx.t("studio.title"),
+        headline: tx.t("studio.headline"),
+        health: Health::Up,
+        facts,
+    }];
+    blocks.extend(photos_blocks(tx, &view.photos));
+    blocks
 }
 
 #[cfg(test)]

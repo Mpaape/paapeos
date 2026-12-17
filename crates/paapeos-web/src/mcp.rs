@@ -446,7 +446,7 @@ fn list_tools() -> Value {
         })
         .collect();
     tools.push(restart_tool());
-    for tool in &PERSON_TOOLS {
+    for tool in PERSON_TOOLS.iter().chain(&crate::mcp_studio::STUDIO_TOOLS) {
         tools.push(json!({
             "name": tool.name,
             "title": tool.title,
@@ -476,6 +476,12 @@ async fn call_tool(
     };
     if name == RESTART_TOOL {
         return restart(state, caller, params).await;
+    }
+    if crate::mcp_studio::STUDIO_TOOLS
+        .iter()
+        .any(|tool| tool.name == name)
+    {
+        return crate::mcp_studio::call(state, caller, name, params).await;
     }
     if PERSON_TOOLS.iter().any(|tool| tool.name == name) {
         return person_tool(state, caller, name, params).await;
@@ -827,6 +833,7 @@ mod tests {
             .map(|tool| tool.name)
             .chain([RESTART_TOOL])
             .chain(PERSON_TOOLS.iter().map(|tool| tool.name))
+            .chain(crate::mcp_studio::STUDIO_TOOLS.iter().map(|tool| tool.name))
         {
             let row = format!("| `{name}` |");
             assert!(

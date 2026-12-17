@@ -184,6 +184,18 @@ The body is `{"command": <the command as the screen carried it>, "fields": {"<na
 | `POST` | `/api/v1/comms/test` | api | act | Send a test message through one channel ({channel, recipient?}), whatever the routes say; operator only, audited |
 | `POST` | `/api/v1/comms/outbox/{id}/retry` | api | act | Send again a delivery that is dead or uncertain, knowing an uncertain one may arrive twice; operator only, audited |
 
+### Studio
+
+Where a person creates things with the lab's machines ([ADR 29](../adr/0029-studio.md)). A declared section with the id `studio` shows the Studio first (`/sections/studio`, `GET /api/v1/sections/studio/apps`); these routes answer whether or not it is declared. Photos are the caller's own: a library is shown only to the person its service names in `options.person`, never to anyone else (operators included), and another person's library reads as one that does not exist (`404`).
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/studio/ui` | api | read | The Studio as a screen of generic blocks: what each part holds, then the parts |
+| `GET` | `/api/v1/studio/photos` | api | read | The caller's own photo libraries: counts, the newest items, albums (never another person's) |
+| `GET` | `/api/v1/studio/photos/ui` | api | read | The caller's own photos as a screen of generic blocks, translated |
+| `GET` | `/api/v1/studio/photos/search` | api | read | Search the caller's own photos (q=...; view=ui for a screen) |
+| `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | api | read | A small image of one of the caller's own photos, through the server |
+
 ### MCP (AI agents)
 
 | Method | Path | Kind | Access | Summary |

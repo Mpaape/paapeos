@@ -5,6 +5,7 @@ mod context;
 mod controllers;
 mod icons;
 mod mcp;
+mod mcp_studio;
 mod prefs;
 mod qr;
 mod render;
@@ -597,6 +598,8 @@ mod pool_page_tests;
 mod apps_tests;
 #[cfg(test)]
 mod comms_tests;
+#[cfg(test)]
+mod studio_tests;
 
 #[cfg(test)]
 mod tests {
@@ -719,7 +722,10 @@ mod tests {
     async fn mcp_lists_every_tool_and_each_one_answers() {
         let (_, json) = post_mcp(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#).await;
         let tools = json["result"]["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), mcp::TOOLS.len() + 1 + mcp::PERSON_TOOLS.len());
+        assert_eq!(
+            tools.len(),
+            mcp::TOOLS.len() + 1 + mcp::PERSON_TOOLS.len() + mcp_studio::STUDIO_TOOLS.len()
+        );
         let restart = tools
             .iter()
             .find(|tool| tool["name"] == mcp::RESTART_TOOL)

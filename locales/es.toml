@@ -977,6 +977,7 @@
 
 # The Studio (ADR 29)
 "studio.title" = "Estudio"
+"studio.headline" = "Crea con las máquinas del laboratorio: fotos, imágenes, vídeos y juegos."
 "studio.photos.title" = "Fotos"
 "studio.photos.count.one" = "{count} foto o vídeo"
 "studio.photos.count.other" = "{count} fotos y vídeos"

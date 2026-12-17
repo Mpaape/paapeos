@@ -167,6 +167,56 @@ pub fn target_path(target: &Target) -> Option<String> {
 /// assert_eq!(health.access, Access::Public);
 /// ```
 pub fn catalog() -> Vec<Route> {
+    let mut catalog = core_catalog();
+    catalog.extend(studio_catalog());
+    catalog
+}
+
+/// The Studio's routes (ADR 29).
+fn studio_catalog() -> Vec<Route> {
+    use crate::controllers::studio;
+    use Kind::Api;
+    vec![
+        route(
+            "GET",
+            "/api/v1/studio/ui",
+            Api,
+            "The Studio as a screen of generic blocks: what each part holds, then the parts",
+            || get(studio::studio_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos",
+            Api,
+            "The caller's own photo libraries: counts, the newest items, albums (never another person's)",
+            || get(studio::photos),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos/ui",
+            Api,
+            "The caller's own photos as a screen of generic blocks, translated",
+            || get(studio::photos_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos/search",
+            Api,
+            "Search the caller's own photos (q=...; view=ui for a screen)",
+            || get(studio::photo_search),
+        ),
+        route(
+            "GET",
+            "/api/v1/studio/photos/{service}/{id}/thumbnail",
+            Api,
+            "A small image of one of the caller's own photos, through the server",
+            || get(studio::photo_thumbnail),
+        ),
+    ]
+}
+
+/// Every route but the Studio's.
+fn core_catalog() -> Vec<Route> {
     use Kind::{Api, Mcp, Page, System};
     vec![
         route(

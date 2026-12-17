@@ -99,6 +99,7 @@ own notifications.
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. Operators; audited. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. Operators; audited. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. Operators; audited. |
+| `studio_photos` | My photos | `GET /api/v1/studio/photos`, or with `query` `GET /api/v1/studio/photos/search`. Only the token's own person's libraries, never another person's, operators included ([ADR 29](../adr/0029-studio.md)). |
 
 Running an app's own action is not an MCP tool: an action changes something
 in another program, so it stays with an operator on the API or the
