@@ -674,6 +674,25 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<u64>,
     },
+    /// One folder of one of the reader's sources of files (ADR 36): its
+    /// entries, a page at a time.
+    Folder {
+        /// The source's service id.
+        source: String,
+        /// The folder, from the source's root; empty for the root.
+        path: crate::files::RelPath,
+        /// The first entry of the page; the first page when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+    },
+    /// One file of one of the reader's sources (ADR 36): what it is, and
+    /// opening or downloading it.
+    File {
+        /// The source's service id.
+        source: String,
+        /// The file, from the source's root.
+        path: crate::files::RelPath,
+    },
     /// The outbox of communications (ADR 18, 32): every delivery, by state.
     Outbox {
         /// Only deliveries in this state (`pending`, `dead`...); every one
@@ -715,9 +734,11 @@ impl Target {
         match self {
             Target::Module { module } => module.audience(),
             // A person's own things: the use case shows each only theirs.
-            Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. } => {
-                crate::model::Audience::Member
-            }
+            Target::Conversation { .. }
+            | Target::StudyDeck { .. }
+            | Target::StudyReview { .. }
+            | Target::Folder { .. }
+            | Target::File { .. } => crate::model::Audience::Member,
             _ => crate::model::Audience::Viewer,
         }
     }

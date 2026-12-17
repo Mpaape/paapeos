@@ -44,6 +44,7 @@ crate documentation.
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
+- [Set up files](how-to/set-up-files.md): each person's folders and the shared ones, from a folder of the machine or an SMB 3 share, read only
 - [Keep the lab patched](how-to/keep-the-lab-patched.md): newer versions and vulnerabilities, fixed at night or once a month, put back when worse
 - [Set up the Studio](how-to/set-up-the-studio.md): each person's photos, image generation, video jobs and game builds on the machine pool
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))

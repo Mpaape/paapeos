@@ -337,6 +337,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<MessagesCommand>,
     },
+    /// Your folders and the ones shared with you, read only (ADR 36):
+    /// list, find by name, download. Nobody else's, whatever their role.
+    Files {
+        /// What to do; nothing to list your roots.
+        #[command(subcommand)]
+        command: Option<FilesCommand>,
+    },
     /// The Studio: your photos, images, videos and game builds (ADR 29).
     /// Alone, what each part holds.
     Studio {
@@ -829,6 +836,38 @@ pub struct GrantArgs {
     /// of an app served over HTTP is read by the server).
     #[arg(long = "grant-all")]
     pub all: bool,
+}
+
+/// What `paapeos files` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum FilesCommand {
+    /// Your roots; with a source, one page of one of its folders.
+    Ls {
+        /// `source` or `source:path/to/folder`, as `paapeos files` lists
+        /// the sources; nothing for your roots.
+        place: Option<String>,
+        /// The first entry of the page.
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Files and folders of your roots whose name contains the text.
+    Find {
+        /// What the name contains (case ignored).
+        query: String,
+    },
+    /// Download one file, a piece at a time, never held whole.
+    Get {
+        /// `source:path/to/file`.
+        place: String,
+        /// Where to write it: a file (never overwritten without --force),
+        /// or `-` for the standard output. The file's own name in this
+        /// folder when absent.
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+        /// Overwrite the output file when it exists.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// What `paapeos messages` does.

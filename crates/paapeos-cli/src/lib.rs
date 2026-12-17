@@ -7,6 +7,7 @@ pub mod args;
 pub mod commands;
 pub mod comms;
 pub mod config;
+pub mod files;
 pub mod games;
 pub mod home;
 pub mod messages;

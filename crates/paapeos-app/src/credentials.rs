@@ -213,7 +213,7 @@ impl Credentials {
         if !reads.is_empty() {
             if reads.contains(&Own::Unknown) {
                 return Err(CredentialError::Invalid(
-                    "reads names messages, photos or study".into(),
+                    "reads names messages, photos, study or files".into(),
                 ));
             }
             if !issue.by_person {

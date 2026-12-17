@@ -5,6 +5,7 @@ mod apps;
 mod commands;
 mod comms;
 mod error;
+mod files;
 mod games;
 mod home;
 mod messages;
@@ -1088,7 +1089,7 @@ fn decode<T: DeserializeOwned>(path: &str, text: &str) -> Result<T, ClientError>
 }
 
 /// A short reason, without the URL (a query could carry something private).
-fn describe(error: &reqwest::Error, path: &str) -> ClientError {
+pub(crate) fn describe(error: &reqwest::Error, path: &str) -> ClientError {
     let path = format!("/{}", path.trim_start_matches('/'));
     if error.is_timeout() {
         ClientError::Timeout(path)

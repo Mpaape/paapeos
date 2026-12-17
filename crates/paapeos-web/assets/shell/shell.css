@@ -71,7 +71,7 @@ template{display:none}
 .g-vault{--g1:#6f7c89;--g2:#2b333c}.g-services{--g1:#6cc7ff;--g2:#2a86d8}.g-settings{--g1:#c3ccd4;--g2:#6c7780}
 .g-overview{--g1:#6fdab0;--g2:#14866a}.g-finance{--g1:#7bd88f;--g2:#1f8a4c}.g-health{--g1:#ff8fa3;--g2:#d6335c}
 .g-messages{--g1:#6cb6ff;--g2:#2a6fe0}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-library{--g1:#4ac694;--g2:#1c7d5c}
-.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-games{--g1:#c49bff;--g2:#7a46e0}.g-study{--g1:#ffd36b;--g2:#c68a0a}
+.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-games{--g1:#c49bff;--g2:#7a46e0}.g-study{--g1:#ffd36b;--g2:#c68a0a}.g-files{--g1:#7cc4ff;--g2:#2b6fb8}
 .ic.g-launcher,.ic.g-search{background:#f4f6f7}
 .pile{--s:56px;width:var(--s);height:var(--s);position:relative;flex:none;display:block}
 .pile>.ic{--s:inherit}

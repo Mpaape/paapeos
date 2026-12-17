@@ -212,7 +212,12 @@ impl Service {
             (Some(prober), true) => {
                 crate::bounded(
                     self.services.iter().filter_map(|service| {
-                        let url = service.url.clone()?;
+                        // Only an HTTP address has a page to look at; another
+                        // (`smb://`) is not known, never down.
+                        let url = service
+                            .url
+                            .clone()
+                            .filter(|url| paapeos_core::config::is_http_url(url))?;
                         let prober = prober.clone();
                         Some(async move { (service.id.clone(), prober.probe(&url).await) })
                     }),

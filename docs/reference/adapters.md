@@ -33,6 +33,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
 | `comfyui` | images | required | refused (ComfyUI has none) | – |
+| `folder` | files | none | refused | `path` (required), `person` or `readers` |
+| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
 | `pihole` | dns_filter | required | optional, the password or an application password | – |
 | `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
@@ -327,6 +329,44 @@ One person's photo library on an Immich server, read only, written from Immich's
 | Leaves out | Places (EXIF location), faces and people: never asked for, never read |
 | Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
 | Logs | Nothing; an error names `immich` and the HTTP status, never a value |
+
+## folder
+
+A folder of the machine paaped runs on, local or mounted (a disk, an NFS or
+SMB mount the system made), as a source of files, read only ([ADR 36](../adr/0036-files.md)).
+`options.path` is its absolute path; `options.person` names the one person
+it belongs to, or `options.readers` the people it is shared with.
+
+| | |
+|---|---|
+| Reads | Each operation opens the root again and resolves the path beneath it through a directory handle that cannot be left (`cap-std`: `openat2(RESOLVE_BENEATH)` on Linux, a checked walk elsewhere); each piece of a file is resolved again |
+| Leaves out | A link that leads out of the root (from listings; "no such entry" when asked), devices, sockets and pipes, names that are not text or not a valid component (a backslash, a name Windows keeps) |
+| Did not answer | A root that cannot be opened (a disk not mounted) is "the folder cannot be opened", never an empty folder |
+| Windows | A `:` in any name is refused (a drive, or a stream of a file) |
+| Threads | At most 4 at a time per folder: a mount that hangs keeps its threads, not the server's |
+| Writes | Nothing |
+| Logs | Nothing; an error names `folder`, never a path |
+
+## smb
+
+A share of an SMB server (Samba, Windows, a storage box), as a source of
+files, read only, through [`smb2`](https://crates.io/crates/smb2), a client
+in pure Rust: no `mount`, no `smbclient`, no C library ([ADR 36](../adr/0036-files.md)).
+`url` is `smb://server[:port]/share[/folder]` (port 445 by default; the
+folder, when given, is the source's root); `options.user` is the account,
+`token_file` its password; `options.person` or `options.readers` say who
+reads it.
+
+| | |
+|---|---|
+| Insists on | SMB 3.0 or newer (SMB 1 is never offered, SMB 2.x is refused); signing of every message (an unsigned or wrongly signed answer is refused); encryption whenever the server offers a cipher (`encryption = "required"` refuses a server that offers none); an account, never a guest or anonymous session, even when the server would map a bad password to its guest |
+| Does not follow | DFS referrals (a server cannot send the credential elsewhere), links the server marks as links (reparse points), at any component of a path. A link Samba follows by itself shows as the folder it leads to: a source rooted in a folder of a share stays there only when the share says `follow symlinks = no` |
+| Limits | SMB 2 is refused on a connection that only negotiates, before the password is sent; a listing is read a batch at a time and stops past 10 000 entries; each call runs within `[http] timeout_seconds`, and a call cut short drops its session |
+| Names | Characters Windows forbids are carried the way macOS and Windows clients carry them (U+F0xx); on Samba, give the share `vfs objects = catia` (or `fruit`) with the same mapping, or those names are shown mangled |
+| Permissions | Those of the one account it signs in with; paapeOS decides which people see the source, the server what the account reads |
+| Writes | Nothing |
+| Logs | Nothing; an error names `smb` and what went wrong, never a path or the password |
+| Tested | Against Samba in a container in the Linux CI (`samba` job) |
 
 ## comfyui
 

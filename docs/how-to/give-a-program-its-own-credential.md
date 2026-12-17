@@ -30,7 +30,7 @@ After `revoke`, the program's next request gets `401`.
 
 ## Let it read your own messages, photos or decks
 
-A program reads no one's messages, photos or study decks, yours included,
+A program reads no one's messages, photos, study decks or files, yours included,
 unless its credential was granted them ([ADR 31](../adr/0031-household-people.md)).
 Grant only what it needs, signed in as yourself:
 
