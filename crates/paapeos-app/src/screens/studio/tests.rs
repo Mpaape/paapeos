@@ -18,7 +18,9 @@ fn with<T>(f: impl FnOnce(&Texts) -> T) -> T {
 fn photos_say_not_configured_then_not_yours_then_lead_with_the_count() {
     with(|tx| {
         let blocks = photos_blocks(tx, &PhotosView::default());
-        assert!(matches!(&blocks[0], Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. } if code.contains("immich")));
+        assert!(
+            matches!(&blocks[0], Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. } if code.contains("immich"))
+        );
         let blocks = photos_blocks(
             tx,
             &PhotosView {
@@ -26,7 +28,13 @@ fn photos_say_not_configured_then_not_yours_then_lead_with_the_count() {
                 libraries: Vec::new(),
             },
         );
-        assert!(matches!(&blocks[0], Block::Notice { tone: Tone::Empty, .. }));
+        assert!(matches!(
+            &blocks[0],
+            Block::Notice {
+                tone: Tone::Empty,
+                ..
+            }
+        ));
         let view = PhotosView {
             configured: true,
             libraries: vec![PhotoLibraryEntry {
@@ -48,7 +56,9 @@ fn photos_say_not_configured_then_not_yours_then_lead_with_the_count() {
             }],
         };
         let blocks = photos_blocks(tx, &view);
-        assert!(matches!(&blocks[0], Block::Hero { headline, .. } if headline == "12 photos and videos"));
+        assert!(
+            matches!(&blocks[0], Block::Hero { headline, .. } if headline == "12 photos and videos")
+        );
         assert_eq!(blocks.len(), 2, "no empty album table");
         let Block::Table { rows, .. } = &blocks[1] else {
             panic!("a table")

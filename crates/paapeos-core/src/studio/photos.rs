@@ -295,6 +295,13 @@ mod tests {
             format!("{thumbnail:?}"),
             "Thumbnail { content_type: \"image/webp\", bytes: 3 }"
         );
-        assert_eq!(PhotoCounts { photos: 2, videos: 3 }.total(), 5);
+        assert_eq!(
+            PhotoCounts {
+                photos: 2,
+                videos: 3
+            }
+            .total(),
+            5
+        );
     }
 }

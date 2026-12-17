@@ -4,9 +4,7 @@
 use super::*;
 use paapeos_core::model::Role;
 use paapeos_core::ports::{ProviderResult, Providers};
-use paapeos_core::studio::photos::{
-    Album, MediaKind, Photo, PhotoCounts, PhotoLibrary, Thumbnail,
-};
+use paapeos_core::studio::photos::{Album, MediaKind, Photo, PhotoCounts, PhotoLibrary, Thumbnail};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -97,7 +95,10 @@ async fn an_operator_a_machine_and_nobody_see_no_one_elses() {
         let view = service.photos(caller.as_ref()).await;
         assert!(view.libraries.is_empty(), "{caller:?}");
         assert!(view.configured);
-        let found = service.photo_search(caller.as_ref(), "alice").await.unwrap();
+        let found = service
+            .photo_search(caller.as_ref(), "alice")
+            .await
+            .unwrap();
         assert!(found.libraries.is_empty());
         assert_eq!(
             service

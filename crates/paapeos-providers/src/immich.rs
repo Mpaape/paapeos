@@ -184,7 +184,9 @@ impl PhotoLibrary for Immich {
             .keyed(
                 self.client
                     .post(format!("{}/api/search/smart", self.url))
-                    .json(&json!({ "query": query, "size": limit.clamp(1, 1000), "withExif": false })),
+                    .json(
+                        &json!({ "query": query, "size": limit.clamp(1, 1000), "withExif": false }),
+                    ),
             )
             .await?
             .send()
@@ -283,7 +285,10 @@ fn search_body(limit: usize, file_name: Option<&str>) -> Value {
 /// when it has no usable id.
 #[must_use]
 pub fn parse_asset(item: &Value) -> Option<Photo> {
-    let id = item.get("id").and_then(Value::as_str).filter(|id| valid_id(id))?;
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_id(id))?;
     let kind = match item.get("type").and_then(Value::as_str) {
         Some("IMAGE") => MediaKind::Photo,
         Some("VIDEO") => MediaKind::Video,
@@ -355,7 +360,10 @@ fn album_owner(album: &Value) -> Option<&str> {
 /// One album, without its users.
 #[must_use]
 pub fn parse_album(album: &Value) -> Option<Album> {
-    let id = album.get("id").and_then(Value::as_str).filter(|id| valid_id(id))?;
+    let id = album
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_id(id))?;
     Some(Album {
         id: id.to_string(),
         name: album

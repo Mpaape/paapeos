@@ -162,7 +162,11 @@ async fn counts_recent_and_albums_are_the_persons_own() {
     assert_eq!((counts.photos, counts.videos), (120, 7));
     let recent = immich.recent(10).await.unwrap();
     let names: Vec<&str> = recent.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["clip.mov", "beach.jpg"], "a partner's photo is dropped");
+    assert_eq!(
+        names,
+        ["clip.mov", "beach.jpg"],
+        "a partner's photo is dropped"
+    );
     assert_eq!(recent[0].kind, MediaKind::Video);
     assert_eq!(recent[0].duration_ms, Some(65_000));
     assert_eq!(recent[1].duration_ms, None);
@@ -176,7 +180,11 @@ async fn counts_recent_and_albums_are_the_persons_own() {
     }
     let albums = immich.albums().await.unwrap();
     let names: Vec<&str> = albums.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["Trip", "Old"], "newest first, a shared album dropped");
+    assert_eq!(
+        names,
+        ["Trip", "Old"],
+        "newest first, a shared album dropped"
+    );
     assert!(seen.keys.lock().unwrap().iter().all(|key| key == "the-key"));
 }
 
@@ -219,7 +227,10 @@ async fn errors_name_the_product_never_a_value() {
     let error = immich.counts().await.unwrap_err().to_string();
     assert!(error.contains("immich API key"), "{error}");
     let (url, _) = fake(false).await;
-    let error = library(&format!("{url}/missing")).counts().await.unwrap_err();
+    let error = library(&format!("{url}/missing"))
+        .counts()
+        .await
+        .unwrap_err();
     assert!(matches!(error, ProviderError::NotFound(_)));
     assert_eq!(error.to_string(), "immich: HTTP 404");
 }
