@@ -2,7 +2,7 @@
 
 What paapeOS knows about what is installed, what is newer and what is
 vulnerable, and how it applies updates. The design is
-[ADR 32](../adr/0032-updates.md); setting it up is
+[ADR 34](../adr/0034-updates.md); setting it up is
 [Keep the lab patched](../how-to/keep-the-lab-patched.md).
 
 ## Items

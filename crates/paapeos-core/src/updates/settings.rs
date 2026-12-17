@@ -1,4 +1,4 @@
-//! `[updates]`: the configuration of updates (ADR 32). Off by default;
+//! `[updates]`: the configuration of updates (ADR 34). Off by default;
 //! read-only until `apply` is on; every outbound source off until named.
 
 use super::version::Track;

@@ -2,7 +2,7 @@
 //! (ADR 26): a section whose id is `home` shows the smart home, one whose
 //! id is `messages` the caller's own messages, one whose id is `games` the
 //! game libraries, one whose id is `study` the caller's study decks, one
-//! whose id is `updates` the updates of the lab (ADR 32). The id is
+//! whose id is `updates` the updates of the lab (ADR 34). The id is
 //! the convention; the owner declares the section, with its names, icon
 //! and place, in `[[sections]]` as any other.
 

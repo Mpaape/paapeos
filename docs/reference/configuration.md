@@ -376,7 +376,7 @@ How to: [send your first message](../tutorials/send-your-first-message.md), [set
 
 ## `[updates]`
 
-Updates ([ADR 32](../adr/0032-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
+Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

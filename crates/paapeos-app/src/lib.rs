@@ -359,7 +359,7 @@ pub struct Service {
     study: Option<Arc<dyn paapeos_core::study::StudyStore>>,
     /// The Studio's workflows, presets, engines and projects (ADR 29).
     studio: studio::Studio,
-    /// Updates: what is old or vulnerable, and fixing it (ADR 32).
+    /// Updates: what is old or vulnerable, and fixing it (ADR 34).
     updates: Option<Arc<updates::Updates>>,
     /// Settings changed from paapeOS (ADR 30).
     settings: Option<Arc<settings::Settings>>,
@@ -737,7 +737,7 @@ impl Service {
         self
     }
 
-    /// Updates (ADR 32), when `[updates]` is on.
+    /// Updates (ADR 34), when `[updates]` is on.
     #[must_use]
     pub fn with_updates(mut self, updates: Arc<updates::Updates>) -> Service {
         self.updates = Some(updates);

@@ -710,7 +710,7 @@ pub struct Registration {
     #[serde(default)]
     pub agent_version: Option<String>,
     /// The system's packages, as the agent read them from the package
-    /// database when it started, for updates (ADR 32). `None` from an
+    /// database when it started, for updates (ADR 34). `None` from an
     /// older agent, or a system whose database it does not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<crate::updates::packages::PackageReport>,
@@ -1003,7 +1003,7 @@ pub struct Machine {
     pub last_seen_unix: u64,
     /// The version of its agent, when it runs one.
     pub agent_version: Option<String>,
-    /// Its system's packages, when its agent reported them (ADR 32).
+    /// Its system's packages, when its agent reported them (ADR 34).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<crate::updates::packages::PackageReport>,
     /// The record's version, one higher on every change. A reservation is

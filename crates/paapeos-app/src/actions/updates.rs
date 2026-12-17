@@ -1,4 +1,4 @@
-//! The actions of updates (ADR 32), run through the catalog.
+//! The actions of updates (ADR 34), run through the catalog.
 
 use super::{json_of, off, read, Ran, Refused};
 use crate::actions::catalog::{

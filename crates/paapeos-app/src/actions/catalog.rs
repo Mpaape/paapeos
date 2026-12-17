@@ -59,7 +59,7 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
-/// Look for updates and vulnerabilities now (ADR 32).
+/// Look for updates and vulnerabilities now (ADR 34).
 pub const UPDATES_SCAN: &str = "updates_scan";
 /// Update one item now.
 pub const UPDATES_APPLY: &str = "updates_apply";

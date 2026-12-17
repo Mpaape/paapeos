@@ -1,5 +1,5 @@
 //! The system's packages, read from the package database without running
-//! anything (ADR 32): `/etc/os-release`, then the Debian-style
+//! anything (ADR 34): `/etc/os-release`, then the Debian-style
 //! `/var/lib/dpkg/status` or the Alpine-style `/lib/apk/db/installed`.
 //! Whether the system waits for a restart is `/var/run/reboot-required`.
 //! A system with neither database (macOS, Windows, other distributions)

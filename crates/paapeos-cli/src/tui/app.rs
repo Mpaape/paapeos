@@ -56,7 +56,7 @@ pub enum Place {
     Games,
     /// The reader's own study decks.
     Study,
-    /// Updates of the lab (ADR 32).
+    /// Updates of the lab (ADR 34).
     Updates,
 }
 

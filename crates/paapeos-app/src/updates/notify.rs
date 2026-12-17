@@ -1,5 +1,5 @@
 //! Telling people: one monthly summary, and an alert only for an exploited
-//! advisory that could not be fixed alone (ADR 32, 8).
+//! advisory that could not be fixed alone (ADR 34, 8).
 
 use super::Updates;
 use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};

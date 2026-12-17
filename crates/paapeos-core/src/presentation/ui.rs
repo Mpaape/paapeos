@@ -584,7 +584,7 @@ pub enum Target {
         source: String,
     },
     /// One item of updates in detail: what changes, which advisories it
-    /// fixes, its history and what can be done (ADR 32).
+    /// fixes, its history and what can be done (ADR 34).
     UpdatesItem {
         /// The item, `kind:source/scope/name[/part]`.
         item: String,

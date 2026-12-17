@@ -458,7 +458,7 @@ machine_labels = { trust = "builds" }
 # priority = "high"
 # to = ["ana"]
 
-# Updates (ADR 32): off by default. On, it is read-only: it says what is
+# Updates (ADR 34): off by default. On, it is read-only: it says what is
 # old or vulnerable. Applying is a second switch, and changing a cluster
 # needs the opt-in manifest deploy/kubernetes/updates.yaml and its token.
 # Every outbound source is its own switch. Times are UTC.

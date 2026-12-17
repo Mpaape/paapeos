@@ -2639,7 +2639,7 @@
           "type": "object"
         },
         {
-          "description": "One item of updates in detail: what changes, which advisories it\nfixes, its history and what can be done (ADR 32).",
+          "description": "One item of updates in detail: what changes, which advisories it\nfixes, its history and what can be done (ADR 34).",
           "properties": {
             "item": {
               "description": "The item, `kind:source/scope/name[/part]`.",

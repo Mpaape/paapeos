@@ -1,4 +1,4 @@
-//! The screens of updates (ADR 32), like a phone's updates page: one
+//! The screens of updates (ADR 34), like a phone's updates page: one
 //! sentence first, then the list, then one item in detail with its
 //! advisories, its history and what can be done.
 

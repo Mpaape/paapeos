@@ -1,5 +1,5 @@
 # Opt-in: what paaped needs to APPLY updates to workloads ([updates] apply =
-# true with [[updates.clusters]], ADR 32). It is NOT in kustomization.yaml.
+# true with [[updates.clusters]], ADR 34). It is NOT in kustomization.yaml.
 # Reading what runs needs nothing more than paapeos.yaml.
 #
 # It is a service account of its own, so the write credential is separate

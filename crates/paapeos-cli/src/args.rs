@@ -316,7 +316,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<StudyCommand>,
     },
-    /// Updates of the lab (ADR 32): what is old or vulnerable, when it is
+    /// Updates of the lab (ADR 34): what is old or vulnerable, when it is
     /// fixed, and the actions (operators; audited).
     Updates {
         /// What to do; nothing to show where updates stand.

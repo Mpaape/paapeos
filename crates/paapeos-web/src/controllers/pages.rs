@@ -309,7 +309,7 @@ pub(crate) async fn network_filter(
     .await
 }
 
-/// `GET /updates`: updates of the lab (ADR 32).
+/// `GET /updates`: updates of the lab (ADR 34).
 pub(crate) async fn updates(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,

@@ -1686,7 +1686,7 @@
 "news.feeds" = "Fuentes"
 "news.category" = "Categoría"
 
-# Updates (ADR 32)
+# Updates (ADR 34)
 "updates.title" = "Actualizaciones"
 "updates.item" = "Actualización"
 "updates.off" = "Las actualizaciones están desactivadas"

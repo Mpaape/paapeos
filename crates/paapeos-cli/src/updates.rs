@@ -1,5 +1,5 @@
 //! `paapeos updates`: what is old or vulnerable in the lab, when it is
-//! fixed, and the actions of the catalog (ADR 32).
+//! fixed, and the actions of the catalog (ADR 34).
 
 use crate::args::UpdatesCommand as Cli;
 use crate::commands::Ctx;

@@ -1,4 +1,4 @@
-//! Updates' routes (ADR 32): what is installed, newer and vulnerable, and
+//! Updates' routes (ADR 34): what is installed, newer and vulnerable, and
 //! the runs that changed it. Reads only: every action goes through the
 //! action catalog (`POST /api/v1/actions/updates_*`), audited.
 //!

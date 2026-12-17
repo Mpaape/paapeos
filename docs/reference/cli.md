@@ -420,7 +420,7 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 
 ### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
 
-Updates of the lab ([ADR 32](../adr/0032-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
+Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
 
 - `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
 - `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.

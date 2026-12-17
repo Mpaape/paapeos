@@ -1,4 +1,4 @@
-//! Updates end to end (ADR 32): the real `paaped` binary against one fake
+//! Updates end to end (ADR 34): the real `paaped` binary against one fake
 //! server that plays a container registry (with pull tokens), OSV.dev,
 //! CISA's catalogue of exploited vulnerabilities and a Kubernetes API.
 //!

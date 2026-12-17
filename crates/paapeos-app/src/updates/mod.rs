@@ -1,4 +1,4 @@
-//! Updates (ADR 32): the use case that scans what is installed, decides by
+//! Updates (ADR 34): the use case that scans what is installed, decides by
 //! risk and policy, and applies one change at a time, safely.
 //!
 //! - [`Updates::scan`] asks every inventory, the registry, the advisory

@@ -2,7 +2,7 @@
 
 paapeOS can look for newer versions and known vulnerabilities in what it
 manages, fix them at night or once a month, and tell you once a month what
-it did ([ADR 32](../adr/0032-updates.md)). It starts read-only, and nothing
+it did ([ADR 34](../adr/0034-updates.md)). It starts read-only, and nothing
 leaves the server until you turn on a source.
 
 ## 1. See what is old or vulnerable

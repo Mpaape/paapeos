@@ -1,4 +1,4 @@
-# 32. Updates: what is installed, what is newer, what is vulnerable, fixed by policy
+# 34. Updates: what is installed, what is newer, what is vulnerable, fixed by policy
 
 Date: 2026-12-17. Status: proposed.
 

@@ -1419,7 +1419,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/updates",
             Api,
-            "Updates (ADR 32): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision",
+            "Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision",
             || get(updates::overview),
         ),
         route(

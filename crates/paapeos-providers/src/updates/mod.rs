@@ -1,4 +1,4 @@
-//! The adapters of updates (ADR 32): container registries, OSV.dev, CISA's
+//! The adapters of updates (ADR 34): container registries, OSV.dev, CISA's
 //! known exploited catalogue, EPSS, the images of Kubernetes clusters and
 //! their change, change requests in Forgejo or Gitea, and the packages
 //! inside image layers.

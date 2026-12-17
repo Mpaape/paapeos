@@ -1,4 +1,4 @@
-//! Updates (ADR 32): what is installed, what is newer, what is vulnerable,
+//! Updates (ADR 34): what is installed, what is newer, what is vulnerable,
 //! and what to do about it, by risk and policy.
 //!
 //! Everything here is pure: the ports say what an adapter answers, the

@@ -51,7 +51,7 @@ Not promises; the order the work makes sense in. What has shipped is in
   ([ADR 27](adr/0027-visual-shell.md)), off by default (0.10).
 - **Updates**: what is installed, newer and vulnerable, fixed at night or
   once a month by policy, checked after and put back when worse
-  ([ADR 32](adr/0032-updates.md)), off by default (unreleased).
+  ([ADR 34](adr/0034-updates.md)), off by default (unreleased).
 
 ## Next
 

@@ -4,7 +4,7 @@ A phone keeps itself up to date without being asked, and it rarely breaks.
 It knows exactly what is installed, it asks one trusted place what is newer,
 it waits for the night, it checks that it still works after, and it goes
 back when it does not. paapeOS does the same for a homelab
-([ADR 32](../adr/0032-updates.md)), with three differences: a lab is many
+([ADR 34](../adr/0034-updates.md)), with three differences: a lab is many
 things from many places, the owner wants to know what is vulnerable before
 anything changes, and a homelab is often declared in git.
 

@@ -1,4 +1,4 @@
-//! Updates (`/api/v1/updates...`, ADR 32). Reads only: every action is in
+//! Updates (`/api/v1/updates...`, ADR 34). Reads only: every action is in
 //! the catalog, through [`Client::updates_action`].
 
 use crate::actions::Called;

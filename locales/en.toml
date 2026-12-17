@@ -1686,7 +1686,7 @@
 "news.feeds" = "Feeds"
 "news.category" = "Category"
 
-# Updates (ADR 32)
+# Updates (ADR 34)
 "updates.title" = "Updates"
 "updates.item" = "Update"
 "updates.off" = "Updates are off"

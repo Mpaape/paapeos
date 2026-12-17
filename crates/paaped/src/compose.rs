@@ -58,7 +58,7 @@ pub(crate) struct Runtime {
     pub comms: Option<Arc<Comms>>,
     /// The machine pool, when on.
     pub pool: Option<Arc<Pool>>,
-    /// Updates, when on (ADR 32).
+    /// Updates, when on (ADR 34).
     pub updates: Option<Arc<paapeos_app::updates::Updates>>,
     /// Whether installed apps are on: they learn of services at start.
     pub app_platform: bool,
