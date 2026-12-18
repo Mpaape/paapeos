@@ -577,7 +577,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", info.name, state_label(tx, mark))) {
-                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter))) (badge(mark))
+                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
                                 span class="svt" { b { (info.name) } small { (state(status.health)) } }
                             }
                         }
@@ -590,7 +590,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let info = &status.service;
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
-                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter)))
+                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities)))
                     div {
                         h3 class="h1" { (info.name) }
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }

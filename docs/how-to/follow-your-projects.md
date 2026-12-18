@@ -85,7 +85,7 @@ Declare a section whose id is `projects`:
 ```toml
 [[sections]]
 id = "projects"
-icon = "code"
+icon = "projects"
 order = 45
 names = { en = "Projects", es = "Proyectos", pt = "Projetos" }
 ```

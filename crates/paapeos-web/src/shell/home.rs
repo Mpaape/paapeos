@@ -294,7 +294,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         items.push(Item {
             key: format!("svc:{}", slug(&info.id)),
             name: info.name.clone(),
-            icon: icons::for_service(&info.id, &info.name, &info.adapter),
+            icon: icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities),
             section,
             health: Some(status.health),
             open,
