@@ -142,6 +142,16 @@ pub fn parse_labels(texts: &[String]) -> Result<BTreeMap<String, String>, String
 #[must_use]
 pub fn disk_space(disks: &Disks, path: &Path) -> (u64, u64) {
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Windows canonicalises local paths with a verbatim prefix, while
+    // the disk list uses ordinary drive roots. Avoid opening every drive
+    // on each heartbeat, especially when a network drive is unavailable.
+    #[cfg(windows)]
+    let path = path
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .map(Path::new)
+        .filter(|p| p.is_absolute())
+        .unwrap_or(&path);
     disks
         .list()
         .iter()
@@ -335,6 +345,15 @@ mod tests {
         assert_eq!(registration.arch, Arch::current());
         assert_eq!(registration.allocatable().max_tasks, 2);
         assert!(registration.memory_bytes > 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn temporary_directory_has_disk_capacity() {
+        let disks = Disks::new_with_refreshed_list();
+        let (total, free) = disk_space(&disks, &std::env::temp_dir());
+        assert!(total > 0);
+        assert!(free <= total);
     }
 
     #[test]
