@@ -623,3 +623,63 @@ async fn removing_a_person_ends_what_they_held_and_nobody_inherits_it() {
     assert_eq!(get_as(&lab, "api/v1/whoami", &bea).await.0, 401);
     assert_eq!(get_as(&lab, "api/v1/whoami", &program).await.0, 401);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_demotion_invalidates_issued_access_even_if_cleanup_never_ran() {
+    use paapeos_core::model::Role;
+    let mut lab = Lab::start("people-crash-after-save").await;
+    let v = version(&lab).await;
+    assert_eq!(
+        act(
+            &lab,
+            "people_add",
+            json!({"name": "bea", "role": "operator", "version": v})
+        )
+        .await
+        .0,
+        200
+    );
+    let bea = device_of(&lab, "bea").await;
+    let (status, body) = call(
+        &lab,
+        reqwest::Method::POST,
+        "api/v1/credentials",
+        &bea,
+        Some(json!({"name": "bea-helper", "kind": "agent", "role": "viewer"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let issued: Value = serde_json::from_str(&body).unwrap();
+    let program = issued["token"].as_str().unwrap();
+    assert_eq!(get_as(&lab, "api/v1/whoami", program).await.0, 200);
+    for role in [Role::Viewer, Role::Operator] {
+        lab.kill().await;
+        // Model a crash after the overlay's write and before auth cleanup.
+        {
+            let stores = paapeos_store::open(&paapeos_store::StateSettings {
+                path: Some(lab.dir.path().join("state.redb")),
+                history_days: 0,
+                sample_seconds: 60,
+            })
+            .unwrap();
+            let mut saved = paapeos_app::settings::load(stores.state.as_ref())
+                .await
+                .unwrap();
+            saved.version += 1;
+            let person = saved.overlay.people.get_mut("bea").unwrap();
+            person.role = Some(role);
+            person.access_generation = Some(saved.version);
+            stores
+                .state
+                .put(
+                    paapeos_app::settings::CURRENT_KEY,
+                    serde_json::to_vec(&saved).unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        lab.restart().await;
+        assert_eq!(get_as(&lab, "api/v1/whoami", program).await.0, 401);
+        assert_eq!(get_as(&lab, "api/v1/whoami", &bea).await.0, 401);
+    }
+}

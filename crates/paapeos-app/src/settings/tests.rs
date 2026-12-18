@@ -653,6 +653,70 @@ async fn a_person_is_linked_to_an_account_and_unlinked() {
         .await
         .unwrap();
     assert!(service_in(&settings.merged(), "mail").is_none());
+    settings
+        .save(&ops, 5, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    assert!(
+        service_in(&settings.merged(), "mail").is_none(),
+        "the old account cannot return for a new person"
+    );
+}
+
+#[tokio::test]
+async fn a_recycled_name_loses_file_accounts_and_sections() {
+    let (mut settings, _) = house();
+    settings.file = toml::from_str(&HOUSE.replace("[sections.readers]\npeople = [\"ops\"]", "[sections.readers]\npeople = [\"ops\", \"ana\"]").replace("[[sections]]", "[services.options]\nperson = \"ana\"\n\n[people.ana]\nrole = \"member\"\n\n[[sections]]")).unwrap();
+    assert_eq!(roster(&settings).get("ana").unwrap().sees, vec!["money"]);
+    assert!(service_in(&settings.merged(), "mail").is_some());
+    settings
+        .save(
+            &operator(),
+            0,
+            Edit::RemovePerson { name: "ana".into() },
+            false,
+        )
+        .await
+        .unwrap();
+    settings
+        .save(&operator(), 1, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    assert!(service_in(&settings.merged(), "mail").is_none());
+    assert!(roster(&settings).get("ana").unwrap().sees.is_empty());
+    // Even when a broken non-roster overlay is discarded, the file's old link is not revived.
+    let people_only = Overlay {
+        people: settings.current().overlay.people,
+        ..Default::default()
+    };
+    let fallback = merge(&settings.file, &people_only).unwrap();
+    assert!(service_in(&fallback, "mail").is_none());
+}
+
+#[tokio::test]
+async fn role_changes_and_history_advance_access_without_replacing_identity() {
+    let (settings, _) = house();
+    settings
+        .save(&operator(), 0, add("ana", Role::Operator), false)
+        .await
+        .unwrap();
+    let identity = roster(&settings).generation("ana");
+    let first = roster(&settings).access_generation("ana");
+    settings
+        .save(&operator(), 1, set_role("ana", Role::Viewer), false)
+        .await
+        .unwrap();
+    let downgraded = roster(&settings).access_generation("ana");
+    assert_ne!(first, downgraded);
+    assert_eq!(roster(&settings).generation("ana"), identity);
+    settings
+        .save(&operator(), 2, Edit::Restore { version: 1 }, false)
+        .await
+        .unwrap();
+    let restored = roster(&settings).access_generation("ana");
+    assert_ne!(restored, first);
+    assert_ne!(restored, downgraded);
+    assert_eq!(roster(&settings).generation("ana"), identity);
 }
 
 #[tokio::test]

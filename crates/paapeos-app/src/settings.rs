@@ -875,6 +875,14 @@ impl Settings {
                         return Err(person_refusal("role", "operator, viewer or member"));
                     }
                 }
+                // Older overlays only masked the former person's links with a
+                // removal marker. Materialize those unlinks before reusing the name.
+                if new && roster.removed(&name) {
+                    let mut before = next.clone();
+                    before.people.remove(&name);
+                    let before = merge(&self.file, &before).map_err(SettingsError::Invalid)?;
+                    self.preserve_unlinked_accounts(&mut next, &before, &name)?;
+                }
                 let previous_role = roster.role(&name);
                 let change = next.people.entry(name).or_default();
                 if new {
@@ -918,12 +926,13 @@ impl Settings {
                     return Err(SettingsError::NotFound(format!("no person \"{name}\"")));
                 }
                 next.people.insert(
-                    name,
+                    name.clone(),
                     paapeos_core::settings::PersonChange {
                         removed: true,
                         ..Default::default()
                     },
                 );
+                self.preserve_unlinked_accounts(&mut next, merged, &name)?;
             }
             Edit::Link {
                 person,
@@ -992,6 +1001,59 @@ impl Settings {
             }
         }
         Ok(next)
+    }
+
+    /// Persists the account changes a removal makes so replacing the marker
+    /// with a new person cannot restore the removed person's links.
+    fn preserve_unlinked_accounts(
+        &self,
+        next: &mut Overlay,
+        before: &toml::Table,
+        name: &str,
+    ) -> Result<(), SettingsError> {
+        let after = merge(&self.file, next).map_err(SettingsError::Invalid)?;
+        let services = before
+            .get("services")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten();
+        for service in services {
+            let Some(id) = service.get("id").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let Some(mut original) = service_in(before, id) else {
+                continue;
+            };
+            let owner = original.options.get("person").and_then(toml::Value::as_str) == Some(name);
+            let reader = original
+                .options
+                .get("readers")
+                .and_then(toml::Value::as_array)
+                .is_some_and(|readers| readers.iter().any(|reader| reader.as_str() == Some(name)));
+            if !owner && !reader {
+                continue;
+            }
+            let change = match service_in(&after, id) {
+                Some(detached) => ServiceChange {
+                    entry: Some(detached),
+                    disabled: false,
+                },
+                None => {
+                    if owner {
+                        original.options.remove("person");
+                    }
+                    if let Some(toml::Value::Array(readers)) = original.options.get_mut("readers") {
+                        readers.retain(|reader| reader.as_str() != Some(name));
+                    }
+                    ServiceChange {
+                        entry: Some(original),
+                        disabled: true,
+                    }
+                }
+            };
+            next.services.insert(id.to_string(), change);
+        }
+        Ok(())
     }
 
     /// After going back to an older version or to the file's value: a

@@ -578,7 +578,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
         }
     }
     for (name, change) in &overlay.people {
-        merge_person(&mut merged, name, change)?;
+        merge_person(&mut merged, name, change, &overlay.services)?;
     }
     Ok(merged)
 }
@@ -586,7 +586,12 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
 /// Lays one person's change over `merged` (ADR 44): their entry in
 /// `[people]`, the sections whose readers name them, and, when they are
 /// removed, every service's `person` and `readers`.
-fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> Result<(), String> {
+fn merge_person(
+    merged: &mut toml::Table,
+    name: &str,
+    change: &PersonChange,
+    services_changed: &BTreeMap<String, ServiceChange>,
+) -> Result<(), String> {
     let people = table_mut(merged, "people")?;
     let entry = table_mut(people, name)?;
     if change.removed {
@@ -651,7 +656,7 @@ fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> 
             ));
         }
     }
-    if change.removed {
+    if change.removed || change.generation.is_some_and(|generation| generation != 0) {
         if let Some(services) = merged
             .get_mut("services")
             .and_then(toml::Value::as_array_mut)
@@ -659,6 +664,17 @@ fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> 
             // An account that named nobody but them leaves with them: it
             // would otherwise belong to nobody, which its adapter refuses.
             services.retain_mut(|service| {
+                // A new identity must never inherit a link declared in the file
+                // for a former person. An explicit current service edit can link it.
+                if !change.removed
+                    && service
+                        .get("id")
+                        .and_then(toml::Value::as_str)
+                        .and_then(|id| services_changed.get(id))
+                        .is_some_and(|change| change.entry.is_some())
+                {
+                    return true;
+                }
                 let Some(options) = service
                     .get_mut("options")
                     .and_then(toml::Value::as_table_mut)
