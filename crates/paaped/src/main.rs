@@ -166,6 +166,13 @@ fn token_command(action: TokenAction) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The same stack on every system: Windows gives the first thread one
+    // mebibyte, Linux and macOS eight (issue 61).
+    paapeos_core::stack::on_program_stack(program)?
+}
+
+/// What the program does, on a thread with the program's stack.
+fn program() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Install { config, dry_run }) => {
