@@ -237,7 +237,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 } else {
                     let heading = ctx.texts.fill(
                         "cli.devices.invited",
-                        &[("seconds", &invitation.expires_in.to_string())],
+                        &[
+                            ("id", &clean(&invitation.id)),
+                            ("seconds", &invitation.expires_in.to_string()),
+                        ],
                     );
                     let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
                     ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
@@ -248,7 +251,18 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 role,
                 remember,
                 name,
+                yes,
             } => {
+                if !yes {
+                    if !std::io::stdin().is_terminal() {
+                        return Err(CliError::Usage(ctx.t("cli.devices.needs_tty")));
+                    }
+                    let asking = client.lookup_device(code).await?;
+                    eprintln!("{}", describe_asking(&asking, &ctx));
+                    if !confirm(&ctx.t("cli.devices.confirm"))? {
+                        return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+                    }
+                }
                 let reply = client
                     .approve_device(code, *role, *remember, name.as_deref())
                     .await?;
@@ -1256,6 +1270,33 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     }
 }
 
+/// What a waiting device is, as `paapeos devices approve` shows it before
+/// asking: its code, kind, name, address and when it asked.
+fn describe_asking(asking: &paapeos_core::session::DeviceAsking, ctx: &Ctx<'_>) -> String {
+    let unknown = ctx.t("cli.devices.unknown");
+    let or_unknown = |text: &str| {
+        if text.trim().is_empty() {
+            unknown.clone()
+        } else {
+            clean(text)
+        }
+    };
+    let kind = match asking.kind {
+        SessionKind::Device => ctx.t("cli.devices.kind_program"),
+        _ => ctx.t("cli.devices.kind_browser"),
+    };
+    ctx.texts.fill(
+        "cli.devices.asking",
+        &[
+            ("code", &clean(&asking.user_code)),
+            ("kind", &kind),
+            ("device", &or_unknown(&asking.device)),
+            ("from", &or_unknown(&asking.from)),
+            ("when", &clean(&asking.requested_at)),
+        ],
+    )
+}
+
 /// Each character encodes two rows of modules, with a four-module
 /// quiet zone. Keep the background light on a dark terminal.
 fn invitation_qr(link: &str, color: bool) -> Result<String, CliError> {
@@ -1508,6 +1549,45 @@ async fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approving_from_the_terminal_shows_what_asks() {
+        let texts = Texts::new(crate::Lang::En);
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            texts: &texts,
+            paint: Paint { color: false },
+            json: false,
+            out: &mut out,
+        };
+        let mut asking = paapeos_core::session::DeviceAsking {
+            user_code: "BCDF-GHJK".to_string(),
+            kind: SessionKind::Device,
+            device: "paapeos 0.13 · linux".to_string(),
+            from: "192.0.2.10".to_string(),
+            requested_at: "2026-01-02T03:04:05Z".to_string(),
+            expires_at: "2026-01-02T03:14:05Z".to_string(),
+        };
+        let shown = describe_asking(&asking, &ctx);
+        for part in [
+            "BCDF-GHJK",
+            "a program",
+            "paapeos 0.13 · linux",
+            "192.0.2.10",
+            "2026-01-02T03:04:05Z",
+        ] {
+            assert!(shown.contains(part), "{part} in {shown}");
+        }
+        asking.kind = SessionKind::Browser;
+        asking.device = String::new();
+        asking.from = "\u{1b}[2J".to_string();
+        let shown = describe_asking(&asking, &ctx);
+        assert!(shown.contains("a browser") && shown.contains("unknown"));
+        assert!(
+            !shown.contains('\u{1b}'),
+            "no terminal escapes from the server"
+        );
+    }
 
     #[test]
     fn only_a_device_credential_names_a_session() {
