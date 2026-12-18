@@ -1,7 +1,9 @@
 //! The agent's loop against a fake server that speaks the pool's contract
-//! (`paapeos_core::api::pool`), with real processes. The server's clocks
-//! are short (a heartbeat every second, a lease of two) so that a lost
-//! lease shows within seconds.
+//! (`paapeos_core::api::pool`), with real processes. The server asks for a
+//! heartbeat every second. Its lease is long, so that only what a test
+//! does stops an attempt, however busy the computer; a test of what a
+//! lost lease does asks for a short one ([`Script::short_lease`]), so
+//! that it shows within seconds.
 
 use super::*;
 use crate::exec::ProcessExecutor;
@@ -75,11 +77,34 @@ struct Script {
     conflicting_reports: Mutex<u32>,
     incarnation: AtomicU64,
     events: Mutex<Vec<Event>>,
+    /// Lease two seconds ([`SHORT_LEASE`]) instead of [`LONG_LEASE`].
+    short_lease: AtomicBool,
 }
 
 type Fake = Arc<Script>;
 
 impl Script {
+    /// A server whose lease is [`SHORT_LEASE`]: for a test of what a lost
+    /// lease does.
+    fn short_lease() -> Fake {
+        let fake = Fake::default();
+        fake.short_lease.store(true, Ordering::SeqCst);
+        fake
+    }
+
+    /// The clocks it tells the agent.
+    fn timing(&self) -> AgentTiming {
+        AgentTiming {
+            heartbeat_seconds: 1,
+            lease_seconds: if self.short_lease.load(Ordering::SeqCst) {
+                SHORT_LEASE
+            } else {
+                LONG_LEASE
+            },
+            poll_seconds: 1,
+        }
+    }
+
     fn mode(&self) -> Mode {
         self.mode.lock().unwrap().unwrap_or(Mode::Normal)
     }
@@ -123,13 +148,11 @@ impl Script {
     }
 }
 
-fn timing() -> AgentTiming {
-    AgentTiming {
-        heartbeat_seconds: 1,
-        lease_seconds: 2,
-        poll_seconds: 1,
-    }
-}
+/// A lease that lets a lost one show within seconds: two heartbeats.
+const SHORT_LEASE: u64 = 2;
+/// A lease no test outlasts: nothing but what a test does stops an
+/// attempt, even when a busy computer delays the heartbeats.
+const LONG_LEASE: u64 = 600;
 
 fn refuse(kind: PoolRefusalKind) -> Response {
     (
@@ -173,7 +196,7 @@ async fn session(
     Json(SessionResponse {
         machine: MachineId(1),
         incarnation,
-        timing: timing(),
+        timing: fake.timing(),
     })
     .into_response()
 }
@@ -189,7 +212,7 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
     let old = std::mem::take(&mut *fake.old_incarnation.lock().unwrap());
     if old && *fake.late_refusal.lock().unwrap() {
         // Longer than the lease: what it held is fenced meanwhile.
-        tokio::time::sleep(Duration::from_secs(2 * timing().lease_seconds)).await;
+        tokio::time::sleep(Duration::from_secs(2 * fake.timing().lease_seconds)).await;
         fake.refused.store(true, Ordering::SeqCst);
     }
     if old || body.incarnation != fake.incarnation.load(Ordering::SeqCst) {
@@ -207,7 +230,7 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         fence,
         cancel,
         sample_ignored: false,
-        timing: timing(),
+        timing: fake.timing(),
     })
     .into_response()
 }
@@ -240,7 +263,7 @@ async fn start(Axum(fake): Axum<Fake>, Json(body): Json<StartRequest>) -> Respon
     }
     Json(StartResponse {
         run: fake.start_runs.lock().unwrap().unwrap_or(true),
-        lease_seconds: timing().lease_seconds,
+        lease_seconds: fake.timing().lease_seconds,
     })
     .into_response()
 }
@@ -645,7 +668,7 @@ async fn a_conflict_on_the_start_or_the_report_is_asked_again() {
 /// refuses that late report, and the agent forgets it.
 #[tokio::test]
 async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
-    let fake = Fake::default();
+    let fake = Script::short_lease();
     let running = Running::start(fake.clone()).await;
     let marker = running.marker("tree");
     fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
@@ -691,7 +714,7 @@ async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
 /// once it answers again, before the report.
 #[tokio::test]
 async fn the_output_of_a_fenced_attempt_is_sent_when_the_server_is_back() {
-    let fake = Fake::default();
+    let fake = Script::short_lease();
     let running = Running::start(fake.clone()).await;
     let marker = running.marker("tree");
     fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
@@ -837,7 +860,7 @@ fn last_held(fake: &Script) -> Option<Vec<AttemptRef>> {
 #[tokio::test]
 async fn preparing_an_attempt_lasts_while_the_heartbeats_keep_it() {
     use std::os::unix::fs::PermissionsExt as _;
-    let fake = Fake::default();
+    let fake = Script::short_lease();
     let tools = TempDir::new("slow-git");
     let git = tools.0.join("git");
     std::fs::write(&git, "#!/bin/sh\nexec sleep 60\n").unwrap();
@@ -966,7 +989,7 @@ async fn an_old_incarnation_kills_what_it_held_and_opens_a_new_session() {
 #[cfg(unix)]
 #[tokio::test]
 async fn what_ended_as_the_session_was_replaced_is_not_reported_from_it() {
-    let fake = Fake::default();
+    let fake = Script::short_lease();
     let running = Running::start(fake.clone()).await;
     let marker = running.marker("tree");
     fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
