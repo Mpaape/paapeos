@@ -32,10 +32,11 @@
 //! Lists are paged with `limit` and `page`; `X-Total-Count` says how long
 //! a list is.
 
-use super::fetch::{Auth, Fetch};
+use super::fetch::{Auth, Fetch, Shape};
 use super::github::{
     parse_branches, parse_combined_status, parse_issues, parse_pulls, parse_releases,
 };
+use super::shapes;
 use super::{address, link, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
 use async_trait::async_trait;
 use futures::future::join_all;
@@ -171,26 +172,48 @@ impl Host for Forgejo {
             }
             Ok(url)
         };
-        let list = |url: ProviderResult<reqwest::Url>, max: usize, what: &'static str| async move {
-            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what).await
+        let list = |url: ProviderResult<reqwest::Url>,
+                    max: usize,
+                    what: &'static str,
+                    item: fn(&mut Value)| async move {
+            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item).await
         };
-        let repo = async { fetch.get(at("", &[])?, auth).await };
-        let releases = async { fetch.get(at("/releases", &[("limit", "10")])?, auth).await };
+        let repo = async {
+            fetch
+                .get(at("", &[])?, auth, Shape::One(shapes::repository))
+                .await
+        };
+        let releases = async {
+            fetch
+                .get(
+                    at("/releases", &[("limit", "10")])?,
+                    auth,
+                    Shape::Each(shapes::release),
+                )
+                .await
+        };
         let open_issues = [("state", "open"), ("type", "issues")];
         let (repo, milestones, issues, pulls, branches, releases) = futures::try_join!(
             repo,
             list(
                 at("/milestones", &[("state", "open")]),
                 MILESTONE_PAGES,
-                "milestone"
+                "milestone",
+                shapes::milestone
             ),
-            list(at("/issues", &open_issues), ISSUE_PAGES, "issue"),
+            list(
+                at("/issues", &open_issues),
+                ISSUE_PAGES,
+                "issue",
+                shapes::issue
+            ),
             list(
                 at("/pulls", &[("state", "open"), ("sort", "recentupdate")]),
                 PULL_PAGES,
-                "pull request"
+                "pull request",
+                shapes::pull
             ),
-            list(at("/branches", &[]), BRANCH_PAGES, "branch"),
+            list(at("/branches", &[]), BRANCH_PAGES, "branch", shapes::branch),
             releases,
         )?;
         let mut found = parse_issues(&issues.items);
@@ -201,7 +224,7 @@ impl Host for Forgejo {
             // for as the repository writes it, in every case it has it;
             // and as configured too, for a label of the organisation, which
             // the repository's own list does not carry.
-            let labels = list(at("/labels", &[]), LABEL_PAGES, "label").await;
+            let labels = list(at("/labels", &[]), LABEL_PAGES, "label", shapes::label).await;
             let mut names = vec![decision_label.to_string()];
             match &labels {
                 Ok(labels) => {
@@ -227,6 +250,7 @@ impl Host for Forgejo {
                     ),
                     DECISION_PAGES,
                     "issue",
+                    shapes::issue,
                 )
                 .await?;
                 decisions_cut |= !labelled.complete;
@@ -246,7 +270,7 @@ impl Host for Forgejo {
                 // What could not be read is not known; never "no checks".
                 match url {
                     Some(Ok(url)) => fetch
-                        .get(url, auth)
+                        .get(url, auth, Shape::One(shapes::statuses))
                         .await
                         .and_then(|page| parse_combined_status(&page.body, PROVIDER))
                         .unwrap_or(Checks::Unknown),
@@ -290,7 +314,11 @@ impl Host for Forgejo {
                 )
                 .ok()?;
                 // Without the header the count is not known.
-                fetch.get(url, auth).await.ok()?.total
+                fetch
+                    .get(url, auth, Shape::Each(shapes::counted))
+                    .await
+                    .ok()?
+                    .total
             }
         }))
         .await;

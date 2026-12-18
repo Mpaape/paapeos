@@ -35,7 +35,8 @@
 //! three newest pull requests have their checks read. `ETag` is still
 //! sent, since with a token a `304` is free.
 
-use super::fetch::{Auth, Fetch};
+use super::fetch::{Auth, Fetch, Shape};
+use super::shapes;
 use super::{
     address, is_commit, link, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES,
 };
@@ -339,7 +340,7 @@ pub fn parse_combined_status(body: &Value, provider: &str) -> ProviderResult<Che
 
 impl GitHub {
     async fn checks(&self, fetch: &Fetch, auth: &Auth, repository: &str, sha: &str) -> Checks {
-        let ask = |path: &str| {
+        let ask = |path: &str, shape: Shape| {
             let url = address(
                 PROVIDER,
                 &self.url,
@@ -348,10 +349,13 @@ impl GitHub {
             async move {
                 let mut url = url?;
                 url.query_pairs_mut().append_pair("per_page", "100");
-                fetch.get(url, auth).await
+                fetch.get(url, auth, shape).await
             }
         };
-        let (runs, status) = futures::join!(ask("check-runs"), ask("status"));
+        let (runs, status) = futures::join!(
+            ask("check-runs", Shape::One(shapes::check_runs)),
+            ask("status", Shape::One(shapes::statuses))
+        );
         // What could not be read is not known; it is never "no checks".
         let runs = runs
             .and_then(|page| parse_check_runs(&page.body))
@@ -391,15 +395,22 @@ impl Host for GitHub {
             }
             Ok(url)
         };
-        let list = |url: ProviderResult<reqwest::Url>, max: usize, what: &'static str| async move {
-            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what).await
+        let list = |url: ProviderResult<reqwest::Url>,
+                    max: usize,
+                    what: &'static str,
+                    item: fn(&mut Value)| async move {
+            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item).await
         };
-        let repo = async { fetch.get(at("", &[])?, auth).await };
+        let repo = async {
+            fetch
+                .get(at("", &[])?, auth, Shape::One(shapes::repository))
+                .await
+        };
         let releases = async {
             let mut url = at("/releases", &[])?;
             url.query_pairs_mut()
                 .append_pair("per_page", &(RELEASES * 2).to_string());
-            fetch.get(url, auth).await
+            fetch.get(url, auth, Shape::Each(shapes::release)).await
         };
         let (repo, milestones, issues, pulls, branches, releases) = futures::try_join!(
             repo,
@@ -412,9 +423,15 @@ impl Host for GitHub {
                     &[("state", "open"), ("sort", "due_on"), ("direction", "asc")]
                 ),
                 MILESTONE_PAGES,
-                "milestone"
+                "milestone",
+                shapes::milestone
             ),
-            list(at("/issues", &[("state", "open")]), ISSUE_PAGES, "issue"),
+            list(
+                at("/issues", &[("state", "open")]),
+                ISSUE_PAGES,
+                "issue",
+                shapes::issue
+            ),
             list(
                 at(
                     "/pulls",
@@ -425,9 +442,10 @@ impl Host for GitHub {
                     ]
                 ),
                 PULL_PAGES,
-                "pull request"
+                "pull request",
+                shapes::pull
             ),
-            list(at("/branches", &[]), BRANCH_PAGES, "branch"),
+            list(at("/branches", &[]), BRANCH_PAGES, "branch", shapes::branch),
             releases,
         )?;
         let mut found = parse_issues(&issues.items);
@@ -439,6 +457,7 @@ impl Host for GitHub {
                 at("/issues", &[("state", "open"), ("labels", decision_label)]),
                 DECISION_PAGES,
                 "issue",
+                shapes::issue,
             )
             .await?;
             decisions_cut = !labelled.complete;
@@ -486,6 +505,7 @@ impl Host for GitHub {
                     at("/issues", &[("milestone", &number), ("state", "closed")]),
                     DONE_PAGES,
                     "issue",
+                    shapes::issue,
                 )
                 .await
                 .ok()?;

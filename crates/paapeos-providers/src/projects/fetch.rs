@@ -1,22 +1,29 @@
 //! The one way the project adapters ask a code host: a `GET` that keeps
-//! every answer with an `ETag` and asks again with `If-None-Match`, reads
-//! at most a bounded body, and stops asking a host that limits the rate
-//! until the time the host gives.
+//! what an adapter uses of every answer with an `ETag` and asks again with
+//! `If-None-Match`, reads at most a bounded body, and stops asking a host
+//! that limits the rate until the time the host gives.
+//!
+//! An answer is cut down to the fields its adapter reads ([`Shape`])
+//! before it is kept or handed over: a code host sends whole users,
+//! repositories and descriptions with every item, and none of it is used.
+//! What is kept is bounded in bytes, oldest out first.
 
-use crate::http::{capped_body, next_link, status_error};
+use crate::http::{next_link, status_error};
 use paapeos_core::model::time;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, ETAG, IF_NONE_MATCH};
 use reqwest::{Client, StatusCode, Url};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The largest answer read.
-const MAX_BODY: usize = 4 * 1024 * 1024;
-/// Most answers kept; past it the cache starts again from nothing.
-const MAX_CACHED: usize = 512;
+pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
+/// The most bytes of answers kept, as JSON text, after cutting each down.
+const CACHE_BYTES: usize = 4 * 1024 * 1024;
+/// An answer larger than this, after cutting down, is not kept.
+const CACHE_ENTRY: usize = 512 * 1024;
 /// How long a limit stops a host that gives no time.
 const DEFAULT_PAUSE: Duration = Duration::from_secs(10 * 60);
 /// The longest a host's own time is believed.
@@ -45,13 +52,93 @@ pub(crate) struct Page {
     pub(crate) total: Option<u64>,
 }
 
+/// What of an answer its adapter reads; the rest is dropped before the
+/// answer is kept or handed over.
+#[derive(Clone, Copy)]
+pub(crate) enum Shape {
+    /// The answer is one object, cut down by the function.
+    One(fn(&mut Value)),
+    /// The answer is a list, each item cut down by the function.
+    Each(fn(&mut Value)),
+}
+
+impl Shape {
+    fn apply(self, body: &mut Value) {
+        match (self, body) {
+            (Shape::Each(item), Value::Array(items)) => items.iter_mut().for_each(item),
+            // Not a list: left for the adapter to refuse.
+            (Shape::Each(_), _) => {}
+            (Shape::One(whole), body) => whole(body),
+        }
+    }
+}
+
+/// Why an answer was not read.
+#[derive(Debug)]
+pub(crate) enum Trouble {
+    /// The answer is longer than [`MAX_BODY`]: fewer items a page may fit.
+    TooLong,
+    /// Anything else.
+    Failed(ProviderError),
+}
+
+/// The answers kept, bounded in bytes; the oldest leaves first.
+#[derive(Default)]
+pub(crate) struct Kept {
+    entries: HashMap<String, (String, Page, usize)>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
+
+impl Kept {
+    fn get(&self, key: &str) -> Option<(String, Page)> {
+        self.entries
+            .get(key)
+            .map(|(etag, page, _)| (etag.clone(), page.clone()))
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some((_, _, cost)) = self.entries.remove(key) {
+            self.bytes -= cost;
+            self.order.retain(|own| own != key);
+        }
+    }
+
+    /// Keeps `page` under `key`, unless it alone is larger than an entry
+    /// may be; makes room by dropping the oldest.
+    pub(crate) fn insert(&mut self, key: String, etag: String, page: Page) {
+        self.remove(&key);
+        let cost = serde_json::to_string(&*page.body).map_or(usize::MAX, |text| text.len());
+        if cost > CACHE_ENTRY {
+            return;
+        }
+        while self.bytes + cost > CACHE_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some((_, _, freed)) = self.entries.remove(&oldest) {
+                self.bytes -= freed;
+            }
+        }
+        self.bytes += cost;
+        self.order.push_back(key.clone());
+        self.entries.insert(key, (etag, page, cost));
+    }
+
+    /// How many bytes are kept, and how many answers.
+    #[cfg(test)]
+    pub(crate) fn size(&self) -> (usize, usize) {
+        (self.bytes, self.entries.len())
+    }
+}
+
 /// The asker of one host.
 pub(crate) struct Fetch {
     client: Client,
     provider: &'static str,
     /// Headers every request carries.
     headers: Vec<(&'static str, &'static str)>,
-    cache: Mutex<HashMap<String, (String, Page)>>,
+    cache: Mutex<Kept>,
     paused: Mutex<Option<Instant>>,
 }
 
@@ -114,23 +201,47 @@ impl Fetch {
         ))
     }
 
-    /// `GET url`, from the cache when the host says it did not change.
+    /// `GET url`, cut down to `shape`; from the cache when the host says it
+    /// did not change.
     ///
     /// # Errors
     ///
     /// A [`ProviderError`] that names the host and never the address's
     /// query or the credential.
-    pub(crate) async fn get(&self, url: Url, auth: &Auth) -> ProviderResult<Page> {
+    pub(crate) async fn get(&self, url: Url, auth: &Auth, shape: Shape) -> ProviderResult<Page> {
+        self.try_get(url, auth, shape)
+            .await
+            .map_err(|trouble| match trouble {
+                Trouble::Failed(error) => error,
+                Trouble::TooLong => ProviderError::Invalid(format!(
+                    "{}: the answer is longer than {MAX_BODY} bytes",
+                    self.provider
+                )),
+            })
+    }
+
+    /// As [`get`](Fetch::get), telling an answer that is too long apart, so
+    /// a list can be asked for again in smaller pages.
+    pub(crate) async fn try_get(
+        &self,
+        url: Url,
+        auth: &Auth,
+        shape: Shape,
+    ) -> Result<Page, Trouble> {
+        self.fetch(url, auth, shape).await
+    }
+
+    async fn fetch(&self, url: Url, auth: &Auth, shape: Shape) -> Result<Page, Trouble> {
+        let failed = Trouble::Failed;
         if let Some(left) = self.paused() {
-            return Err(self.limited(left));
+            return Err(failed(self.limited(left)));
         }
         let key = url.as_str().to_string();
         let cached = self
             .cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned();
+            .get(&key);
         let mut request = self.client.get(url);
         for (name, value) in &self.headers {
             request = request.header(*name, *value);
@@ -145,10 +256,10 @@ impl Fetch {
         };
         if let Some(credential) = credential {
             let mut value = HeaderValue::from_str(&credential).map_err(|_| {
-                ProviderError::Invalid(format!(
+                failed(ProviderError::Invalid(format!(
                     "{}: the token file does not hold a token",
                     self.provider
-                ))
+                )))
             })?;
             value.set_sensitive(true);
             request = request.header(AUTHORIZATION, value);
@@ -156,13 +267,14 @@ impl Fetch {
         if let Some((etag, _)) = &cached {
             request = request.header(IF_NONE_MATCH, etag);
         }
-        let response = request.send().await.map_err(|error| {
-            if error.is_timeout() {
+        let dropped = |error: reqwest::Error| {
+            failed(if error.is_timeout() {
                 ProviderError::Timeout(format!("{}: timed out", self.provider))
             } else {
                 ProviderError::Unreachable(format!("{}: request failed", self.provider))
-            }
-        })?;
+            })
+        };
+        let mut response = request.send().await.map_err(dropped)?;
         let status = response.status();
         let headers = response.headers().clone();
         let wait = pause_of(&headers, time::now_unix());
@@ -171,7 +283,7 @@ impl Fetch {
         if refused {
             let wait = wait.unwrap_or(DEFAULT_PAUSE);
             self.pause(wait);
-            return Err(self.limited(wait));
+            return Err(failed(self.limited(wait)));
         }
         if let Some(wait) = wait {
             // The last request the host allows: answered, and no more asked.
@@ -183,12 +295,29 @@ impl Fetch {
             }
         }
         if !status.is_success() {
-            return Err(status_error(self.provider, status.as_u16()));
+            return Err(failed(status_error(self.provider, status.as_u16())));
         }
-        let body = capped_body(response, self.provider, MAX_BODY).await?;
-        let body: Value = serde_json::from_slice(&body).map_err(|_| {
-            ProviderError::Invalid(format!("{}: response is not valid JSON", self.provider))
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_BODY as u64)
+        {
+            return Err(Trouble::TooLong);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(dropped)? {
+            if bytes.len() + chunk.len() > MAX_BODY {
+                return Err(Trouble::TooLong);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let mut body: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            failed(ProviderError::Invalid(format!(
+                "{}: response is not valid JSON",
+                self.provider
+            )))
         })?;
+        drop(bytes);
+        shape.apply(&mut body);
         let page = Page {
             body: Arc::new(body),
             next: next_link(&headers),
@@ -198,11 +327,10 @@ impl Fetch {
                 .and_then(|value| value.trim().parse().ok()),
         };
         if let Some(etag) = headers.get(ETAG).and_then(|value| value.to_str().ok()) {
-            let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if cache.len() >= MAX_CACHED && !cache.contains_key(&key) {
-                cache.clear();
-            }
-            cache.insert(key, (etag.to_string(), page.clone()));
+            self.cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key, etag.to_string(), page.clone());
         }
         Ok(page)
     }
@@ -211,6 +339,56 @@ impl Fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(bytes: usize) -> Page {
+        Page {
+            body: Arc::new(Value::String("x".repeat(bytes))),
+            next: None,
+            total: None,
+        }
+    }
+
+    #[test]
+    fn what_is_kept_is_bounded_in_bytes_and_the_oldest_leaves_first() {
+        let mut kept = Kept::default();
+        let each = 400 * 1024;
+        for number in 0..20 {
+            kept.insert(format!("url-{number}"), "\"tag\"".into(), page(each));
+            assert!(kept.size().0 <= CACHE_BYTES, "{:?}", kept.size());
+        }
+        // Ten fit; the first ten made room for the last ten.
+        assert_eq!(kept.size().1, 10);
+        assert!(kept.get("url-0").is_none() && kept.get("url-9").is_none());
+        assert!(kept.get("url-10").is_some() && kept.get("url-19").is_some());
+        // The same address again replaces its answer, it does not add one.
+        kept.insert("url-19".into(), "\"new\"".into(), page(10));
+        assert_eq!(kept.size().1, 10);
+        assert_eq!(kept.get("url-19").unwrap().0, "\"new\"");
+        // An answer too large to keep is not kept, and drops nothing.
+        kept.insert("huge".into(), "\"tag\"".into(), page(CACHE_ENTRY + 1));
+        assert!(kept.get("huge").is_none());
+        assert_eq!(kept.size().1, 10);
+    }
+
+    #[test]
+    fn an_answer_is_cut_down_to_what_is_read() {
+        fn only_name(item: &mut Value) {
+            if let Value::Object(map) = item {
+                map.retain(|key, _| key == "name");
+            }
+        }
+        let mut list = serde_json::json!([{"name": "a", "user": {"login": "x"}}, {"name": "b"}]);
+        Shape::Each(only_name).apply(&mut list);
+        assert_eq!(list, serde_json::json!([{"name": "a"}, {"name": "b"}]));
+        // Not a list where one was expected: untouched, for the adapter
+        // to refuse as an unexpected answer.
+        let mut error = serde_json::json!({"message": "Not Found"});
+        Shape::Each(only_name).apply(&mut error);
+        assert_eq!(error, serde_json::json!({"message": "Not Found"}));
+        let mut one = serde_json::json!({"name": "a", "big": "..."});
+        Shape::One(only_name).apply(&mut one);
+        assert_eq!(one, serde_json::json!({"name": "a"}));
+    }
 
     #[test]
     fn a_limit_is_read_from_either_kind_of_header() {

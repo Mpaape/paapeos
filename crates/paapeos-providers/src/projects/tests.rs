@@ -491,6 +491,45 @@ async fn a_decision_is_found_whatever_the_case_of_its_label_and_said_when_not_al
 }
 
 #[tokio::test]
+async fn a_page_too_long_is_asked_for_again_in_smaller_pages() {
+    let (url, log) = serve(|asked| {
+        if asked.path.ends_with("/issues") && asked.query.contains("state=open") {
+            // A hundred issues with long descriptions do not fit in one
+            // answer; twenty-five do.
+            if asked.query.contains("per_page=100") {
+                let long = "x".repeat(5 * 1024 * 1024);
+                return Reply::json(format!(
+                    r#"[{{"number": 1, "title": "One", "state": "open", "labels": [], "body": "{long}"}}]"#
+                ));
+            }
+            assert!(asked.query.contains("per_page=25"), "{}", asked.query);
+        }
+        github_reply(asked)
+    })
+    .await;
+    let source = github_at(&url, None);
+    // Before, the project could never be read: every reading failed on the
+    // same page.
+    let read = source.project("example/site").await.unwrap();
+    let numbers: Vec<u64> = read.issues.items.iter().map(|i| i.number).collect();
+    assert_eq!(numbers, [21, 18, 17, 12]);
+    assert!(read.issues.complete);
+    let log = log.lock().unwrap();
+    let sizes: Vec<&str> = log
+        .iter()
+        .filter(|a| a.path.ends_with("/issues") && a.query.contains("state=open"))
+        .map(|a| {
+            if a.query.contains("per_page=100") {
+                "100"
+            } else {
+                "25"
+            }
+        })
+        .collect();
+    assert_eq!(sizes, ["100", "25"]);
+}
+
+#[tokio::test]
 async fn checks_that_cannot_be_read_are_not_known() {
     let (url, _) = serve(|asked| {
         if asked.path.ends_with("/check-runs") {

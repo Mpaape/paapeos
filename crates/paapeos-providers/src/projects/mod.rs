@@ -13,10 +13,11 @@
 pub mod fetch;
 pub mod forgejo;
 pub mod github;
+pub(crate) mod shapes;
 
 use crate::http::secret;
 use async_trait::async_trait;
-use fetch::{Auth, Fetch, Page};
+use fetch::{Auth, Fetch, Page, Shape, Trouble};
 use paapeos_core::model::time;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::projects::{is_repository, Listed, ProjectRead, ProjectSource};
@@ -336,8 +337,17 @@ pub(crate) struct Paging {
     pub(crate) link_only: bool,
 }
 
-/// Reads a list page by page, up to `max_pages`: the items, and whether
-/// the list ended within the limit. `what` names the list in an error.
+/// The fewest items asked for in one page, when pages are made smaller.
+const SMALLEST_PAGE: usize = 5;
+
+/// Reads a list page by page, up to `max_pages` pages of the host's usual
+/// size: the items, each cut down by `item`, and whether the list ended
+/// within the limit. `what` names the list in an error.
+///
+/// A page longer than an answer may be is not the end of the project: the
+/// list is asked for again from its start in pages a quarter of the size,
+/// down to [`SMALLEST_PAGE`] items, still up to the same number of items.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn pages(
     fetch: &Fetch,
     auth: &Auth,
@@ -346,33 +356,51 @@ pub(crate) async fn pages(
     paging: Paging,
     max_pages: usize,
     what: &str,
+    item: fn(&mut Value),
 ) -> ProviderResult<Listed<Value>> {
-    let mut items: Vec<Value> = Vec::new();
-    for page in 1..=max_pages {
-        let mut url = url.clone();
-        url.query_pairs_mut()
-            .append_pair(paging.size_key, &paging.size.to_string())
-            .append_pair("page", &page.to_string());
-        let answer: Page = fetch.get(url, auth).await?;
-        let listed = answer.body.as_array().ok_or_else(|| {
-            ProviderError::Invalid(format!("{provider}: unexpected response, no {what} list"))
-        })?;
-        items.extend(listed.iter().cloned());
-        let more = if listed.is_empty() {
-            false
-        } else if paging.link_only {
-            answer.next.is_some()
-        } else {
-            match answer.total {
-                Some(total) => (items.len() as u64) < total,
-                None => answer.next.is_some() || listed.len() >= paging.size,
+    let most = paging.size * max_pages;
+    let mut size = paging.size;
+    'list: loop {
+        let mut items: Vec<Value> = Vec::new();
+        for page in 1..=most.div_ceil(size) {
+            let mut url = url.clone();
+            url.query_pairs_mut()
+                .append_pair(paging.size_key, &size.to_string())
+                .append_pair("page", &page.to_string());
+            let answer: Page = match fetch.try_get(url, auth, Shape::Each(item)).await {
+                Ok(answer) => answer,
+                Err(Trouble::TooLong) if size > SMALLEST_PAGE => {
+                    size = (size / 4).max(SMALLEST_PAGE);
+                    continue 'list;
+                }
+                Err(Trouble::TooLong) => {
+                    return Err(ProviderError::Invalid(format!(
+                    "{provider}: {SMALLEST_PAGE} items of the {what} list are longer than {} bytes",
+                    fetch::MAX_BODY
+                )))
+                }
+                Err(Trouble::Failed(error)) => return Err(error),
+            };
+            let listed = answer.body.as_array().ok_or_else(|| {
+                ProviderError::Invalid(format!("{provider}: unexpected response, no {what} list"))
+            })?;
+            items.extend(listed.iter().cloned());
+            let more = if listed.is_empty() {
+                false
+            } else if paging.link_only {
+                answer.next.is_some()
+            } else {
+                match answer.total {
+                    Some(total) => (items.len() as u64) < total,
+                    None => answer.next.is_some() || listed.len() >= size,
+                }
+            };
+            if !more {
+                return Ok(Listed::whole(items));
             }
-        };
-        if !more {
-            return Ok(Listed::whole(items));
         }
+        return Ok(Listed::cut(items));
     }
-    Ok(Listed::cut(items))
 }
 
 /// `base` followed by `path` (which starts with `/`), as an address.
