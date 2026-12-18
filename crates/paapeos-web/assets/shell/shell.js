@@ -67,7 +67,9 @@
   let tipEl = null;
   function tip(el) {
     untip();
-    const t = el.querySelector('.tip');
+    // An app pinned to the dock is named by its label, which the dock
+    // does not draw; the name a screen reader hears is its aria-label.
+    const t = el.querySelector('.tip') || el.querySelector('.nm');
     if (!t || phone()) return;
     tipEl = h('span', { class: 'tip', 'aria-hidden': 'true' }, t.textContent);
     document.body.append(tipEl);
@@ -257,7 +259,7 @@
       remember(entry.key);
       closeLayer(false);
       if (entry.kind === 'app') activate(entry.el, from);
-      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); const r = phone() ? b : $(`#dock [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), r || b || from); }
+      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
       else action(entry.id, from);
     }
   }
@@ -274,7 +276,7 @@
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
     if (id === 'settings') { location.href = '/shell#settings'; return; }
     if (id === 'services') { location.href = '/services'; return; }
-    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox' }[id] || '/pool/enrol'; return; }
+    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology' }[id] || '/pool/enrol'; return; }
   }
 
   /* ---------- preferences: kept on the server, per person ---------- */
@@ -440,7 +442,7 @@
   }
   if (DATA.lab) { setInterval(events, 10000); events(); }
 
-  /* ---------- pages and dots (phone) ---------- */
+  /* ---------- pages and dots ---------- */
   const pages = $('#pages');
   function drawDots() {
     const dots = $('#dots'), n = $$('.pg', pages).length;
@@ -455,6 +457,15 @@
   }
   function markDot() { const i = Math.round(pages.scrollLeft / (pages.clientWidth || 1)); $$('#dots button').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); }
   pages.addEventListener('scroll', () => requestAnimationFrame(markDot), { passive: true });
+  /* on a desktop the wheel turns the pages, one at a time */
+  let turned = 0;
+  pages.addEventListener('wheel', e => {
+    if (phone() || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || $$('.pg', pages).length < 2) return;
+    e.preventDefault();
+    if (Date.now() - turned < 450) return;
+    turned = Date.now();
+    pages.scrollBy({ left: Math.sign(e.deltaY) * pages.clientWidth });
+  }, { passive: false });
 
   /* ---------- the one hint of the first run ---------- */
   const HINT = 'paapeos.shell.hint';
@@ -607,7 +618,7 @@
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
-    if (c.target) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);

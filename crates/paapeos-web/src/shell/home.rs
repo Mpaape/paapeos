@@ -34,6 +34,8 @@ pub(crate) enum Open {
     Services,
     /// Settings.
     Settings,
+    /// The lab's topology, in a window.
+    Topology,
 }
 
 /// One app of the shell.
@@ -245,7 +247,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                     icon: icons::Icon::Glyph("network".into()),
                     section: Some(section.id.as_str().to_string()),
                     health: None,
-                    open: Open::Url("/infra/topology".into()),
+                    open: Open::Topology,
                     words: vec!["topology topologia diagram diagrama network rede red vlan".into()],
                 });
             }
@@ -294,7 +296,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         items.push(Item {
             key: format!("svc:{}", slug(&info.id)),
             name: info.name.clone(),
-            icon: icons::for_service(&info.id, &info.name, &info.adapter),
+            icon: icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities),
             section,
             health: Some(status.health),
             open,
@@ -523,7 +525,7 @@ mod tests {
             .find(|item| item.key == "sys:topology")
             .unwrap();
         assert_eq!(map.name, "Topologia do lab");
-        assert_eq!(map.open, Open::Url("/infra/topology".into()));
+        assert_eq!(map.open, Open::Topology);
     }
 
     #[test]

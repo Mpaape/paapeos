@@ -8,6 +8,7 @@
 //! never put markup on a page.
 
 use maud::{html, Html};
+use paapeos_core::service::Capability;
 
 /// An app's icon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,9 +81,56 @@ fn logo_for(names: &[&str]) -> Option<&'static str> {
 }
 
 /// A service's icon: the logo its id, name or adapter names, else the
-/// neutral app glyph.
-pub(crate) fn for_service(id: &str, name: &str, adapter: &str) -> Icon {
-    logo_for(&[id, name, adapter]).map_or_else(|| Icon::Glyph("app".into()), Icon::Logo)
+/// glyph of what it does (its first capability that has one), else the
+/// neutral app glyph. A product's own mark is never drawn from memory:
+/// only a logo of the collection is a logo.
+pub(crate) fn for_service(
+    id: &str,
+    name: &str,
+    adapter: &str,
+    capabilities: &[Capability],
+) -> Icon {
+    logo_for(&[id, name, adapter]).map_or_else(
+        || {
+            Icon::Glyph(
+                capabilities
+                    .iter()
+                    .find_map(|c| capability_glyph(*c))
+                    .unwrap_or("app")
+                    .into(),
+            )
+        },
+        Icon::Logo,
+    )
+}
+
+/// The glyph of what a service does, by capability.
+fn capability_glyph(capability: Capability) -> Option<&'static str> {
+    Some(match capability {
+        Capability::Machines | Capability::Cluster => "infra",
+        Capability::Alerts | Capability::Checks => "monitoring",
+        Capability::Volumes => "storage",
+        Capability::Models => "ml",
+        Capability::Vault => "vault",
+        Capability::Code => "code",
+        Capability::Media | Capability::Downloads | Capability::Wanted | Capability::Requests => {
+            "media"
+        }
+        Capability::Finance => "finance",
+        Capability::Fitness => "health",
+        Capability::Reading => "library",
+        Capability::News => "news",
+        Capability::Home => "smart-home",
+        Capability::Messages => "messages",
+        Capability::Games => "games",
+        Capability::Projects => "projects",
+        Capability::Photos => "photos",
+        Capability::Images => "studio",
+        Capability::Files => "files",
+        Capability::DnsFilter | Capability::Firewall | Capability::Certificates => "security",
+        Capability::Access | Capability::Routes => "network",
+        _ => return None,
+    })
 }
 
 /// A web app's icon: the logo its name names, else the neutral app glyph.
@@ -118,6 +166,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "users" | "person" | "household" | "family" => "people",
         "clock" | "time" | "log" => "history",
         "display" | "window" | "screen" => "interface",
+        "project" | "roadmap" | "milestone" | "milestones" => "projects",
+        "update" | "upgrade" | "upgrades" | "patch" => "updates",
+        "photo" | "picture" | "pictures" | "gallery" | "camera" => "photos",
         other => other,
     };
     let inside = match canonical {
@@ -203,6 +254,15 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "interface" => {
             r#"<rect class="a" x="3" y="4.5" width="18" height="15" rx="3"/><path class="b" d="M6 4.5h12a3 3 0 0 1 3 3v1.6H3V7.5a3 3 0 0 1 3-3z"/><path class="k" d="M7 13h7M7 16.2h4.4"/>"#
         }
+        "projects" => {
+            r#"<rect class="a" x="3" y="4" width="18" height="16" rx="3"/><path class="k" d="M7 9h6M7 15h3"/><circle class="b" cx="16.4" cy="9" r="1.9"/><circle class="b" cx="13.4" cy="15" r="1.9"/>"#
+        }
+        "updates" => {
+            r#"<circle class="a" cx="12" cy="12" r="9"/><path class="k" d="M12 7.2v8.2M8.4 11.8 12 15.4l3.6-3.6"/>"#
+        }
+        "photos" => {
+            r#"<rect class="a" x="3" y="4.5" width="18" height="15" rx="3"/><path class="b" d="m3 17 5.2-5.6a1.2 1.2 0 0 1 1.8 0L14 16l2.2-2.2a1.2 1.2 0 0 1 1.7 0L21 17v.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle class="b" cx="16" cy="9" r="1.8"/>"#
+        }
         "launcher" => {
             r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
         }
@@ -248,6 +308,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "people" => "people",
         "history" => "history",
         "interface" => "interface",
+        "projects" => "projects",
+        "updates" => "updates",
+        "photos" => "photos",
         "launcher" => "launcher",
         "search" => "search",
         _ => "app",
@@ -354,8 +417,14 @@ mod tests {
 
     #[test]
     fn real_apps_get_their_logo_and_others_a_glyph() {
-        assert_eq!(for_service("media-1", "Films", "plex"), Icon::Logo("plex"));
-        assert_eq!(for_service("sonarr", "Sonarr", "arr"), Icon::Logo("sonarr"));
+        assert_eq!(
+            for_service("media-1", "Films", "plex", &[Capability::Media]),
+            Icon::Logo("plex")
+        );
+        assert_eq!(
+            for_service("sonarr", "Sonarr", "arr", &[]),
+            Icon::Logo("sonarr")
+        );
         assert_eq!(for_name("Traefik"), Icon::Logo("traefik-proxy"));
         assert_eq!(for_name("My wiki"), Icon::Glyph("app".into()));
         assert_eq!(
@@ -457,5 +526,43 @@ mod tests {
         for name in ["people", "history", "interface"] {
             assert_eq!(glyph(name).0, name);
         }
+    }
+
+    #[test]
+    fn projects_and_updates_have_glyphs_of_their_own() {
+        assert_eq!(glyph("projects").0, "projects");
+        assert_eq!(glyph("updates").0, "updates");
+        assert_ne!(glyph("projects").1, glyph("code").1);
+        assert_ne!(glyph("updates").1, glyph("infra").1);
+    }
+
+    #[test]
+    fn a_service_without_a_logo_wears_the_glyph_of_what_it_does() {
+        // Every capability has a glyph of its own subject, never the
+        // neutral shape nor the bare app glyph.
+        for capability in Capability::ALL {
+            let name = capability_glyph(capability).expect("a glyph");
+            assert!(
+                !matches!(glyph(name).0, "neutral" | "app"),
+                "{capability:?}"
+            );
+        }
+        assert_eq!(
+            for_service("tunnel", "WireGuard", "wg-easy", &[Capability::Access]),
+            Icon::Glyph("network".into())
+        );
+        assert_eq!(
+            for_service(
+                "house",
+                "Home Assistant",
+                "home-assistant",
+                &[Capability::Home]
+            ),
+            Icon::Glyph("smart-home".into())
+        );
+        assert_eq!(
+            for_service("web", "Printer", "web", &[]),
+            Icon::Glyph("app".into())
+        );
     }
 }
