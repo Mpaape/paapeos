@@ -94,15 +94,19 @@ expected=$(printf '%s\n' "$release_sums" | awk -v want="$archive" '$2 == want { 
 [ -n "$expected" ] || fail "release $release_version has no $archive; nothing was changed"
 
 # Downloads only over HTTPS, unless the server was given a plain HTTP mirror.
+# curl's --proto holds for every redirect too. wget (BusyBox's on a small
+# system) cannot be told so; whatever it fetches still has to match the
+# checksum below before anything runs.
 case $release_source in
-https://*) curl_proto="=https" wget_https=--https-only ;;
-*) curl_proto="=http,https" wget_https='' ;;
+https://*) curl_proto="=https" ;;
+http://*) curl_proto="=http,https" ;;
+*) fail "the release source $release_source is not an http or https address; nothing was changed" ;;
 esac
 fetch() {
 	if command -v curl >/dev/null 2>&1; then
 		curl --proto "$curl_proto" -fsSL -o "$2" "$1"
 	elif command -v wget >/dev/null 2>&1; then
-		wget $wget_https -q -O "$2" "$1"
+		wget -q -O "$2" "$1"
 	else
 		fail "neither curl nor wget is here to download $1"
 	fi
