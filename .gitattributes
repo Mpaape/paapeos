@@ -4,3 +4,5 @@ CHANGELOG.md merge=union
 # line people paste: the same bytes whatever system the server was built on.
 deploy/install/install.sh text eol=lf
 deploy/install/install.ps1 text eol=lf
+# A signed file is checked byte for byte.
+crates/paapeos-providers/src/releases/fixtures/* -text
