@@ -66,11 +66,15 @@ enum UserEvent {
     Logo(WindowId, Vec<u8>),
 }
 
+/// Each shell webview has its own credential-bearing proxy slot. A retired
+/// webview's callbacks cannot see the proxy of the next server.
+type ProxySlot = Arc<RwLock<Option<Arc<Proxy>>>>;
+
 /// What the handlers read, from whichever thread calls them.
 struct Shared {
     server: RwLock<Option<Url>>,
     declared: RwLock<Declared>,
-    proxy: RwLock<Option<Arc<Proxy>>>,
+    proxy: RwLock<ProxySlot>,
     /// The program's own page is being shown: the web view may go to it.
     own_page: AtomicBool,
     /// The exact native document the program is about to load.
@@ -99,7 +103,7 @@ impl Shared {
     }
 
     fn proxy(&self) -> Option<Arc<Proxy>> {
-        read(&self.proxy).clone()
+        read(&read(&self.proxy)).clone()
     }
 }
 
@@ -111,6 +115,11 @@ fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
 fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn next_proxy_slot(previous: &RwLock<ProxySlot>) -> ProxySlot {
+    *write(&read(previous)) = None;
+    Arc::new(RwLock::new(None))
 }
 
 /// A service's window.
@@ -131,10 +140,10 @@ struct App {
     window: Window,
     webview: WebView,
     _context: WebContext,
-    /// Where the web views keep their data, if anywhere.
-    profiles: Option<PathBuf>,
+    /// Where the web views keep their data.
+    profiles: PathBuf,
     /// The shell's folder now: one per server (`profile::shell_dir`).
-    shell_profile: Option<PathBuf>,
+    shell_profile: PathBuf,
     /// The services' windows' own context: the local scheme is never
     /// registered on it, so no service page can reach the forwarder.
     services: WebContext,
@@ -169,7 +178,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
     let shared = Arc::new(Shared {
         server: RwLock::new(None),
         declared: RwLock::new(Declared::default()),
-        proxy: RwLock::new(None),
+        proxy: RwLock::new(Arc::new(RwLock::new(None))),
         own_page: AtomicBool::new(true),
         native_pending: RwLock::new(None),
         own_loaded: AtomicBool::new(false),
@@ -219,25 +228,31 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         .build(&event_loop)
         .map_err(|error| format!("cannot open a window: {error}"))?;
 
-    let profiles = settings.profiles();
-    let shell_profile = profiles.as_deref().map(|root| {
-        match settings
-            .url
-            .as_deref()
-            .and_then(|url| settings.client_config(url).ok())
-        {
-            Some(config) => profile::shell_dir(root, config.base()),
-            None => profile::first_run_dir(root),
-        }
-    });
-    let services_profile = profiles.as_deref().map(profile::services_dir);
-    for dir in [&shell_profile, &services_profile].into_iter().flatten() {
+    let profiles = settings
+        .profiles()
+        .ok_or("this system names no local data directory; pass --data-dir")?;
+    let shell_profile = match settings
+        .url
+        .as_deref()
+        .and_then(|url| settings.client_config(url).ok())
+    {
+        Some(config) => profile::shell_dir(&profiles, config.base()),
+        None => profile::first_run_dir(&profiles),
+    };
+    let services_profile = profile::services_dir(&profiles);
+    for dir in [&shell_profile, &services_profile] {
         profile::prepare(dir)
             .map_err(|error| format!("cannot prepare {}: {error}", dir.display()))?;
     }
-    let mut context = WebContext::new(shell_profile.clone());
-    let webview = main_webview(&window, &mut context, &shared, runtime.handle().clone())
-        .map_err(|error| format!("cannot start the system's webview: {error}"))?;
+    let mut context = WebContext::new(Some(shell_profile.clone()));
+    let webview = main_webview(
+        &window,
+        &mut context,
+        &shared,
+        read(&shared.proxy).clone(),
+        runtime.handle().clone(),
+    )
+    .map_err(|error| format!("cannot start the system's webview: {error}"))?;
 
     let mut app = App {
         url: settings.url.clone(),
@@ -252,7 +267,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         _context: context,
         profiles,
         shell_profile,
-        services: WebContext::new(services_profile),
+        services: WebContext::new(Some(services_profile)),
         apps: HashMap::new(),
         waiting: None,
         normal: Placement {
@@ -308,6 +323,7 @@ fn main_webview(
     window: &Window,
     context: &mut WebContext,
     shared: &Arc<Shared>,
+    slot: ProxySlot,
     runtime: tokio::runtime::Handle,
 ) -> wry::Result<WebView> {
     let protocol = shared.clone();
@@ -339,7 +355,7 @@ fn main_webview(
                 }));
                 return;
             }
-            let Some(proxy) = protocol.proxy() else {
+            let Some(proxy) = read(&slot).clone() else {
                 responder.respond(respond(&Answer {
                     status: 503,
                     headers: Vec::new(),
@@ -507,7 +523,7 @@ impl App {
             }
         };
         *write(&self.shared.server) = Some(server.clone());
-        *write(&self.shared.proxy) = Some(proxy.clone());
+        *write(&read(&self.shared.proxy)) = Some(proxy.clone());
         let shared = self.shared.clone();
         let keeper = self.keeper.clone();
         let connecting = self.connecting.clone();
@@ -747,15 +763,15 @@ impl App {
     /// local origin (a service worker, storage) carries from one server to
     /// another.
     fn use_shell_profile(&mut self, server: &Url) -> Result<(), String> {
-        let Some(root) = self.profiles.clone() else {
-            return Ok(());
-        };
-        let wanted = profile::shell_dir(&root, server);
-        if self.shell_profile.as_ref() == Some(&wanted) {
+        let wanted = profile::shell_dir(&self.profiles, server);
+        if self.shell_profile == wanted {
             return Ok(());
         }
         profile::prepare(&wanted)
             .map_err(|error| format!("cannot prepare {}: {error}", wanted.display()))?;
+        // Withdraw the old proxy before clearing its profile. Even a late
+        // service worker request from that webview cannot see the next one.
+        let slot = next_proxy_slot(&self.shared.proxy);
         if let Err(error) = self.webview.clear_all_browsing_data() {
             eprintln!("paapeos-desktop: cannot clear the last server's data: {error}");
         }
@@ -764,13 +780,15 @@ impl App {
             &self.window,
             &mut context,
             &self.shared,
+            slot.clone(),
             self.runtime.handle().clone(),
         )
         .map_err(|error| format!("cannot start the system's webview: {error}"))?;
         // The old web view goes first, then its context.
         self.webview = webview;
         self._context = context;
-        self.shell_profile = Some(wanted);
+        self.shell_profile = wanted;
+        *write(&self.shared.proxy) = slot;
         Ok(())
     }
 
@@ -941,5 +959,40 @@ fn service_step(shared: &Shared, app: &DeclaredApp, address: &str, ask: Ask) -> 
             shared.send(UserEvent::FromService(destination));
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_webview_callbacks_cannot_read_a_new_servers_proxy() {
+        let old = Arc::new(
+            Proxy::new(
+                Url::parse("https://a.example.org/").unwrap(),
+                local_origin(),
+                None,
+                PAGE_TIMEOUT,
+            )
+            .unwrap(),
+        );
+        let new = Arc::new(
+            Proxy::new(
+                Url::parse("https://b.example.org/").unwrap(),
+                local_origin(),
+                None,
+                PAGE_TIMEOUT,
+            )
+            .unwrap(),
+        );
+        let current = RwLock::new(Arc::new(RwLock::new(Some(old.clone()))));
+        let retired_callback = read(&current).clone();
+        assert!(Arc::ptr_eq(read(&retired_callback).as_ref().unwrap(), &old));
+        let next = next_proxy_slot(&current);
+        *write(&next) = Some(new.clone());
+        *write(&current) = next;
+        assert!(read(&retired_callback).is_none());
+        assert!(Arc::ptr_eq(read(&read(&current)).as_ref().unwrap(), &new));
     }
 }
