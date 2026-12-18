@@ -96,8 +96,8 @@ pub fn message_from(page: &str, loaded: bool, text: &str) -> Option<Message> {
 pub const OWN_PAGE: &str = "about:blank";
 
 /// The address that the engine reports when the program loads its own HTML.
-/// WebView2 reports a base64 data URL in NavigationStarting, even though
-/// the resulting document's address is about:blank.
+/// `WebView2` reports a base64 data URL in `NavigationStarting`, even though
+/// the resulting document's address is `about:blank`.
 #[must_use]
 pub fn native_navigation(html: &str, windows: bool) -> String {
     if windows {
