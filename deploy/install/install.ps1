@@ -10,14 +10,14 @@
 # In a PowerShell run as administrator. The enrolment token comes from the
 # environment (PAAPEOS_ENROLMENT_TOKEN), never from an argument. Everything
 # after the download is done by paapeos-agent itself.
-[CmdletBinding(PositionalBinding = $false)]
+# A plain script, not an advanced one: what it does not know stays in $args
+# and goes to paapeos-agent install (--label zone=attic, ...).
 param(
     [string]$Url = '',
     [switch]$Uninstall,
-    [switch]$DryRun,
-    # The rest goes to paapeos-agent install (--label zone=attic, ...).
-    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest = @()
+    [switch]$DryRun
 )
+$Rest = @($args)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version 3
@@ -97,6 +97,10 @@ try {
     }
     if ($DryRun) { $arguments += '--dry-run' }
     if (-not $Uninstall) { $arguments += $Rest }
+    # Windows PowerShell can turn what a program writes to stderr (the
+    # agent's warnings) into errors that stop the script: the exit code
+    # says how it went.
+    $ErrorActionPreference = 'Continue'
     & $agent @arguments
     $code = $LASTEXITCODE
 } finally {
