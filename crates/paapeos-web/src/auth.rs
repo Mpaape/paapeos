@@ -1638,7 +1638,8 @@ impl Auth {
         // role, so the confirmation below is asked for that role.
         let person = match (person.map(str::trim).filter(|p| !p.is_empty()), decision) {
             (Some(name), Decision::Approve { remember, .. }) => {
-                let role = self.roster().role(name).ok_or_else(|| {
+                let roster = self.roster();
+                let target = roster.get(name).ok_or_else(|| {
                     DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
                         "\"{name}\" is not a person of this house"
                     )))
@@ -1646,15 +1647,16 @@ impl Auth {
                 Some((
                     Principal {
                         name: name.to_string(),
-                        role,
+                        role: target.role,
                     },
+                    target.generation,
                     remember,
                 ))
             }
             _ => None,
         };
         let decision = match (&person, decision) {
-            (Some((person, remember)), Decision::Approve { .. }) => Decision::Approve {
+            (Some((person, _, remember)), Decision::Approve { .. }) => Decision::Approve {
                 role: person.role,
                 remember: *remember,
             },
@@ -1704,13 +1706,13 @@ impl Auth {
             origin_role: record.origin_role,
             device: record.device,
         };
-        if let Some((person, remember)) = person {
+        if let Some((person, generation, remember)) = person {
             return devices
                 .admit(
                     &approver,
                     code,
                     &person,
-                    self.roster().generation(&person.name).unwrap_or(0),
+                    generation,
                     remember,
                     time::now_unix(),
                 )
@@ -1752,21 +1754,22 @@ impl Auth {
         if self.sessions.is_none() {
             return Err(DeviceLoginError::Unavailable);
         }
-        let role = self.roster().role(name).ok_or_else(|| {
+        let roster = self.roster();
+        let target = roster.get(name).ok_or_else(|| {
             DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
                 "\"{name}\" is not a person of this house"
             )))
         })?;
         let person = Principal {
             name: name.to_string(),
-            role,
+            role: target.role,
         };
         devices
             .admit(
                 &approver,
                 code,
                 &person,
-                self.roster().generation(&person.name).unwrap_or(0),
+                target.generation,
                 remember,
                 time::now_unix(),
             )
