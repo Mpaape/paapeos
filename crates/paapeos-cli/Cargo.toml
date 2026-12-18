@@ -21,7 +21,7 @@ clap.workspace = true
 clap_mangen.workspace = true
 clap_complete = "4.6"
 crossterm = { version = "0.29", features = ["osc52"] }
-dirs = "6"
+dirs = "7"
 # The television package (`paapeos tv pack`) is a Zip archive, deflated.
 flate2.workspace = true
 paapeos-client.workspace = true
