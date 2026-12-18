@@ -107,6 +107,16 @@ pub(crate) async fn call(
             }
         }
     };
+    if id == "people_invite_device" {
+        if let Some(actor) = &caller.principal {
+            let person = request
+                .arguments
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            state.auth.refuse_catalog_admission(actor, person).await;
+        }
+    }
     let key = match headers.get(IDEMPOTENCY_HEADER).map(HeaderValue::to_str) {
         None => None,
         Some(Ok(key)) => Some(key.to_string()),

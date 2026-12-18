@@ -1709,6 +1709,13 @@ impl Auth {
         }
     }
 
+    pub(crate) async fn refuse_catalog_admission(&self, actor: &Principal, person: &str) {
+        let error = DeviceLoginError::Refused(DeviceError::NotAllowed(
+            "device admission requires personal proof on the approval route".to_string(),
+        ));
+        self.admit_refused(&actor.name, person, &error).await;
+    }
+
     /// Lets in the device waiting with `code` for the person `name`, for
     /// the operator whose personal API token is `bearer`, calling from
     /// `from` (ADR 44): the terminal's `paapeos people invite`. The token

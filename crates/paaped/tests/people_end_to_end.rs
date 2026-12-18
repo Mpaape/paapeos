@@ -409,6 +409,32 @@ async fn a_program_never_lets_a_device_in_as_someone_else() {
     // Nor does a viewer's personal token.
     let (status, body) = admit(&lab, support::VIEWER_TOKEN, "ana", &user_code).await;
     assert_eq!(status, 403, "{body}");
+    // A human operator cannot bypass proof via the retired catalog action.
+    assert_eq!(
+        act(
+            &lab,
+            "people_invite_device",
+            json!({"name": "ana", "code": user_code})
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        admit(&lab, support::OPERATOR_TOKEN, "ana", "ZZZZ-ZZZZ")
+            .await
+            .0,
+        404
+    );
+    let audit = lab.audit().await;
+    for actor in ["helper", "viewer", "operator"] {
+        assert!(
+            audit.iter().any(|event| event.actor == actor
+                && event.action == "device.admit"
+                && matches!(event.outcome, paapeos_core::model::AuditOutcome::Refused(_))),
+            "{actor}: {audit:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

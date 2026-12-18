@@ -532,7 +532,7 @@ async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_aud
 
 #[tokio::test]
 async fn the_server_is_never_left_without_an_operator() {
-    let (settings, _) = house();
+    let (settings, audit) = house();
     let ops = operator();
     // The only operator cannot remove themselves, nor give up their role.
     for edit in [
@@ -563,6 +563,9 @@ async fn the_server_is_never_left_without_an_operator() {
         .save(&ops, 1, set_role("ops", Role::Member), false)
         .await
         .is_err());
+    assert!(audit.recent(100).await.unwrap().iter().any(|event| {
+        event.action == CHANGE_ACTION && matches!(event.outcome, AuditOutcome::Refused(_))
+    }));
 }
 
 #[tokio::test]

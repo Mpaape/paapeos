@@ -677,6 +677,16 @@ async fn call_tool(
     else {
         return Err((-32602, "Missing tool name".to_string()));
     };
+    if name == "people_invite_device" {
+        if let Some(actor) = &caller.principal {
+            let person = params
+                .and_then(|params| params.get("arguments"))
+                .and_then(|args| args.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            state.auth.refuse_catalog_admission(actor, person).await;
+        }
+    }
     if !shown_to(caller, name) {
         return Ok(tool_error(
             "This tool is not shown to a member: a member sees only the sections, apps and actions shown to members.",
