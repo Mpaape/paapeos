@@ -194,6 +194,8 @@ jobs:
         # The check job lints the workspace without the window; the code
         # for each system's webview is only compiled here.
         run: cargo clippy --locked --no-deps -p paapeos-desktop --features window --all-targets -- -D warnings
+      - name: Test the desktop client's window rules on this system
+        run: cargo test --locked -p paapeos-desktop --features window --bin paapeos-desktop
       - name: Build
         shell: bash
         run: |

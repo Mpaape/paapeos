@@ -51,14 +51,24 @@ API, is answered by the program, which forwards it to the server with
   who it is; only when the server no longer accepts the credential is it
   forgotten and the person asked to sign in again;
 - it forwards only for the shell's own web view (it has an id, and any
-  other web view is answered `403`), and refuses a request whose
-  `Origin` or `Referer` is not the local origin. The services' windows
+  other web view is answered `403`), and requires the exact local request
+  origin, rejecting a foreign `Origin` or `Referer`. Every method other
+  than `GET` or `HEAD` also requires a local `Origin`. On Windows, wry
+  delivers the request URI with the custom scheme restored and its headers
+  with the browser's HTTP origin. Both are checked. The services' windows
   live in a web context of their own, where the local scheme is not even
   registered: on Linux a scheme belongs to the context, and a service page
   on the shell's context could otherwise send requests the program would
   forward with the credential;
 - bodies are bounded both ways (64 MiB), and messages name an address by
   its origin only, since a path or a query can carry a secret.
+
+The shell has one private webview profile per server address, under the
+user's local data directory. When the window changes server it clears
+the previous profile's browsing data and withdraws that webview's proxy
+slot. Even a late request from a retired service worker cannot acquire
+the next server's credential. The shell and service windows deny webview
+permission requests.
 
 **Only `https`, except on the same machine.** A plain `http://` address is
 refused: the credential, the device code and every request of the shell
@@ -70,6 +80,8 @@ reached directly, never through the system's proxy.
 document of the program's own, `about:blank`. A message from a page counts
 only when it comes from that document and after it has finished loading,
 so the shell's document it replaces can never speak for it.
+WebView2 reports the native HTML as a base64 data URL during navigation;
+only the exact document the program generated is admitted, once.
 
 **Signing in is the device approval of ADR 12.** With no credential, the
 program asks for a code (`POST /api/v1/device/code`, through
@@ -82,7 +94,7 @@ program then acts as `<them>/<name>`, an actor of its own in the audit log
 
 **The credential is kept in the system's vault.** The Secret Service on
 Linux (spoken over D-Bus in Rust, no C library), the Credential Manager on
-Windows, the Keychain on macOS, through the `keyring` crate, under the
+Windows (local persistence), the Keychain on macOS, through the `keyring` crate, under the
 service `paapeos-desktop` and the server's address. The program never
 writes it to a file. On a system with no vault (a Linux desktop with no
 Secret Service running) it says so, keeps the credential for that run
@@ -102,7 +114,8 @@ service's name, with its logo from the shell when the server has one, and
 no address bar. Every other address opens in the system's browser. A
 service window cancels navigation out of its own origin. Only a new window
 confirmed by the engine as user-initiated can open elsewhere. Where the
-engine does not expose the gesture, new windows are denied. The service's own sign-in is the service's: its window
+engine does not expose the gesture, new windows are denied. The service's
+own sign-in is the service's: its window
 keeps its cookies in the program's data directory, and paapeOS's
 credential is never sent to it.
 A service's window has no address bar, so the person cannot see where it
@@ -110,7 +123,7 @@ is: a service, or a page it lets in, can draw a screen that imitates a
 sign-in, paapeOS's own included. paapeOS never asks for a password or a
 token in a window, only for an approval on another device, and the how-to
 says so. Windows and browser tabs open at a bounded pace (five in ten
-seconds), so a page cannot open them without end.
+seconds), counted separately for the shell and service windows.
 
 **The window is remembered.** Its size, position, maximised and full-screen
 state are kept in `desktop.toml` next to the configuration file of the
