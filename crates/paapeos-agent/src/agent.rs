@@ -493,12 +493,17 @@ impl Session {
         // Processor use is measured between two readings.
         tokio::time::sleep(Duration::from_millis(300)).await;
         loop {
+            // Every `heartbeat_seconds` from when the last one began, not
+            // from when its answer came: taking the sample and the round
+            // trip take time, more on a busy machine, and a lease is only
+            // a few heartbeats long.
+            let began = Instant::now();
             self.heartbeat().await;
             if self.replaced() {
                 return;
             }
             let every = Duration::from_secs(self.timing().heartbeat_seconds.max(1));
-            tokio::time::sleep(every).await;
+            tokio::time::sleep_until(began + every).await;
         }
     }
 
