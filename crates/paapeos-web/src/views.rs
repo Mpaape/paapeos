@@ -8,7 +8,7 @@
 use crate::auth::{Auth, Caller, ProviderSession};
 use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
-use maud::{html, Markup, DOCTYPE};
+use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::Waiting as WaitingDevice;
 use paapeos_core::model::Module;
 use paapeos_core::model::{time, Principal, Role};
@@ -66,7 +66,7 @@ impl Ctx<'_> {
 }
 
 /// Who is signed in, with a sign-out form; or a link to sign in.
-fn account(cx: &Ctx) -> Markup {
+fn account(cx: &Ctx) -> Html {
     html! {
         div class="account" {
             @match (&cx.caller.principal, cx.csrf()) {
@@ -102,7 +102,7 @@ fn account(cx: &Ctx) -> Markup {
 }
 
 /// One row of choices drawn as a segmented control of links.
-fn segmented(label: &str, options: Markup) -> Markup {
+fn segmented(label: &str, options: Html) -> Html {
     html! {
         div class="pref" {
             span class="pref-label" { (label) }
@@ -112,7 +112,7 @@ fn segmented(label: &str, options: Markup) -> Markup {
 }
 
 /// Theme, language and refresh: links that set a cookie and come back.
-fn preferences(cx: &Ctx, with_refresh: bool) -> Markup {
+fn preferences(cx: &Ctx, with_refresh: bool) -> Html {
     let refresh_on = !cx.prefs.refresh_off;
     html! {
         div class="prefs" {
@@ -148,7 +148,7 @@ fn preferences(cx: &Ctx, with_refresh: bool) -> Markup {
     }
 }
 
-fn nav_link(cx: &Ctx, module: Module) -> Markup {
+fn nav_link(cx: &Ctx, module: Module) -> Html {
     html! {
         a class="nav-link" href=(crate::routes::page_path(module))
             aria-current=[(Some(module) == cx.active).then_some("page")] {
@@ -159,7 +159,7 @@ fn nav_link(cx: &Ctx, module: Module) -> Markup {
 }
 
 /// The link of a section: a built-in module's page, or `/sections/{id}`.
-fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Markup {
+fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Html {
     match section.module {
         Some(module) => nav_link(cx, module),
         None => html! {
@@ -171,7 +171,7 @@ fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Markup {
     }
 }
 
-fn brand(cx: &Ctx) -> Markup {
+fn brand(cx: &Ctx) -> Html {
     html! {
         a class="brand" href="/" {
             (logo(cx.version))
@@ -181,7 +181,7 @@ fn brand(cx: &Ctx) -> Markup {
 }
 
 /// `<head>` and `<body>` around any content.
-fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &Markup) -> Markup {
+fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &Html) -> Html {
     let scheme = match cx.prefs.theme {
         Theme::Auto => "light dark",
         Theme::Light => "light",
@@ -221,17 +221,17 @@ fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &M
 }
 
 /// The page of a module: navigation, then the content.
-pub(crate) fn layout(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+pub(crate) fn layout(cx: &Ctx, heading: &str, body: Html) -> Html {
     layout_with(cx, heading, cx.refresh(), body)
 }
 
 /// The page of a module that must not reload by itself: a form, whose
 /// typing a refresh would lose, or the answer to a form.
-pub(crate) fn still(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+pub(crate) fn still(cx: &Ctx, heading: &str, body: Html) -> Html {
     layout_with(cx, heading, 0, body)
 }
 
-fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
+fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     let more_active = cx.active.is_some_and(|active| !PRIMARY.contains(&active));
     let content = html! {
         a class="skip" href="#main" { (cx.t("a11y.skip")) }
@@ -303,12 +303,12 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
 
 /// A page with no navigation: a single card in the middle, for signing in
 /// and for the offline page.
-pub(crate) fn bare(cx: &Ctx, heading: &str, body: Markup) -> Markup {
+pub(crate) fn bare(cx: &Ctx, heading: &str, body: Html) -> Html {
     bare_with(cx, heading, 0, body)
 }
 
 /// [`bare`] that loads itself again every `refresh` seconds (0: never).
-fn bare_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
+fn bare_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     let content = html! {
         main id="main" class="bare" {
             div class="bare-card" {
@@ -323,7 +323,7 @@ fn bare_with(cx: &Ctx, heading: &str, refresh: u64, body: Markup) -> Markup {
     document(cx, heading, refresh, "bare-page", &content)
 }
 
-pub(crate) fn page_head(title: &str, module: Option<Module>) -> Markup {
+pub(crate) fn page_head(title: &str, module: Option<Module>) -> Html {
     html! {
         header class="page-head" {
             @if let Some(module) = module { span class="page-icon" { (module_icon(module)) } }
@@ -398,7 +398,7 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
 
 /// The sign-in page: one password field for the API token, and the choice
 /// to stay signed in on this device when the server can keep it.
-pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) -> Markup {
+pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) -> Html {
     let title = cx.t("auth.sign_in");
     let failed = problem == LoginProblem::WrongToken;
     let provider = auth.sso_name();
@@ -469,7 +469,7 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
 /// moves on to `next` by itself (a new navigation from this site, which
 /// carries the `SameSite=Strict` session cookie), with a link for a
 /// browser that does not.
-pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Markup {
+pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Html {
     let title = cx.t("auth.sso_signed_in");
     let body = html! {
         h1 { (title) }
@@ -480,7 +480,7 @@ pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Markup {
 
 /// On the way to the provider: the page moves on by itself, and this link
 /// does the same.
-pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Markup {
+pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
     let title = cx.t("auth.sso_going").replace("{provider}", provider);
     let body = html! {
         h1 { (title) }
@@ -491,7 +491,7 @@ pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Markup {
 
 /// Signed out of a session opened with the provider: a link to sign out at
 /// the provider too (a link, not a redirect, so it is the person's choice).
-pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Markup {
+pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Html {
     let title = cx.t("auth.signed_out");
     let body = html! {
         h1 { (title) }
@@ -504,7 +504,7 @@ pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Markup {
 
 /// The Devices page: the sessions the caller may see, with a button to
 /// sign out of this one and to revoke each other one.
-pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Markup {
+pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
     let title = cx.t("sessions.title");
     let body = html! {
         (page_head(title, None))
@@ -595,7 +595,7 @@ pub(crate) fn credentials(
         paapeos_app::credentials::CredentialError,
     >,
     outcome: &crate::controllers::credentials::Outcome<'_>,
-) -> Markup {
+) -> Html {
     use crate::controllers::credentials::Outcome;
     use paapeos_core::credentials::ActorKind;
     let title = cx.t("credentials.title");
@@ -691,7 +691,7 @@ pub(crate) fn credentials(
 }
 
 /// The Devices page when a revocation could not be carried out.
-pub(crate) fn sessions_problem(cx: &Ctx, problem: &str) -> Markup {
+pub(crate) fn sessions_problem(cx: &Ctx, problem: &str) -> Html {
     let title = cx.t("sessions.title");
     let body = html! {
         (page_head(title, None))
@@ -730,7 +730,7 @@ impl DeviceProblem {
 
 /// The page of a browser that wants to sign in from another device, before
 /// it has a code: what will happen, and the button that asks for one.
-pub(crate) fn device_start(cx: &Ctx, auth: &Auth, problem: DeviceProblem) -> Markup {
+pub(crate) fn device_start(cx: &Ctx, auth: &Auth, problem: DeviceProblem) -> Html {
     let title = cx.t("device.sign_in_other");
     let body = html! {
         h1 { (title) }
@@ -768,7 +768,7 @@ pub(crate) struct Waiting<'a> {
 
 /// The page of a browser waiting to be approved: the code, where to enter
 /// it and its QR code. It loads itself again until the request is decided.
-pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Markup {
+pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Html {
     let title = cx.t("device.waiting_title");
     let expires = format::timestamp(&time::rfc3339(waiting.expires_at));
     let body = html! {
@@ -776,7 +776,7 @@ pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Markup {
         p class="lead" { (cx.t("device.waiting_lead").replace("{uri}", waiting.uri)) }
         p class="user-code" aria-label=(cx.t("device.code_label")) { (waiting.user_code) }
         @if let Some(qr) = waiting.qr {
-            a class="qr-link" href=(waiting.complete) { (maud::PreEscaped(qr)) }
+            a class="qr-link" href=(waiting.complete) { (Html::from_already_escaped(qr.into())) }
         }
         p class="hint" {
             (cx.t("device.expires").replace("{time}", &expires).replace("{seconds}", &waiting.refresh.to_string()))
@@ -840,7 +840,7 @@ fn grantable(approver: &Principal) -> Vec<Role> {
         .collect()
 }
 
-fn enter_code(cx: &Ctx, code: &str, person: Option<&str>) -> Markup {
+fn enter_code(cx: &Ctx, code: &str, person: Option<&str>) -> Html {
     html! {
         form method="get" action="/device" class="login approve" {
             @if let Some(person) = person {
@@ -856,7 +856,7 @@ fn enter_code(cx: &Ctx, code: &str, person: Option<&str>) -> Markup {
 }
 
 /// The page where a signed-in person approves a new device.
-pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
+pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
     let title = cx.t("device.approve_title");
     let body = html! {
         (page_head(title, None))
@@ -985,7 +985,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Markup {
 }
 
 /// A state box with an icon, a line and an optional detail.
-fn state_note(class: &str, symbol: &str, text: &str, detail: Option<&str>) -> Markup {
+fn state_note(class: &str, symbol: &str, text: &str, detail: Option<&str>) -> Html {
     html! {
         section class="shelf" {
             div class=(class) role=[(class == "state failed").then_some("alert")] {
@@ -1001,7 +1001,7 @@ fn state_note(class: &str, symbol: &str, text: &str, detail: Option<&str>) -> Ma
 
 /// What a page shows while its data takes longer than the request's time
 /// limit: the load goes on in the background, and the page asks again.
-pub(crate) fn loading(cx: &Ctx, heading: &str) -> Markup {
+pub(crate) fn loading(cx: &Ctx, heading: &str) -> Html {
     let body = html! {
         (page_head(heading, cx.active))
         section class="shelf" aria-busy="true" {
@@ -1022,7 +1022,7 @@ pub(crate) fn loading(cx: &Ctx, heading: &str) -> Markup {
 }
 
 /// The page for an address that leads nowhere.
-pub(crate) fn not_found(cx: &Ctx) -> Markup {
+pub(crate) fn not_found(cx: &Ctx) -> Html {
     let title = cx.t("notfound.title");
     let body = html! {
         section class="shelf" {
@@ -1041,7 +1041,7 @@ pub(crate) fn not_found(cx: &Ctx) -> Markup {
 }
 
 /// What the service worker shows when the server cannot be reached.
-pub(crate) fn offline(cx: &Ctx) -> Markup {
+pub(crate) fn offline(cx: &Ctx) -> Html {
     let title = cx.t("offline.title");
     let body = html! {
         div class="state-icon big" { (icon("offline")) }
@@ -1064,7 +1064,7 @@ fn load_class(percent: f64) -> &'static str {
 }
 
 /// A bar as SVG: its length is an attribute, not a style.
-fn bar(percent: f64) -> Markup {
+fn bar(percent: f64) -> Html {
     let width = format!("{:.1}", percent.clamp(0.0, 100.0));
     html! {
         svg class=(format!("bar {}", load_class(percent))) viewBox="0 0 100 8" preserveAspectRatio="none"
@@ -1077,7 +1077,7 @@ fn bar(percent: f64) -> Markup {
 
 /// The value as text, with the band in words when it is not low, so colour
 /// is never the only sign.
-fn meter_value(cx: &Ctx, percent: f64) -> Markup {
+fn meter_value(cx: &Ctx, percent: f64) -> Html {
     let band = load_class(percent);
     html! {
         span class="meter-value" {
@@ -1089,7 +1089,7 @@ fn meter_value(cx: &Ctx, percent: f64) -> Markup {
     }
 }
 
-pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>) -> Markup {
+pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>) -> Html {
     html! {
         div class="meter" {
             div class="meter-head" {
@@ -1106,7 +1106,7 @@ pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>) -> Markup {
 
 /// A meter for a table cell: the column header already names it, and the
 /// bar is hidden from screen readers, which read the value once.
-pub(crate) fn usage_bar(cx: &Ctx, percent: Option<f64>) -> Markup {
+pub(crate) fn usage_bar(cx: &Ctx, percent: Option<f64>) -> Html {
     html! {
         @match percent {
             Some(value) => {
@@ -1160,7 +1160,7 @@ fn spark_runs(points: &[Option<f64>]) -> Vec<String> {
 
 /// Values from 0 to 1 over time as a small line, drawn on the server. The
 /// label names it for screen readers and shows as a tooltip.
-pub(crate) fn sparkline(points: &[Option<f64>], label: &str) -> Markup {
+pub(crate) fn sparkline(points: &[Option<f64>], label: &str) -> Html {
     let last = points.iter().rev().flatten().next().copied();
     let class = match last {
         Some(value) if value >= 1.0 => "spark up",

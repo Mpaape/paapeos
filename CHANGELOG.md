@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The settings' overlay holds the people: a token of the file whose person is removed from Settings is refused, and a role changed there wins over the token's; their sessions end at their next request. Nothing else of `[auth]` can be changed from paapeOS.
 - A save of settings that would leave the server with no operator is refused, and so is removing yourself, or giving up your own role, while no other operator exists, going back in the history included.
+- Dependencies brought up to date: `dirs` 7, `maud` 0.28, `nix` 0.32, `toml` 1.2, `cap-std` 4, `base64` 0.23, `tracing` 0.1.45 and `tracing-subscriber` 0.3.24. `sysinfo` stays at 0.38, because every newer release needs Rust 1.95 and the minimum Rust is still 1.90.
 
 ### Fixed
 
