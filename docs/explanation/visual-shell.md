@@ -149,7 +149,9 @@ every module full: one fake service on the loopback interface answers as
 the products behind the adapters do, from the adapters' own fixtures, and
 the real adapters read it. It prints the shell's address and a token to
 sign in with. CI walks the shell in Chrome on the same lab, at a desktop's
-and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`),
-fails on a console error or a request that fails, and keeps the
-screenshots with the run. The audit of December 2026 is in
+and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`):
+the home screen, a group, search, edit mode, every part of Settings and the
+window of every module and section All apps lists. It fails on a console
+error, a script error, a request that fails or answers `4xx` or `5xx`, and a
+window that never draws its screen, and keeps the screenshots with the run. The audit of December 2026 is in
 [docs/design/audit](../design/audit/shell-2026-12.md).
