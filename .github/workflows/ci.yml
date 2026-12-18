@@ -187,7 +187,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth x11-utils imagemagick
       - name: Test
         run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent -p paapeos-service -p paapeos-desktop
       - name: Lint the desktop client's window on this system
@@ -199,6 +199,57 @@ jobs:
         run: |
           cargo build $BUILD_FLAG --locked -p paapeos-cli -p paapeos-agent -p paaped
           cargo build $BUILD_FLAG --locked -p paapeos-desktop --features window
+      - name: Open the desktop shell in a real Linux webview
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$PWD/target/$BUILD_DIR"
+          mkdir -p desktop-smoke
+          export fixture="$PWD/desktop-smoke"
+          export bin
+          cat > "$fixture/server.toml" <<EOF
+          [server]
+          listen = "127.0.0.1:18731"
+          shell = true
+          [auth]
+          mode = "open"
+          [state]
+          path = "$fixture/state.redb"
+          EOF
+          "$bin/paaped" --config "$fixture/server.toml" > "$fixture/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:18731/api/v1/whoami >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:18731/api/v1/whoami >/dev/null
+          xvfb-run -a -s '-screen 0 1440x900x24' bash -euc '
+            "$bin/paapeos-desktop" --url http://127.0.0.1:18731 --config "$fixture/client.toml" --data-dir "$fixture/profiles" > "$fixture/client.log" 2>&1 &
+            desktop=$!
+            trap "kill \"$desktop\" 2>/dev/null || true" EXIT
+            for i in {1..30}; do
+              kill -0 "$desktop"
+              if xwininfo -root -tree | grep -q "paapeOS"; then break; fi
+              sleep 1
+            done
+            xwininfo -root -tree > "$fixture/windows.txt"
+            grep -q "paapeOS" "$fixture/windows.txt"
+            sleep 5
+            kill -0 "$desktop"
+            import -window root "$fixture/shell.png"
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux' && always()
+        with:
+          name: desktop-linux-smoke
+          path: |
+            desktop-smoke/shell.png
+            desktop-smoke/windows.txt
+            desktop-smoke/client.log
+            desktop-smoke/server.log
+          if-no-files-found: error
       - name: Install the server and the agent as services, check them, remove them
         # For real, with the runner's root or administrator: systemd on
         # Linux, launchd on macOS, the service control manager on Windows.
