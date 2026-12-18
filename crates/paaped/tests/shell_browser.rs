@@ -590,8 +590,9 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     let apps = browser.eval(
-        "[...new Set([...document.querySelectorAll('[data-open^=\"module:\"], [data-open^=\"section:\"]')].map(a => a.dataset.open)), \
-         ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll('[data-open^=\"module:\"], [data-open^=\"section:\"]')].map(a => a.dataset.open))])]",
+        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"]'; \
+         const all = [...document.querySelectorAll(q), ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll(q)])]; \
+         return [...new Set(all.map(a => a.dataset.open))]; })()",
     );
     let apps: Vec<String> = serde_json::from_value(apps).expect("the apps");
     for wanted in [
