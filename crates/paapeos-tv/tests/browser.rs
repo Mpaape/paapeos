@@ -8,14 +8,19 @@
 //!   `wasm-bindgen` (see `docs/how-to/try-the-tv-prototype.md`);
 //! - `PAAPEOS_TV_CHROMIUM`: a Chromium or Chrome program.
 //!
+//! The browser is driven over its debugging connection, and every step waits
+//! for what it expects to be on the page, in real time: how long a module
+//! takes to compile depends on the machine, and no fixed wait is right.
+//!
 //! CI names both in the job that builds the module. Without them the test
 //! says it was skipped and passes: no other test of the workspace needs a
 //! browser.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// Serves the files of `dist`, and nothing else: any other path is `404`,
 /// which is what a server that is not paapeOS answers.
@@ -74,26 +79,262 @@ fn answer(mut stream: TcpStream, dist: &Path) {
     let _ = stream.write_all(&body);
 }
 
-/// The page's document after the application had time to start.
-fn document(chromium: &str, url: &str) -> String {
-    let output = Command::new(chromium)
-        .args([
-            "--headless",
-            "--no-sandbox",
-            "--disable-gpu",
-            "--window-size=1920,1080",
-            "--virtual-time-budget=8000",
-            "--dump-dom",
-            url,
-        ])
-        .output()
-        .expect("Chromium runs");
-    assert!(
-        output.status.success(),
-        "Chromium failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
+/// How long a step may take before the test gives up.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// A headless Chromium and the debugging connection to its one page.
+struct Browser {
+    process: Child,
+    profile: PathBuf,
+    socket: Option<TcpStream>,
+    sent: u64,
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.profile);
+    }
+}
+
+impl Browser {
+    fn start(chromium: &str) -> Browser {
+        let profile =
+            std::env::temp_dir().join(format!("paapeos-tv-browser-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&profile);
+        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let process = Command::new(chromium)
+            .args([
+                "--headless",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--no-first-run",
+                "--window-size=1920,1080",
+                "--remote-debugging-port=0",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("about:blank")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Chromium runs");
+        // From here on, dropping `browser` stops the program.
+        let mut browser = Browser {
+            process,
+            profile,
+            socket: None,
+            sent: 0,
+        };
+        // Chromium writes the port it chose into its profile.
+        let port: u16 = eventually("the DevTools port", || {
+            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+                .ok()?
+                .lines()
+                .next()?
+                .parse()
+                .ok()
+        });
+        let path = eventually("the page's DevTools address", || {
+            let listed: serde_json::Value = serde_json::from_str(&get(port, "/json/list")?).ok()?;
+            let page = listed
+                .as_array()?
+                .iter()
+                .find(|target| target["type"] == "page")?;
+            let address = page["webSocketDebuggerUrl"].as_str()?;
+            Some(address[address.find("/devtools/")?..].to_owned())
+        });
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("the DevTools port");
+        // A step that hangs fails, instead of hanging the test.
+        socket
+            .set_read_timeout(Some(PATIENCE))
+            .expect("a time limit");
+        write!(
+            socket,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: cGFhcGVvcy10di10ZXN0IQ==\r\n\r\n"
+        )
+        .expect("the upgrade is sent");
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).expect("the upgrade's answer");
+            answer.push(byte[0]);
+        }
+        assert!(
+            answer.starts_with(b"HTTP/1.1 101"),
+            "{}",
+            String::from_utf8_lossy(&answer)
+        );
+        browser.socket = Some(socket);
+        browser
+    }
+
+    fn socket(&self) -> &TcpStream {
+        self.socket.as_ref().expect("connected")
+    }
+
+    /// Sends one debugging command and waits for its answer.
+    fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.sent += 1;
+        let id = self.sent;
+        let message = serde_json::json!({"id": id, "method": method, "params": params}).to_string();
+        // One text frame, masked as a client's must be (with a mask of
+        // zeros, which leaves the bytes as they are).
+        let mut frame = vec![0x81];
+        match message.len() {
+            length @ 0..=125 => frame.push(0x80 | u8::try_from(length).expect("small")),
+            length @ 126..=65535 => {
+                frame.push(0x80 | 126);
+                frame.extend(u16::try_from(length).expect("fits").to_be_bytes());
+            }
+            length => {
+                frame.push(0x80 | 127);
+                frame.extend(u64::try_from(length).expect("fits").to_be_bytes());
+            }
+        }
+        frame.extend([0; 4]);
+        frame.extend(message.as_bytes());
+        self.socket()
+            .write_all(&frame)
+            .expect("the command is sent");
+        loop {
+            let answer: serde_json::Value =
+                serde_json::from_slice(&self.message()).expect("DevTools answers JSON");
+            if answer["id"] == id {
+                assert!(answer["error"].is_null(), "{method}: {answer}");
+                return answer["result"].clone();
+            }
+        }
+    }
+
+    /// Reads one whole message, putting its frames together.
+    fn message(&mut self) -> Vec<u8> {
+        let mut socket = self.socket();
+        let mut message = Vec::new();
+        loop {
+            let mut head = [0; 2];
+            socket.read_exact(&mut head).expect("a frame");
+            let length = match head[1] & 0x7f {
+                126 => {
+                    let mut bytes = [0; 2];
+                    socket.read_exact(&mut bytes).expect("a length");
+                    u64::from(u16::from_be_bytes(bytes))
+                }
+                127 => {
+                    let mut bytes = [0; 8];
+                    socket.read_exact(&mut bytes).expect("a length");
+                    u64::from_be_bytes(bytes)
+                }
+                short => u64::from(short),
+            };
+            let mut payload = vec![0; usize::try_from(length).expect("fits")];
+            socket.read_exact(&mut payload).expect("a payload");
+            // Text and its continuations; pings and the like are skipped.
+            if head[0] & 0x0f <= 1 {
+                message.extend(payload);
+                if head[0] & 0x80 != 0 {
+                    return message;
+                }
+            }
+        }
+    }
+
+    fn open(&mut self, url: &str) {
+        self.call("Page.navigate", serde_json::json!({"url": url}));
+    }
+
+    /// The page's document as it is now.
+    fn document(&mut self) -> String {
+        let result = self.call(
+            "Runtime.evaluate",
+            serde_json::json!({
+                "expression": "document.documentElement.outerHTML",
+                "returnByValue": true,
+            }),
+        );
+        result["result"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Waits until the page's document is as expected, and answers it.
+    fn wait_for(&mut self, what: &str, expected: impl Fn(&str) -> bool) -> String {
+        let started = Instant::now();
+        loop {
+            let document = self.document();
+            if expected(&document) {
+                return document;
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "the page never showed {what}: {document}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Presses a key of the remote control, by its code.
+    fn press(&mut self, code: u32) {
+        for kind in ["rawKeyDown", "keyUp"] {
+            self.call(
+                "Input.dispatchKeyEvent",
+                serde_json::json!({"type": kind, "windowsVirtualKeyCode": code}),
+            );
+        }
+    }
+}
+
+/// Tries until it gives something, for as long as [`PATIENCE`].
+fn eventually<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(value) = attempt() {
+            return value;
+        }
+        assert!(started.elapsed() < PATIENCE, "never got {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The body of a plain `GET` to the browser's debugging port. The length
+/// the answer names is read, since the browser keeps the connection open.
+fn get(port: u16, path: &str) -> Option<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(PATIENCE)).ok()?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )
+    .ok()?;
+    let mut reader = BufReader::new(stream);
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? <= 2 {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok()?;
+            }
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+/// The state drawn for the check called `name`.
+fn state(document: &str, name: &str) -> String {
+    let from = document
+        .find(&format!(r#"<span class="name">{name}</span>"#))
+        .unwrap_or_else(|| panic!("no check named {name}: {document}"));
+    let rest = &document[from..];
+    let rest = &rest[rest.find(r#"<span class="state">"#).expect("a state") + 20..];
+    rest[..rest.find('<').expect("its end")].to_owned()
 }
 
 #[test]
@@ -114,13 +355,17 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     );
     let port = serve(PathBuf::from(dist));
     let page = format!("http://127.0.0.1:{port}/index.html");
+    let mut browser = Browser::start(&chromium);
+    let focused =
+        |id: &'static str| move |document: &str| document.contains(&format!(r#"focus" id="{id}""#));
 
-    // No server: the home screen says so, and the menu has focus.
-    let home = document(&chromium, &page);
-    assert!(
-        !home.contains(r#"id="boot""#),
-        "the module replaces the page's first words: {home}"
-    );
+    // No server: the module replaces the page's first words, the home
+    // screen says there is no server, and the menu has focus.
+    browser.open(&page);
+    let home = browser.wait_for("the home screen", |document| {
+        document.contains(r#"id="band-0""#)
+    });
+    assert!(!home.contains(r#"id="boot""#), "{home}");
     assert!(
         home.contains(r#"<div class="item tab focus" id="item-0-0">Overview</div>"#),
         "{home}"
@@ -131,40 +376,54 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         "{home}"
     );
 
+    // The remote control: right twice reaches Diagnosis, the centre key
+    // opens it, down moves through its checks, return goes back to where
+    // focus was left.
+    browser.press(39);
+    browser.wait_for("focus on the second tab", focused("item-0-1"));
+    browser.press(39);
+    browser.wait_for("focus on Diagnosis", focused("item-0-2"));
+    browser.press(13);
+    let opened = browser.wait_for("the diagnosis page", |document| {
+        document.contains(r#"<span id="title">Diagnosis</span>"#)
+    });
+    assert!(focused("item-0-0")(&opened), "{opened}");
+    browser.press(40);
+    browser.wait_for("focus on the second check", focused("item-1-0"));
+    browser.press(10009);
+    let back = browser.wait_for("the home screen again", |document| {
+        document.contains(r#"<span id="title">Home</span>"#)
+    });
+    assert!(focused("item-0-2")(&back), "{back}");
+
     // The diagnosis page: what a browser has is measured, and what only a
-    // television has is said to be absent, not failed.
+    // television has is said to be absent, not failed. What answers at the
+    // server's address is not paapeOS, and not over https.
     let server = format!("http://127.0.0.1:{port}");
-    let diagnosis = document(
-        &chromium,
-        &format!("{page}?start=diagnosis&server={server}&media=https://media.example.org/a.mkv&app=org.example.player"),
-    );
-    let state = |name: &str| {
-        let from = diagnosis
-            .find(&format!(r#"<span class="name">{name}</span>"#))
-            .unwrap_or_else(|| panic!("no check named {name}: {diagnosis}"));
-        let rest = &diagnosis[from..];
-        let rest = &rest[rest.find(r#"<span class="state">"#).expect("a state") + 20..];
-        rest[..rest.find('<').expect("its end")].to_owned()
-    };
-    assert_eq!(state("Engine"), "OK");
+    browser.open(&format!(
+        "{page}?start=diagnosis&server={server}&media=https://media.example.org/a.mkv&app=org.example.player"
+    ));
+    let diagnosis = browser.wait_for("the server's check to finish", |document| {
+        document.contains(r#"<span class="name">Server</span>"#)
+            && !["WAITING", "RUNNING"].contains(&state(document, "Server").as_str())
+    });
+    assert_eq!(state(&diagnosis, "Engine"), "OK");
     assert!(
         diagnosis.contains("tizen absent, webapis absent, avplay absent"),
         "{diagnosis}"
     );
-    assert_eq!(state("Load time"), "OK");
-    assert_eq!(state("Player (AVPlay)"), "NOT ON THIS DEVICE");
-    assert_eq!(state("Open another app"), "NOT ON THIS DEVICE");
-    // What answers at that address is not paapeOS, and not over https.
-    assert_eq!(state("Server"), "FAILED");
+    assert_eq!(state(&diagnosis, "Load time"), "OK");
+    assert_eq!(state(&diagnosis, "Player (AVPlay)"), "NOT ON THIS DEVICE");
+    assert_eq!(state(&diagnosis, "Open another app"), "NOT ON THIS DEVICE");
+    assert_eq!(state(&diagnosis, "Server"), "FAILED");
     assert!(diagnosis.contains("answered 404 over http"), "{diagnosis}");
-    assert!(
-        diagnosis.contains(r#"id="item-0-0""#) && diagnosis.contains("focus"),
-        "{diagnosis}"
-    );
+    assert!(focused("item-0-0")(&diagnosis), "{diagnosis}");
 
     // A server that answers, but not with a screen: the home screen says
     // what came back instead of showing rows.
-    let refused = document(&chromium, &format!("{page}?server={server}"));
-    assert!(refused.contains("The server answered 404."), "{refused}");
+    browser.open(&format!("{page}?server={server}"));
+    let refused = browser.wait_for("the server's answer", |document| {
+        document.contains("The server answered 404.")
+    });
     assert!(!refused.contains(r#"class="band row""#), "{refused}");
 }
