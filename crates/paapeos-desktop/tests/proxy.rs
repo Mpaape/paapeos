@@ -134,3 +134,24 @@ async fn writes_carry_their_body() {
     let answer = gone.forward(get("/shell")).await;
     assert_eq!(answer.status, 502);
 }
+
+#[tokio::test]
+async fn bodies_are_bounded_both_ways() {
+    let url = serve().await;
+    let proxy = proxy(&url, Some(OPERATOR)).with_limit(4096);
+    // The shell's script is far larger than four kilobytes.
+    let answer = proxy.forward(get("/shell/assets/shell.js")).await;
+    assert_eq!(answer.status, 502);
+    assert!(answer.body.len() < 4096);
+    let small = proxy.forward(get("/api/v1/whoami")).await;
+    assert_eq!(small.status, 200);
+    let too_big = proxy
+        .forward(Incoming {
+            method: "PUT".into(),
+            path: "/api/v1/shell/prefs".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: vec![b' '; 5000],
+        })
+        .await;
+    assert_eq!(too_big.status, 413);
+}

@@ -64,6 +64,11 @@ pub fn admit(webview: &str, headers: &[(String, String)], local: &Url) -> Result
 const FORWARDED: [&str; 3] = ["accept", "content-type", "accept-language"];
 
 /// The headers of the server's answer that never reach the webview.
+/// The largest body forwarded either way, by default: far above any page,
+/// script, image or answer of the shell, and a bound on what a page or the
+/// server can make the program hold in memory.
+pub const DEFAULT_LIMIT: usize = 64 * 1024 * 1024;
+
 const DROPPED: [&str; 8] = [
     "set-cookie",
     "set-cookie2",
@@ -262,6 +267,7 @@ pub struct Proxy {
     credential: RwLock<Option<String>>,
     ca_pem: Option<Vec<u8>>,
     timeout: Duration,
+    limit: usize,
 }
 
 impl std::fmt::Debug for Proxy {
@@ -295,7 +301,15 @@ impl Proxy {
             credential: RwLock::new(None),
             ca_pem,
             timeout,
+            limit: DEFAULT_LIMIT,
         })
+    }
+
+    /// This proxy, forwarding bodies of at most `limit` bytes either way.
+    #[must_use]
+    pub fn with_limit(mut self, limit: usize) -> Proxy {
+        self.limit = limit;
+        self
     }
 
     /// This proxy, connecting directly even when `HTTPS_PROXY` and the like
@@ -327,6 +341,9 @@ impl Proxy {
     /// Forwards one request and returns the answer for the page. A server
     /// that cannot be reached is a `502` that says so.
     pub async fn forward(&self, incoming: Incoming) -> Answer {
+        if incoming.body.len() > self.limit {
+            return Answer::plain(413, "this request is larger than the program forwards");
+        }
         let Some(url) = target(&self.server, &incoming.path) else {
             return Answer::plain(404, "not an address of this server");
         };
@@ -372,12 +389,34 @@ impl Proxy {
                     .map(|value| (name.as_str().to_string(), value.to_string()))
             })
             .collect();
-        let body = match response.bytes().await {
-            Ok(body) => body.to_vec(),
-            Err(error) => {
-                return Answer::plain(502, &format!("the server's answer was cut: {error}"))
-            }
+        let too_large = || {
+            Answer::plain(
+                502,
+                "the server's answer is larger than the program forwards",
+            )
         };
+        if response
+            .content_length()
+            .is_some_and(|length| length > self.limit as u64)
+        {
+            return too_large();
+        }
+        let mut response = response;
+        let mut body = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if body.len() + chunk.len() > self.limit {
+                        return too_large();
+                    }
+                    body.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    return Answer::plain(502, &format!("the server's answer was cut: {error}"))
+                }
+            }
+        }
         Answer {
             status,
             headers: response_headers(&headers, &self.server, &self.local),
