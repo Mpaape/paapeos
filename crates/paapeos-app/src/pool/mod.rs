@@ -36,6 +36,7 @@ mod attempts;
 mod cluster;
 #[cfg(test)]
 mod cluster_tests;
+pub mod install;
 mod machines;
 mod packages;
 mod scheduler;
@@ -284,6 +285,8 @@ pub struct Pool {
     artifacts: Option<Arc<dyn paapeos_core::pool::ArtifactStore>>,
     /// Where machines' package reports are kept (ADR 34); none drops them.
     packages: Option<Arc<dyn paapeos_core::ports::StateStore>>,
+    /// The one-line installers (ADR 43), when they are on.
+    installers: Option<Arc<install::Installers>>,
 }
 
 impl Pool {
@@ -311,7 +314,21 @@ impl Pool {
             refused_joins: Mutex::new(machines::RefusedJoins::default()),
             artifacts: None,
             packages: None,
+            installers: None,
         }
+    }
+
+    /// The pool, serving the one-line installers from `installers`.
+    #[must_use]
+    pub fn with_installers(mut self, installers: Arc<install::Installers>) -> Pool {
+        self.installers = Some(installers);
+        self
+    }
+
+    /// The one-line installers, when they are on.
+    #[must_use]
+    pub fn installers(&self) -> Option<&install::Installers> {
+        self.installers.as_deref()
     }
 
     /// The operator's settings the pool runs with.

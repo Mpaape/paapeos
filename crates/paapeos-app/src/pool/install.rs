@@ -1,0 +1,465 @@
+//! The one-line installers (ADR 43): the two scripts the server serves,
+//! filled in from a release whose signature was checked, and the line for
+//! each system that checks a script before it runs it.
+
+use paapeos_core::pool::{CheckedRelease, ReleaseError, Releases};
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The script for Linux and macOS, as kept in `deploy/install`.
+pub const UNIX_TEMPLATE: &str = include_str!("../../../../deploy/install/install.sh");
+/// The script for Windows `PowerShell`.
+pub const WINDOWS_TEMPLATE: &str = include_str!("../../../../deploy/install/install.ps1");
+
+const BEGIN: &str = "# --- release: written by the server ---\n";
+const END: &str = "# --- end of release ---\n";
+
+/// How long a failure to read or check the release is kept before the
+/// next request tries again.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// One script, and the SHA-256 the line checks it against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    /// The script, as served.
+    pub body: String,
+    /// Its SHA-256, in lower-case hex.
+    pub sha256: String,
+}
+
+impl Script {
+    fn new(body: String) -> Script {
+        let sha256 = Sha256::digest(body.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Script { body, sha256 }
+    }
+}
+
+/// Both scripts for one checked release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scripts {
+    /// The release they install from.
+    pub release: CheckedRelease,
+    /// `/install`: Linux and macOS.
+    pub unix: Script,
+    /// `/install.ps1`: Windows.
+    pub windows: Script,
+}
+
+impl Scripts {
+    /// Both scripts, filled in from `release`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_app::pool::install::Scripts;
+    /// use paapeos_core::pool::{CheckedRelease, FileSum};
+    ///
+    /// let release = CheckedRelease {
+    ///     version: "1.2.3".into(),
+    ///     source: "https://mirror.example.org/paapeos".into(),
+    ///     signer: "https://example.org/workflow".into(),
+    ///     sums: vec![FileSum { name: "paapeos-agent-1.2.3-x86_64-pc-windows-msvc.zip".into(), sha256: "a".repeat(64) }],
+    /// };
+    /// let scripts = Scripts::new(release);
+    /// assert!(scripts.windows.body.contains("$ReleaseVersion = '1.2.3'"));
+    /// assert_eq!(scripts.unix.sha256.len(), 64);
+    /// ```
+    #[must_use]
+    pub fn new(release: CheckedRelease) -> Scripts {
+        let unix = Script::new(fill(UNIX_TEMPLATE, &unix_block(&release)));
+        let windows = Script::new(fill(WINDOWS_TEMPLATE, &windows_block(&release)));
+        Scripts {
+            release,
+            unix,
+            windows,
+        }
+    }
+}
+
+/// `template` with its release block replaced by `block`.
+fn fill(template: &str, block: &str) -> String {
+    match (template.find(BEGIN), template.find(END)) {
+        (Some(begin), Some(end)) if begin < end => {
+            format!("{}{BEGIN}{block}{}", &template[..begin], &template[end..])
+        }
+        // The templates are compiled in and tested: never reached.
+        _ => template.to_string(),
+    }
+}
+
+/// `text` between single quotes for a POSIX shell.
+#[must_use]
+pub fn sh_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// `text` between single quotes for `PowerShell`.
+#[must_use]
+pub fn ps_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+fn agent_archives<'a>(release: &'a CheckedRelease, suffixes: &'a [&str]) -> Vec<String> {
+    let prefix = format!("paapeos-agent-{}-", release.version);
+    release
+        .sums
+        .iter()
+        .filter(|sum| {
+            sum.name.starts_with(&prefix) && suffixes.iter().any(|end| sum.name.ends_with(end))
+        })
+        .map(|sum| format!("{}  {}", sum.sha256, sum.name))
+        .collect()
+}
+
+fn unix_block(release: &CheckedRelease) -> String {
+    let sums = agent_archives(
+        release,
+        &["-unknown-linux-musl.tar.gz", "-apple-darwin.tar.gz"],
+    );
+    format!(
+        "release_version={}\nrelease_source={}\nrelease_sums={}\n",
+        sh_quote(&release.version),
+        sh_quote(&release.source),
+        sh_quote(&sums.join("\n")),
+    )
+}
+
+fn windows_block(release: &CheckedRelease) -> String {
+    let sums = agent_archives(release, &["-pc-windows-msvc.zip"]);
+    let list = if sums.is_empty() {
+        "@()".to_string()
+    } else {
+        format!(
+            "@(\n{}\n)",
+            sums.iter()
+                .map(|line| format!("    {}", ps_quote(line)))
+                .collect::<Vec<_>>()
+                .join(",\n")
+        )
+    };
+    format!(
+        "$ReleaseVersion = {}\n$ReleaseSource = {}\n$ReleaseSums = {list}\n",
+        ps_quote(&release.version),
+        ps_quote(&release.source),
+    )
+}
+
+/// A system the lines are written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    /// Linux, any distribution.
+    Linux,
+    /// macOS.
+    MacOs,
+    /// Windows, in a `PowerShell` run as administrator.
+    Windows,
+}
+
+impl System {
+    /// Every system, in the order a page lists them.
+    pub const ALL: [System; 3] = [System::Linux, System::MacOs, System::Windows];
+
+    /// A short name for keys and anchors: `linux`, `macos`, `windows`.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            System::Linux => "linux",
+            System::MacOs => "macos",
+            System::Windows => "windows",
+        }
+    }
+}
+
+/// What the line does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action<'a> {
+    /// Installs the agent, joining with this single-use enrolment token.
+    Install {
+        /// The enrolment token, which goes into the environment only.
+        token: &'a str,
+    },
+    /// Removes the agent and everything it made.
+    Uninstall,
+}
+
+/// The line that downloads the script from `server`, checks it against
+/// `scripts` and runs it on `system`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::pool::install::{line, Action, Scripts, System};
+/// use paapeos_core::pool::CheckedRelease;
+///
+/// let scripts = Scripts::new(CheckedRelease {
+///     version: "1.2.3".into(),
+///     source: "https://mirror.example.org".into(),
+///     signer: String::new(),
+///     sums: Vec::new(),
+/// });
+/// let text = line(System::Linux, "https://paapeos.example.org", &scripts, Action::Install { token: "paapeos_enrol_x" });
+/// assert!(text.contains(&scripts.unix.sha256));
+/// assert!(text.contains("PAAPEOS_ENROLMENT_TOKEN='paapeos_enrol_x' sh"));
+/// ```
+#[must_use]
+pub fn line(system: System, server: &str, scripts: &Scripts, action: Action<'_>) -> String {
+    let server = server.trim_end_matches('/');
+    match system {
+        System::Linux | System::MacOs => {
+            let check = if system == System::Linux {
+                "sha256sum -c"
+            } else {
+                "shasum -a 256 -c"
+            };
+            let proto = if server.starts_with("https://") {
+                " --proto '=https'"
+            } else {
+                ""
+            };
+            let run = match action {
+                Action::Install { token } => format!(
+                    "PAAPEOS_ENROLMENT_TOKEN={} sh \"$f\" --url {}",
+                    sh_quote(token),
+                    sh_quote(server)
+                ),
+                Action::Uninstall => "sh \"$f\" --uninstall".to_string(),
+            };
+            format!(
+                "f=$(mktemp) && curl{proto} -fsSL -o \"$f\" {} && echo {}\"$f\" | {check} && {run}; rm -f \"$f\"",
+                sh_quote(&format!("{server}/install")),
+                sh_quote(&format!("{}  ", scripts.unix.sha256)),
+            )
+        }
+        System::Windows => {
+            let (set, run, unset) = match action {
+                Action::Install { token } => (
+                    format!("$env:PAAPEOS_ENROLMENT_TOKEN = {}; ", ps_quote(token)),
+                    format!("-Url {}", ps_quote(server)),
+                    "Remove-Item Env:\\PAAPEOS_ENROLMENT_TOKEN; ",
+                ),
+                Action::Uninstall => (String::new(), "-Uninstall".to_string(), ""),
+            };
+            format!(
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+                 $f = Join-Path $env:TEMP ('paapeos-install-' + [guid]::NewGuid() + '.ps1'); \
+                 Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile $f; \
+                 if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne {}) {{ Remove-Item $f; throw 'paapeos-install: the script does not match its checksum' }}; \
+                 {set}powershell -NoProfile -ExecutionPolicy Bypass -File $f {run}; {unset}Remove-Item $f",
+                ps_quote(&format!("{server}/install.ps1")),
+                ps_quote(&scripts.windows.sha256),
+            )
+        }
+    }
+}
+
+/// The scripts of one version, read once and kept: a success for as long
+/// as the server runs, a failure for a minute.
+pub struct Installers {
+    releases: Arc<dyn Releases>,
+    version: String,
+    kept: Mutex<Option<Kept>>,
+    /// Only one request reads the release at a time.
+    reading: tokio::sync::Mutex<()>,
+}
+
+enum Kept {
+    Scripts(Arc<Scripts>),
+    Failed(ReleaseError, Instant),
+}
+
+impl Installers {
+    /// Scripts for `version`, from `releases`.
+    #[must_use]
+    pub fn new(releases: Arc<dyn Releases>, version: impl Into<String>) -> Installers {
+        Installers {
+            releases,
+            version: version.into(),
+            kept: Mutex::new(None),
+            reading: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// The version the scripts install.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    fn kept(&self) -> Option<Result<Arc<Scripts>, ReleaseError>> {
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match kept.as_ref()? {
+            Kept::Scripts(scripts) => Some(Ok(scripts.clone())),
+            Kept::Failed(error, when) if when.elapsed() < RETRY_AFTER => Some(Err(error.clone())),
+            Kept::Failed(..) => None,
+        }
+    }
+
+    /// Both scripts, once the release is read and its signature checked.
+    ///
+    /// # Errors
+    ///
+    /// [`ReleaseError`] when the release cannot be read or is not trusted;
+    /// then no script is served.
+    pub async fn scripts(&self) -> Result<Arc<Scripts>, ReleaseError> {
+        if let Some(kept) = self.kept() {
+            return kept;
+        }
+        let _reading = self.reading.lock().await;
+        if let Some(kept) = self.kept() {
+            return kept;
+        }
+        let answer = self
+            .releases
+            .checked(&self.version)
+            .await
+            .map(|release| Arc::new(Scripts::new(release)));
+        let kept = match &answer {
+            Ok(scripts) => Kept::Scripts(scripts.clone()),
+            Err(error) => {
+                tracing::warn!(%error, version = %self.version, "no install script: the release was not checked");
+                Kept::Failed(error.clone(), Instant::now())
+            }
+        };
+        *self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::pool::FileSum;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn release() -> CheckedRelease {
+        let sum = |name: &str, digit: char| FileSum {
+            name: name.into(),
+            sha256: digit.to_string().repeat(64),
+        };
+        CheckedRelease {
+            version: "1.2.3".into(),
+            source: "https://mirror.example.org/paapeos".into(),
+            signer: "https://example.org/workflow".into(),
+            sums: vec![
+                sum("paapeos-agent-1.2.3-x86_64-unknown-linux-musl.tar.gz", 'a'),
+                sum("paapeos-agent-1.2.3-aarch64-apple-darwin.tar.gz", 'b'),
+                sum("paapeos-agent-1.2.3-x86_64-pc-windows-msvc.zip", 'c'),
+                sum("paapeos-1.2.3-x86_64-unknown-linux-musl.tar.gz", 'd'),
+                sum("paaped-amd64", 'e'),
+            ],
+        }
+    }
+
+    #[test]
+    fn templates_have_their_block() {
+        for template in [UNIX_TEMPLATE, WINDOWS_TEMPLATE] {
+            let begin = template.find(BEGIN).unwrap();
+            assert!(template.find(END).unwrap() > begin);
+            assert_eq!(template.matches(BEGIN).count(), 1);
+        }
+    }
+
+    #[test]
+    fn each_script_carries_only_its_agents() {
+        let scripts = Scripts::new(release());
+        let unix = &scripts.unix.body;
+        assert!(unix.starts_with("#!/bin/sh\n"));
+        assert!(unix.contains("release_version='1.2.3'\n"));
+        assert!(unix.contains("release_source='https://mirror.example.org/paapeos'\n"));
+        assert!(unix.contains(&format!(
+            "release_sums='{}  paapeos-agent-1.2.3-x86_64-unknown-linux-musl.tar.gz\n{}  paapeos-agent-1.2.3-aarch64-apple-darwin.tar.gz'\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        )));
+        assert!(!unix.contains(&"c".repeat(64)) && !unix.contains(&"d".repeat(64)));
+        let windows = &scripts.windows.body;
+        assert!(windows.contains(&format!(
+            "$ReleaseSums = @(\n    '{}  paapeos-agent-1.2.3-x86_64-pc-windows-msvc.zip'\n)\n",
+            "c".repeat(64)
+        )));
+        assert!(!windows.contains(&"a".repeat(64)));
+        // The same release, the same bytes: the line's checksum holds.
+        assert_eq!(Scripts::new(release()), scripts);
+    }
+
+    #[test]
+    fn quotes_hold_whatever_they_carry() {
+        assert_eq!(sh_quote("it's"), "'it'\\''s'");
+        assert_eq!(ps_quote("it's"), "'it''s'");
+    }
+
+    #[test]
+    fn the_lines_check_the_script_and_keep_the_token_out_of_arguments() {
+        let scripts = Scripts::new(release());
+        let token = "paapeos_enrol_0123";
+        let server = "https://paapeos.example.org/";
+        let linux = line(System::Linux, server, &scripts, Action::Install { token });
+        assert_eq!(
+            linux,
+            format!(
+                "f=$(mktemp) && curl --proto '=https' -fsSL -o \"$f\" 'https://paapeos.example.org/install' && echo '{}  '\"$f\" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='{token}' sh \"$f\" --url 'https://paapeos.example.org'; rm -f \"$f\"",
+                scripts.unix.sha256
+            )
+        );
+        let mac = line(
+            System::MacOs,
+            "http://192.0.2.10:8080",
+            &scripts,
+            Action::Uninstall,
+        );
+        assert!(mac.contains("| shasum -a 256 -c && sh \"$f\" --uninstall;"));
+        assert!(!mac.contains("--proto") && !mac.contains("TOKEN"));
+        let windows = line(System::Windows, server, &scripts, Action::Install { token });
+        assert!(windows.contains(&format!("-ne '{}'", scripts.windows.sha256)));
+        assert!(windows.contains(&format!(
+            "$env:PAAPEOS_ENROLMENT_TOKEN = '{token}'; powershell"
+        )));
+        assert!(windows.contains("-File $f -Url 'https://paapeos.example.org';"));
+        assert!(windows.ends_with("Remove-Item Env:\\PAAPEOS_ENROLMENT_TOKEN; Remove-Item $f"));
+        // The token is never an argument of a program.
+        for text in [&linux, &windows] {
+            assert_eq!(text.matches(token).count(), 1);
+            assert!(!text.contains(&format!("--token {token}")));
+        }
+    }
+
+    struct Counting(AtomicUsize, Result<CheckedRelease, ReleaseError>);
+
+    #[paapeos_core::async_trait]
+    impl Releases for Counting {
+        async fn checked(&self, version: &str) -> Result<CheckedRelease, ReleaseError> {
+            assert_eq!(version, "1.2.3");
+            self.0.fetch_add(1, Ordering::SeqCst);
+            self.1.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_release_is_read_once() {
+        let releases = Arc::new(Counting(AtomicUsize::new(0), Ok(release())));
+        let installers = Installers::new(releases.clone(), "1.2.3");
+        let first = installers.scripts().await.unwrap();
+        let second = installers.scripts().await.unwrap();
+        assert_eq!(first, second);
+        assert_eq!(releases.0.load(Ordering::SeqCst), 1);
+
+        let refused = Arc::new(Counting(
+            AtomicUsize::new(0),
+            Err(ReleaseError::NotTrusted("signed by someone else".into())),
+        ));
+        let installers = Installers::new(refused.clone(), "1.2.3");
+        assert!(installers.scripts().await.is_err());
+        assert!(installers.scripts().await.is_err());
+        assert_eq!(refused.0.load(Ordering::SeqCst), 1);
+    }
+}
