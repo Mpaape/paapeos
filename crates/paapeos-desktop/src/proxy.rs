@@ -1,0 +1,348 @@
+//! The shell is drawn from a local origin of the program
+//! (`paapeos://localhost`, `http://paapeos.localhost` on Windows), never
+//! from the server directly: every request the page makes there is
+//! forwarded to the server by [`Proxy`], which adds the device's
+//! credential and trusts the configured certificate authority (ADR 42).
+//!
+//! The webview never holds the credential, and never gets a cookie: only
+//! the headers a page needs go out, cookies and strict transport rules do
+//! not come back, and a redirect to the server is turned back into the
+//! local origin.
+
+use paapeos_client::Url;
+use reqwest::header::{HeaderName, HeaderValue, AUTHORIZATION};
+use std::sync::RwLock;
+use std::time::Duration;
+
+/// The scheme of the local origin, where the system's webview lets a
+/// program answer requests itself.
+pub const SCHEME: &str = "paapeos";
+
+/// The headers of a page's request that are forwarded to the server.
+const FORWARDED: [&str; 3] = ["accept", "content-type", "accept-language"];
+
+/// The headers of the server's answer that never reach the webview.
+const DROPPED: [&str; 8] = [
+    "set-cookie",
+    "set-cookie2",
+    "strict-transport-security",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "alt-svc",
+];
+
+/// The local origin the shell is drawn from: `paapeos://localhost/`, or
+/// `http://paapeos.localhost/` on Windows, where `WebView2` serves a custom
+/// scheme so.
+#[must_use]
+pub fn local_origin() -> Url {
+    let origin = if cfg!(windows) {
+        "http://paapeos.localhost/"
+    } else {
+        "paapeos://localhost/"
+    };
+    Url::parse(origin).unwrap_or_else(|_| unreachable!("a fixed, valid address"))
+}
+
+/// The server's address for `path`, the path and query a page asked the
+/// local origin for. `None` for a path that does not start with one `/`,
+/// or that would leave the server's own path.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_client::Url;
+/// use paapeos_desktop::proxy::target;
+///
+/// let server = Url::parse("https://paapeos.homelab.example/")?;
+/// assert_eq!(
+///     target(&server, "/shell").map(String::from).as_deref(),
+///     Some("https://paapeos.homelab.example/shell"),
+/// );
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn target(server: &Url, path: &str) -> Option<Url> {
+    let rest = path.strip_prefix('/')?;
+    if rest.starts_with('/') || rest.starts_with('\\') {
+        return None;
+    }
+    let lowered = rest.to_ascii_lowercase();
+    if lowered
+        .split(['/', '?', '#'])
+        .any(|segment| matches!(segment, ".." | "%2e%2e" | ".%2e" | "%2e."))
+    {
+        return None;
+    }
+    let base = server.as_str();
+    let joined = Url::parse(&format!("{base}{rest}")).ok()?;
+    let same = joined.scheme() == server.scheme()
+        && joined.host_str() == server.host_str()
+        && joined.port_or_known_default() == server.port_or_known_default()
+        && joined.path().starts_with(server.path());
+    same.then_some(joined)
+}
+
+/// The headers of a page's request to forward, by lower-case name: only
+/// what a page needs, never a cookie, an authorisation, an origin or a
+/// referrer.
+#[must_use]
+pub fn request_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.to_ascii_lowercase();
+            FORWARDED
+                .contains(&name.as_str())
+                .then(|| (name, value.clone()))
+        })
+        .collect()
+}
+
+/// The headers of the server's answer to give the webview, by lower-case
+/// name: no cookie, no transport rule, and a `Location` on the server
+/// turned into the local origin.
+#[must_use]
+pub fn response_headers(
+    headers: &[(String, String)],
+    server: &Url,
+    local: &Url,
+) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.to_ascii_lowercase();
+            if DROPPED.contains(&name.as_str()) {
+                return None;
+            }
+            if name == "location" {
+                return Some((name, local_location(value, server, local)));
+            }
+            Some((name, value.clone()))
+        })
+        .collect()
+}
+
+fn local_location(value: &str, server: &Url, local: &Url) -> String {
+    let Ok(resolved) = server.join(value) else {
+        return value.to_string();
+    };
+    let on_server = resolved.scheme() == server.scheme()
+        && resolved.host_str() == server.host_str()
+        && resolved.port_or_known_default() == server.port_or_known_default()
+        && resolved.path().starts_with(server.path());
+    if !on_server {
+        return value.to_string();
+    }
+    let rest = &resolved.path()[server.path().len()..];
+    let mut mapped = format!("{}{rest}", local.as_str());
+    if let Some(query) = resolved.query() {
+        mapped.push('?');
+        mapped.push_str(query);
+    }
+    mapped
+}
+
+/// A request the page made to the local origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incoming {
+    /// `GET`, `POST`, …
+    pub method: String,
+    /// The path and query, such as `/api/v1/sections`.
+    pub path: String,
+    /// The page's headers, as sent.
+    pub headers: Vec<(String, String)>,
+    /// The body.
+    pub body: Vec<u8>,
+}
+
+/// The answer to give the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// The HTTP status.
+    pub status: u16,
+    /// The headers, by lower-case name.
+    pub headers: Vec<(String, String)>,
+    /// The body.
+    pub body: Vec<u8>,
+    /// The server refused the device's credential (`401` with one sent):
+    /// it was revoked or has expired.
+    pub revoked: bool,
+}
+
+impl Answer {
+    fn plain(status: u16, text: &str) -> Answer {
+        Answer {
+            status,
+            headers: vec![("content-type".into(), "text/plain; charset=utf-8".into())],
+            body: text.as_bytes().to_vec(),
+            revoked: false,
+        }
+    }
+}
+
+/// Forwards the page's requests to the server.
+pub struct Proxy {
+    http: reqwest::Client,
+    server: Url,
+    local: Url,
+    credential: RwLock<Option<String>>,
+    ca_pem: Option<Vec<u8>>,
+    timeout: Duration,
+}
+
+impl std::fmt::Debug for Proxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Proxy")
+            .field("server", &self.server.as_str())
+            .field("local", &self.local.as_str())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Proxy {
+    /// A proxy to `server`, answering for `local`, trusting the
+    /// certificate authorities in `ca_pem` too.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the bundle holds no valid certificate or the HTTP
+    /// stack cannot start.
+    pub fn new(
+        server: Url,
+        local: Url,
+        ca_pem: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<Proxy, String> {
+        let http = build(ca_pem.as_deref(), timeout, true)?;
+        Ok(Proxy {
+            http,
+            server,
+            local,
+            credential: RwLock::new(None),
+            ca_pem,
+            timeout,
+        })
+    }
+
+    /// This proxy, connecting directly even when `HTTPS_PROXY` and the like
+    /// are set.
+    #[must_use]
+    pub fn without_system_proxy(mut self) -> Proxy {
+        if let Ok(http) = build(self.ca_pem.as_deref(), self.timeout, false) {
+            self.http = http;
+        }
+        self
+    }
+
+    /// The credential sent from now on; `None` sends none.
+    pub fn set_credential(&self, credential: Option<String>) {
+        let mut slot = self
+            .credential
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = credential.filter(|c| !c.trim().is_empty());
+    }
+
+    fn credential(&self) -> Option<String> {
+        self.credential
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Forwards one request and returns the answer for the page. A server
+    /// that cannot be reached is a `502` that says so.
+    pub async fn forward(&self, incoming: Incoming) -> Answer {
+        let Some(url) = target(&self.server, &incoming.path) else {
+            return Answer::plain(404, "not an address of this server");
+        };
+        let Ok(method) = reqwest::Method::from_bytes(incoming.method.as_bytes()) else {
+            return Answer::plain(405, "not a method this program forwards");
+        };
+        let mut request = self.http.request(method, url);
+        for (name, value) in request_headers(&incoming.headers) {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(&value),
+            ) {
+                request = request.header(name, value);
+            }
+        }
+        let credential = self.credential();
+        if let Some(credential) = &credential {
+            if let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {credential}")) {
+                value.set_sensitive(true);
+                request = request.header(AUTHORIZATION, value);
+            }
+        }
+        if !incoming.body.is_empty() {
+            request = request.body(incoming.body);
+        }
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(error) => {
+                return Answer::plain(
+                    502,
+                    &format!("paapeOS cannot reach {}: {error}", self.server),
+                )
+            }
+        };
+        let status = response.status().as_u16();
+        let headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.as_str().to_string(), value.to_string()))
+            })
+            .collect();
+        let body = match response.bytes().await {
+            Ok(body) => body.to_vec(),
+            Err(error) => {
+                return Answer::plain(502, &format!("the server's answer was cut: {error}"))
+            }
+        };
+        Answer {
+            status,
+            headers: response_headers(&headers, &self.server, &self.local),
+            body,
+            revoked: status == 401 && credential.is_some(),
+        }
+    }
+}
+
+fn build(
+    ca_pem: Option<&[u8]>,
+    timeout: Duration,
+    system_proxy: bool,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("paapeos-desktop/", env!("CARGO_PKG_VERSION")));
+    if !system_proxy {
+        builder = builder.no_proxy();
+    }
+    if let Some(pem) = ca_pem {
+        let certificates = reqwest::Certificate::from_pem_bundle(pem)
+            .map_err(|error| format!("invalid certificate authority: {error}"))?;
+        if certificates.is_empty() {
+            return Err("the certificate authority file holds no certificate".into());
+        }
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder
+        .build()
+        .map_err(|error| format!("cannot start HTTP: {error}"))
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,5 +3,6 @@
 pub mod config;
 pub mod links;
 pub mod place;
+pub mod proxy;
 pub mod signin;
 pub mod vault;
