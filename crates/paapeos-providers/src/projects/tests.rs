@@ -336,8 +336,11 @@ async fn an_answer_that_did_not_change_is_not_sent_again() {
             read_at: 0,
             ..first
         },
+        // Due at once in this test, so served as an older reading: what
+        // it holds is what is compared.
         ProjectRead {
             read_at: 0,
+            stale: None,
             ..second
         }
     );
@@ -796,12 +799,28 @@ async fn a_reading_that_is_due_is_served_while_it_is_read_again() {
         .expect("the reading before is served at once")
         .unwrap();
     assert_eq!(again.read_at, first.read_at);
-    assert!(again.stale.is_none());
+    // It is an older reading and says so: nothing reads projects on a
+    // clock, so this may be days old, and a screen must not show it as
+    // what the host says now.
+    let why = again
+        .stale
+        .clone()
+        .expect("a due reading is marked as older");
+    assert!(why.contains("read again"), "{why}");
     // Asking again meanwhile starts no second reading.
     let _ = source.project("example/site").await.unwrap();
     // Behind, it was read again, once.
     source.idle().await;
     assert_eq!(log.lock().unwrap().len(), 2 * asked);
+    // And what was read behind is served as fresh.
+    slow.store(false, Ordering::SeqCst);
+    let fresh = github_at(&format!("http://{address}"), None);
+    let _ = fresh.project("example/site").await.unwrap();
+    let kept = fresh.project("example/site").await.unwrap();
+    assert!(
+        kept.stale.is_none(),
+        "a reading within its time is not older"
+    );
 }
 
 #[tokio::test]

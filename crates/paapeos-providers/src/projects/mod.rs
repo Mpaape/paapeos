@@ -409,9 +409,18 @@ impl<H: Host> ProjectSource for Projects<H> {
         // the reading still ends and is kept for the next one who asks.
         let reading = self.inner.clone();
         let repository = repository.to_string();
-        if let Some(last) = inner.last(&repository) {
+        if let Some(mut last) = inner.last(&repository) {
             // There is a reading, only due: a screen does not wait for the
-            // host. It is served as it is and read again behind, once.
+            // host. It is served and read again behind, once. Nothing reads
+            // projects on a clock, so it may be days old: it goes out
+            // marked as an older reading, and the screens say when it was
+            // read and never show it as what the host says now.
+            if last.stale.is_none() {
+                last.stale = Some(format!(
+                    "{}: this reading is due and is being read again",
+                    inner.host.provider()
+                ));
+            }
             let started = inner
                 .behind
                 .lock()
