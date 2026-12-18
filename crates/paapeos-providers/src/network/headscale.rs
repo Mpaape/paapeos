@@ -111,6 +111,8 @@ pub fn parse_nodes(body: &Value, now: u64) -> ProviderResult<Vec<Peer>> {
                 online: node.get("online").and_then(Value::as_bool),
                 last_seen: text(node, "/lastSeen").and_then(|at| time::unix(&at)),
                 enabled: !expired,
+                key_expiry: None,
+                routes: None,
             })
         })
         .collect())
