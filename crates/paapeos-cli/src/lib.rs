@@ -24,6 +24,7 @@ pub mod text;
 pub mod themes;
 pub mod trust;
 pub mod tui;
+pub mod tv;
 pub mod updates;
 pub mod workload;
 

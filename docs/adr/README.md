@@ -43,6 +43,7 @@ a new status.
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed |
 | [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
 | [36](0036-files.md) | Files: each person's folders and the shared ones, read only, through a neutral port | 2026-12-17 | Proposed |
+| [38](0038-television-client-on-tizen.md) | The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television | 2026-12-17 | Proposed |
 
 ## Writing a new record
 
