@@ -1,4 +1,4 @@
-# 40. The Android client in Rust: egui/eframe, drawn from the blocks, one crate
+# 41. The Android client in Rust: egui/eframe, drawn from the blocks, one crate
 
 Date: 2026-12-18. Status: proposed.
 

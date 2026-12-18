@@ -1,7 +1,7 @@
 # paapeos-android
 
 The paapeOS client for Android, in Rust. It is the first slice of the native
-Android application ([ADR 40](../../docs/adr/0040-android-client-in-rust.md)): a
+Android application ([ADR 41](../../docs/adr/0041-android-client-in-rust.md)): a
 crate of its own that builds on `paapeos-client` and `paapeos-core`, draws the
 screens the server sends as blocks, and holds no rule of its own.
 
