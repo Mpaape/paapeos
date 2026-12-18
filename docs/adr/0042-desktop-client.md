@@ -100,8 +100,9 @@ of its web apps (`GET /api/v1/apps`), same scheme, host and port, under
 that address's path, it opens in a window of paapeOS titled with the
 service's name, with its logo from the shell when the server has one, and
 no address bar. Every other address opens in the system's browser. A
-service window that navigates out of its own origin sends that address to
-the browser too. The service's own sign-in is the service's: its window
+service window cancels navigation out of its own origin. Only a new window
+confirmed by the engine as user-initiated can open elsewhere. Where the
+engine does not expose the gesture, new windows are denied. The service's own sign-in is the service's: its window
 keeps its cookies in the program's data directory, and paapeOS's
 credential is never sent to it.
 A service's window has no address bar, so the person cannot see where it

@@ -108,6 +108,8 @@ configuration file, and come back unless the screen they were on is gone.
 
 ## Sign this device out
 
+Sign-out is available through the command line.
+
 ```sh
 paapeos-desktop sign-out
 ```

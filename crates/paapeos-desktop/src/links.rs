@@ -216,19 +216,6 @@ pub enum Gesture {
     Unknown,
 }
 
-impl Gesture {
-    /// Whether the request may leave the window: only a person's, or, for a
-    /// new window where the engine does not say, one the engine let through
-    /// (`WebKit` opens a new window only on a gesture by default).
-    fn may_leave(self, ask_new_window: bool) -> bool {
-        match self {
-            Gesture::Person => true,
-            Gesture::Page => false,
-            Gesture::Unknown => ask_new_window,
-        }
-    }
-}
-
 /// What a service's window does with an address it is asked to show.
 // A step is decided and used at once, never kept: its size does not matter.
 #[allow(clippy::large_enum_variant)]
@@ -244,7 +231,7 @@ pub enum Step {
 
 /// What a service's window does with `address`: it stays on its own origin
 /// (and on the blank, `srcdoc` and same-origin `blob:` documents its frames
-/// use); anything else is cancelled unless a person asked for it, and then
+/// use); anything else is cancelled unless a person asked for a new window, which
 /// opens as a link of the shell would, except that the shell's own pages
 /// open in the browser, never inside a service's window, and the local
 /// origin is refused. A page never sends the person anywhere on its own:
@@ -267,7 +254,7 @@ pub enum Step {
 /// let away = "https://example.org/";
 /// let page = Ask::Navigation(Gesture::Page);
 /// assert_eq!(in_service(&app, away, page, &server, &local, &declared), Step::Cancel);
-/// let click = Ask::Navigation(Gesture::Person);
+/// let click = Ask::NewWindow(Gesture::Person);
 /// assert!(matches!(in_service(&app, away, click, &server, &local, &declared), Step::Open(_)));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -291,7 +278,7 @@ pub fn in_service(
     if !new_window && frame_document(app, &url) {
         return Step::Stay;
     }
-    if !gesture.may_leave(new_window) {
+    if !new_window || gesture != Gesture::Person {
         return Step::Cancel;
     }
     if app.same_origin(&url) {

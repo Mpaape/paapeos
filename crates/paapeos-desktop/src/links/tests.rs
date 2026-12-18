@@ -231,6 +231,7 @@ fn grafana_of(declared: &Declared) -> DeclaredApp {
 }
 
 const CLICK: Ask = Ask::Navigation(Gesture::Person);
+const POPUP: Ask = Ask::NewWindow(Gesture::Person);
 const SCRIPT: Ask = Ask::Navigation(Gesture::Page);
 
 #[test]
@@ -245,26 +246,22 @@ fn a_service_window_stays_on_its_origin_and_sends_out_what_a_person_asks() {
             Step::Stay
         );
     }
+    for address in [
+        "https://example.org/docs",
+        "https://paapeos.homelab.example/shell",
+        "paapeos://localhost/api/v1/whoami",
+    ] {
+        assert_eq!(step(address, CLICK), Step::Cancel);
+    }
     assert!(matches!(
-        step("https://example.org/docs", CLICK),
-        Step::Open(Destination::Browser(_))
-    ));
-    assert!(matches!(
-        step("https://paapeos.homelab.example/shell", CLICK),
+        step("https://example.org/docs", POPUP),
         Step::Open(Destination::Browser(_))
     ));
     assert_eq!(
-        step("paapeos://localhost/api/v1/whoami", CLICK),
+        step("paapeos://localhost/api/v1/whoami", POPUP),
         Step::Open(Destination::Refused)
     );
-    assert_eq!(
-        step("http://paapeos.localhost/api/v1/whoami", CLICK),
-        Step::Open(Destination::Browser(url(
-            "http://paapeos.localhost/api/v1/whoami"
-        ))),
-        "on Linux and macOS the Windows form is just another address"
-    );
-    match step("https://homelab.example/git/x", CLICK) {
+    match step("https://homelab.example/git/x", POPUP) {
         Step::Open(destination) => assert_eq!(
             opens_in_window(&destination).map(|(name, _)| name),
             Some("Forgejo")
@@ -301,8 +298,12 @@ fn a_service_page_never_sends_the_person_anywhere_on_its_own() {
     );
     // One a person opens goes where a link would, and on its own origin it
     // is another window of the same service.
-    for person in [Gesture::Person, Gesture::Unknown] {
-        let ask = Ask::NewWindow(person);
+    assert_eq!(
+        step("https://example.org/", Ask::NewWindow(Gesture::Unknown)),
+        Step::Cancel
+    );
+    {
+        let ask = POPUP;
         assert!(matches!(
             step("https://example.org/", ask),
             Step::Open(Destination::Browser(_))
@@ -410,7 +411,7 @@ fn the_windows_local_origin_is_the_shells_too() {
         in_service(
             &grafana,
             "http://paapeos.localhost/api/v1/whoami",
-            CLICK,
+            POPUP,
             &server,
             &local,
             &declared
