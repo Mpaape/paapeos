@@ -63,6 +63,22 @@ pub trait Directory: Send + Sync {
         by: &Principal,
         id: &str,
     ) -> Result<Option<AuditEvent>, String>;
+    /// Lets in the device waiting with the short code `code` for the person
+    /// `person`, with their role (ADR 43). `Ok(false)` when no device waits
+    /// with that code.
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused: `by` is no operator, `person` is no person of the
+    /// house or an operator (let in from the approval page), or it cannot
+    /// be recorded.
+    async fn invite_device(
+        &self,
+        by: &Principal,
+        person: &str,
+        code: &str,
+        remember: bool,
+    ) -> Result<bool, String>;
 }
 
 /// Whether revoking the credential `id` would leave no operator a way in:

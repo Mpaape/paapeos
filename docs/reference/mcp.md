@@ -194,6 +194,7 @@ something is no action of the catalog.
 | `people_add` | Add a person | `name`, `role` (`operator`, `viewer`, `member`), `display`, `version`. They hold no token: let a device in with `people_invite_device` (ADR 43). |
 | `people_set` | Change a person | `name`, `display`, `role`, `sees` (the sections, among those that name their readers, they read), `version`. Never leaves the server with no operator. |
 | `people_remove` | Remove a person | `name`, `version`. Their devices end, their token of the file is refused, and they leave every section and account. Never the last operator, nor yourself without another operator. |
+| `people_invite_device` | Invite a device | `name`, `code` (the short code the new device shows), `remember`. The device signs in as that person with their role. Members and viewers; an operator's device is let in from `/device?for=<name>`. Operators. |
 | `people_link` | Link a person to an account | `name`, `service`, `as` (`owner` sets `options.person`, `reader` adds to `options.readers`), `linked` (false unlinks), `version`. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |

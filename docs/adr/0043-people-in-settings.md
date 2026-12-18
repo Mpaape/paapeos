@@ -79,6 +79,10 @@ device":
   a device in for a member or a viewer, and a device of an operator is let in
   from `/device`, where the operator types their token again or has just
   signed in with the provider.
+- a device let in for a person is that person's own: a browser or a
+  program, it acts as them by their name and reads their own things
+  (ADR 31) as their token would, unlike a program approved from another
+  device, which acts as `<approver>/<program>` and reads none.
 - *when ADR 40 lands*, the same place ("invite a device", `people_invite_device`)
   makes a single-use invitation for the person instead of taking a code; the
   person, the role and the origin stay as here, so the screens, the command
@@ -103,7 +107,9 @@ sets `options.person` (theirs alone) or adds them to `options.readers`
 the service would (ADR 30, 31): the same checks, and a credential still
 follows its host. Removing a person also takes their name out of every
 service's `person` and `readers` in the same version, so a name freed and
-taken again later never inherits somebody's inbox.
+taken again later never inherits somebody's inbox. An account that named
+nobody else leaves with them: it would otherwise belong to nobody, which its
+adapter refuses. Going back in the history brings it back.
 
 **6. Every change is an action of the catalog.** `people_add`,
 `people_set` (display name, role, sections), `people_remove` and

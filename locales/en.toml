@@ -715,6 +715,7 @@
 "device.grant" = "Signs in as"
 "device.role" = "Role to grant"
 "device.role_hint" = "At most your own role. A viewer reads; an operator reads and acts."
+"device.for_person" = "This device is let in for {person}, with their role: it signs in as them, not as you."
 "device.confirm_token" = "Your API token, to grant operator"
 "device.confirm_token_hint" = "Type the token you signed in with on this device. It is needed to grant operator: a copy of this browser's cookie alone cannot. If you signed in with an identity provider, sign in with it again instead: for five minutes afterwards no token is asked for."
 "device.remember" = "Remember that device"

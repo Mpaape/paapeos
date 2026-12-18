@@ -427,6 +427,9 @@ pub(crate) async fn start(
 pub(crate) struct CodeQuery {
     #[serde(default)]
     code: Option<String>,
+    /// Let the device in for this person (ADR 43); operators only.
+    #[serde(default, rename = "for")]
+    person: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -449,6 +452,10 @@ pub(crate) struct DecideForm {
     /// `<approver>/<name>` (ADR 22).
     #[serde(default)]
     name: String,
+    /// The person the device is let in for, when it is not the approver
+    /// (ADR 43): the device gets their role.
+    #[serde(default)]
+    person: String,
 }
 
 /// `GET /device`: the approval page. Shows what asks with the code given,
@@ -464,8 +471,30 @@ pub(crate) async fn approve_page(
     let Some(principal) = caller.principal.clone() else {
         return Redirect::to("/login?next=/device").into_response();
     };
+    // For someone else: an operator, and a person of the roster.
+    let person = query
+        .person
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && principal.role.may_act())
+        .and_then(|name| {
+            state
+                .auth
+                .roster()
+                .role(name)
+                .map(|role| paapeos_core::model::Principal {
+                    name: name.to_string(),
+                    role,
+                })
+        });
     if code.trim().is_empty() {
-        return page(views::device_approve(&cx, &ApproveView::Enter { code: "" }));
+        return page(views::device_approve(
+            &cx,
+            &ApproveView::Enter {
+                code: "",
+                person: person.as_ref().map(|p| p.name.as_str()),
+            },
+        ));
     }
     let provider = match (&caller.session, state.auth.sso_name()) {
         (Some(id), Some(name)) if caller.via == Via::Session => state
@@ -486,6 +515,7 @@ pub(crate) async fn approve_page(
                     .await
                     .map(|authority| authority.fingerprint),
                 approver: principal,
+                person,
                 may_decide: caller.via == Via::Session,
                 remembers: state.auth.remembers(),
                 provider,
@@ -552,7 +582,10 @@ pub(crate) async fn decide(
             &form.code,
             decision,
             &form.token,
-            Some(form.name.as_str()),
+            crate::auth::Named {
+                program: Some(form.name.as_str()),
+                person: Some(form.person.as_str()),
+            },
         )
         .await;
     let (status, view) = match decided {

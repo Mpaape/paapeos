@@ -1,0 +1,254 @@
+//! People set from Settings, end to end (ADR 43): the real `paaped`
+//! binary, changed only through the action catalog and the device sign-in
+//! over HTTP; the configuration file is never edited.
+//!
+//! Starting from a server with one operator, a person is added, a device
+//! is let in for them by its short code, they see only the sections and the
+//! folder given to them, and they are removed, which ends their device. The
+//! last operator can never be removed, by themselves or by going back in
+//! the history.
+
+mod support;
+
+use serde_json::{json, Value};
+use support::{toml_string, Lab, LabOptions, TempDir};
+
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+async fn call(
+    lab: &Lab,
+    method: reqwest::Method,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (u16, String) {
+    let mut request = reqwest::Client::new()
+        .request(method, format!("{}/{path}", lab.url()))
+        .bearer_auth(token);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
+}
+
+async fn get_as(lab: &Lab, path: &str, token: &str) -> (u16, String) {
+    call(lab, reqwest::Method::GET, path, token, None).await
+}
+
+/// Runs the action `id` as the lab's operator; its status and body.
+async fn act(lab: &Lab, id: &str, arguments: Value) -> (u16, Value) {
+    act_as(lab, id, support::OPERATOR_TOKEN, arguments, false).await
+}
+
+async fn act_as(lab: &Lab, id: &str, token: &str, arguments: Value, dry: bool) -> (u16, Value) {
+    let (status, text) = call(
+        lab,
+        reqwest::Method::POST,
+        &format!("api/v1/actions/{id}"),
+        token,
+        Some(json!({ "arguments": arguments, "dry_run": dry })),
+    )
+    .await;
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+async fn version(lab: &Lab) -> u64 {
+    let (status, text) = get_as(lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
+    assert_eq!(status, 200, "{text}");
+    serde_json::from_str::<Value>(&text).unwrap()["version"]
+        .as_u64()
+        .unwrap()
+}
+
+/// A program asks to sign in: its device code and the short code it shows.
+async fn ask_to_sign_in(lab: &Lab) -> (String, String) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/v1/device/code", lab.url()))
+        .form(&[("device_name", "Phone")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let body: Value = response.json().await.unwrap();
+    (
+        body["device_code"].as_str().unwrap().to_string(),
+        body["user_code"].as_str().unwrap().to_string(),
+    )
+}
+
+/// What the device collects with `device_code`.
+async fn collect(lab: &Lab, device_code: &str) -> (u16, Value) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/v1/device/token", lab.url()))
+        .form(&[("grant_type", DEVICE_GRANT), ("device_code", device_code)])
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_alone() {
+    let folders = TempDir::new("people-folders");
+    let ana_folder = folders.path().join("ana");
+    std::fs::create_dir_all(&ana_folder).unwrap();
+    std::fs::write(ana_folder.join("notes.txt"), "ana's notes").unwrap();
+    let section = |id: &str, order: u32, extra: &str| {
+        format!(
+            "[[sections]]\nid = \"{id}\"\nicon = \"apps\"\norder = {order}\naudience = \"member\"\nnames = {{ en = \"{id}\", es = \"{id}\", pt = \"{id}\" }}\n{extra}\n"
+        )
+    };
+    let extra = format!(
+        "[[services]]\nid = \"ana-files\"\nadapter = \"folder\"\n[services.options]\npath = {path}\nreaders = [\"viewer\"]\n\n{files}{games}",
+        path = toml_string(&ana_folder.display().to_string()),
+        files = section("files", 17, ""),
+        games = section("games", 15, "[sections.readers]\npeople = []"),
+    );
+    let config_before = {
+        let lab = Lab::start_with(
+            "people",
+            LabOptions {
+                extra,
+                ..LabOptions::default()
+            },
+        )
+        .await;
+        let config = std::fs::read_to_string(lab.dir.path().join("config.toml")).unwrap();
+
+        // ---- Added: tried first, then made.
+        let v = version(&lab).await;
+        let (status, tried) = act_as(
+            &lab,
+            "people_add",
+            support::OPERATOR_TOKEN,
+            json!({ "name": "ana", "role": "member", "display": "Ana", "version": v }),
+            true,
+        )
+        .await;
+        assert_eq!(status, 200, "{tried}");
+        assert_eq!(version(&lab).await, v, "a dry run writes nothing");
+        let (status, added) = act(
+            &lab,
+            "people_add",
+            json!({ "name": "ana", "role": "member", "display": "Ana", "version": v }),
+        )
+        .await;
+        assert_eq!(status, 200, "{added}\n{}", lab.server_log());
+        // A viewer may not add anyone.
+        let (status, _) = act_as(
+            &lab,
+            "people_add",
+            support::VIEWER_TOKEN,
+            json!({ "name": "zoe", "role": "member", "version": v + 1 }),
+            false,
+        )
+        .await;
+        assert_eq!(status, 403);
+
+        // ---- Let in: her phone shows a code, the operator enters it for her.
+        let (device_code, user_code) = ask_to_sign_in(&lab).await;
+        let (status, waiting) = collect(&lab, &device_code).await;
+        assert_eq!(status, 400, "{waiting}");
+        let (status, invited) = act(
+            &lab,
+            "people_invite_device",
+            json!({ "name": "ana", "code": user_code }),
+        )
+        .await;
+        assert_eq!(status, 200, "{invited}");
+        let (status, credential) = collect(&lab, &device_code).await;
+        assert_eq!(status, 200, "{credential}");
+        assert_eq!(credential["name"], "ana");
+        assert_eq!(credential["role"], "member");
+        let ana = credential["access_token"].as_str().unwrap().to_string();
+        // No operator device through the catalog: that needs /device.
+        let (_, code) = ask_to_sign_in(&lab).await;
+        let (status, refused) = act(
+            &lab,
+            "people_invite_device",
+            json!({ "name": "operator", "code": code }),
+        )
+        .await;
+        assert_eq!(status, 403, "{refused}");
+
+        // ---- She sees only what she was given.
+        let (status, sections) = get_as(&lab, "api/v1/sections", &ana).await;
+        assert_eq!(status, 200, "{sections}");
+        assert!(!sections.contains("\"games\""), "{sections}");
+        let (status, files) = get_as(&lab, "api/v1/files", &ana).await;
+        assert_eq!(status, 200, "{files}");
+        assert!(!files.contains("ana-files"), "not linked yet: {files}");
+        let v = version(&lab).await;
+        let (status, linked) = act(
+            &lab,
+            "people_link",
+            json!({ "name": "ana", "service": "ana-files", "as": "reader", "version": v }),
+        )
+        .await;
+        assert_eq!(status, 200, "{linked}");
+        let (status, set) = act(
+            &lab,
+            "people_set",
+            json!({ "name": "ana", "sees": ["games"], "version": v + 1 }),
+        )
+        .await;
+        assert_eq!(status, 200, "{set}");
+        let (_, sections) = get_as(&lab, "api/v1/sections", &ana).await;
+        assert!(sections.contains("\"games\""), "{sections}");
+        let (_, files) = get_as(&lab, "api/v1/files", &ana).await;
+        assert!(files.contains("ana-files"), "{files}");
+        // Her folder is hers: the operator does not read it.
+        let (_, theirs) = get_as(&lab, "api/v1/files", support::OPERATOR_TOKEN).await;
+        assert!(!theirs.contains("ana-files"), "{theirs}");
+
+        // ---- The last operator stays.
+        let v = version(&lab).await;
+        let (status, refused) = act(
+            &lab,
+            "people_remove",
+            json!({ "name": "operator", "version": v }),
+        )
+        .await;
+        assert_eq!(status, 400, "{refused}");
+        assert!(refused.to_string().contains("only operator"), "{refused}");
+        let (status, refused) = act(
+            &lab,
+            "people_set",
+            json!({ "name": "operator", "role": "viewer", "version": v }),
+        )
+        .await;
+        assert_eq!(status, 400, "{refused}");
+
+        // ---- Removed: her device is refused at once.
+        let (status, removed) = act(
+            &lab,
+            "people_remove",
+            json!({ "name": "ana", "version": v }),
+        )
+        .await;
+        assert_eq!(status, 200, "{removed}");
+        let (status, _) = get_as(&lab, "api/v1/sections", &ana).await;
+        assert_eq!(status, 401);
+        let (_, settings) = get_as(&lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
+        assert!(settings.contains("people.ana"), "{settings}");
+        // Every step is in the audit log.
+        let audit = lab.audit().await;
+        assert!(audit
+            .iter()
+            .any(|e| e.action == "device.invite" && e.target.contains("for ana as member")));
+        assert!(audit
+            .iter()
+            .any(|e| e.action == "settings.change" && e.target.starts_with("people.ana:")));
+        // The file was never edited.
+        let after = std::fs::read_to_string(lab.dir.path().join("config.toml")).unwrap();
+        assert_eq!(after, config);
+        config
+    };
+    assert!(!config_before.contains("[people"));
+}

@@ -41,6 +41,8 @@ pub const REQUEST_ACTION: &str = "device.request";
 pub const APPROVE_ACTION: &str = "device.approve";
 /// The audit name of a person denying a device.
 pub const DENY_ACTION: &str = "device.deny";
+/// What the audit log calls letting a device in for a person (ADR 43).
+pub const INVITE_ACTION: &str = "device.invite";
 /// The audit name of a request that expired before it was collected.
 pub const EXPIRE_ACTION: &str = "device.expire";
 /// The audit name of a person looking up user codes too often.
@@ -690,6 +692,84 @@ impl DeviceLogins {
         self.record(
             decided,
             "the decision could not be recorded, so nothing was done",
+        )
+        .await?;
+        pending.state = state;
+        Ok(())
+    }
+
+    /// Lets in the device waiting with `code` for `person`, with the
+    /// person's role, for `by`, an operator (ADR 43). The grant's origin is
+    /// the person's place in the roster
+    /// ([`paapeos_core::roster::person_origin`]), not `by`'s credential:
+    /// the device lasts while the person is in the roster with that role.
+    /// A program let in this way acts as the person themselves.
+    ///
+    /// This is the place a single-use invitation (ADR 40) takes over: the
+    /// person, the role and the origin stay; only how the device is found
+    /// changes.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotAllowed`] when `by` is no operator or `person`'s
+    /// role is above `by`'s or not a person's; [`DeviceError::NotFound`] for
+    /// no such request; [`DeviceError::TooMany`] past the lookups allowed;
+    /// [`DeviceError::NotAudited`] when it cannot be recorded, in which
+    /// case nothing changes.
+    pub async fn invite(
+        &self,
+        by: &Approver,
+        code: &str,
+        person: &Principal,
+        remember: bool,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        if !by.principal.role.may_act() {
+            return Err(DeviceError::NotAllowed(
+                "only an operator lets a device in for someone else".to_string(),
+            ));
+        }
+        if !person.role.for_people() || person.role > by.principal.role {
+            return Err(DeviceError::NotAllowed(format!(
+                "a {} may let in a device for a role up to {}",
+                by.principal.role.slug(),
+                by.principal.role.slug()
+            )));
+        }
+        self.admit_lookup(&by.principal, now).await?;
+        let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
+        let pending = &mut requests[index];
+        let remember = remember && pending.kind == SessionKind::Browser;
+        let target = format!(
+            "{} for {} as {}{}",
+            pending.describe(),
+            person.name,
+            person.role.slug(),
+            if remember { ", remembered" } else { "" }
+        );
+        let state = State::Approved(Box::new(Grant {
+            principal: person.clone(),
+            origin: paapeos_core::roster::person_origin(&person.name),
+            origin_role: person.role,
+            kind: pending.kind,
+            device: pending.device.clone(),
+            approved_from: by.device.clone(),
+            approved_by: by.session.clone(),
+            remember,
+        }));
+        let decided = event(
+            &by.principal.name,
+            INVITE_ACTION,
+            target,
+            AuditOutcome::Succeeded,
+            now,
+        );
+        self.record(
+            decided,
+            "the invitation could not be recorded, so nothing was done",
         )
         .await?;
         pending.state = state;
@@ -1617,5 +1697,62 @@ mod tests {
         let mut fourth = ask("r3", 1, "BCDFGHJK", SessionKind::Device);
         fourth.from = "198.51.100.4".to_string();
         assert_eq!(lab.logins.request(fourth, 0).await, Err(DeviceError::Full));
+    }
+
+    #[tokio::test]
+    async fn a_device_is_let_in_for_a_person_with_their_role_by_an_operator_only() {
+        let lab = lab();
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Browser), 0)
+            .await
+            .unwrap();
+        let ana = Principal {
+            name: "ana".to_string(),
+            role: Role::Member,
+        };
+        // A viewer lets nobody in for someone else.
+        assert!(matches!(
+            lab.logins
+                .invite(&approver(Role::Viewer), "BCDF-GHJK", &ana, false, 1)
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        // Nor is a role no person holds granted.
+        let machine = Principal {
+            name: "ana".to_string(),
+            role: Role::Machine,
+        };
+        assert!(matches!(
+            lab.logins
+                .invite(&approver(Role::Operator), "BCDF-GHJK", &machine, false, 1)
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        assert_eq!(
+            lab.logins
+                .invite(&approver(Role::Operator), "ZZZZ-ZZZZ", &ana, true, 1)
+                .await,
+            Err(DeviceError::NotFound)
+        );
+        lab.logins
+            .invite(&approver(Role::Operator), "bcdf ghjk", &ana, true, 2)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = lab
+            .logins
+            .poll("r", &digest(1), SessionKind::Browser, 10)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert_eq!(grant.principal, ana);
+        assert_eq!(grant.origin, "person:ana");
+        assert_eq!(grant.origin_role, Role::Member);
+        assert!(grant.remember);
+        let audited = actions(&lab.audit).await;
+        assert!(audited
+            .iter()
+            .any(|(actor, action, _)| actor == "phone" && action == INVITE_ACTION));
     }
 }

@@ -231,6 +231,16 @@ pub(crate) struct ProviderSession {
     pub remember: bool,
 }
 
+/// Whom an approved device is for: a program's own name, or the person it
+/// is let in for when that is not the approver (ADR 22, 43).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Named<'a> {
+    /// The program's name: it acts as `<approver>/<name>`.
+    pub program: Option<&'a str>,
+    /// The person it is let in for, with their role.
+    pub person: Option<&'a str>,
+}
+
 /// The caller of one request, as the `identify` middleware found it.
 #[derive(Debug, Clone)]
 pub struct Caller {
@@ -343,6 +353,9 @@ pub(crate) struct Resumed {
     /// Whether the device is remembered: its cookie then outlives the
     /// browser.
     pub(crate) remember: bool,
+    /// Whether it was let in for a person (ADR 43): a program holding it
+    /// is that person's own device, not a program acting for them.
+    pub(crate) for_person: bool,
     /// The digest of the secret the request presented.
     presented: SecretDigest,
 }
@@ -958,6 +971,7 @@ impl Auth {
             csrf,
             kind,
             remember: record.remember,
+            for_person: record.origin.starts_with(PERSON_ORIGIN),
             presented,
         })
     }
@@ -1309,8 +1323,12 @@ impl Auth {
         code: &str,
         decision: Decision,
         confirm: &str,
-        name: Option<&str>,
+        named: Named<'_>,
     ) -> Result<(), DeviceLoginError> {
+        let Named {
+            program: name,
+            person,
+        } = named;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let sessions = self
             .sessions
@@ -1321,6 +1339,32 @@ impl Auth {
             .await
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
+        // Let in for someone else (ADR 43): the device gets that person's
+        // role, so the confirmation below is asked for that role.
+        let person = match (person.map(str::trim).filter(|p| !p.is_empty()), decision) {
+            (Some(name), Decision::Approve { remember, .. }) => {
+                let role = self.roster().role(name).ok_or_else(|| {
+                    DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
+                        "\"{name}\" is not a person of this house"
+                    )))
+                })?;
+                Some((
+                    Principal {
+                        name: name.to_string(),
+                        role,
+                    },
+                    remember,
+                ))
+            }
+            _ => None,
+        };
+        let decision = match (&person, decision) {
+            (Some((person, remember)), Decision::Approve { .. }) => Decision::Approve {
+                role: person.role,
+                remember: *remember,
+            },
+            (_, decision) => decision,
+        };
         if let Decision::Approve { role, .. } = decision {
             // Either the token this session was opened with, typed again,
             // or a sign-in at the identity provider just now: a copy of the
@@ -1362,8 +1406,57 @@ impl Auth {
             origin_role: record.origin_role,
             device: record.device,
         };
+        if let Some((person, remember)) = person {
+            return devices
+                .invite(&approver, code, &person, remember, time::now_unix())
+                .await
+                .map_err(DeviceLoginError::Refused);
+        }
         devices
             .decide_named(&approver, code, decision, name, time::now_unix())
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
+    /// Lets in the device waiting with `code` for the person `name`, for
+    /// `by`, from Settings, the terminal or MCP (ADR 43). No session stands
+    /// behind it and no token is typed again, so only a device for a
+    /// member or a viewer is let in this way; an operator's is let in from
+    /// `/device`.
+    pub(crate) async fn invite_device(
+        &self,
+        by: &Principal,
+        name: &str,
+        code: &str,
+        remember: bool,
+    ) -> Result<(), DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        if self.sessions.is_none() {
+            return Err(DeviceLoginError::Unavailable);
+        }
+        let role = self.roster().role(name).ok_or_else(|| {
+            DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
+                "\"{name}\" is not a person of this house"
+            )))
+        })?;
+        if role.may_act() {
+            return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
+                "\"{name}\" is an operator: let their device in from /device?for={name}, where your own proof is asked again"
+            ))));
+        }
+        let approver = Approver {
+            session: String::new(),
+            principal: by.clone(),
+            origin: String::new(),
+            origin_role: by.role,
+            device: "Settings".to_string(),
+        };
+        let person = Principal {
+            name: name.to_string(),
+            role,
+        };
+        devices
+            .invite(&approver, code, &person, remember, time::now_unix())
             .await
             .map_err(DeviceLoginError::Refused)
     }
@@ -1412,7 +1505,9 @@ impl Auth {
                     kind: grant.kind,
                     device: grant.device.clone(),
                     approved_from: Some(grant.approved_from.clone()),
-                    approved_by: Some(grant.approved_by.clone()),
+                    // A device let in from Settings, with no session behind
+                    // it, ends with nobody's session.
+                    approved_by: (!grant.approved_by.is_empty()).then(|| grant.approved_by.clone()),
                     remember: grant.remember,
                 },
                 now,
@@ -1695,6 +1790,21 @@ impl paapeos_app::people::Directory for Auth {
         Auth::revoke_credential(self, by, id)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    async fn invite_device(
+        &self,
+        by: &Principal,
+        person: &str,
+        code: &str,
+        remember: bool,
+    ) -> Result<bool, String> {
+        match Auth::invite_device(self, by, person, code, remember).await {
+            Ok(()) => Ok(true),
+            Err(DeviceLoginError::Refused(DeviceError::NotFound)) => Ok(false),
+            Err(DeviceLoginError::Refused(DeviceError::NotAllowed(why))) => Err(why),
+            Err(error) => Err(error.to_string()),
+        }
     }
 }
 
