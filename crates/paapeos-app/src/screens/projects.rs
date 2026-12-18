@@ -21,7 +21,10 @@ const CLOSED_MILESTONES: usize = 3;
 
 /// The start of a project's line: how far its current milestone is, or
 /// how many issues are open when it has none.
-fn progress_line(tx: &Texts, summary: &Summary, open: u64) -> String {
+///
+/// `cut` is whether the list of open issues was cut: their number is then
+/// said as "at least".
+fn progress_line(tx: &Texts, summary: &Summary, open: u64, cut: bool) -> String {
     match (&summary.milestone, summary.progress) {
         // The title last: it is the host's text, and must not be read as
         // a placeholder of the sentence.
@@ -33,23 +36,49 @@ fn progress_line(tx: &Texts, summary: &Summary, open: u64) -> String {
         (Some(milestone), None) => tx
             .t("projects.line.unknown")
             .replace("{milestone}", milestone),
+        (None, _) if cut => tx.count("projects.line.open_at_least", open),
         (None, _) => tx.count("projects.line.open", open),
     }
+}
+
+/// Whether `project`'s list `name` was cut by a limit.
+fn cut(project: &Project, name: &str) -> bool {
+    project.partial.iter().any(|list| list == name)
+}
+
+/// When `project` was read, for people.
+fn read_time(project: &Project) -> String {
+    format::timestamp(&time::rfc3339(project.read_at))
 }
 
 /// A project's one line: "0.12: 3 of 6 done, 1 waiting for you".
 #[must_use]
 pub fn line(tx: &Texts, project: &Project) -> String {
     let summary = project.summary();
-    let mut parts = vec![progress_line(tx, &summary, project.tasks.len() as u64)];
-    if summary.waiting > 0 {
+    let mut parts = vec![progress_line(
+        tx,
+        &summary,
+        project.tasks.len() as u64,
+        cut(project, "issues"),
+    )];
+    // A number that may be short of the truth is said as "at least".
+    if cut(project, "decisions") {
+        parts.push(tx.count("projects.line.waiting_at_least", summary.waiting));
+    } else if summary.waiting > 0 {
         parts.push(tx.count("projects.line.waiting", summary.waiting));
     }
     if summary.failing > 0 {
         parts.push(tx.count("projects.line.failing", summary.failing));
     }
+    // What was not read whole, or not now, says so in the line itself.
+    if !project.partial.is_empty() {
+        parts.push(tx.t("projects.line.partial"));
+    }
     if project.stale.is_some() {
-        parts.push(tx.t("projects.line.older"));
+        parts.push(
+            tx.t("projects.line.older")
+                .replace("{time}", &read_time(project)),
+        );
     }
     parts.join(", ")
 }
@@ -114,29 +143,57 @@ pub fn projects_blocks(tx: &Texts, view: &ProjectsView) -> Vec<Block> {
         return vec![tx.not_configured(title, PROJECTS_HINT.to_string())];
     }
     let waiting = view.waiting();
+    // "Nothing waits" is a fact only when every project answered, now, and
+    // its decisions were all read. Anything less is said in the sentence,
+    // and the screen is never "all good".
     let unread = view
         .projects
         .iter()
         .filter(|entry| entry.project.ready().is_none())
-        .count();
+        .count() as u64;
+    let read: Vec<&Project> = view
+        .projects
+        .iter()
+        .filter_map(|entry| entry.project.ready())
+        .collect();
+    let older: Vec<&Project> = read
+        .iter()
+        .copied()
+        .filter(|project| project.stale.is_some())
+        .collect();
+    let short = read
+        .iter()
+        .any(|project| cut(project, "decisions") || cut(project, "issues"));
+    let unsure = unread > 0 || !older.is_empty() || short;
+    let mut facts = Vec::new();
+    if unread > 0 {
+        facts.push(Fact {
+            value: unread.to_string(),
+            label: tx.t("projects.fact.unread"),
+        });
+    }
+    if let Some(oldest) = older.iter().min_by_key(|project| project.read_at) {
+        facts.push(Fact {
+            value: read_time(oldest),
+            label: tx.t("projects.fact.oldest"),
+        });
+    }
     let mut blocks = vec![Block::Hero {
         eyebrow: title,
-        headline: if waiting > 0 {
-            tx.count("projects.waiting", waiting)
-        } else if unread > 0 {
-            // Not every project answered: "nothing waits" is not known.
-            tx.count("projects.unread", unread as u64)
-        } else {
-            tx.t("projects.nothing_waiting")
+        headline: match (waiting, unsure) {
+            (0, false) => tx.t("projects.nothing_waiting"),
+            (0, true) => tx.t("projects.nothing_found"),
+            (waiting, false) => tx.count("projects.waiting", waiting),
+            (waiting, true) => tx.count("projects.waiting_at_least", waiting),
         },
         health: if waiting > 0 {
             Health::Degraded
-        } else if unread > 0 {
+        } else if unsure {
             Health::Unknown
         } else {
             Health::Up
         },
-        facts: Vec::new(),
+        facts,
     }];
     let entries: Vec<&ProjectEntry> = view.projects.iter().collect();
     blocks.extend(waiting_block(tx, &entries, true));
@@ -427,11 +484,19 @@ pub fn project_blocks(tx: &Texts, entry: &ProjectEntry) -> Vec<Block> {
     }
     let mut blocks = vec![Block::Hero {
         eyebrow: format!("{} · {}", entry.host, entry.repository),
-        headline: progress_line(tx, &summary, project.tasks.len() as u64),
+        headline: progress_line(
+            tx,
+            &summary,
+            project.tasks.len() as u64,
+            cut(project, "issues"),
+        ),
+        // What is older, or read in part, is never "all good".
         health: if project.stale.is_some() {
             Health::Unknown
         } else if summary.waiting > 0 || summary.failing > 0 {
             Health::Degraded
+        } else if !project.partial.is_empty() {
+            Health::Unknown
         } else {
             Health::Up
         },
@@ -441,10 +506,9 @@ pub fn project_blocks(tx: &Texts, entry: &ProjectEntry) -> Vec<Block> {
         blocks.push(Block::Notice {
             title: String::new(),
             tone: Tone::Failed,
-            text: tx.t("projects.older").replace(
-                "{time}",
-                &format::timestamp(&time::rfc3339(project.read_at)),
-            ),
+            text: tx
+                .t("projects.older")
+                .replace("{time}", &read_time(project)),
             detail: None,
             code: Some(why.clone()),
         });
@@ -601,7 +665,8 @@ mod tests {
             assert_eq!(
                 titles(&blocks),
                 [
-                    "hero: 1 thing is waiting for you",
+                    // One project did not answer: what waits is a floor.
+                    "hero: At least 1 thing is waiting for you; not everything was read",
                     "Waiting for you",
                     "Projects"
                 ]
@@ -662,13 +727,14 @@ mod tests {
                 ],
             };
             let blocks = projects_blocks(tx, &some);
-            assert_eq!(titles(&blocks)[0], "hero: 1 project could not be read");
+            assert_eq!(
+                titles(&blocks)[0],
+                "hero: Nothing waiting was found, but not everything was read"
+            );
             assert!(matches!(
                 &blocks[0],
-                Block::Hero {
-                    health: Health::Unknown,
-                    ..
-                }
+                Block::Hero { health: Health::Unknown, facts, .. }
+                    if facts[0].value == "1" && facts[0].label == "could not be read"
             ));
             // Nothing configured: how to add one, not an empty list.
             let none = projects_blocks(tx, &ProjectsView::default());
@@ -677,6 +743,78 @@ mod tests {
                 Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. }
                     if code.contains("github")
             ));
+        });
+    }
+
+    #[test]
+    fn an_older_or_partial_reading_is_never_shown_as_a_fact() {
+        let mut quiet = read();
+        quiet.issues.items[0].labels.clear();
+        with(Lang::En, |tx| {
+            // Every reading is older: "nothing waits" was true at that
+            // time, and the screen says which time.
+            let mut old = quiet.clone();
+            old.stale = Some("github: the host limits how often it is asked".into());
+            let view = ProjectsView {
+                projects: vec![entry(old)],
+            };
+            let blocks = projects_blocks(tx, &view);
+            assert_eq!(
+                titles(&blocks)[0],
+                "hero: Nothing waiting was found, but not everything was read"
+            );
+            assert!(matches!(
+                &blocks[0],
+                Block::Hero { health: Health::Unknown, facts, .. }
+                    if facts[0].value == "2027-01-01 00:00 UTC" && facts[0].label == "oldest reading"
+            ));
+            let Block::Table { rows, .. } = blocks.last().unwrap() else {
+                panic!("the projects")
+            };
+            assert_eq!(
+                rows[0][1],
+                Cell::text("0.12: 3 of 6 done, as read at 2027-01-01 00:00 UTC")
+            );
+
+            // A backlog cut by the limit: a count that is a floor says so,
+            // in the line and in the sentence.
+            let mut long = quiet.clone();
+            long.milestones.items.clear();
+            long.issues.complete = false;
+            let project = Project::from_read(long.clone(), DECISION_LABEL);
+            assert_eq!(line(tx, &project), "at least 3 open issues, read in part");
+            let view = ProjectsView {
+                projects: vec![entry(long.clone())],
+            };
+            assert!(matches!(
+                &projects_blocks(tx, &view)[0],
+                Block::Hero {
+                    health: Health::Unknown,
+                    ..
+                }
+            ));
+            // The same on the project's own screen.
+            assert!(matches!(
+                &project_blocks(tx, &entry(long.clone()))[0],
+                Block::Hero { health: Health::Unknown, headline, .. }
+                    if headline == "at least 3 open issues"
+            ));
+
+            // Not even every decision was read: "1 waiting" is "at least 1".
+            long.issues.items[0].labels = vec!["needs-decision".into()];
+            long.decisions_cut = true;
+            let project = Project::from_read(long.clone(), DECISION_LABEL);
+            assert_eq!(
+                line(tx, &project),
+                "at least 3 open issues, at least 1 waiting for you, read in part"
+            );
+            let view = ProjectsView {
+                projects: vec![entry(long)],
+            };
+            assert_eq!(
+                titles(&projects_blocks(tx, &view))[0],
+                "hero: At least 1 thing is waiting for you; not everything was read"
+            );
         });
     }
 
