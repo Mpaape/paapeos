@@ -134,7 +134,7 @@ async fn a_new_desktop_signs_in_by_approval_and_stays_signed_in() {
 
     approve(&url, &pending.user_code, "desktop").await;
     let credential = signin::wait(&client, &pending).await.unwrap();
-    assert!(credential.starts_with("paapeos_device_"));
+    assert!(credential.expose().starts_with("paapeos_device_"));
     assert_eq!(
         signin::finish(&config, &keeper, &credential),
         Kept::InTheVault
@@ -142,7 +142,7 @@ async fn a_new_desktop_signs_in_by_approval_and_stays_signed_in() {
     let server = config.base().as_str();
     assert_eq!(
         vault.load(server).unwrap().as_deref(),
-        Some(credential.as_str())
+        Some(credential.expose())
     );
 
     // The next start finds it, and the server knows who it is.
@@ -240,7 +240,7 @@ async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
     assert!(!signin::confirm_revoked(&config, &keeper).await.unwrap());
     assert_eq!(
         vault.load(&server).unwrap().as_deref(),
-        Some(credential.as_str())
+        Some(credential.expose())
     );
 
     // Revoked for real: the server says so, and the credential is forgotten.

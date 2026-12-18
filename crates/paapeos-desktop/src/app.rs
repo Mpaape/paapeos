@@ -11,7 +11,7 @@ use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Desti
 use paapeos_desktop::page::{message_from, render, Message, Screen, OWN_PAGE};
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
-use paapeos_desktop::signin::{self, SignInError, Start};
+use paapeos_desktop::signin::{self, Credential, SignInError, Start};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,9 +33,9 @@ enum UserEvent {
     /// Show one of the program's own pages.
     Show(Screen),
     /// Signed in, or no sign-in needed: open the shell.
-    Shell(Option<String>),
+    Shell(Option<Credential>),
     /// Signed in; the vault could not keep the credential.
-    SignedInForThisRun(String),
+    SignedInForThisRun(Credential),
     /// What the server declares, read again.
     Declared(Declared),
     /// The server refused the credential.
@@ -119,7 +119,7 @@ struct App {
     /// registered on it, so no service page can reach the forwarder.
     services: WebContext,
     apps: HashMap<WindowId, AppWindow>,
-    waiting: Option<String>,
+    waiting: Option<Credential>,
     normal: Placement,
     connecting: Arc<AtomicBool>,
     checking: Arc<AtomicBool>,
@@ -597,11 +597,11 @@ impl App {
         }
     }
 
-    fn open_shell(&mut self, credential: Option<String>) {
+    fn open_shell(&mut self, credential: Option<Credential>) {
         let Some(proxy) = self.shared.proxy() else {
             return;
         };
-        proxy.set_credential(credential.clone());
+        proxy.set_credential(credential.as_ref().map(|c| c.expose().to_string()));
         self.shared.own_page.store(false, Ordering::SeqCst);
         self.shared.own_loaded.store(false, Ordering::SeqCst);
         let address = format!("{}shell", local_origin());
@@ -612,7 +612,7 @@ impl App {
     }
 
     /// Reads what the server declares, for the links of the shell.
-    fn read_declared(&self, credential: Option<String>) {
+    fn read_declared(&self, credential: Option<Credential>) {
         let (Some(url), Some(server)) = (self.url.clone(), self.shared.server()) else {
             return;
         };
@@ -620,7 +620,7 @@ impl App {
             return;
         };
         if let Some(credential) = credential {
-            config = config.with_token(credential);
+            config = config.with_token(credential.expose());
         }
         let shared = self.shared.clone();
         self.runtime.spawn(async move {

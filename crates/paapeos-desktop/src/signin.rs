@@ -17,6 +17,31 @@ use std::time::Duration;
 /// Seconds a device waits more after each `slow_down` (RFC 8628 §3.5).
 const SLOW_DOWN: u64 = 5;
 
+/// The device's credential: shown by `Debug` as `<redacted>`, so it never
+/// lands in a log or a panic message by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credential(String);
+
+impl Credential {
+    /// Wraps a credential.
+    #[must_use]
+    pub fn new(credential: impl Into<String>) -> Credential {
+        Credential(credential.into())
+    }
+
+    /// The credential itself, to send or keep.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credential(<redacted>)")
+    }
+}
+
 /// What the program does when it opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
@@ -25,7 +50,7 @@ pub enum Start {
     /// The vault holds a credential the server accepts.
     SignedIn {
         /// The credential, sent as a bearer token.
-        credential: String,
+        credential: Credential,
         /// Who the server says it is, such as `owner/desktop`.
         name: String,
     },
@@ -100,7 +125,7 @@ pub async fn start(config: &ClientConfig, keeper: &Keeper) -> Result<Start, Clie
         match client.whoami().await {
             Ok(me) if me.signed_in => {
                 return Ok(Start::SignedIn {
-                    credential,
+                    credential: Credential::new(credential),
                     name: me.name.unwrap_or_default(),
                 })
             }
@@ -166,7 +191,7 @@ pub async fn ask(client: &Client, device_name: &str) -> Result<Pending, ClientEr
 ///
 /// [`SignInError::Denied`], [`SignInError::Expired`], or
 /// [`SignInError::Refused`] with the server's reason.
-pub async fn wait(client: &Client, pending: &Pending) -> Result<String, SignInError> {
+pub async fn wait(client: &Client, pending: &Pending) -> Result<Credential, SignInError> {
     wait_with(
         pending,
         |code| {
@@ -185,7 +210,7 @@ pub(crate) async fn wait_with<P, PF, S, SF>(
     pending: &Pending,
     mut poll: P,
     mut sleep: S,
-) -> Result<String, SignInError>
+) -> Result<Credential, SignInError>
 where
     P: FnMut(&str) -> PF,
     PF: Future<Output = Result<DevicePoll, ClientError>>,
@@ -201,7 +226,9 @@ where
         sleep(Duration::from_secs(interval)).await;
         waited += interval;
         match poll(&pending.device_code).await {
-            Ok(DevicePoll::Approved(credential)) => return Ok(credential.access_token),
+            Ok(DevicePoll::Approved(credential)) => {
+                return Ok(Credential::new(credential.access_token))
+            }
             Ok(DevicePoll::Refused(body)) => match body.error {
                 DeviceRefusal::AuthorizationPending => {}
                 DeviceRefusal::SlowDown => interval += SLOW_DOWN,
@@ -225,8 +252,8 @@ where
 
 /// Keeps the credential collected for the server `config` names.
 #[must_use]
-pub fn finish(config: &ClientConfig, keeper: &Keeper, credential: &str) -> Kept {
-    keeper.store(config.base().as_str(), credential)
+pub fn finish(config: &ClientConfig, keeper: &Keeper, credential: &Credential) -> Kept {
+    keeper.store(config.base().as_str(), credential.expose())
 }
 
 #[cfg(test)]

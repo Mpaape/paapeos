@@ -33,7 +33,7 @@ fn approved(token: &str) -> Result<DevicePoll, ClientError> {
 async fn run(
     answers: Vec<Result<DevicePoll, ClientError>>,
     pending: Pending,
-) -> (Result<String, SignInError>, Vec<u64>) {
+) -> (Result<Credential, SignInError>, Vec<u64>) {
     let answers = Arc::new(Mutex::new(answers.into_iter()));
     let slept = Arc::new(Mutex::new(Vec::new()));
     let result = {
@@ -67,7 +67,7 @@ async fn it_waits_the_interval_and_collects_the_credential() {
         pending(5, 600),
     )
     .await;
-    assert_eq!(result.unwrap(), "paapeos_device_a_b");
+    assert_eq!(result.unwrap().expose(), "paapeos_device_a_b");
     assert_eq!(slept, vec![5, 5, 5]);
 }
 
@@ -117,7 +117,7 @@ async fn an_unreachable_server_is_asked_again_until_the_code_expires() {
         pending(5, 600),
     )
     .await;
-    assert_eq!(result.unwrap(), "paapeos_device_a_b");
+    assert_eq!(result.unwrap().expose(), "paapeos_device_a_b");
     assert_eq!(slept, vec![5, 5]);
 }
 
@@ -127,4 +127,19 @@ fn the_device_is_named_after_the_program_and_its_system() {
     assert!(name.starts_with("paapeOS desktop"), "{name}");
     assert!(name.contains(std::env::consts::OS), "{name}");
     assert!(name.chars().count() <= 40, "{name}");
+}
+
+#[test]
+fn a_credential_never_shows_in_debug_output() {
+    let credential = Credential::new("paapeos_device_abc_secret");
+    assert_eq!(credential.expose(), "paapeos_device_abc_secret");
+    let shown = format!(
+        "{credential:?} {:?}",
+        Start::SignedIn {
+            credential: credential.clone(),
+            name: "owner/desktop".into()
+        }
+    );
+    assert!(!shown.contains("secret"), "{shown}");
+    assert!(shown.contains("owner/desktop"), "{shown}");
 }
