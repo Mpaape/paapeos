@@ -2,7 +2,7 @@
 # repository would be: it depends on the app SDK alone. The path below is
 # for this repository; elsewhere, use the SDK from git (`paapeos app new`
 # writes it):
-#   paapeos-app-sdk = { git = "https://github.com/Mpaape/paapeos", tag = "v0.11.0" }
+#   paapeos-app-sdk = { git = "https://github.com/Mpaape/paapeos", tag = "v0.12.0" }
 [workspace]
 
 [package]
