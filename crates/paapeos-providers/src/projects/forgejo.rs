@@ -230,7 +230,7 @@ impl Host for Forgejo {
                 Ok(labels) => {
                     decisions_cut |= !labels.complete;
                     for name in labels.items.iter().filter_map(|label| text(label, "name")) {
-                        if name.trim().eq_ignore_ascii_case(decision_label)
+                        if paapeos_core::projects::same_label(&name, decision_label)
                             && !names.contains(&name)
                             && !name.contains(',')
                         {

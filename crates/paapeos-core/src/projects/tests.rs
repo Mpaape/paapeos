@@ -211,6 +211,12 @@ fn the_decision_label_is_configuration() {
     labelled.issues.items[0].labels = vec!["For-The-Owner".into()];
     let project = Project::from_read(labelled, " for-the-owner ");
     assert_eq!(project.waiting().count(), 1);
+    // Case is not only A to Z: a label in the owner's language matches
+    // however the repository capitalises it.
+    let mut accented = read();
+    accented.issues.items[0].labels = vec!["DECISÃO".into()];
+    assert_eq!(Project::from_read(accented, "decisão").waiting().count(), 1);
+    assert!(same_label(" Für-Mich ", "FÜR-MICH") && !same_label("decisao", "decisão"));
     // No label is no decision, not every issue.
     assert_eq!(Project::from_read(read(), "").waiting().count(), 0);
 }

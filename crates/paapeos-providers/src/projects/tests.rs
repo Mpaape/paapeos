@@ -605,6 +605,14 @@ async fn a_decision_is_found_whatever_the_case_of_its_label_and_said_when_not_al
         log.lock().unwrap()
     );
     assert_eq!(project.partial, ["issues"]);
+    // The label as the repository writes it was asked for, by its exact
+    // name, whatever alphabet its capitals are in.
+    assert!(paapeos_core::projects::same_label("DECISÃO", "decisão"));
+    assert!(log
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|a| a.query.contains("labels=Needs-Decision")));
 
     // A GitHub where even the labelled issues do not end: said, so that
     // "1 waiting" is never read as "only 1".

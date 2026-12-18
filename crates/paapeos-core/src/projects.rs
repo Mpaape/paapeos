@@ -23,6 +23,23 @@ pub use rules::{branch_names_issue, closing_references, roadmap_order, version_o
 /// a service does not name another.
 pub const DECISION_LABEL: &str = "needs-decision";
 
+/// Whether two labels' names are the same: without the blanks around them
+/// and without regard to case, in any alphabet.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::projects::same_label;
+///
+/// assert!(same_label("Needs-Decision", "needs-decision"));
+/// assert!(same_label("DECISÃO", "decisão"));
+/// assert!(!same_label("decision", "needs-decision"));
+/// ```
+#[must_use]
+pub fn same_label(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
 /// Whether something is open or closed on the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -247,15 +264,10 @@ pub struct Issue {
 }
 
 impl Issue {
-    /// Whether it carries `label`, compared without regard to case.
+    /// Whether it carries `label` ([`same_label`]).
     #[must_use]
     pub fn has_label(&self, label: &str) -> bool {
-        let label = label.trim();
-        !label.is_empty()
-            && self
-                .labels
-                .iter()
-                .any(|own| own.trim().eq_ignore_ascii_case(label))
+        !label.trim().is_empty() && self.labels.iter().any(|own| same_label(own, label))
     }
 }
 
