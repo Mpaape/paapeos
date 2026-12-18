@@ -2,7 +2,7 @@ name: pull request
 
 # The rules of a pull request that are not about the code: what it changes
 # is in the changelog, which is what releases are planned and written from,
-# and its commits and text credit no AI. A label or a description edited
+# and its commits, their authors and its text credit no AI. A label or a description edited
 # later is checked again, without running the whole of ci.yml.
 on:
   pull_request:
@@ -55,10 +55,17 @@ jobs:
           BODY: ${{ github.event.pull_request.body }}
         run: |
           pattern='^co-authored-by:.*(claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor)|^claude-session:|claude\.ai/code|generated (with|by) .*(claude|chatgpt|codex|copilot|gemini|cursor)'
+          # Who a commit says wrote it and who committed it are credits too.
+          # Dependabot signs its own commits; nobody else is a bot here.
+          people='claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor|opencode|aider|devin|\[bot\]'
           bad=0
           for commit in $(git rev-list "$BASE..$HEAD"); do
             if git show -s --format=%B "$commit" | grep -qiE "$pattern"; then
               echo "::error::Commit $(git show -s --format='%h %s' "$commit") credits an AI. Reword it."
+              bad=1
+            fi
+            if git show -s --format='%an <%ae>%n%cn <%ce>' "$commit" | grep -v '^dependabot\[bot\] ' | grep -v '^GitHub <noreply@github.com>$' | grep -qiE "$people"; then
+              echo "::error::Commit $(git show -s --format='%h %s' "$commit") names an AI or a bot as its author or committer. Set user.name and user.email to a person's and rewrite it."
               bad=1
             fi
           done
