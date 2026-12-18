@@ -715,6 +715,18 @@ async fn a_saved_demotion_invalidates_issued_access_even_if_cleanup_never_ran() 
         assert_eq!(get_as(&lab, "api/v1/whoami", program).await.0, 401);
         assert_eq!(get_as(&lab, "api/v1/whoami", &bea).await.0, 401);
     }
+    // A tokenless operator counts as a way in only after their new device
+    // has actually been admitted. They can then keep the house reachable.
+    let fresh = device_of(&lab, "bea").await;
+    let v = version(&lab).await;
+    let (status, body) = act(
+        &lab,
+        "people_remove",
+        json!({"name": "operator", "version": v}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(get_as(&lab, "api/v1/settings", &fresh).await.0, 200);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
