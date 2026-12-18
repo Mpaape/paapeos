@@ -202,8 +202,8 @@ impl Interface {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Policy {
-    /// Whether the overlay is read and changes are taken. Off, the server
-    /// runs on the file alone and the screens only read.
+    /// Whether overlay changes are taken. Off, the server runs on the file
+    /// with roster changes applied, and the screens only read.
     pub enabled: bool,
     /// The directory whose files a `token_file` or `*_file` option set here
     /// may name. Unset (the default), only the reference the file already

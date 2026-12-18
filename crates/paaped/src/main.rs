@@ -46,8 +46,8 @@ struct Cli {
     /// List the kinds of service this build can talk to and exit.
     #[arg(long)]
     adapters: bool,
-    /// Start on the configuration file alone, leaving out the settings
-    /// changed from paapeOS (they are kept, and shown as not applied).
+    /// Start on the configuration file with roster changes only. Other
+    /// settings changed from paapeOS are kept and shown as ignored.
     #[arg(long)]
     ignore_settings: bool,
     #[command(subcommand)]

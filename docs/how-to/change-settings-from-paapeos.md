@@ -62,9 +62,9 @@ paapeOS never takes, stores or shows the secret itself.
 
 If the file changes so that the settings changed here no longer fit (a
 service they change left the file), the server starts on the file with the
-roster changes applied,
-logs why, and the settings screens say so. Then either fix it from the
-screens, or, with the server stopped:
+roster changes applied, logs why, and the settings screens say so. Then either fix it from the
+screens, or, with the server stopped. If the stored overlay cannot be read
+at all, startup refuses until the roster can be established.
 
 ```sh
 paaped --config /etc/paapeos/config.toml settings reset   # forget every change, keep the history

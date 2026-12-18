@@ -467,8 +467,7 @@ impl Settings {
             .unwrap_or_else(|_| Version::empty())
     }
 
-    /// Why the server runs on the file alone, when it does although the
-    /// overlay holds something.
+    /// Why the server applies only the roster changes from the overlay.
     #[must_use]
     pub fn ignored(&self) -> Option<String> {
         self.live.read().ok().and_then(|live| live.ignored.clone())
@@ -486,8 +485,8 @@ impl Settings {
         &self.policy
     }
 
-    /// What runs: the file with the overlay over it, or the file alone when
-    /// the overlay is ignored.
+    /// What runs: the file with the overlay over it, or only its roster
+    /// changes when the rest of the overlay is ignored.
     #[must_use]
     pub fn merged(&self) -> toml::Table {
         if self.ignored().is_some() || !self.policy.enabled {
