@@ -464,6 +464,10 @@ async fn lab(tag: &str, world: &Arc<World>, secrets: &TempDir, apply: bool) -> L
     let updater = secrets.path().join("updater-token");
     std::fs::write(&reader, "the-reader-token\n").unwrap();
     std::fs::write(&updater, "the-updater-token\n").unwrap();
+    // These tests start updates manually. Keep both automatic windows
+    // twelve hours away so the scheduler cannot take the run lock first.
+    let start = (paapeos_core::model::time::now_unix() / 3600 + 12) % 24;
+    let end = (start + 1) % 24;
     let extra = format!(
         r#"
 [[services]]
@@ -478,6 +482,14 @@ enabled = true
 apply = {apply}
 health_minutes = 1
 settle_seconds = 2
+
+[updates.nights]
+start = "{start:02}:00"
+end = "{end:02}:00"
+
+[updates.window]
+start = "{start:02}:00"
+hours = 1
 
 [updates.sources]
 registries = true
@@ -696,8 +708,13 @@ async fn an_update_is_applied_pinned_and_a_bad_one_is_put_back() {
         world.reference("1.0.0", true),
         "what it ran before, at the digest it ran: the tag may have moved"
     );
-    let overview = lab.viewer.updates().await.unwrap();
-    assert!(overview.stopped.is_some());
+    // The journal records Restored before the scheduler persists the pause.
+    eventually(
+        "updates to stop after rollback",
+        Duration::from_secs(5),
+        || async { lab.viewer.updates().await.unwrap().stopped },
+    )
+    .await;
     act(&lab, "updates_resume", json!({})).await.unwrap();
     assert!(lab.viewer.updates().await.unwrap().stopped.is_none());
 }
