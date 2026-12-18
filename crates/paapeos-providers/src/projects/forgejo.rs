@@ -16,8 +16,9 @@
 //!   what is done is the list's length, `X-Total-Count`;
 //! - `GET /issues?state=open&type=issues`: `number`, `title`, `html_url`,
 //!   `state`, `labels[].name`, `milestone.title`. When the page limit cuts
-//!   the list, the same with `labels=<label>` adds the ones waiting for a
-//!   decision;
+//!   the list, `GET /labels` gives the label as the repository writes it
+//!   (the server compares names exactly), and the same list of issues with
+//!   `labels=<name>` adds the ones waiting for a decision;
 //! - `GET /pulls?state=open&sort=recentupdate`: `number`, `title`,
 //!   `html_url`, `draft`, `body`, `head.ref`, `head.sha`;
 //! - `GET /branches`: `name`;
@@ -35,7 +36,7 @@ use super::fetch::{Auth, Fetch};
 use super::github::{
     parse_branches, parse_combined_status, parse_issues, parse_pulls, parse_releases,
 };
-use super::{address, link, pages, text, Chosen, Host, Paging, Projects};
+use super::{address, link, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
 use async_trait::async_trait;
 use futures::future::join_all;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -62,6 +63,8 @@ const ISSUE_PAGES: usize = 6;
 const PULL_PAGES: usize = 2;
 /// Most pages of branches (300).
 const BRANCH_PAGES: usize = 6;
+/// Most pages of a repository's labels (200).
+const LABEL_PAGES: usize = 4;
 /// Milestones whose done issues are counted.
 const COUNTED: usize = 3;
 /// Pull requests whose checks are read.
@@ -191,24 +194,46 @@ impl Host for Forgejo {
             releases,
         )?;
         let mut found = parse_issues(&issues.items);
+        let mut decisions_cut = false;
         if !issues.complete {
-            // A long backlog must not hide what waits for a decision.
-            let labelled = list(
-                at(
-                    "/issues",
-                    &[
-                        ("state", "open"),
-                        ("type", "issues"),
-                        ("labels", decision_label),
-                    ],
-                ),
-                1,
-                "issue",
-            )
-            .await?;
-            for issue in parse_issues(&labelled.items) {
-                if !found.iter().any(|known| known.number == issue.number) {
-                    found.push(issue);
+            // A long backlog must not hide what waits for a decision. The
+            // server compares a label's name exactly, so the label is asked
+            // for as the repository writes it, in every case it has it;
+            // and as configured too, for a label of the organisation, which
+            // the repository's own list does not carry.
+            let labels = list(at("/labels", &[]), LABEL_PAGES, "label").await;
+            let mut names = vec![decision_label.to_string()];
+            match &labels {
+                Ok(labels) => {
+                    decisions_cut |= !labels.complete;
+                    for name in labels.items.iter().filter_map(|label| text(label, "name")) {
+                        if name.trim().eq_ignore_ascii_case(decision_label)
+                            && !names.contains(&name)
+                            && !name.contains(',')
+                        {
+                            names.push(name);
+                        }
+                    }
+                }
+                // The labels could not be listed: another case of the
+                // label may exist and was not asked for.
+                Err(_) => decisions_cut = true,
+            }
+            for name in &names {
+                let labelled = list(
+                    at(
+                        "/issues",
+                        &[("state", "open"), ("type", "issues"), ("labels", name)],
+                    ),
+                    DECISION_PAGES,
+                    "issue",
+                )
+                .await?;
+                decisions_cut |= !labelled.complete;
+                for issue in parse_issues(&labelled.items) {
+                    if !found.iter().any(|known| known.number == issue.number) {
+                        found.push(issue);
+                    }
                 }
             }
         }
@@ -292,6 +317,7 @@ impl Host for Forgejo {
                 items: found,
                 complete: issues.complete,
             },
+            decisions_cut,
             pulls: Listed {
                 items: pull_items,
                 complete: pulls.complete,

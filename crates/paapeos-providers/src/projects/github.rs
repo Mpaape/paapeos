@@ -36,7 +36,9 @@
 //! sent, since with a token a `304` is free.
 
 use super::fetch::{Auth, Fetch};
-use super::{address, is_commit, link, pages, text, Chosen, Host, Paging, Projects};
+use super::{
+    address, is_commit, link, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES,
+};
 use async_trait::async_trait;
 use futures::future::join_all;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -429,14 +431,17 @@ impl Host for GitHub {
             releases,
         )?;
         let mut found = parse_issues(&issues.items);
+        let mut decisions_cut = false;
         if !issues.complete {
             // A long backlog must not hide what waits for a decision.
+            // GitHub compares a label's name without regard to case.
             let labelled = list(
                 at("/issues", &[("state", "open"), ("labels", decision_label)]),
-                1,
+                DECISION_PAGES,
                 "issue",
             )
             .await?;
+            decisions_cut = !labelled.complete;
             for issue in parse_issues(&labelled.items) {
                 if !found.iter().any(|known| known.number == issue.number) {
                     found.push(issue);
@@ -513,6 +518,7 @@ impl Host for GitHub {
                 items: found,
                 complete: issues.complete,
             },
+            decisions_cut,
             pulls: Listed {
                 items: pull_items,
                 complete: pulls.complete,

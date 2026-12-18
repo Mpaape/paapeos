@@ -423,6 +423,74 @@ async fn a_long_backlog_is_cut_and_still_shows_what_waits_for_a_decision() {
 }
 
 #[tokio::test]
+async fn a_decision_is_found_whatever_the_case_of_its_label_and_said_when_not_all_were_read() {
+    // A Forgejo with a backlog longer than the page limit, whose label is
+    // written `Needs-Decision` and compared exactly.
+    let (url, log) = serve(|asked| {
+        let rest = asked.path.strip_prefix("/api/v1/repos/ana/site");
+        match rest {
+            Some("/labels") => {
+                Reply::json(r#"[{"id": 1, "name": "bug"}, {"id": 3, "name": "Needs-Decision"}]"#)
+            }
+            Some("/issues") if asked.query.contains("labels=Needs-Decision") => {
+                Reply::json(fixture("forgejo-projects", "issues")).header("x-total-count", "2")
+            }
+            Some("/issues") if asked.query.contains("labels=") => Reply::json("[]"),
+            Some("/issues") if asked.query.contains("state=open") => Reply::json(
+                r#"[{"number": 900, "title": "Backlog", "state": "open", "labels": []}]"#,
+            )
+            .header("x-total-count", "100000"),
+            Some("/issues") => Reply::json("[]").header("x-total-count", "0"),
+            Some("") => Reply::json(fixture("forgejo-projects", "repository")),
+            Some("/milestones" | "/pulls" | "/branches" | "/releases") => Reply::json("[]"),
+            _ => Reply::status(404),
+        }
+    })
+    .await;
+    let source = forgejo::build(reqwest::Client::new(), &url, None, chosen("ana/site"), None);
+    let read = source.project("ana/site").await.unwrap();
+    assert!(!read.issues.complete && !read.decisions_cut);
+    let project = Project::from_read(read, DECISION_LABEL);
+    assert_eq!(
+        project
+            .waiting()
+            .map(|t| t.issue.number)
+            .collect::<Vec<_>>(),
+        [5],
+        "{:?}",
+        log.lock().unwrap()
+    );
+    assert_eq!(project.partial, ["issues"]);
+
+    // A GitHub where even the labelled issues do not end: said, so that
+    // "1 waiting" is never read as "only 1".
+    let (url, _) = serve(|asked| {
+        if asked.path.ends_with("/issues") && asked.query.contains("state=open") {
+            let labels = if asked.query.contains("labels=") {
+                r#"[{"name": "needs-decision"}]"#
+            } else {
+                "[]"
+            };
+            let page = asked
+                .query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("page="))
+                .unwrap();
+            return Reply::json(format!(
+                r#"[{{"number": {page}, "title": "Pick", "state": "open", "labels": {labels}}}]"#
+            ))
+            .header("link", "<https://api.example.org/next>; rel=\"next\"");
+        }
+        github_reply(asked)
+    })
+    .await;
+    let read = github_at(&url, None).project("example/site").await.unwrap();
+    assert!(read.decisions_cut);
+    let project = Project::from_read(read, DECISION_LABEL);
+    assert_eq!(project.partial, ["issues", "decisions"]);
+}
+
+#[tokio::test]
 async fn checks_that_cannot_be_read_are_not_known() {
     let (url, _) = serve(|asked| {
         if asked.path.ends_with("/check-runs") {
@@ -613,6 +681,8 @@ fn what_a_service_names_is_checked() {
     let many: Vec<String> = (0..=MAX_REPOSITORIES).map(|n| format!("a/r{n}")).collect();
     assert!(Chosen::new(many, None).is_err());
     assert!(Chosen::new(vec!["a/b".into()], Some("x\ny".into())).is_err());
+    // A comma would ask a host for two labels.
+    assert!(Chosen::new(vec!["a/b".into()], Some("needs,decision".into())).is_err());
     let chosen = Chosen::new(vec!["a/b".into()], Some(" for-me ".into())).unwrap();
     assert_eq!(chosen.decision_label, "for-me");
     assert!(is_commit("6dcb09b5b57875f334f61aebed695e2e4193db5e"));

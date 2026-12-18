@@ -2332,6 +2332,7 @@
 "projects.list.pulls" = "pull requests"
 "projects.list.branches" = "branches"
 "projects.list.releases" = "releases"
+"projects.list.decisions" = "issues waiting for you"
 "projects.fact.in_progress" = "in progress"
 "projects.fact.todo" = "to do"
 "projects.fact.waiting" = "waiting for you"

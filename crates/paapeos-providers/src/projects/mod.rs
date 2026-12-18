@@ -33,6 +33,9 @@ const DEADLINE: Duration = Duration::from_secs(45);
 const RETRY: Duration = Duration::from_secs(30);
 /// Most repositories one service reads.
 pub const MAX_REPOSITORIES: usize = 20;
+/// Most pages of the issues with the decision label, asked for on their
+/// own when the list of open issues was cut.
+pub(crate) const DECISION_PAGES: usize = 3;
 /// The longest decision label.
 const MAX_LABEL: usize = 50;
 
@@ -85,12 +88,14 @@ impl Chosen {
             .unwrap_or_else(|| paapeos_core::projects::DECISION_LABEL.to_string())
             .trim()
             .to_string();
+        // A comma separates labels where a host is asked for them: a label
+        // with one would be asked for as two, and match nothing.
         if decision_label.is_empty()
             || decision_label.chars().count() > MAX_LABEL
-            || decision_label.chars().any(char::is_control)
+            || decision_label.chars().any(|c| c.is_control() || c == ',')
         {
             return Err(format!(
-                "options.decision_label must be a label's name, 1 to {MAX_LABEL} characters"
+                "options.decision_label must be one label's name, 1 to {MAX_LABEL} characters, without a comma"
             ));
         }
         Ok(Chosen {

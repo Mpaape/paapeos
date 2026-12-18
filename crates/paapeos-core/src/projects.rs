@@ -306,8 +306,13 @@ pub struct ProjectRead {
     /// adapter read them; their `open` is counted by [`Project::from_read`].
     pub milestones: Listed<Milestone>,
     /// Its open issues (pull requests are not issues here). When the list
-    /// is cut, the ones with the decision label are still all in it.
+    /// is cut, the adapter asks for the ones with the decision label on
+    /// their own and adds them.
     pub issues: Listed<Issue>,
+    /// `true` when even the issues with the decision label could not all
+    /// be read: more may wait for the owner than the list holds.
+    #[serde(default)]
+    pub decisions_cut: bool,
     /// Its open pull requests.
     pub pulls: Listed<Pull>,
     /// The names of its branches, without the default one.
@@ -417,7 +422,9 @@ pub struct Project {
     /// Its newest releases, newest first.
     pub releases: Vec<Release>,
     /// The lists a limit cut short (`milestones`, `issues`, `pulls`,
-    /// `branches`, `releases`); empty when everything was read.
+    /// `branches`, `releases`, and `decisions` when even the issues
+    /// waiting for the owner were not all read); empty when everything
+    /// was read.
     pub partial: Vec<String>,
     /// When it was read, in seconds since 1970.
     pub read_at: u64,
@@ -507,6 +514,7 @@ impl Project {
             ("pulls", read.pulls.complete),
             ("branches", read.branches.complete),
             ("releases", read.releases.complete),
+            ("decisions", !read.decisions_cut),
         ]
         .into_iter()
         .filter(|(_, complete)| !complete)
