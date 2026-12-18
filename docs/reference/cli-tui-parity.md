@@ -256,6 +256,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/shell/themes/check` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/manifest.webmanifest` | — | Gap | installs the web interface as an app |
 | `GET` | `/sw.js` | — | Gap | the web interface's service worker |
+| `GET` | `/install` | — | Gap | fetched by the machine being installed, before it has any paapeOS program; `paapeos pool enroll` prints the join command |
+| `GET` | `/install.ps1` | — | Gap | fetched by the machine being installed, before it has any paapeOS program; `paapeos pool enroll` prints the join command |
 | `GET` | `/offline` | — | Gap | the web interface's offline page |
 
 ## Terminal interface keys and their commands

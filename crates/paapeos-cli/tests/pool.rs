@@ -259,7 +259,7 @@ async fn an_operator_enrolls_a_machine_and_a_task_runs_on_it() {
     .await
     .unwrap();
     assert!(
-        printed.contains(&format!("PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_"))
+        printed.contains("PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_")
             && printed.contains(&format!("paapeos-agent join --url {url} &&")),
         "{printed}"
     );
