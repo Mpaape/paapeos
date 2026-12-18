@@ -488,16 +488,6 @@ pub(crate) enum OpenError {
     Sessions(SessionError),
 }
 
-/// A person who left the roster, or whose role or generation changed
-/// (ADR 44): what they held is ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Departed {
-    /// Their name.
-    pub name: String,
-    /// Why, for the audit log.
-    pub reason: String,
-}
-
 /// The token holders, the sessions and the access mode.
 ///
 /// A clone shares the sessions, the devices waiting for approval and the
@@ -711,69 +701,42 @@ impl Auth {
         self
     }
 
-    /// Replaces the people of the house (ADR 44): what the configuration
-    /// with the settings changed here gives now. Every clone sees it at
-    /// once; a session whose person left or changed role ends at its next
-    /// request.
-    pub fn set_roster(&self, roster: Roster) -> Vec<Departed> {
-        let Ok(mut current) = self.roster.write() else {
-            return Vec::new();
-        };
-        let departed = current
-            .people()
-            .filter_map(|before| {
-                let reason = match roster.get(&before.name) {
-                    None => "they are no longer a person of this house".to_string(),
-                    Some(now) if now.generation != before.generation => {
-                        "they were removed and added again".to_string()
-                    }
-                    Some(now) if now.role != before.role => format!(
-                        "their role is now {}, not {}",
-                        now.role.slug(),
-                        before.role.slug()
-                    ),
-                    Some(_) => return None,
-                };
-                Some(Departed {
-                    name: before.name.clone(),
-                    reason,
-                })
-            })
-            .collect();
-        *current = roster;
-        departed
+    /// Replaces the live roster. Every clone sees the new authority at once.
+    pub fn set_roster(&self, roster: Roster) {
+        if let Ok(mut current) = self.roster.write() {
+            *current = roster;
+        }
     }
 
-    /// Ends at once everything `departed` held (ADR 44): their sessions,
-    /// the devices let in for them and the programs they approved, and the
-    /// credentials of programs they issued, with what those were granted
-    /// of their own things. Each is recorded in the audit log as done by
-    /// `by`. What cannot be ended now is refused at its next request all
-    /// the same, since the roster no longer gives it.
-    pub async fn end_departed(&self, departed: &[Departed], by: &str) {
+    /// Ends sessions and program credentials whose roster authority no longer
+    /// holds. This also reconciles records after a restart between persisting
+    /// settings and ending access. Records issued under the current authority
+    /// survive, including after a role change followed by a restart.
+    pub async fn reconcile_roster_access(&self, by: &str) {
         let now = time::now_unix();
-        for person in departed {
-            if let Some(sessions) = &self.sessions {
-                let name = person.name.as_str();
-                if let Err(error) = sessions
-                    .end_where(
-                        |record| paapeos_core::credentials::holder(&record.principal.name) == name,
-                        by,
-                        &person.reason,
-                        now,
-                    )
-                    .await
-                {
-                    report(&error);
-                }
+        let reason = "the roster no longer authorizes this access";
+        if let Some(sessions) = &self.sessions {
+            if let Err(error) = sessions
+                .end_where(
+                    |record| {
+                        !record.origin.starts_with(SSO_ORIGIN)
+                            && self.still_valid(record, now).is_err()
+                    },
+                    by,
+                    reason,
+                    now,
+                )
+                .await
+            {
+                report(&error);
             }
-            if let Some(credentials) = &self.credentials {
-                if let Err(error) = credentials
-                    .revoke_owned_by(&person.name, by, &person.reason, now)
-                    .await
-                {
-                    eprintln!("paapeos-web: credentials of \"{}\": {error}", person.name);
-                }
+        }
+        if let Some(credentials) = &self.credentials {
+            if let Err(error) = credentials
+                .revoke_where(|record| !self.still_owned(record), by, reason, now)
+                .await
+            {
+                eprintln!("paapeos-web: reconciling credentials: {error}");
             }
         }
     }

@@ -172,9 +172,9 @@ impl Prepared for Ready {
         // The people first: a request served by the new state already
         // finds who they are now (ADR 44); then what those who left or
         // changed held is ended, not only refused.
-        let departed = self.runtime.auth.set_roster(self.people);
+        self.runtime.auth.set_roster(self.people);
         self.runtime.serve(self.state);
-        self.runtime.auth.end_departed(&departed, "settings").await;
+        self.runtime.auth.reconcile_roster_access("settings").await;
     }
 }
 

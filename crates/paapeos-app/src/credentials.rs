@@ -422,16 +422,15 @@ impl Credentials {
         Ok(Some(done))
     }
 
-    /// Revokes every credential the person `owner` issued, because they
-    /// left the roster or changed (ADR 44), as `by` with `reason`. Returns
-    /// how many were revoked.
+    /// Revokes every credential selected by `matches`, as `by` with
+    /// `reason`. Returns how many were revoked.
     ///
     /// # Errors
     ///
     /// The first [`CredentialError`]; the others are still tried.
-    pub async fn revoke_owned_by(
+    pub async fn revoke_where(
         &self,
-        owner: &str,
+        matches: impl Fn(&CredentialRecord) -> bool,
         by: &str,
         reason: &str,
         now: u64,
@@ -443,7 +442,7 @@ impl Credentials {
         let mut revoked = 0;
         let mut first = None;
         for record in self.all().await? {
-            if paapeos_core::credentials::holder(&record.owner) != owner {
+            if !matches(&record) {
                 continue;
             }
             match self

@@ -77,8 +77,10 @@ device":
   A program credential or a session cookie alone cannot admit anyone.
   The grant carries the person's name, roster generation and role. It
   survives the admitting operator's sign-out. The admitting operator holds
-  the device and can act as the person briefly; their proof, notice to the
-  person and the audit record are the safeguards. The person can end the
+  the device and can act as the person briefly; their proof, a durable private
+  notice to the person and the audit record are the safeguards. The notice
+  is stored before the device can collect its grant, independently of the
+  optional communications channels. The person can end the
   device from their own list, which names the admitting operator.
 
 - a device let in for a person is that person's own: a browser or a

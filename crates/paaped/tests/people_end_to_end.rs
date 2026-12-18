@@ -683,3 +683,52 @@ async fn a_saved_demotion_invalidates_issued_access_even_if_cleanup_never_ran() 
         assert_eq!(get_as(&lab, "api/v1/whoami", &bea).await.0, 401);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_access_after_a_role_change_survives_restart_and_keeps_an_operator() {
+    let mut lab = Lab::start("people-role-current").await;
+    let v = version(&lab).await;
+    assert_eq!(
+        act(
+            &lab,
+            "people_set",
+            json!({"name": "viewer", "role": "operator", "version": v})
+        )
+        .await
+        .0,
+        200
+    );
+    let device = device_of(&lab, "viewer").await;
+    let (status, body) = call(
+        &lab,
+        reqwest::Method::POST,
+        "api/v1/credentials",
+        &device,
+        Some(json!({"name": "new-helper", "kind": "agent", "role": "viewer"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let issued: Value = serde_json::from_str(&body).unwrap();
+    let program = issued["token"].as_str().unwrap();
+    lab.restart().await;
+    for token in [support::VIEWER_TOKEN, device.as_str(), program] {
+        assert_eq!(get_as(&lab, "api/v1/whoami", token).await.0, 200);
+    }
+    // The file token still belongs to the original person, whose new role
+    // is an operator. Their session and issued program use the new access generation.
+    let v = version(&lab).await;
+    let (status, body) = act(
+        &lab,
+        "people_remove",
+        json!({"name": "operator", "version": v}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        get_as(&lab, "api/v1/whoami", support::OPERATOR_TOKEN)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(get_as(&lab, "api/v1/settings", &device).await.0, 200);
+}
