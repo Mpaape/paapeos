@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Single-use device invitations** with `paapeos devices invite --role viewer --name Pocket`. Scan the QR code or open the private link to sign in and remember the device. [First device](docs/how-to/sign-in-on-a-new-device.md#first-device) · [ADR 40](docs/adr/0040-device-enrolment.md).
+- **Device approval** from the terminal with `paapeos devices approve <code>`. Use `devices list` and `devices revoke` to manage access. `sessions` remains an alias.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added

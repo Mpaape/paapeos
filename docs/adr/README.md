@@ -46,6 +46,7 @@ a new status.
 | [37](0037-projects.md) | Projects: progress read from where the work already lives | 2026-12-17 | Proposed |
 | [38](0038-television-client-on-tizen.md) | The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television | 2026-12-17 | Proposed |
 | [39](0039-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
+| [40](0040-device-enrolment.md) | A single-use invitation for the first device | 2026-12-18 | Proposed |
 
 ## Writing a new record
 
