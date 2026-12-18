@@ -570,7 +570,9 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "{size}: the operator sees no part of the server's settings"
     );
     for part in &parts {
-        browser.open(&format!("{base}/shell?settings#settings"));
+        // An address that differs from the last one, or the browser only
+        // moves to its fragment and draws nothing again.
+        browser.open(&format!("{base}/shell?settings={part}#settings"));
         browser.click(
             "a part of the server's settings",
             &format!("#wins .sb[data-place='{part}']"),
