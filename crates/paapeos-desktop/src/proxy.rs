@@ -374,7 +374,11 @@ impl Proxy {
             Err(error) => {
                 return Answer::plain(
                     502,
-                    &format!("paapeOS cannot reach {}: {error}", self.server),
+                    &format!(
+                        "paapeOS cannot reach {}: {}",
+                        crate::links::shown(&self.server),
+                        error.without_url()
+                    ),
                 )
             }
         };
@@ -413,7 +417,10 @@ impl Proxy {
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    return Answer::plain(502, &format!("the server's answer was cut: {error}"))
+                    return Answer::plain(
+                        502,
+                        &format!("the server's answer was cut: {}", error.without_url()),
+                    )
                 }
             }
         }

@@ -532,7 +532,7 @@ impl App {
             UserEvent::Load(path) => {
                 let address = format!("{}{}", local_origin(), path.trim_start_matches('/'));
                 if let Err(error) = self.webview.load_url(&address) {
-                    eprintln!("paapeos-desktop: cannot open {address}: {error}");
+                    eprintln!("paapeos-desktop: cannot open a page of the shell: {error}");
                 }
             }
             UserEvent::Go(destination) => self.go(destination, target),

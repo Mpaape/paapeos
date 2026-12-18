@@ -258,6 +258,18 @@ impl Pace {
     }
 }
 
+/// How an address is told in a message: its origin only, since a path or
+/// a query can carry a secret (a token in a link, a reset code).
+#[must_use]
+pub fn shown(url: &Url) -> String {
+    let origin = url.origin();
+    if origin.is_tuple() {
+        origin.ascii_serialization()
+    } else {
+        format!("a {}: address", url.scheme())
+    }
+}
+
 fn acceptable(text: &str) -> Option<Url> {
     let url = Url::parse(text.trim()).ok()?;
     let fine = matches!(url.scheme(), "http" | "https")

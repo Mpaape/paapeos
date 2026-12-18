@@ -351,3 +351,21 @@ fn windows_and_tabs_open_at_a_bounded_pace() {
     assert!(pace.allow(later));
     assert!(!pace.allow(later));
 }
+
+#[test]
+fn an_address_is_told_by_its_origin_only() {
+    assert_eq!(
+        shown(&url(
+            "https://grafana.homelab.example/d/x?token=secret#part"
+        )),
+        "https://grafana.homelab.example"
+    );
+    assert_eq!(
+        shown(&url("http://127.0.0.1:18081/a?b=c")),
+        "http://127.0.0.1:18081"
+    );
+    assert_eq!(
+        shown(&url("mailto:someone@example.org?subject=x")),
+        "a mailto: address"
+    );
+}

@@ -17,7 +17,10 @@ pub fn open(url: &Url) {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if let Err(error) = command.spawn() {
-        eprintln!("paapeos-desktop: cannot open {url} in the browser: {error}");
+        eprintln!(
+            "paapeos-desktop: cannot open {} in the browser: {error}",
+            paapeos_desktop::links::shown(url)
+        );
     }
 }
 
