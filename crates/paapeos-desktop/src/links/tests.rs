@@ -314,3 +314,23 @@ fn a_service_window_refuses_an_address_it_cannot_read() {
         );
     }
 }
+
+#[test]
+fn a_server_path_with_doubled_slashes_never_breaks_the_rule() {
+    let local = url("paapeos://localhost/");
+    let nothing = Declared::default();
+    let server = url("https://homelab.example/paapeos//");
+    assert_eq!(
+        decide("https://homelab.example/paapeos", &server, &local, &nothing),
+        Destination::Shell("/".into())
+    );
+    assert_eq!(
+        decide(
+            "https://homelab.example/paapeos/shell",
+            &server,
+            &local,
+            &nothing
+        ),
+        Destination::Shell("/shell".into())
+    );
+}

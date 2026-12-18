@@ -163,7 +163,10 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
         } else {
             server.path()
         };
-        let rest = &url.path()[base.len().saturating_sub(1)..];
+        let rest = url
+            .path()
+            .get(base.trim_end_matches('/').len()..)
+            .unwrap_or_default();
         let mut path = if rest.starts_with('/') {
             rest.to_string()
         } else {
