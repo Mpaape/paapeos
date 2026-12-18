@@ -35,7 +35,9 @@ The person holds no token. They get in by a device you let in for them.
 1. On their phone or computer, open paapeOS and choose **Sign in from
    another device**. It shows a short code (`BCDF-GHJK`) and a QR code.
 2. On your device, open the person in **Settings → People**, type the code
-   under **Invite a device**, and send it. Or, on the command line:
+   follow **Invite a device** to the approval page and type the code.
+   Enter your personal token again or sign in freshly with the provider.
+   Or, from the command line using your personal API token:
 
    ```sh
    paapeos people invite ana BCDF-GHJK
@@ -44,12 +46,12 @@ The person holds no token. They get in by a device you let in for them.
 3. Their device signs in as them, with their role. In a browser, it stays
    signed in across restarts when you ticked **remember**.
 
-An operator's device is let in from the approval page instead, where your
-own token is asked again (or a fresh sign-in with the provider): open
+Every admission requires your own proof, whichever role the person holds. Open
 `/device?for=<name>` on your device, or scan their QR code and add
 `&for=<name>` to the address.
 
-Their devices are listed on their page, each with **End**; ending one signs
+The person receives a notice in their notification centre naming the device
+and who admitted it. Their devices are listed on their page, each with **End**; ending one signs
 that device out (`paapeos people sign-out <session>`).
 
 ## Choose what they see
@@ -87,7 +89,8 @@ the mix, and the screen says so.
 - **Remove**: their devices end, a token of the file with their name is
   refused, and they leave every section and account (an account that named
   only them leaves with them). **Settings → History** brings them back, but
-  not their devices.
+  not their devices, program credentials, or grants. A recycled roster name
+  cannot inherit the former person's file token.
 
   ```sh
   paapeos people remove ana
@@ -95,7 +98,8 @@ the mix, and the screen says so.
 
 The server is never left without an operator: removing, or taking the role
 from, the last operator is refused, and so is removing yourself while no
-other operator exists. Make another person an operator first.
+other operator with a live device or file token exists. An operator group
+from the configured provider also gives a way in.
 
 ## Programs
 

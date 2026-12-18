@@ -443,7 +443,7 @@ impl Credentials {
         let mut revoked = 0;
         let mut first = None;
         for record in self.all().await? {
-            if record.owner != owner {
+            if paapeos_core::credentials::holder(&record.owner) != owner {
                 continue;
             }
             match self

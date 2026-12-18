@@ -783,10 +783,11 @@ impl Auth {
         let Ok(roster) = self.roster.read() else {
             return false;
         };
-        if roster.removed(&record.owner) {
+        let owner = paapeos_core::credentials::holder(&record.owner);
+        if roster.removed(owner) {
             return false;
         }
-        match (record.owner_generation, roster.generation(&record.owner)) {
+        match (record.owner_generation, roster.generation(owner)) {
             (Some(then), Some(now)) => then == now,
             (Some(_), None) => false,
             (None, None | Some(0)) => true,
@@ -2520,6 +2521,8 @@ mod tests {
         assert!(!auth.roster().get("phone").unwrap().token);
         let mut new_record = record;
         new_record.owner_generation = Some(7);
+        assert!(auth.still_owned(&new_record));
+        new_record.owner = "phone/program".into();
         assert!(auth.still_owned(&new_record));
     }
 
