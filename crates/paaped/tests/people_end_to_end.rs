@@ -155,27 +155,23 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         let (device_code, user_code) = ask_to_sign_in(&lab).await;
         let (status, waiting) = collect(&lab, &device_code).await;
         assert_eq!(status, 400, "{waiting}");
-        let (status, invited) = act(
-            &lab,
-            "people_invite_device",
-            json!({ "name": "ana", "code": user_code }),
-        )
-        .await;
+        let (status, invited) = admit(&lab, support::OPERATOR_TOKEN, "ana", &user_code).await;
         assert_eq!(status, 200, "{invited}");
         let (status, credential) = collect(&lab, &device_code).await;
         assert_eq!(status, 200, "{credential}");
         assert_eq!(credential["name"], "ana");
         assert_eq!(credential["role"], "member");
         let ana = credential["access_token"].as_str().unwrap().to_string();
-        // No operator device through the catalog: that needs /device.
+        // Letting a device in for someone is no action of the catalog: it
+        // needs the approver's own proof, which an action cannot ask for.
         let (_, code) = ask_to_sign_in(&lab).await;
         let (status, refused) = act(
             &lab,
             "people_invite_device",
-            json!({ "name": "operator", "code": code }),
+            json!({ "name": "ana", "code": code }),
         )
         .await;
-        assert_eq!(status, 403, "{refused}");
+        assert_eq!(status, 404, "{refused}");
 
         // ---- She sees only what she was given.
         let (status, sections) = get_as(&lab, "api/v1/sections", &ana).await;
@@ -305,19 +301,100 @@ async fn press(lab: &Lab, cookie: &str, csrf: &str, command: &Value) -> u16 {
         .as_u16()
 }
 
+/// Lets the device waiting with `code` in for `name`, with the personal
+/// token `token` as the approver's proof: its status and body.
+async fn admit(lab: &Lab, token: &str, name: &str, code: &str) -> (u16, String) {
+    call(
+        lab,
+        reqwest::Method::POST,
+        "api/v1/device/approve",
+        token,
+        Some(json!({ "code": code, "person": name })),
+    )
+    .await
+}
+
 /// Lets a device in for `name` and returns the credential it collects.
 async fn device_of(lab: &Lab, name: &str) -> String {
     let (device_code, user_code) = ask_to_sign_in(lab).await;
-    let (status, invited) = act(
-        lab,
-        "people_invite_device",
-        json!({ "name": name, "code": user_code }),
-    )
-    .await;
+    let (status, invited) = admit(lab, support::OPERATOR_TOKEN, name, &user_code).await;
     assert_eq!(status, 200, "{invited}");
     let (status, credential) = collect(lab, &device_code).await;
     assert_eq!(status, 200, "{credential}");
     credential["access_token"].as_str().unwrap().to_string()
+}
+
+/// An MCP call with `token`: its status and body.
+async fn mcp(lab: &Lab, token: &str, method: &str, params: Value) -> (u16, String) {
+    call(
+        lab,
+        reqwest::Method::POST,
+        "mcp",
+        token,
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_never_lets_a_device_in_as_someone_else() {
+    let lab = Lab::start("people-programs").await;
+    let v = version(&lab).await;
+    let (status, added) = act(
+        &lab,
+        "people_add",
+        json!({ "name": "ana", "role": "member", "version": v }),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+    // An agent with the role of an operator, named by nobody's settings.
+    let (status, issued) = call(
+        &lab,
+        reqwest::Method::POST,
+        "api/v1/credentials",
+        support::OPERATOR_TOKEN,
+        Some(json!({ "name": "helper", "kind": "agent", "role": "operator" })),
+    )
+    .await;
+    assert_eq!(status, 201, "{issued}");
+    let agent = serde_json::from_str::<Value>(&issued).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (device_code, user_code) = ask_to_sign_in(&lab).await;
+    // Not through the catalog, the API or MCP...
+    let (status, body) = act_as(
+        &lab,
+        "people_invite_device",
+        &agent,
+        json!({ "name": "ana", "code": user_code }),
+        false,
+    )
+    .await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = admit(&lab, &agent, "ana", &user_code).await;
+    assert_eq!(status, 403, "{body}");
+    let (_, tools) = mcp(&lab, &agent, "tools/list", json!({})).await;
+    assert!(!tools.contains("people_invite_device"), "{tools}");
+    let (_, called) = mcp(
+        &lab,
+        &agent,
+        "tools/call",
+        json!({ "name": "people_invite_device", "arguments": { "name": "ana", "code": user_code } }),
+    )
+    .await;
+    assert!(
+        called.contains("error") || called.contains("isError"),
+        "{called}"
+    );
+    // ...so the device still waits, and collects nothing.
+    let (status, waiting) = collect(&lab, &device_code).await;
+    assert_eq!(status, 400, "{waiting}");
+    assert_eq!(waiting["error"], "authorization_pending", "{waiting}");
+    // Nor does a viewer's personal token.
+    let (status, body) = admit(&lab, support::VIEWER_TOKEN, "ana", &user_code).await;
+    assert_eq!(status, 403, "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -374,10 +451,6 @@ async fn a_member_reads_and_changes_nobody_and_a_screen_s_form_needs_its_token()
             "people_link",
             json!({ "name": "ana", "service": "files", "as": "owner", "version": v }),
         ),
-        (
-            "people_invite_device",
-            json!({ "name": "bea", "code": "BCDF-GHJK" }),
-        ),
         ("people_end_session", json!({ "id": "s" })),
         ("people_revoke_credential", json!({ "id": "c" })),
     ];
@@ -398,6 +471,10 @@ async fn a_member_reads_and_changes_nobody_and_a_screen_s_form_needs_its_token()
         }
     }
     assert_eq!(version(&lab).await, v, "nothing was saved");
+    // Nor does her device let one in as bea.
+    let (_, code) = ask_to_sign_in(&lab).await;
+    let (status, body) = admit(&lab, &ana, "bea", &code).await;
+    assert_eq!(status, 403, "{body}");
     let (status, _) = get_as(&lab, "api/v1/sections", &bea).await;
     assert_eq!(status, 200, "bea's device still works");
 

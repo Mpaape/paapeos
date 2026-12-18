@@ -1275,7 +1275,10 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
 
 /// What a waiting device is, as `paapeos devices approve` shows it before
 /// asking: its code, kind, name, address and when it asked.
-fn describe_asking(asking: &paapeos_core::session::DeviceAsking, ctx: &Ctx<'_>) -> String {
+pub(crate) fn describe_asking(
+    asking: &paapeos_core::session::DeviceAsking,
+    ctx: &Ctx<'_>,
+) -> String {
     let unknown = ctx.t("cli.devices.unknown");
     let or_unknown = |text: &str| {
         if text.trim().is_empty() {

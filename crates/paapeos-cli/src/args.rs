@@ -1418,8 +1418,8 @@ pub enum PeopleCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Let in the device that shows CODE for a person (a member or a
-    /// viewer; an operator's device is let in from /device?for=NAME).
+    /// Let in the device that shows CODE for a person, with your own
+    /// personal token as proof: it signs in as them, with their role.
     Invite {
         /// Their name.
         name: String,
@@ -1428,6 +1428,9 @@ pub enum PeopleCommand {
         /// Keep a browser signed in across restarts.
         #[arg(long)]
         remember: bool,
+        /// Do not show what asks and ask before letting it in.
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
     /// Sign one of a person's devices out, by its session id
     /// (`paapeos people show NAME --json` lists them).

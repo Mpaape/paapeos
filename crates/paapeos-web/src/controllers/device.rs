@@ -387,10 +387,15 @@ pub(crate) struct Approval {
     #[serde(default)]
     remember: bool,
     name: Option<String>,
+    /// A person of the roster to let the device in for (ADR 43): it then
+    /// signs in as them, with their role, and `role` and `name` are not
+    /// read.
+    person: Option<String>,
 }
 
 /// `POST /api/v1/device/approve`: a person approves a waiting device with
-/// their personal token; where they approved from is their address.
+/// their personal token; where they approved from is their address. With
+/// `person`, an operator lets it in for that person of the roster.
 pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -> Response {
     let (from, _) = origin_of(&state, &request);
     let Some(token) = crate::bearer_token(request.headers()) else {
@@ -399,18 +404,28 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
     let Ok(Json(form)) = Json::<Approval>::from_request(request, &state).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match state
-        .auth
-        .approve_with_token(
-            &token,
-            &from,
-            &form.code,
-            form.role,
-            form.remember,
-            form.name.as_deref(),
-        )
-        .await
-    {
+    let decided = match form.person.as_deref().map(str::trim) {
+        Some(person) if !person.is_empty() => {
+            state
+                .auth
+                .admit_with_token(&token, &from, person, &form.code, form.remember)
+                .await
+        }
+        _ => {
+            state
+                .auth
+                .approve_with_token(
+                    &token,
+                    &from,
+                    &form.code,
+                    form.role,
+                    form.remember,
+                    form.name.as_deref(),
+                )
+                .await
+        }
+    };
+    match decided {
         Ok(()) => Json(serde_json::json!({"approved":true})).into_response(),
         Err(error) => refusal_of(&error),
     }

@@ -1588,17 +1588,20 @@ impl Auth {
     }
 
     /// Lets in the device waiting with `code` for the person `name`, for
-    /// `by`, from Settings, the terminal or MCP (ADR 43). No session stands
-    /// behind it and no token is typed again, so only a device for a
-    /// member or a viewer is let in this way; an operator's is let in from
-    /// `/device`.
-    pub(crate) async fn admit_device(
+    /// the operator whose personal API token is `bearer`, calling from
+    /// `from` (ADR 43): the terminal's `paapeos people invite`. The token
+    /// itself is the approver's proof; a session's cookie, a program's
+    /// credential or an agent's never is, so neither lets a device in as
+    /// someone else.
+    pub(crate) async fn admit_with_token(
         &self,
-        by: &Principal,
+        bearer: &str,
+        from: &str,
         name: &str,
         code: &str,
         remember: bool,
     ) -> Result<(), DeviceLoginError> {
+        let approver = self.token_approver(bearer, from)?;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         if self.sessions.is_none() {
             return Err(DeviceLoginError::Unavailable);
@@ -1608,18 +1611,6 @@ impl Auth {
                 "\"{name}\" is not a person of this house"
             )))
         })?;
-        if role.may_act() {
-            return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
-                "\"{name}\" is an operator: let their device in from /device?for={name}, where your own proof is asked again"
-            ))));
-        }
-        let approver = Approver {
-            session: None,
-            principal: by.clone(),
-            origin: String::new(),
-            origin_role: by.role,
-            device: "Settings".to_string(),
-        };
         let person = Principal {
             name: name.to_string(),
             role,
@@ -1965,21 +1956,6 @@ impl paapeos_app::people::Directory for Auth {
         Auth::revoke_credential(self, by, id)
             .await
             .map_err(|error| error.to_string())
-    }
-
-    async fn invite_device(
-        &self,
-        by: &Principal,
-        person: &str,
-        code: &str,
-        remember: bool,
-    ) -> Result<bool, String> {
-        match Auth::admit_device(self, by, person, code, remember).await {
-            Ok(()) => Ok(true),
-            Err(DeviceLoginError::Refused(DeviceError::NotFound)) => Ok(false),
-            Err(DeviceLoginError::Refused(DeviceError::NotAllowed(why))) => Err(why),
-            Err(error) => Err(error.to_string()),
-        }
     }
 }
 

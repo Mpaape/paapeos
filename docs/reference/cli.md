@@ -293,7 +293,7 @@ paapeos people                                     # name, role, devices, origin
 paapeos people show ana                            # what ana sees, her devices, her accounts
 paapeos people add ana --role member --display "Ana" --test
 paapeos people add ana --role member --display "Ana"
-paapeos people invite ana BCDF-GHJK                # the code ana's new device shows
+paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)
 paapeos people link ana photos-ana --as owner      # theirs alone; --as reader shares it; --unlink
 paapeos people rename ana "Ana Souza"
@@ -303,9 +303,11 @@ paapeos people remove ana                          # asks first; --yes skips it
 paapeos people programs                            # list; programs new NAME, programs revoke ID
 ```
 
-- `invite` lets in a member's or a viewer's device. An operator's device is
-  let in from `/device?for=NAME` in a browser, where your own token (or a
-  fresh sign-in with the provider) is asked again.
+- `invite` shows what asks with that code and asks before letting it in;
+  it needs your own personal token (an operator's), which is the proof,
+  and calls `POST /api/v1/device/approve` with `person`. In a browser it is
+  `/device?for=NAME`, where your own token (or a fresh sign-in with the
+  provider) is asked again. The person is told.
 - `remove` and `role` are refused when they would leave the server without
   an operator, or take away your own role while no other operator exists.
 

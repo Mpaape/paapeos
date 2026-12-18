@@ -872,7 +872,7 @@ impl Service {
                 Ok(done(json!({ "marked": marked })))
             }
             id if is_settings(id) => self.run_settings_call(actor, id, &arguments).await,
-            PEOPLE_END_SESSION | PEOPLE_REVOKE | PEOPLE_INVITE => {
+            PEOPLE_END_SESSION | PEOPLE_REVOKE => {
                 self.run_people(actor, &spec.id, &arguments).await
             }
             other => Err(ErrorBody::new(

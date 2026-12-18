@@ -5,8 +5,7 @@
 
 use super::{asking, button, call, header, open, screen, test_or_save, text_field, Basis, Texts};
 use crate::actions::catalog::{
-    PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_INVITE, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE,
-    PEOPLE_SET,
+    PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE, PEOPLE_SET,
 };
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::credentials::{holder, CredentialRecord};
@@ -275,28 +274,16 @@ pub fn person(
             .collect(),
     });
     if tx.caller.is_some_and(|c| c.role.may_act()) {
-        if person.role.may_act() {
-            blocks.push(Block::Notice {
-                title: tx.t("settings.invite"),
-                tone: Tone::NotConfigured,
-                text: tx.t("settings.invite_operator"),
-                detail: None,
-                code: Some(format!("/device?for={}", person.name)),
-            });
-        } else {
-            blocks.push(Block::Form {
-                title: tx.t("settings.invite"),
-                note: Some(tx.t("settings.invite_note")),
-                command: Command::call(PEOPLE_INVITE, json!({ "name": person.name })),
-                fields: vec![Field {
-                    required: true,
-                    hint: Some("BCDF-GHJK".into()),
-                    ..Field::new("code", tx.t("settings.code"), FieldKind::Text)
-                }],
-                submit: tx.t("settings.invite"),
-                error: None,
-            });
-        }
+        // Letting a device in for someone asks for the approver's own proof
+        // again (ADR 43), which only the approval page asks for: a copy of
+        // a session's cookie alone never lets a device in as someone else.
+        blocks.push(Block::Notice {
+            title: tx.t("settings.invite"),
+            tone: Tone::NotConfigured,
+            text: tx.t("settings.invite_note"),
+            detail: None,
+            code: Some(format!("/device?for={}", person.name)),
+        });
     }
     blocks.push(accounts(tx, person, services, may, version, tx.adapters));
     if may {
@@ -597,8 +584,8 @@ person = "ana"
         for wanted in [
             PEOPLE_SET,
             PEOPLE_REMOVE,
-            PEOPLE_INVITE,
             PEOPLE_LINK,
+            "/device?for=ana",
             "money",
         ] {
             assert!(text.contains(wanted), "{wanted}: {text}");
@@ -633,7 +620,7 @@ person = "ana"
         let text = json(&with(Role::Viewer, |tx| {
             person(tx, &basis, &data, ana, &[])
         }));
-        for refused in [PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_INVITE, PEOPLE_LINK] {
+        for refused in [PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK, "/device?for="] {
             assert!(!text.contains(refused), "{refused}");
         }
     }
@@ -661,6 +648,5 @@ person = "ana"
             person(tx, &basis, &data, ops, &[])
         }));
         assert!(text.contains("/device?for=ops"), "{text}");
-        assert!(!text.contains(PEOPLE_INVITE));
     }
 }

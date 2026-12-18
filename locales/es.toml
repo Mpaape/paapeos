@@ -774,6 +774,8 @@
 "cli.sessions.memory" = "El servidor guarda las sesiones en memoria: terminan cuando se reinicia."
 "cli.devices.invited" = "Invitación {id}. Abre el enlace una vez, en {seconds} segundos, en el nuevo dispositivo, y pulsa su botón; abrirlo solo no gasta nada. Su secreto va después del #: mantén el enlace y el código QR en secreto."
 "cli.devices.approved" = "Dispositivo aprobado."
+"cli.people.confirm_invite" = "¿Dejar entrar este dispositivo como {name}? Entra como esa persona, con su rol. Solo si lo tienes en la mano. [s/N] "
+"cli.people.invited" = "Dispositivo admitido como {name}; se le avisa."
 "cli.devices.asking" = "{code} pide entrar\n  qué: {kind}, {device}\n  desde: {from}\n  cuándo: {when}"
 "cli.devices.kind_browser" = "un navegador"
 "cli.devices.kind_program" = "un programa"

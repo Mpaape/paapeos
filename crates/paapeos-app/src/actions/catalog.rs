@@ -107,8 +107,6 @@ pub const PEOPLE_SET: &str = "people_set";
 pub const PEOPLE_REMOVE: &str = "people_remove";
 /// Link a person to an account of a service, or unlink them.
 pub const PEOPLE_LINK: &str = "people_link";
-/// Let a device in for a person (ADR 43).
-pub const PEOPLE_INVITE: &str = "people_invite_device";
 /// The people actions that are changes of settings: checked, dry-run,
 /// audited and undone as every other (ADR 43).
 pub const PEOPLE_SETTINGS: [&str; 4] = [PEOPLE_ADD, PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK];
@@ -364,7 +362,7 @@ fn settings() -> Vec<ActionSpec> {
                 optional_text("display", 64, "The name people read"),
                 version(),
             ],
-            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a person to the house. They hold no token: a device is let in for them with people_invite_device.")
+            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a person to the house. They hold no token: a device is let in for them from /device?for=<name>, with the approver's own proof.")
         }
         .spec(),
         Native {
@@ -402,16 +400,6 @@ fn settings() -> Vec<ActionSpec> {
                 version(),
             ],
             ..Native::operator(PEOPLE_LINK, "Link a person to an account", "Link a person to their own folders, photos or inbox, or to one shared with them, or unlink them.")
-        }
-        .spec(),
-        Native {
-            confirm: Some("Let this device in as {name}? It signs in as them, with their role."),
-            params: vec![
-                person(),
-                text("code", 16, "The short code the new device shows, such as BCDF-GHJK"),
-                ActionParam::new("remember", ParamKind::Boolean, "Whether a browser stays signed in across restarts").optional(),
-            ],
-            ..Native::operator(PEOPLE_INVITE, "Invite a device", "Let in a device for a person, with their role: the device shows a short code and signs in as them. A device of an operator is let in from /device?for=<name>, where your proof is asked again.")
         }
         .spec(),
         Native {

@@ -101,13 +101,8 @@ pub(crate) async fn run(
             name,
             code,
             remember,
-        } => (
-            "people_invite_device",
-            object(json!({ "name": name, "code": code, "remember": remember })),
-            // Letting a device in is asked once, here: the command says it.
-            RunOptions { yes: true, ..plain },
-            false,
-        ),
+            yes,
+        } => return invite(client, name, code, *remember, *yes, ctx).await,
         PeopleCommand::SignOut { session, yes } => (
             "people_end_session",
             object(json!({ "id": session })),
@@ -121,6 +116,38 @@ pub(crate) async fn run(
     }
     let json = Value::Object(arguments).to_string();
     call(client, id, &[], Some(&json), &options, ctx).await
+}
+
+/// Lets the device that shows `code` in for `name`, with the caller's own
+/// token as proof (ADR 43), after showing what asks unless `yes`.
+async fn invite(
+    client: &Client,
+    name: &str,
+    code: &str,
+    remember: bool,
+    yes: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    use std::io::IsTerminal;
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(CliError::Usage(ctx.t("cli.devices.needs_tty")));
+        }
+        let asking = client.lookup_device(code).await?;
+        eprintln!("{}", crate::commands::describe_asking(&asking, ctx));
+        let question = ctx
+            .texts
+            .fill("cli.people.confirm_invite", &[("name", name)]);
+        if !crate::commands::confirm(&question)? {
+            return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+        }
+    }
+    let reply = client.admit_device(code, name, remember).await?;
+    if ctx.json {
+        return ctx.json_value(&reply);
+    }
+    let text = ctx.texts.fill("cli.people.invited", &[("name", name)]);
+    ctx.lines(&[render::Line::of(text, render::Role::Good)])
 }
 
 /// The People screen, or one person's.

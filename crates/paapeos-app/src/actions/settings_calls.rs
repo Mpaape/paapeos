@@ -15,9 +15,9 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 use super::catalog::{
-    PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_INVITE, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET,
-    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
-    SETTINGS_RESTORE, SETTINGS_SERVICE,
+    PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET, SETTINGS_DISABLE,
+    SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE,
+    SETTINGS_SERVICE,
 };
 
 /// The envelope of a refusal of the settings use cases.
@@ -296,30 +296,6 @@ impl Service {
             .unwrap_or_default()
             .to_string();
         let unavailable = |error: String| ErrorBody::new(ErrorKind::Unavailable, error);
-        if id == PEOPLE_INVITE {
-            let code = arguments
-                .get("code")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let remember = arguments
-                .get("remember")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let person = arguments
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            return match people.invite_device(actor, person, code, remember).await {
-                Ok(true) => Ok(done(json!({ "done": true, "person": person }))),
-                Ok(false) => Err(ErrorBody::new(
-                    ErrorKind::NotFound,
-                    "no device waits with this code: it shows a new one after ten minutes",
-                )
-                .needs("code")
-                .into()),
-                Err(why) => Err(ErrorBody::new(ErrorKind::Forbidden, why).into()),
-            };
-        }
         let ended = if id == PEOPLE_END_SESSION {
             people
                 .end_session(actor, &target)
