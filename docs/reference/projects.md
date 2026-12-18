@@ -27,16 +27,18 @@ A project's id is `service/owner/name`, such as `hub/example/site`.
 
 | Thing | From the host | Kept |
 |---|---|---|
-| Milestones | title, state, open and closed issue counts, due date, address | all, open and closed |
+| Milestones | title, state, due date, address | the open ones. The host's own issue counters are not used |
+| Done issues of a milestone | its closed issues | a count: issues only, without those closed as not planned or as a duplicate. Read for the current milestone and, with a token (always on Forgejo), the next two |
 | Issues | number, title, state, labels, milestone, address | the open ones; pull requests are not issues |
-| Pull requests | number, title, draft, branch, description, newest commit | the open ones; the description is only searched for closing words |
+| Pull requests | number, title, draft, branch, description, newest commit | the open ones; of the description only the issues it says it closes |
 | Checks | every check run and commit status of a pull request's newest commit | one state per pull request |
-| Branches | name | all but the default branch |
+| Branches | name | all |
 | Releases | tag, name, date, pre-release, address | the five newest published ones; drafts are left out |
 
-Titles, labels, names and descriptions are text from the host: untrusted
-everywhere, drawn as text and never as markup. An address is kept only when
-it is `http` or `https`.
+Titles, labels and names are text from the host: untrusted everywhere,
+drawn as text and never as markup. An address is kept only when it is
+`http` or `https`. Everything else a host sends with an item (users,
+descriptions, the repository itself) is dropped as the answer is read.
 
 ## Rules
 
@@ -57,8 +59,11 @@ A pull request **closes** an issue when its description has `close`,
 `resolved`, in any case, then an optional `:`, then `#N`. A mention
 (`see #12`) and another repository's issue (`fixes owner/name#3`) are not
 links. A branch **names** an issue when a part of its name between `/`
-starts with the number (`12-title`, `feat/12_title`) or says `issue-12`,
-`issues-12` or `gh-12`.
+is the number followed by a word of the issue's title, as a code host
+names the branch it makes for an issue (`12-dark-mode` or
+`feat/12_dark_mode` for "Dark mode"), or says the number outright:
+`issue-12`, `issues-12`, `gh-12`, or `issue/12-anything`. A number alone
+is not a link: `release/12-0` and `12-roadmap` name no issue.
 
 **Checks of a pull request** (`checks`):
 
@@ -73,51 +78,83 @@ starts with the number (`12-title`, `feat/12_title`) or says `issue-12`,
 On GitHub both check runs and commit statuses are read and joined by the
 same order.
 
-**Roadmap.** Open milestones first: the one due first, then, among those
+**Roadmap.** The open milestones: the one due first, then, among those
 without a date, the lowest title read as a version (`0.9` before `0.12`, a
-leading `v` ignored). Then closed ones, highest version first. The first
-open one is the **current** milestone. Progress is `closed` out of
-`open + closed` as the host counts them; a milestone without both counts
-has no progress.
+leading `v` ignored). The first one is the **current** milestone.
+
+**Progress of a milestone.** `done` out of `done + open`, issues only.
+`open` is how many issues of the project's own list of open issues carry
+the milestone, so the number agrees with the lists beside it. `done` is
+the milestone's closed issues, without those closed as "not planned" or as
+a duplicate (Forgejo and Gitea have no such reason: every closed issue is
+done). The host's own `open_issues` and `closed_issues` of a milestone are
+never used: they count pull requests too. A milestone whose done issues
+were not read (`done` is `null`), or a project whose open issues were cut
+(`open` is `null`), has no progress.
 
 **Waiting for the owner.** An open issue with the decision label.
 
 **Partial and stale.** `partial` lists which of `milestones`, `issues`,
-`pulls`, `branches` were cut by a page limit. `stale` is set, with the
-reason, when the answer is an older reading; `read_at` is when it was read,
-in seconds since 1970.
+`pulls`, `branches` were cut by a page limit, and `decisions` when even
+the issues with the decision label were not all read. `stale` is set, with
+the reason, when the answer is an older reading because the host could not
+be asked; `read_at` is when it was read, in seconds since 1970. On the
+screens, a count that a cut list may make short is "at least", a line says
+"read in part" and "as read at" with the time, and the state is never
+"all good".
 
 ## Limits
 
 | | `github` | `forgejo` |
 |---|---|---|
 | Page size | 100 | 50 |
-| Milestones | 2 pages (200) | 4 pages (200) |
+| Open milestones | 2 pages (200), due first | 4 pages (200) |
+| Milestones whose done issues are counted | 3 with a token, 1 without; 2 pages (200) of closed issues each | 3, by the list's length |
 | Open issues | 3 pages (300, pull requests included) | 6 pages (300) |
 | Open pull requests | 1 page (100) | 2 pages (100) |
 | Branches | 3 pages (300) | 6 pages (300) |
-| Pull requests whose checks are read | 10 with a token, 3 without, most recently updated first | 10 |
-| A reading is served again for | 2 minutes with a token, 20 without | 2 minutes |
+| Pull requests whose checks are read | 10 with a token, 2 without, most recently updated first | 10 |
+| Issues with the decision label, when the open issues were cut | 3 pages (300) | 3 pages (150) for each way the repository writes the label |
+| A reading is kept for | 2 minutes with a token; without, 12 minutes for each repository of the service, 20 at least | 2 minutes |
+| First wait after a failed reading | 1 minute with a token, 10 without | 1 minute |
+| Requests to the host at the same time | 4 | 4 |
 | One whole reading | 45 seconds | 45 seconds |
 | One answer | 4 MiB | 4 MiB |
 
-When the open issues are cut, the ones with the decision label are asked on
-their own (one more page), so what waits for the owner is still complete up
-to 100 issues.
+When the open issues are cut, the ones with the decision label are asked
+for on their own, so what waits for the owner is not hidden by a long
+backlog. GitHub compares a label's name without regard to case. Forgejo and
+Gitea compare it exactly, so the repository's labels are listed first and
+the label is asked for in every case the repository writes it, and as
+configured too (for a label of the organisation). A label with a comma is
+refused in the configuration.
 
-- **Waiting.** A screen waits for a reading at most `[http]
-  timeout_seconds`. The reading goes on in a task of its own and is kept:
-  the next visit shows it.
-- **`ETag`.** Every answer that carries one is kept in memory (at most 512)
-  and asked again with `If-None-Match`; a `304` is served from memory.
+- **Waiting.** Only the first reading of a repository is waited for, at
+  most `[http] timeout_seconds`; it goes on in a task of its own and is
+  kept, so the next visit shows it. After that a reading that is due is
+  served as it is and read again behind.
+- **Without a token on GitHub.** A reading costs ten requests when each
+  list fits one page, of the sixty an hour GitHub allows an address, and an
+  unchanged answer counts too. Keeping a reading twelve minutes for each
+  repository of the service keeps all of them at about fifty an hour.
+- **A page too long.** An answer is read up to 4 MiB. A page of a list
+  longer than that is asked for again from the start of the list in pages
+  a quarter of the size, down to five items.
+- **`ETag`.** Every answer is cut down to the fields that are read. Those
+  that carry an `ETag` are kept in memory, at most 4 MiB in all and 512 KiB
+  each, the oldest leaving first, and asked again with `If-None-Match`; a
+  `304` is served from memory.
 - **Rate limits.** On `429`, or `403` with `Retry-After` or
   `X-RateLimit-Remaining: 0`, the host is not asked again until the time it
   gives (`Retry-After`, or `X-RateLimit-Reset`; ten minutes when it gives
   none, at most six hours). The same when a successful answer says no
   request is left. Meanwhile the last reading is served with `stale`; with
   no reading yet, the project fails with that reason.
-- **Failures.** A reading that failed is not tried again for 30 seconds.
-  One project failing does not hide the others.
+- **Failures.** A reading that failed is tried again after its first wait
+  (above), doubled for each failure in a row, at most an hour; a reading
+  that works starts it over. A repository that is not there costs a few
+  requests an hour, not a few a minute. One project failing does not hide
+  the others, and an error about the token file never says where it is.
 - A next page is always asked at the service's own address, by page number;
   an address in a `Link` header is never followed.
 
@@ -154,10 +191,9 @@ An installed app granted `projects` reads the same view.
         "data": {
           "repository": "example/site",
           "url": "https://github.com/example/site",
-          "description": "The site of the example project",
           "roadmap": [
             { "title": "0.12", "url": "https://github.com/example/site/milestone/3",
-              "state": "open", "open": 5, "closed": 3, "due": "2027-01-15T08:00:00Z" }
+              "state": "open", "open": 3, "done": 3, "due": "2027-01-15T08:00:00Z" }
           ],
           "tasks": [
             { "number": 21, "title": "Which licence for the artwork?",

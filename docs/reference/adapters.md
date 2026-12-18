@@ -202,12 +202,12 @@ Forgejo or Gitea. The token needs read access only.
 | Reads | `GET /api/v1/repos/search?limit=50&page=N&sort=updated&order=desc`, until `X-Total-Count` is reached, at most 20 pages (1000 repositories) |
 | `repositories` | Optional. A list of `owner/name`: each is also read as a project ([ADR 37](../adr/0037-projects.md), [reference](projects.md)). Without it the service only lists repositories. |
 | `decision_label` | The label that marks an issue as waiting for the owner; `needs-decision` when absent. Needs `repositories`. |
-| Projects read | Under `/api/v1/repos/{owner}/{name}`: the repository itself, `/milestones?state=all`, `/issues?state=open&type=issues`, `/pulls?state=open&sort=recentupdate`, `/branches`, `/releases`, and `/commits/{sha}/status` for the ten most recently updated pull requests. Lists are paged with `limit=50` up to the limits of the [projects reference](projects.md#limits). A status of `warning` is read as not known. |
+| Projects read | Under `/api/v1/repos/{owner}/{name}`: `/milestones?state=open`, `/issues?state=open&type=issues`, `/pulls?state=open&sort=recentupdate`, `/branches`, `/releases`; `/issues?state=closed&type=issues&milestones={title}&limit=1` for the first three milestones (what is done is the list's length, `X-Total-Count`); `/commits/{sha}/status` for the ten most recently updated pull requests; and, when the open issues are cut, `/labels` and `/issues?...&labels={name}`. Lists are paged with `limit=50` up to the limits of the [projects reference](projects.md#limits). A status of `warning` is read as not known. |
 | Writes | Nothing |
 
 ## github
 
-Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (version `2022-11-28`): the repositories `repositories` names, each read as a project ([ADR 37](../adr/0037-projects.md), [reference](projects.md), [how to](../how-to/follow-your-projects.md)). A public repository needs no token. Without one GitHub allows 60 requests an hour for an address, so a reading is kept for twenty minutes instead of two.
+Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (version `2022-11-28`): the repositories `repositories` names, each read as a project ([ADR 37](../adr/0037-projects.md), [reference](projects.md), [how to](../how-to/follow-your-projects.md)). A public repository needs no token. Without one GitHub allows 60 requests an hour for an address, so a reading is kept twelve minutes for each repository of the service (twenty at least) instead of two.
 
 | | |
 |---|---|
@@ -215,8 +215,8 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | `token_file` | Optional. A fine-grained personal access token with read-only access to Metadata, Issues, Pull requests, Contents, Commit statuses and Checks, sent as `Authorization: Bearer`. |
 | `repositories` | **Required.** A list of `owner/name`, from 1 to 20. |
 | `decision_label` | The label that marks an issue as waiting for the owner; `needs-decision` when absent. |
-| Reads | Under `/repos/{owner}/{name}`: the repository itself, `/milestones?state=all`, `/issues?state=open` (pull requests in it are left out), `/pulls?state=open&sort=updated&direction=desc`, `/branches`, `/releases`, and, for the most recently updated pull requests (ten with a token, three without), `/commits/{sha}/check-runs` and `/commits/{sha}/status`. Lists are paged with `per_page=100` up to the limits of the [projects reference](projects.md#limits). |
-| Caching | Every answer with an `ETag` is asked again with `If-None-Match`. On a rate limit (`429`, or `403` with `X-RateLimit-Remaining: 0` or `Retry-After`) GitHub is not asked again until the time it gives, and the last reading is shown as older. |
+| Reads | Under `/repos/{owner}/{name}`: `/milestones?state=open&sort=due_on&direction=asc`, `/issues?state=open` (pull requests in it are left out), `/pulls?state=open&sort=updated&direction=desc`, `/branches`, `/releases`; `/issues?milestone={number}&state=closed` for the current milestone and, with a token, the next two (what is done is its issues not closed as `not_planned` or `duplicate`); and, for the most recently updated pull requests (ten with a token, two without), `/commits/{sha}/check-runs` and `/commits/{sha}/status`. The repository itself is not asked for. Lists are paged with `per_page=100` up to the limits of the [projects reference](projects.md#limits). |
+| Caching | Every answer with an `ETag` is asked again with `If-None-Match`. On a rate limit (`429`, or `403` with `X-RateLimit-Remaining: 0` or `Retry-After`) GitHub is not asked again until the time it gives, and the last reading is shown as older. A reading that fails is tried again after one minute (ten without a token), doubled for each failure in a row up to an hour. At most four requests at a time. |
 | Writes | Nothing |
 
 ## plex
