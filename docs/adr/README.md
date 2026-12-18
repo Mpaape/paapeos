@@ -47,7 +47,6 @@ a new status.
 | [38](0038-television-client-on-tizen.md) | The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television | 2026-12-17 | Proposed |
 | [39](0039-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
 | [40](0040-device-enrolment.md) | A single-use invitation for the first device | 2026-12-18 | Proposed |
-| [41](0041-android-client-in-rust.md) | The Android client in Rust: egui/eframe, drawn from the blocks, one crate | 2026-12-18 | Proposed |
 
 ## Writing a new record
 
