@@ -27,37 +27,81 @@ pub const SHELL_WEBVIEW: &str = "shell";
 pub enum Refusal {
     /// It came from another web view than the shell's (a service's window).
     NotTheShell,
+    /// It is not addressed to the local origin itself (on Windows the
+    /// engine hands the program every `http://paapeos.*` host).
+    NotTheLocalOrigin,
     /// Its `Origin` or `Referer` is not the local origin.
     ForeignOrigin,
+    /// A request that may change something (not `GET` or `HEAD`) without
+    /// an `Origin` naming the local origin.
+    NoOrigin,
 }
 
 /// Whether a request to the local origin may be forwarded with the
-/// device's credential: only from the shell's own web view, and only when
-/// neither its `Origin` nor its `Referer`, when present, names another
-/// origin than the local one.
+/// device's credential: only from the shell's own web view, only when it is
+/// addressed to the local origin exactly (`address` is the request's full
+/// address), only when neither its `Origin` nor its `Referer`, when
+/// present, names another origin, and, for any method but `GET` and
+/// `HEAD`, only with an `Origin` that names the local origin.
 ///
 /// # Errors
 ///
 /// The [`Refusal`]; the program answers it with `403`.
-pub fn admit(webview: &str, headers: &[(String, String)], local: &Url) -> Result<(), Refusal> {
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_client::Url;
+/// use paapeos_desktop::proxy::{admit, Refusal, SHELL_WEBVIEW};
+///
+/// let local = Url::parse("http://paapeos.localhost/")?;
+/// let page = [("Origin".to_string(), "http://paapeos.localhost".to_string())];
+/// let here = "http://paapeos.localhost/api/v1/prefs";
+/// assert_eq!(admit(SHELL_WEBVIEW, "POST", here, &page, &local), Ok(()));
+/// assert_eq!(admit(SHELL_WEBVIEW, "POST", here, &[], &local), Err(Refusal::NoOrigin));
+/// let elsewhere = "http://paapeos.example.org/api/v1/prefs";
+/// assert_eq!(
+///     admit(SHELL_WEBVIEW, "GET", elsewhere, &[], &local),
+///     Err(Refusal::NotTheLocalOrigin),
+/// );
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn admit(
+    webview: &str,
+    method: &str,
+    address: &str,
+    headers: &[(String, String)],
+    local: &Url,
+) -> Result<(), Refusal> {
     if webview != SHELL_WEBVIEW {
         return Err(Refusal::NotTheShell);
     }
+    if !Url::parse(address.trim()).is_ok_and(|url| same_origin(&url, local)) {
+        return Err(Refusal::NotTheLocalOrigin);
+    }
+    let mut origin = false;
     for (name, value) in headers {
         let name = name.to_ascii_lowercase();
         if name != "origin" && name != "referer" {
             continue;
         }
-        let same = Url::parse(value.trim()).is_ok_and(|url| {
-            url.scheme() == local.scheme()
-                && url.host_str() == local.host_str()
-                && url.port_or_known_default() == local.port_or_known_default()
-        });
-        if !same {
+        if !Url::parse(value.trim()).is_ok_and(|url| same_origin(&url, local)) {
             return Err(Refusal::ForeignOrigin);
         }
+        origin |= name == "origin";
+    }
+    let reads = method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD");
+    if !reads && !origin {
+        return Err(Refusal::NoOrigin);
     }
     Ok(())
+}
+
+/// Same scheme, host (as the engine compares it, case aside) and port.
+fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str().map(str::to_ascii_lowercase) == b.host_str().map(str::to_ascii_lowercase)
+        && a.port_or_known_default() == b.port_or_known_default()
 }
 
 /// The headers of a page's request that are forwarded to the server.

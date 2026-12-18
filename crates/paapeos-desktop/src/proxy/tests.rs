@@ -106,15 +106,17 @@ fn cookies_never_reach_the_webview_and_redirects_stay_local() {
     );
 }
 
+const HERE: &str = "paapeos://localhost/api/v1/whoami";
+
 #[test]
 fn only_the_shells_own_web_view_reaches_the_server() {
     let local = url("paapeos://localhost/");
     let page = pairs(&[("Accept", "*/*")]);
-    assert_eq!(admit(SHELL_WEBVIEW, &page, &local), Ok(()));
+    assert_eq!(admit(SHELL_WEBVIEW, "GET", HERE, &page, &local), Ok(()));
     // A service's window, or any other web view, is refused whatever it sends.
     for other in ["", "service-1", "Shell", "shell "] {
         assert_eq!(
-            admit(other, &page, &local),
+            admit(other, "GET", HERE, &page, &local),
             Err(Refusal::NotTheShell),
             "{other:?}"
         );
@@ -132,7 +134,11 @@ fn a_request_from_another_origin_is_refused() {
             ("Referer", "paapeos://localhost/shell"),
         ]),
     ] {
-        assert_eq!(admit(SHELL_WEBVIEW, &fine, &local), Ok(()), "{fine:?}");
+        assert_eq!(
+            admit(SHELL_WEBVIEW, "GET", HERE, &fine, &local),
+            Ok(()),
+            "{fine:?}"
+        );
     }
     for foreign in [
         pairs(&[("Origin", "https://grafana.homelab.example")]),
@@ -146,11 +152,89 @@ fn a_request_from_another_origin_is_refused() {
         pairs(&[("Referer", "not an address")]),
     ] {
         assert_eq!(
-            admit(SHELL_WEBVIEW, &foreign, &local),
+            admit(SHELL_WEBVIEW, "GET", HERE, &foreign, &local),
             Err(Refusal::ForeignOrigin),
             "{foreign:?}"
         );
     }
+}
+
+#[test]
+fn a_write_needs_the_local_origin_to_say_it_sent_it() {
+    for (local, origin) in [
+        (url("paapeos://localhost/"), "paapeos://localhost"),
+        (url("http://paapeos.localhost/"), "http://paapeos.localhost"),
+    ] {
+        let here = format!("{local}api/v1/shell/prefs");
+        let from_here = pairs(&[("Origin", origin)]);
+        for method in ["POST", "PUT", "PATCH", "DELETE", "post", "OPTIONS"] {
+            assert_eq!(
+                admit(SHELL_WEBVIEW, method, &here, &from_here, &local),
+                Ok(()),
+                "{method}"
+            );
+            // Without an Origin, or with only a Referer, nothing is changed.
+            for unsigned in [
+                pairs(&[]),
+                pairs(&[("Referer", format!("{local}shell").as_str())]),
+            ] {
+                assert_eq!(
+                    admit(SHELL_WEBVIEW, method, &here, &unsigned, &local),
+                    Err(Refusal::NoOrigin),
+                    "{method} {unsigned:?}"
+                );
+            }
+        }
+        // Reading needs neither: a navigation, an image, a stylesheet.
+        for method in ["GET", "HEAD", "get"] {
+            assert_eq!(admit(SHELL_WEBVIEW, method, &here, &[], &local), Ok(()));
+        }
+    }
+}
+
+#[test]
+fn only_the_local_origin_itself_is_answered() {
+    // WebView2 hands the program every `http://paapeos.*` host; only the
+    // local origin's own is forwarded.
+    let local = url("http://paapeos.localhost/");
+    for fine in [
+        "http://paapeos.localhost/shell",
+        "http://PAAPEOS.localhost/shell",
+        "http://paapeos.localhost:80/api/v1/whoami?x=1",
+    ] {
+        assert_eq!(
+            admit(SHELL_WEBVIEW, "GET", fine, &[], &local),
+            Ok(()),
+            "{fine}"
+        );
+    }
+    for other in [
+        "http://paapeos.example.org/api/v1/whoami",
+        "http://paapeos.localhost.example.org/api/v1/whoami",
+        "http://paapeos.localhost:8080/api/v1/whoami",
+        "https://paapeos.localhost/api/v1/whoami",
+        "http://paapeos/api/v1/whoami",
+        "paapeos://localhost/api/v1/whoami",
+        "",
+        "not an address",
+    ] {
+        assert_eq!(
+            admit(SHELL_WEBVIEW, "GET", other, &[], &local),
+            Err(Refusal::NotTheLocalOrigin),
+            "{other}"
+        );
+    }
+    let unix = url("paapeos://localhost/");
+    assert_eq!(
+        admit(
+            SHELL_WEBVIEW,
+            "GET",
+            "paapeos://elsewhere/shell",
+            &[],
+            &unix
+        ),
+        Err(Refusal::NotTheLocalOrigin)
+    );
 }
 
 #[test]
