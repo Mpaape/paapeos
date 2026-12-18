@@ -261,6 +261,68 @@ async fn invite(router: &Router) -> String {
     uri.path_and_query().unwrap().to_string()
 }
 
+/// Opens the invitation at `path` in a browser and presses its button:
+/// the answer to the button.
+async fn redeem_in_browser(router: &Router, path: &str, agent: &str) -> Answer {
+    let shown = call(router, "GET", path, &[("user-agent", agent)], "").await;
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+    let ticket = path
+        .split_once("ticket=")
+        .map(|(_, t)| t)
+        .unwrap_or_default();
+    call(
+        router,
+        "POST",
+        "/device/enrol",
+        &[("user-agent", agent), FORM],
+        &format!("ticket={ticket}"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn opening_an_invitation_only_shows_a_button() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let path = invite(&router).await;
+    // A fetch with none of the headers of a browser's prefetch: a chat's
+    // link preview, a mail scanner, curl. It is shown a page and spends
+    // nothing; nor does a second one, nor a HEAD.
+    for (method, agent) in [("GET", "curl/8.5.0"), ("HEAD", PHONE), ("GET", PHONE)] {
+        let shown = call(&router, method, &path, &[("user-agent", agent)], "").await;
+        assert_eq!(shown.status, StatusCode::OK, "{method} {agent}");
+        assert!(shown.cookie(auth::SESSION_COOKIE).is_none());
+        if method == "GET" {
+            assert!(shown.body.contains("action=\"/device/enrol\""));
+            assert!(shown.body.contains("Pocket"));
+        }
+    }
+    assert!(!actions(store.as_ref())
+        .await
+        .iter()
+        .any(|action| action.starts_with("device.enrol")));
+    // The button, from another site, is refused.
+    let ticket = path.split_once("ticket=").unwrap().1;
+    let foreign = call(
+        &router,
+        "POST",
+        "/device/enrol",
+        &[
+            FORM,
+            ("host", "paapeos.example.org"),
+            ("origin", "https://elsewhere.example.org"),
+        ],
+        &format!("ticket={ticket}"),
+    )
+    .await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN);
+    assert!(foreign.cookie(auth::SESSION_COOKIE).is_none());
+    // The button from the page signs the browser in.
+    let pressed = redeem_in_browser(&router, &path, PHONE).await;
+    assert_eq!(pressed.status, StatusCode::SEE_OTHER);
+    assert!(pressed.cookie(auth::SESSION_COOKIE).is_some());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn device_invite_is_private_used_once_and_remembered_after_restart() {
     let file = StateFile::new("invite");
@@ -277,13 +339,7 @@ async fn device_invite_is_private_used_once_and_remembered_after_restart() {
         );
         let ticket = path.strip_prefix("/device/enrol?ticket=").unwrap();
         assert_eq!(ticket.len(), 64);
-        for (method, headers) in [("HEAD", vec![]), ("GET", vec![("sec-purpose", "prefetch")])] {
-            assert!(call(&router, method, &path, &headers, "")
-                .await
-                .cookie(auth::SESSION_COOKIE)
-                .is_none());
-        }
-        let first = call(&router, "GET", &path, &[("user-agent", PHONE)], "").await;
+        let first = redeem_in_browser(&router, &path, PHONE).await;
         assert_eq!(first.status, StatusCode::SEE_OTHER);
         assert_eq!(first.location(), "/");
         assert_eq!(first.headers["cache-control"], "no-store");

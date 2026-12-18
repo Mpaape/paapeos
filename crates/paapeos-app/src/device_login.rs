@@ -181,6 +181,19 @@ pub struct Waiting {
     pub expires_at: u64,
 }
 
+/// What an invitation grants, as the page its link opens shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invited {
+    /// The label the operator gave the device.
+    pub device: String,
+    /// The role it signs in with.
+    pub role: Role,
+    /// The operator who invited it.
+    pub by: String,
+    /// When the invitation expires, in unix seconds.
+    pub expires_at: u64,
+}
+
 /// A person authorising a device through a session or their configured token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approver {
@@ -534,6 +547,31 @@ impl DeviceLogins {
         )
         .await?;
         Ok(invitations.swap_remove(index).grant)
+    }
+
+    /// What the invitation with `secret` grants, without spending it: the
+    /// page a link opens shows this and asks before anything is redeemed.
+    /// `None` for an unknown, spent or expired ticket.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotAudited`] when an expiry cannot be recorded.
+    pub async fn peek(
+        &self,
+        secret: &SecretDigest,
+        now: u64,
+    ) -> Result<Option<Invited>, DeviceError> {
+        let mut invitations = self.invitations.lock().await;
+        self.expire_invitations(&mut invitations, now).await?;
+        Ok(invitations
+            .iter()
+            .find(|i| i.secret.matches(secret))
+            .map(|i| Invited {
+                device: i.grant.device.clone(),
+                role: i.grant.principal.role,
+                by: i.grant.principal.name.clone(),
+                expires_at: i.expires_at,
+            }))
     }
 
     async fn expire_invitations(

@@ -88,6 +88,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
+| `POST` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |

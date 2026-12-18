@@ -922,8 +922,16 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/device/enrol",
             Page,
-            "Redeem a single-use invitation for a remembered browser session",
+            "Show what a single-use invitation grants, with a button; spends nothing",
             || get(device::enrol),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/device/enrol",
+            Page,
+            "Redeem a single-use invitation for a remembered browser session; same site only",
+            || post(device::enrol_redeem),
         )
         .with(Access::Public),
         route(

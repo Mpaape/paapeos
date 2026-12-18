@@ -730,6 +730,13 @@
 "device.sso_again_hint" = "Granting operator needs a fresh sign-in: {provider} asks for your password again, even if you are signed in there, and you come back here. For five minutes afterwards, you may grant it."
 "device.sso_fresh" = "You signed in again at {provider} just now: you may grant operator for five minutes."
 "device.lookup_too_many" = "Too many codes were looked up in a short time. Wait a minute and try again."
+"device.enrol_title" = "Sign this device in"
+"device.enrol_lead" = "You opened an invitation. Nothing has happened yet: sign in only if this is the device it was made for. It works once."
+"device.enrol_by" = "Invited by"
+"device.enrol_expires" = "Valid until"
+"device.enrol_button" = "Sign this device in"
+"device.enrol_gone" = "This invitation is not valid: it was already used, it expired, or the server restarted. Ask for a new one."
+"device.enrol_signed_in" = "This browser is already signed in. Sign out before using an invitation."
 "app.description" = "The state of a home lab: machines, apps, storage and alerts, in one place."
 "common.version" = "Version"
 

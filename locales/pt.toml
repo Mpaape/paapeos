@@ -730,6 +730,13 @@
 "device.sso_again_hint" = "Conceder operador exige uma entrada recente: {provider} pede sua senha de novo, mesmo que você já esteja conectado lá, e você volta para cá. Nos cinco minutos seguintes, você pode concedê-lo."
 "device.sso_fresh" = "Você acabou de entrar de novo em {provider}: pode conceder operador por cinco minutos."
 "device.lookup_too_many" = "Códigos demais foram consultados em pouco tempo. Espere um minuto e tente de novo."
+"device.enrol_title" = "Entrar com este dispositivo"
+"device.enrol_lead" = "Você abriu um convite. Nada aconteceu ainda: entre só se este for o dispositivo para o qual ele foi feito. Ele vale uma vez."
+"device.enrol_by" = "Convidado por"
+"device.enrol_expires" = "Válido até"
+"device.enrol_button" = "Entrar com este dispositivo"
+"device.enrol_gone" = "Este convite não é válido: já foi usado, expirou ou o servidor reiniciou. Peça um novo."
+"device.enrol_signed_in" = "Este navegador já está conectado. Saia antes de usar um convite."
 "app.description" = "O estado de um laboratório em casa: máquinas, aplicativos, armazenamento e alertas, num só lugar."
 "common.version" = "Versão"
 

@@ -17,7 +17,7 @@ use crate::auth::{
     device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, SessionCookie, Via,
     DEVICE_LOGIN_COOKIE,
 };
-use crate::views::{self, ApproveView, DeviceProblem};
+use crate::views::{self, ApproveView, DeviceProblem, EnrolView};
 use crate::{cookie_value, page, qr, same_origin, Shared};
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -267,47 +267,107 @@ pub(crate) async fn api_enrol(
     let Ok(Json(form)) = body else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    redeem(&state, &form.ticket, SessionKind::Device).await
+    redeem(&state, &form.ticket).await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct TicketQuery {
+    #[serde(default)]
+    ticket: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TicketForm {
+    #[serde(default)]
+    ticket: String,
+}
+
+/// `GET /device/enrol`: the page an invitation's link opens. It shows what
+/// the invitation grants and a button; it spends nothing, so a link
+/// preview, a mail scanner or a browser's prefetch that fetches it leaves
+/// the invitation for the person.
 pub(crate) async fn enrol(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
-    request: Request,
+    headers: HeaderMap,
+    Query(query): Query<TicketQuery>,
 ) -> Response {
-    // A link preview or embedded resource must not spend an invitation.
-    let headers = request.headers();
-    if request.method() != axum::http::Method::GET
-        || ["purpose", "sec-purpose", "x-purpose", "x-moz"]
-            .iter()
-            .any(|key| headers.contains_key(*key))
-        || headers
-            .get("sec-fetch-dest")
-            .is_some_and(|dest| dest != "document")
-        || headers
-            .get("sec-fetch-mode")
-            .is_some_and(|mode| mode != "navigate")
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
+    let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return (StatusCode::CONFLICT, "Sign out before using an invitation.").into_response();
+        return (
+            StatusCode::CONFLICT,
+            page(views::device_enrol(&cx, &EnrolView::SignedIn)),
+        )
+            .into_response();
     }
-    let Some(ticket) = request
-        .uri()
-        .query()
-        .and_then(|query| query.strip_prefix("ticket="))
-    else {
-        return StatusCode::GONE.into_response();
-    };
-    redeem(&state, ticket, SessionKind::Browser).await
+    offer(&state, &cx, &query.ticket).await
 }
 
-async fn redeem(state: &Shared, ticket: &str, kind: SessionKind) -> Response {
-    match state.auth.enrol_device(ticket, kind).await {
+/// The page that offers the invitation `ticket`, or says it is spent.
+async fn offer(state: &Shared, cx: &views::Ctx<'_>, ticket: &str) -> Response {
+    match state.auth.peek_invitation(ticket).await {
+        Ok(Some(invited)) => page(views::device_enrol(
+            cx,
+            &EnrolView::Offer {
+                invited: &invited,
+                ticket,
+            },
+        )),
+        Ok(None) => (
+            StatusCode::GONE,
+            page(views::device_enrol(cx, &EnrolView::Gone)),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            page(views::device_enrol(cx, &EnrolView::Unavailable)),
+        )
+            .into_response(),
+    }
+}
+
+/// `POST /device/enrol`: the button of that page, from this site. It
+/// spends the invitation and signs this browser in.
+pub(crate) async fn enrol_redeem(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<TicketForm>,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    let cx = state.ctx(&headers, &caller, None);
+    if caller.principal.is_some() {
+        return (
+            StatusCode::CONFLICT,
+            page(views::device_enrol(&cx, &EnrolView::SignedIn)),
+        )
+            .into_response();
+    }
+    match state
+        .auth
+        .enrol_device(&form.ticket, SessionKind::Browser)
+        .await
+    {
         Ok(Collected::Cookie(cookie)) => {
             with_cookie(Redirect::to("/").into_response(), &cookie.header())
         }
+        Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => (
+            StatusCode::GONE,
+            page(views::device_enrol(&cx, &EnrolView::Gone)),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            page(views::device_enrol(&cx, &EnrolView::Unavailable)),
+        )
+            .into_response(),
+    }
+}
+
+async fn redeem(state: &Shared, ticket: &str) -> Response {
+    match state.auth.enrol_device(ticket, SessionKind::Device).await {
         Ok(Collected::Credential(credential)) => Json(credential).into_response(),
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => refusal(
             StatusCode::GONE,

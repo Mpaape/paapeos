@@ -285,6 +285,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("open the invitation on the new device"),
     ),
     entry(
+        "POST",
+        "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
         "GET",
         "/device",
         "--",

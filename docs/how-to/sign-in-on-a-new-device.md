@@ -9,13 +9,17 @@ paapeos devices invite --role viewer --name "Pocket"
 ```
 
 Scan the QR code with the new device or open the printed link in its
-browser. It signs in immediately and stays signed in after a restart.
+browser. The page shows the device label, the role and who invited it,
+and signs in only when you press **Sign this device in** on it; it then
+stays signed in after a restart. Opening the link alone spends nothing,
+so a chat's link preview or a mail scanner that fetches it does not
+take the invitation.
 Check the label under **Devices** or with `paapeos devices list`.
 Use `--role member` for household access. Use `--role operator` only
 when you intend to give the device control.
 
-The link and QR code contain the same secret. Anyone who opens it can
-take that session. Show it privately, avoid chat previews and keep
+The link and QR code contain the same secret. Anyone who opens it and
+presses the button can take that session. Show it privately and keep
 terminal output out of logs. It expires after ten minutes, on first
 use or when the server restarts. If a preview opens it, revoke the
 unexpected session before issuing a new link.

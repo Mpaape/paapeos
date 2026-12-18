@@ -859,12 +859,32 @@ impl Auth {
         Ok((ticket, lifetime))
     }
 
+    /// Whether `ticket` is an invitation's shape: 64 hexadecimal digits.
+    pub(crate) fn ticket_shape(ticket: &str) -> bool {
+        ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    /// What the invitation `ticket` grants, without spending it.
+    pub(crate) async fn peek_invitation(
+        &self,
+        ticket: &str,
+    ) -> Result<Option<device_login::Invited>, DeviceLoginError> {
+        if !Self::ticket_shape(ticket) {
+            return Ok(None);
+        }
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        devices
+            .peek(&SecretDigest(digest(ticket)), time::now_unix())
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
     pub(crate) async fn enrol_device(
         &self,
         ticket: &str,
         kind: SessionKind,
     ) -> Result<Collected, DeviceLoginError> {
-        if ticket.len() != 64 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !Self::ticket_shape(ticket) {
             return Ok(Collected::Invalid);
         }
         let now = time::now_unix();

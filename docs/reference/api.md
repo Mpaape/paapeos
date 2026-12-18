@@ -126,7 +126,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
-| `GET` | `/device/enrol` | page | public | Redeem a single-use invitation for a remembered browser session |
+| `GET` | `/device/enrol` | page | public | Show what a single-use invitation grants, with a button; spends nothing |
+| `POST` | `/device/enrol` | page | public | Redeem a single-use invitation for a remembered browser session; same site only |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
 | `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
@@ -868,8 +869,9 @@ Revokes one session the caller may see, and the sessions it approved: that devic
 A personal operator token and persistent sessions are required to issue
 a link. Send JSON `{"name":"Pocket","role":"viewer"}` to the first route.
 The returned `url` is secret and valid once for `expires_in` seconds.
-Opening it with `GET /device/enrol` sets a remembered browser cookie and
-redirects to `/`. A native client can instead exchange the ticket via
+Opening it with `GET /device/enrol` only shows what it grants and a
+button, and spends nothing; the button, `POST /device/enrol` from the same
+site, spends it, sets a remembered browser cookie and redirects to `/`. A native client can instead exchange the ticket via
 the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
 Spent, unknown and expired tickets return 410.
 

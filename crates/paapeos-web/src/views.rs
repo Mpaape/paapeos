@@ -786,6 +786,60 @@ pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Markup {
     bare_with(cx, title, waiting.refresh, body)
 }
 
+/// What the page an invitation's link opens shows.
+pub(crate) enum EnrolView<'a> {
+    /// What the invitation grants, and the button that redeems it.
+    Offer {
+        /// What it grants.
+        invited: &'a paapeos_app::device_login::Invited,
+        /// The ticket, sent back by the button's form.
+        ticket: &'a str,
+    },
+    /// The invitation is unknown, spent or expired.
+    Gone,
+    /// This browser is signed in already.
+    SignedIn,
+    /// Invitations cannot be read now.
+    Unavailable,
+}
+
+/// The page of an invitation: it asks before signing this browser in.
+pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Markup {
+    let title = cx.t("device.enrol_title");
+    let body = html! {
+        h1 { (title) }
+        @match view {
+            EnrolView::Offer { invited, ticket } => {
+                p class="lead" { (cx.t("device.enrol_lead")) }
+                dl class="approve-facts" {
+                    dt { (cx.t("device.what")) }
+                    dd { (invited.device) }
+                    dt { (cx.t("device.role")) }
+                    dd { (cx.t(&format!("role.{}", invited.role.slug()))) }
+                    dt { (cx.t("device.enrol_by")) }
+                    dd { (invited.by) }
+                    dt { (cx.t("device.enrol_expires")) }
+                    dd { (format::timestamp(&time::rfc3339(invited.expires_at))) }
+                }
+                form method="post" action="/device/enrol" class="login" {
+                    input type="hidden" name="ticket" value=(ticket);
+                    button type="submit" class="button primary wide" { (icon("devices")) span { (cx.t("device.enrol_button")) } }
+                }
+            },
+            EnrolView::Gone => {
+                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.enrol_gone")) } }
+            },
+            EnrolView::SignedIn => {
+                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.enrol_signed_in")) } }
+            },
+            EnrolView::Unavailable => {
+                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.unavailable")) } }
+            },
+        }
+    };
+    bare(cx, title, body)
+}
+
 /// What the approval page shows.
 pub(crate) enum ApproveView<'a> {
     /// The field to enter a code, filled with `code`.

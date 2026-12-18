@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Single-use device invitations** with `paapeos devices invite --role viewer --name Pocket`. Scan the QR code or open the private link to sign in and remember the device. [First device](docs/how-to/sign-in-on-a-new-device.md#first-device) · [ADR 40](docs/adr/0040-device-enrolment.md).
 - **Device approval** from the terminal with `paapeos devices approve <code>`. Use `devices list` and `devices revoke` to manage access. `sessions` remains an alias.
 
+### Security
+
+- Opening a device invitation's link no longer signs anyone in. `GET /device/enrol` only shows what the invitation grants and a button; the button (`POST /device/enrol`, same site only) spends it. A chat's link preview, a mail scanner or a browser's prefetch that fetches the link leaves the invitation for the person.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added

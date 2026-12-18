@@ -15,8 +15,12 @@ label and a human role. The server issues a random 256-bit ticket. Only
 its digest and grant live in a bounded, ten-minute, in-memory collection.
 The terminal displays the link and a QR encoding the same link.
 
-A browser opens the link and receives a remembered session, then a
-redirect to a clean URL. A native client posts the ticket for a device
+A browser opens the link and is shown what the invitation grants (the
+label, the role, who invited it) and a button. Opening it spends
+nothing: a link preview, a mail or antivirus scanner and a browser's
+prefetch fetch the page and leave the invitation, whatever headers they
+send. Only the button, a `POST` from the same site, redeems it and gives
+a remembered session, then a redirect to `/`. A native client posts the ticket for a device
 credential. Both paths consume the same grant atomically. Both use the
 existing session store, issuer fingerprint, role checks and revocation.
 Issuance and redemption are audited without the ticket or URL.
@@ -30,7 +34,7 @@ session cannot stand in for this proof.
 
 A restart discards unused tickets. Remembered devices survive, so
 invitations require persistent session storage. Whoever opens the link
-first can take the grant. Show it privately and avoid preview services.
+first and presses the button can take the grant. Show it privately.
 The browser entry point is a narrow exception to ADR 12's URL rule.
 Use HTTPS, suppress query logging at every proxy, forbid caching and
 referrer forwarding, and never include a reusable secret in the link.
