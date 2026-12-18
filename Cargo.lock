@@ -2032,6 +2032,8 @@ dependencies = [
  "cap-std",
  "flate2",
  "futures",
+ "p256",
+ "p384",
  "paapeos-core",
  "rcgen",
  "reqwest",

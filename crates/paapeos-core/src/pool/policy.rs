@@ -60,6 +60,8 @@ pub struct PoolSettings {
     pub enrolment_ttl_seconds: u64,
     /// `[pool.profiles.<name>]`: what may run.
     pub profiles: BTreeMap<String, Profile>,
+    /// `[pool.install]`: the one-line installers (ADR 43).
+    pub install: super::InstallSettings,
 }
 
 impl Default for PoolSettings {
@@ -71,6 +73,7 @@ impl Default for PoolSettings {
             artifact_bytes: super::TASK_ARTIFACT_DEFAULT_BYTES,
             enrolment_ttl_seconds: limits::ENROLMENT_TTL_DEFAULT_SECONDS,
             profiles: BTreeMap::new(),
+            install: super::InstallSettings::default(),
         }
     }
 }
@@ -104,6 +107,7 @@ impl PoolSettings {
                 limits::ENROLMENT_TTL_MAX_SECONDS
             ));
         }
+        self.install.validate()?;
         for (name, profile) in &self.profiles {
             validate_name("profile", name)
                 .and_then(|()| profile.validate())

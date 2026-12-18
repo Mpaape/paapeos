@@ -32,6 +32,7 @@ pub mod projects;
 pub mod prometheus;
 pub mod qbittorrent;
 pub mod registry;
+pub mod releases;
 pub mod romm;
 pub mod seerr;
 pub mod smb;

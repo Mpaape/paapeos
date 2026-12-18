@@ -50,6 +50,7 @@
 mod artifact;
 mod attempt;
 mod capacity;
+mod install;
 pub mod lifecycle;
 mod machine;
 mod policy;
@@ -69,6 +70,9 @@ pub use attempt::{
     Attempt, AttemptKey, AttemptRef, AttemptState, Commitment, Outcome, RefusalKind,
 };
 pub use capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, Resource};
+pub use install::{
+    parse_sums, valid_version, CheckedRelease, FileSum, InstallSettings, ReleaseError, Releases,
+};
 pub use lifecycle::{AgentLease, Contact, NotCurrent, Start, TransitionError};
 pub use machine::{
     physical_identity, Allocatable, Arch, ArchError, Connectivity, Enforcement, Gpu,
