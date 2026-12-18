@@ -519,6 +519,8 @@ fn a_person_removed_here_leaves_their_sections_and_accounts() {
     assert!(roster.removed("tv"));
     let text = toml::to_string(&merged).unwrap();
     assert!(!text.contains("person = \"tv\""), "{text}");
+    // The inbox named nobody but tv: it leaves with them.
+    assert!(!text.contains("id = \"mail\""), "{text}");
     assert!(text.contains("readers = [\"ops\"]"), "{text}");
     assert_eq!(
         crate::roster::readers_lists(&merged),

@@ -642,20 +642,31 @@ fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> 
             .get_mut("services")
             .and_then(toml::Value::as_array_mut)
         {
-            for service in services {
+            // An account that named nobody but them leaves with them: it
+            // would otherwise belong to nobody, which its adapter refuses.
+            services.retain_mut(|service| {
                 let Some(options) = service
                     .get_mut("options")
                     .and_then(toml::Value::as_table_mut)
                 else {
-                    continue;
+                    return true;
                 };
+                let named = |options: &toml::Table| {
+                    options.contains_key("person")
+                        || options
+                            .get("readers")
+                            .and_then(toml::Value::as_array)
+                            .is_some_and(|readers| !readers.is_empty())
+                };
+                let before = named(options);
                 if options.get("person").and_then(toml::Value::as_str) == Some(name) {
                     options.remove("person");
                 }
                 if let Some(toml::Value::Array(readers)) = options.get_mut("readers") {
                     readers.retain(|reader| reader.as_str() != Some(name));
                 }
-            }
+                !before || named(options)
+            });
         }
     }
     Ok(())
