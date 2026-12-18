@@ -118,8 +118,9 @@ impl Settings {
     ///
     /// [`ConfigError::File`] naming the certificate authority when it
     /// cannot be read; [`ConfigError::Token`] is never returned. An address
-    /// that is not `http` or `https` is [`ConfigError::File`] naming the
-    /// configuration file.
+    /// that is not `https`, or `http` on this machine, is
+    /// [`ConfigError::File`] naming the configuration file. An address on
+    /// this machine is reached directly, never through a proxy.
     pub fn client_config(&self, url: &str) -> Result<ClientConfig, ConfigError> {
         let mut config = ClientConfig::new(url)
             .map_err(|error| ConfigError::File {
@@ -127,6 +128,13 @@ impl Settings {
                 message: error.to_string(),
             })?
             .with_timeout(self.timeout);
+        check_transport(config.base()).map_err(|message| ConfigError::File {
+            path: self.path.clone(),
+            message,
+        })?;
+        if is_loopback(config.base()) {
+            config = config.system_proxy(false);
+        }
         if let Some(ca) = &self.ca_cert {
             let pem = std::fs::read(ca).map_err(|error| ConfigError::File {
                 path: ca.clone(),
@@ -143,8 +151,8 @@ impl Settings {
 ///
 /// # Errors
 ///
-/// A sentence for the person when it is not an `http` or `https` address
-/// with a host, or carries a user name or password.
+/// A sentence for the person when it is not an `https` address with a host
+/// (or `http` on this machine), or carries a user name or password.
 ///
 /// # Examples
 ///
@@ -170,9 +178,37 @@ pub fn typed_address(text: &str) -> Result<String, String> {
     if url.host_str().is_none_or(str::is_empty) {
         return Err(format!("{text}: no host"));
     }
-    ClientConfig::new(url.as_str())
-        .map(|config| config.base().to_string())
-        .map_err(|error| error.to_string())
+    let config = ClientConfig::new(url.as_str()).map_err(|error| error.to_string())?;
+    check_transport(config.base())?;
+    Ok(config.base().to_string())
+}
+
+/// Whether `url` names this machine: `localhost`, `127.0.0.0/8` or `::1`.
+#[must_use]
+pub fn is_loopback(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(address) => address.is_loopback(),
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
+    }
+}
+
+/// Refuses plain `http` to another machine: the device's credential, the
+/// device code and the shell would cross the network in clear.
+///
+/// # Errors
+///
+/// A sentence that asks for the `https` address.
+pub fn check_transport(url: &Url) -> Result<(), String> {
+    if url.scheme() == "http" && !is_loopback(url) {
+        return Err(format!(
+            "{url} is plain http: the device's credential would cross the network in clear; give the server's https:// address"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -59,9 +59,11 @@ fn an_address_typed_on_the_first_run_is_checked() {
         "https://paapeos.homelab.example/"
     );
     assert_eq!(
-        typed_address("  http://192.0.2.10:8080 ").unwrap(),
-        "http://192.0.2.10:8080/"
+        typed_address("  http://127.0.0.1:8080 ").unwrap(),
+        "http://127.0.0.1:8080/"
     );
+    // The credential would cross the network in clear.
+    assert!(typed_address("http://192.0.2.10:8080").is_err());
     assert_eq!(
         typed_address("https://homelab.example/paapeos").unwrap(),
         "https://homelab.example/paapeos/"
@@ -124,4 +126,49 @@ fn a_certificate_authority_that_cannot_be_read_is_said_plainly() {
         .client_config("https://paapeos.homelab.example")
         .unwrap();
     assert_eq!(config.base().as_str(), "https://paapeos.homelab.example/");
+}
+
+#[test]
+fn plain_http_is_refused_but_on_this_machine() {
+    let settings = Settings::combine(
+        &options(&[]),
+        UserConfig::default(),
+        PathBuf::from("/c/config.toml"),
+    );
+    for clear in [
+        "http://paapeos.homelab.example",
+        "http://192.0.2.10:8080",
+        "http://localhost.homelab.example",
+    ] {
+        let error = settings.client_config(clear).unwrap_err();
+        assert!(error.to_string().contains("https://"), "{clear}: {error}");
+    }
+    for fine in [
+        "https://paapeos.homelab.example",
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://[::1]:8080",
+    ] {
+        assert!(settings.client_config(fine).is_ok(), "{fine}");
+    }
+}
+
+#[test]
+fn this_machine_is_reached_directly_never_through_a_proxy() {
+    for (address, loopback) in [
+        ("http://127.0.0.1:8080/", true),
+        ("http://127.1.2.3/", true),
+        ("http://localhost/", true),
+        ("http://LOCALHOST:8080/", true),
+        ("http://[::1]/", true),
+        ("https://paapeos.homelab.example/", false),
+        ("https://192.0.2.10/", false),
+        ("https://localhost.homelab.example/", false),
+    ] {
+        assert_eq!(
+            is_loopback(&Url::parse(address).unwrap()),
+            loopback,
+            "{address}"
+        );
+    }
 }

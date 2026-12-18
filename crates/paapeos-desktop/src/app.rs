@@ -6,7 +6,7 @@
 use crate::{icon, outside};
 use paapeos_client::{Client, Url};
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_desktop::config::{typed_address, Options, Settings};
+use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Destination};
 use paapeos_desktop::page::{read_message, render, Message, Screen};
 use paapeos_desktop::place::{Area, Placement};
@@ -413,6 +413,7 @@ impl App {
         };
         let server = config.base().clone();
         let proxy = match Proxy::new(server.clone(), local_origin(), ca, PAGE_TIMEOUT) {
+            Ok(proxy) if is_loopback(&server) => Arc::new(proxy.without_system_proxy()),
             Ok(proxy) => Arc::new(proxy),
             Err(message) => {
                 self.connecting.store(false, Ordering::SeqCst);

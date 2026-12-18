@@ -57,6 +57,10 @@ and nothing else.
 
 1. Open **paapeOS** from the menu (or run `paapeos-desktop`).
 2. Type the server's address, such as `https://paapeos.homelab.example`.
+   The address must be `https://`: plain `http://` is refused, since the
+   device's credential would cross the network in clear, except for a
+   server on the same machine (`localhost`, `127.0.0.1`, `::1`), which is
+   reached directly, never through a proxy.
    It is written as `url` in the configuration file of the `paapeos`
    command, so both find the same server; `--url` or `PAAPEOS_URL` skip
    the question.
