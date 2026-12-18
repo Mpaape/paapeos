@@ -278,6 +278,36 @@ pub struct Overlay {
     /// `interface.sections.<id>`, field by field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sections: BTreeMap<String, SectionLayout>,
+    /// `people.<name>`: people added, changed or removed (ADR 43).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub people: BTreeMap<String, PersonChange>,
+}
+
+/// What the overlay says about one person (ADR 43). Never a token, a hash
+/// or anything else that lets someone in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonChange {
+    /// The name people read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    /// Their role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::model::Role>,
+    /// Exactly the sections, among those that name their readers, whose
+    /// readers name them; `None` leaves the file's lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sees: Option<Vec<String>>,
+    /// Taken out of the roster, their token, their sections and their
+    /// accounts with them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+/// A key of the overlay for the person `name`.
+#[must_use]
+pub fn person_key(name: &str) -> String {
+    format!("people.{name}")
 }
 
 /// Where a value comes from.
@@ -368,6 +398,7 @@ impl Overlay {
                     .keys()
                     .map(|id| format!("interface.sections.{id}")),
             )
+            .chain(self.people.keys().map(|name| person_key(name)))
             .collect();
         keys.sort();
         keys
@@ -382,6 +413,9 @@ impl Overlay {
         }
         if let Some(id) = key.strip_prefix("interface.sections.") {
             return self.sections.contains_key(id);
+        }
+        if let Some(name) = key.strip_prefix("people.") {
+            return self.people.contains_key(name);
         }
         match key {
             "network.resolvers" => self.resolvers.is_some(),
@@ -413,6 +447,8 @@ impl Overlay {
             next.services.remove(id);
         } else if let Some(id) = key.strip_prefix("interface.sections.") {
             next.sections.remove(id);
+        } else if let Some(name) = key.strip_prefix("people.") {
+            next.people.remove(name);
         } else {
             match key {
                 "network.resolvers" => next.resolvers = None,
@@ -434,7 +470,12 @@ pub fn known_key(key: &str) -> bool {
         key.strip_prefix(prefix)
             .is_some_and(|id| !id.is_empty() && id.len() <= 64 && crate::sections::is_slug(id))
     };
-    SCALAR_KEYS.contains(&key) || id_after("services.") || id_after("interface.sections.")
+    SCALAR_KEYS.contains(&key)
+        || id_after("services.")
+        || id_after("interface.sections.")
+        || key
+            .strip_prefix("people.")
+            .is_some_and(crate::credentials::valid_name)
 }
 
 fn table_mut<'a>(table: &'a mut toml::Table, key: &str) -> Result<&'a mut toml::Table, String> {
@@ -528,7 +569,96 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
             }
         }
     }
+    for (name, change) in &overlay.people {
+        merge_person(&mut merged, name, change)?;
+    }
     Ok(merged)
+}
+
+/// Lays one person's change over `merged` (ADR 43): their entry in
+/// `[people]`, the sections whose readers name them, and, when they are
+/// removed, every service's `person` and `readers`.
+fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> Result<(), String> {
+    let people = table_mut(merged, "people")?;
+    let entry = table_mut(people, name)?;
+    if change.removed {
+        entry.clear();
+        entry.insert("removed".into(), toml::Value::Boolean(true));
+    } else {
+        if let Some(role) = change.role {
+            entry.insert("role".into(), to_value(&role)?);
+        }
+        if let Some(display) = &change.display {
+            entry.insert("display".into(), to_value(display)?);
+        }
+    }
+    let sees: Option<BTreeSet<&str>> = if change.removed {
+        Some(BTreeSet::new())
+    } else {
+        change
+            .sees
+            .as_ref()
+            .map(|ids| ids.iter().map(String::as_str).collect())
+    };
+    if let Some(sees) = sees {
+        let mut found = BTreeSet::new();
+        if let Some(sections) = merged
+            .get_mut("sections")
+            .and_then(toml::Value::as_array_mut)
+        {
+            for section in sections {
+                let id = section
+                    .get("id")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let Some(readers) = section
+                    .get_mut("readers")
+                    .and_then(toml::Value::as_table_mut)
+                else {
+                    continue;
+                };
+                found.insert(id.clone());
+                let list = readers
+                    .entry("people")
+                    .or_insert_with(|| toml::Value::Array(Vec::new()));
+                let toml::Value::Array(list) = list else {
+                    return Err(format!("sections.{id}.readers.people is not a list"));
+                };
+                list.retain(|person| person.as_str() != Some(name));
+                if sees.contains(id.as_str()) {
+                    list.push(toml::Value::String(name.to_string()));
+                }
+            }
+        }
+        if let Some(missing) = sees.iter().find(|id| !found.contains(**id)) {
+            return Err(format!(
+                "people.{name}.sees: no section \"{missing}\" names its readers; its audience alone decides who sees it"
+            ));
+        }
+    }
+    if change.removed {
+        if let Some(services) = merged
+            .get_mut("services")
+            .and_then(toml::Value::as_array_mut)
+        {
+            for service in services {
+                let Some(options) = service
+                    .get_mut("options")
+                    .and_then(toml::Value::as_table_mut)
+                else {
+                    continue;
+                };
+                if options.get("person").and_then(toml::Value::as_str) == Some(name) {
+                    options.remove("person");
+                }
+                if let Some(toml::Value::Array(readers)) = options.get_mut("readers") {
+                    readers.retain(|reader| reader.as_str() != Some(name));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every key the overlay may hold that `table` defines, with its value as
@@ -560,6 +690,35 @@ pub fn view(table: &toml::Table) -> BTreeMap<String, String> {
     if let Some(sections) = at("interface", "sections").and_then(toml::Value::as_table) {
         for (id, layout) in sections {
             out.insert(format!("interface.sections.{id}"), layout.to_string());
+        }
+    }
+    if let Ok(roster) = crate::roster::Roster::from_table(table) {
+        for person in roster.people() {
+            let mut line = toml::Table::new();
+            line.insert(
+                "role".into(),
+                toml::Value::String(person.role.slug().into()),
+            );
+            if let Some(display) = &person.display {
+                line.insert("display".into(), toml::Value::String(display.clone()));
+            }
+            if !person.sees.is_empty() {
+                line.insert(
+                    "sees".into(),
+                    toml::Value::Array(
+                        person
+                            .sees
+                            .iter()
+                            .cloned()
+                            .map(toml::Value::String)
+                            .collect(),
+                    ),
+                );
+            }
+            out.insert(
+                person_key(&person.name),
+                toml::Value::Table(line).to_string(),
+            );
         }
     }
     out
