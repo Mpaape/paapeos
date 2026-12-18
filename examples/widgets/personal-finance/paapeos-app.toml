@@ -23,7 +23,7 @@ summaries = { es = "Facturas por pagar, saldos y el presupuesto del mes.", pt = 
 section = "finance"
 icon = "wallet"
 levels = ["shortcut", "health", "overview", "screen", "actions", "notifications", "search"]
-paapeos = ">=0.10.0, <0.12"
+paapeos = ">=0.10.0, <0.13"
 homepage = "https://finance.example.com"
 license = "MIT"
 

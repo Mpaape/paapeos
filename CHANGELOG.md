@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-18
+
 ### Added
 
 - **Automatic topology** from pool agents, configured providers, DNS, DHCP, apps and storage. Filter by physical, logical, compute, applications or storage and inspect each connection's source. Updated agents report interface addresses and network prefixes.
@@ -470,7 +472,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Mpaape/paapeos/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Mpaape/paapeos/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/Mpaape/paapeos/compare/v0.9.0...v0.9.1
