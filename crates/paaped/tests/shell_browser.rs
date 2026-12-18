@@ -559,13 +559,66 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             &format!("document.querySelector('#wins .tm[data-theme=\"{theme}\"][aria-pressed=\"true\"]')"),
         );
     }
-    browser.click("a part of the server's settings", "#wins .sb[data-place]");
-    browser.wait_for(
-        "the server's settings",
-        "document.querySelector('#wins .wb .scr')",
-    );
-    shot(browser, "6-settings-server");
     browser.nothing_went_wrong(&format!("{size}: Settings"));
+
+    // Every part of the server's settings, each drawn in Settings' window.
+    let parts = browser
+        .eval("[...document.querySelectorAll('#wins .sb[data-place]')].map(b => b.dataset.place)");
+    let parts: Vec<String> = serde_json::from_value(parts).expect("the parts");
+    assert!(
+        !parts.is_empty(),
+        "{size}: the operator sees no part of the server's settings"
+    );
+    for part in &parts {
+        browser.open(&format!("{base}/shell?settings#settings"));
+        browser.click(
+            "a part of the server's settings",
+            &format!("#wins .sb[data-place='{part}']"),
+        );
+        browser.wait_for(
+            &format!("the server's settings: {part}"),
+            "document.querySelector('#wins .wb .scr')",
+        );
+        shot(browser, &format!("6-settings-{part}"));
+        browser.nothing_went_wrong(&format!("{size}: Settings > {part}"));
+    }
+
+    // The window of every module and every section All apps lists, each
+    // drawn from the API without an error.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    let apps = browser.eval(
+        "[...new Set([...document.querySelectorAll('[data-open^=\"module:\"], [data-open^=\"section:\"]')].map(a => a.dataset.open)), \
+         ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll('[data-open^=\"module:\"], [data-open^=\"section:\"]')].map(a => a.dataset.open))])]",
+    );
+    let apps: Vec<String> = serde_json::from_value(apps).expect("the apps");
+    for wanted in [
+        "module:security",
+        "module:network",
+        "module:infra",
+        "section:projects",
+        "section:files",
+        "section:updates",
+    ] {
+        assert!(
+            apps.iter().any(|app| app == wanted),
+            "{size}: {wanted} is not among the apps: {apps:?}"
+        );
+    }
+    for app in &apps {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        let open = serde_json::to_string(app).expect("a string");
+        browser.eval(&format!(
+            "window.paapeosShell.open({open}, document.querySelector('[data-open=' + JSON.stringify({open}) + ']'))"
+        ));
+        browser.wait_for(
+            &format!("the window of {app}"),
+            "document.querySelector('#wins .wb .scr')",
+        );
+        shot(browser, &format!("8-{}", app.replace(':', "-")));
+        browser.nothing_went_wrong(&format!("{size}: {app}"));
+    }
 
     // Edit mode, from Settings, and out of it.
     browser.open(&format!("{base}/shell?edit#settings"));
