@@ -81,6 +81,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Url(url) => (url.clone(), true),
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
+        Open::Topology => ("/infra/topology".to_string(), false),
     }
 }
 
@@ -92,6 +93,7 @@ fn opens(open: &Open) -> String {
         Open::Service(id) => format!("service:{id}"),
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
+        Open::Topology => "place:topology".to_string(),
     }
 }
 
@@ -159,11 +161,6 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         lang: input.lang,
     };
     let home = input.home;
-    let docked: Vec<&str> = home
-        .dock
-        .iter()
-        .map(|i| home.items[*i].key.as_str())
-        .collect();
     let health = health_word(input.health);
     let health_label = format!(
         "{}: {}",
@@ -375,18 +372,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             @let item = &home.items[*i];
                             (app(&tx, item, "di mv"))
                         }
-                        @if !home.groups.is_empty() { i class="dsep" aria-hidden="true" {} }
-                        @for page in &home.pages {
-                            @for g in page {
-                                @let group = &home.groups[*g];
-                                @let mark = super::home::worst(group.items.iter().filter(|i| !docked.contains(&home.items[**i].key.as_str())).filter_map(|i| home.items[*i].health));
-                                button class="di mv rail" data-group=(group.id) aria-haspopup="dialog"
-                                    aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(&tx, mark))) {
-                                    (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
-                                    span class="tip" aria-hidden="true" { (group.name) }
-                                }
-                            }
-                        }
+                        // The groups are on the home screen, at every size;
+                        // the dock holds All apps, the apps you pinned and
+                        // the windows that are open.
                     }
                     p id="hint" hidden data-phone=(tx.t("shell.first_hint_phone")) { (hint) }
                     div id="layers" {}
@@ -577,7 +565,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", info.name, state_label(tx, mark))) {
-                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter))) (badge(mark))
+                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
                                 span class="svt" { b { (info.name) } small { (state(status.health)) } }
                             }
                         }
@@ -590,7 +578,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let info = &status.service;
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
-                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter)))
+                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities)))
                     div {
                         h3 class="h1" { (info.name) }
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }

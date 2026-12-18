@@ -1455,7 +1455,7 @@ person = "{OPERATOR}"
         ("study", "study", 18, "Study", "Estudio", "Estudo", None),
         (
             "projects",
-            "code",
+            "projects",
             19,
             "Projects",
             "Proyectos",
@@ -1465,7 +1465,7 @@ person = "{OPERATOR}"
         ("files", "folder", 13, "Files", "Archivos", "Arquivos", None),
         (
             "updates",
-            "server",
+            "updates",
             14,
             "Updates",
             "Actualizaciones",

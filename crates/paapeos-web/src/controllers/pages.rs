@@ -205,6 +205,13 @@ pub(crate) async fn place_screen(
     if let Target::Trust = target {
         return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }
+    if let Target::Topology = target {
+        let map = state.service.topology(&state.config).await;
+        return Some((
+            StatusCode::OK,
+            paapeos_app::screens::topology::screen(tx, &map, false),
+        ));
+    }
     if let Target::Project { project } = target {
         return Some(match state.service.project_screen(project, tx).await {
             Some(screen) => (StatusCode::OK, screen),
