@@ -1634,10 +1634,27 @@ impl Service {
 
     async fn probe_services(&self) -> Vec<ServiceStatus> {
         let probes = self.services.iter().map(|service| async move {
-            let health = match (&service.health_url, &self.providers.prober) {
-                (Some(url), Some(prober)) => tokio::time::timeout(self.limit, prober.probe(url))
-                    .await
-                    .unwrap_or(Health::Down),
+            // A source of files answers when its root lists: it has no page
+            // to ask for, whatever its address (`smb://`, or none).
+            let files = self
+                .providers
+                .files
+                .iter()
+                .find(|source| source.service == service.id);
+            let health = match (files, &service.health_url, &self.providers.prober) {
+                (Some(source), _, _) => {
+                    let root = paapeos_core::files::RelPath::root();
+                    let listed = source.library.list(&root, 0, 1);
+                    match tokio::time::timeout(self.limit, listed).await {
+                        Ok(Ok(_)) => Health::Up,
+                        _ => Health::Down,
+                    }
+                }
+                (None, Some(url), Some(prober)) => {
+                    tokio::time::timeout(self.limit, prober.probe(url))
+                        .await
+                        .unwrap_or(Health::Down)
+                }
                 _ => Health::Unknown,
             };
             ServiceStatus {
@@ -3193,5 +3210,120 @@ mod tests {
         assert!(matches!(network.ingresses, Section::NotConfigured));
         let infra = service.infra().await;
         assert_eq!(infra.jobs.ready().map(|jobs| jobs.scheduled.len()), Some(2));
+    }
+
+    /// A source of files whose root lists, or fails to.
+    struct Root(bool);
+
+    #[async_trait]
+    impl paapeos_core::files::FileLibrary for Root {
+        async fn item(
+            &self,
+            path: &paapeos_core::files::RelPath,
+        ) -> ProviderResult<paapeos_core::files::Entry> {
+            self.list(path, 0, 1).await?;
+            Ok(paapeos_core::files::Entry::folder(path.clone(), None))
+        }
+
+        async fn list(
+            &self,
+            _path: &paapeos_core::files::RelPath,
+            _offset: usize,
+            _limit: usize,
+        ) -> ProviderResult<paapeos_core::files::Listing> {
+            if self.0 {
+                Ok(paapeos_core::files::Listing {
+                    entries: Vec::new(),
+                    total: 0,
+                    truncated: false,
+                })
+            } else {
+                Err(ProviderError::Unreachable("smb: connection refused".into()))
+            }
+        }
+
+        async fn read(
+            &self,
+            _path: &paapeos_core::files::RelPath,
+            _offset: u64,
+            _length: usize,
+        ) -> ProviderResult<paapeos_core::files::Chunk> {
+            Err(ProviderError::NotFound("root: no files".into()))
+        }
+    }
+
+    /// Issue 67: an `smb` share and a `folder` that list are no apps that do
+    /// not answer; their state is whether their root lists.
+    #[tokio::test]
+    async fn sources_of_files_that_answer_need_nothing_and_are_no_apps() {
+        use paapeos_core::files::{FileSource, Holder};
+        let config = paapeos_core::config::Config::from_toml(
+            "[[services]]\nid = \"family\"\nname = \"Family\"\nadapter = \"smb\"\nurl = \"smb://192.0.2.40/family\"\ntoken_file = \"/run/p\"\ncategory = \"files\"\n[services.options]\nuser = \"u\"\nreaders = [\"ana\", \"bruno\"]\n\
+             [[services]]\nid = \"files-ana\"\nadapter = \"folder\"\ncategory = \"files\"\n[services.options]\npath = \"/srv/files/ana\"\nperson = \"ana\"\n\
+             [[services]]\nid = \"broken\"\nadapter = \"smb\"\nurl = \"smb://192.0.2.41/broken\"\ntoken_file = \"/run/p\"\n[services.options]\nuser = \"u\"\nperson = \"ana\"\n",
+        )
+        .expect("valid configuration");
+        let source = |id: &str, answers: bool| FileSource {
+            service: id.to_string(),
+            name: id.to_string(),
+            holder: Holder::Person("ana".into()),
+            library: Arc::new(Root(answers)),
+        };
+        let providers = Providers {
+            // What the HTTP prober says of an address it cannot speak to.
+            prober: Some(Arc::new(DownProber)),
+            files: vec![
+                source("family", true),
+                source("files-ana", true),
+                source("broken", false),
+            ],
+            ..Providers::default()
+        };
+        let registry = config
+            .services
+            .iter()
+            .map(|entry| ServiceInfo {
+                id: entry.id.clone(),
+                name: entry.display_name().to_string(),
+                adapter: entry.adapter.clone(),
+                capabilities: vec![Capability::Files],
+                modules: paapeos_core::service::modules_of(&[Capability::Files]),
+                health_url: entry.health_url(),
+                url: entry.url.clone(),
+                runs_on: None,
+            })
+            .collect();
+        let service = Service::new(
+            providers,
+            config.declared_apps(),
+            Duration::from_millis(200),
+        )
+        .with_services(registry);
+        let overview = service.overview().await;
+        assert!(
+            overview.attention.is_empty(),
+            "nothing needs attention: {:?}",
+            overview.attention
+        );
+        assert_eq!(overview.health, Health::Up);
+        assert!(
+            !matches!(&overview.apps, Section::Ready(apps) if !apps.is_empty()),
+            "a source of files is no app: {:?}",
+            overview.apps
+        );
+        let health: Vec<(String, Health)> = service
+            .services()
+            .await
+            .into_iter()
+            .map(|status| (status.service.id, status.health))
+            .collect();
+        assert_eq!(
+            health,
+            vec![
+                ("family".to_string(), Health::Up),
+                ("files-ana".to_string(), Health::Up),
+                ("broken".to_string(), Health::Down),
+            ]
+        );
     }
 }

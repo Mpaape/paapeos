@@ -9,6 +9,8 @@ pub mod comms;
 pub mod dns;
 pub mod docker;
 pub mod exposure;
+#[cfg(test)]
+mod fake;
 pub mod files_contract;
 pub mod firefly;
 pub mod folder;

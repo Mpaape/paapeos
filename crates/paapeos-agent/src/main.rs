@@ -236,6 +236,18 @@ struct RunArgs {
 }
 
 fn main() {
+    // The same stack on every system: Windows gives the first thread one
+    // mebibyte, Linux and macOS eight (issue 61).
+    let code = paapeos_core::stack::on_program_stack(program).unwrap_or_else(|error| {
+        eprintln!("error: cannot start: {error}");
+        1
+    });
+    std::process::exit(code);
+}
+
+/// What the program does, on a thread with the program's stack; its exit
+/// code.
+fn program() -> i32 {
     let cli = Cli::parse();
     let cli = match cli.command {
         Command::Install(args) => std::process::exit(install(&args)),
@@ -249,7 +261,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    std::process::exit(work(cli, Stop::Signals));
+    work(cli, Stop::Signals)
 }
 
 /// What tells `run` to stop.
@@ -437,13 +449,21 @@ fn service(dir: Option<PathBuf>, args: RunArgs) -> i32 {
         let Some((dir, args)) = taken else {
             return 1;
         };
-        work(
-            Cli {
-                dir,
-                command: Command::Run(args),
-            },
-            Stop::Service(stop),
-        )
+        // The service control manager's thread has one mebibyte of stack:
+        // the agent runs on one with the program's stack (issue 61).
+        paapeos_core::stack::on_program_stack(|| {
+            work(
+                Cli {
+                    dir,
+                    command: Command::Run(args),
+                },
+                Stop::Service(stop),
+            )
+        })
+        .unwrap_or_else(|error| {
+            tracing::error!("cannot start: {error}");
+            1
+        })
     }
     if let Some(dir) = &dir {
         let _ = std::fs::create_dir_all(dir);

@@ -178,9 +178,11 @@ folder, and files far larger than the server's memory.
   decides what the account reads. An owner who wants a person's private
   folder on a shared box gives it its own account or share, or a share
   that does not follow links (see 4).
-- A service whose address is not HTTP (`smb://`) has no health address:
-  whether it answers reads as unknown, never as down, and the Security
-  module does not ask it for a page.
+- A service whose address is not HTTP (`smb://`) has no health address
+  and the Security module does not ask it for a page. A source of files
+  answers when its root lists (a `folder` too), and is down when it does
+  not; it is never listed among the apps, even with `category`, since it
+  has no page to open.
 - Search walks folders, so it is as fast as the source lists them; on a
   very large tree it stops at its limits and says so.
 - Two new dependencies: `smb2` and `cap-std` (both permissive, pure Rust).
