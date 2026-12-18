@@ -408,6 +408,46 @@ mod tests {
     }
 
     #[test]
+    fn a_pre_release_fills_both_scripts_quoted() {
+        let sum = |name: &str, digit: char| FileSum {
+            name: name.into(),
+            sha256: digit.to_string().repeat(64),
+        };
+        let scripts = Scripts::new(CheckedRelease {
+            version: "1.0.0-rc.1".into(),
+            source: "https://mirror.example.org/paapeos".into(),
+            signer: "https://example.org/workflow".into(),
+            sums: vec![
+                sum(
+                    "paapeos-agent-1.0.0-rc.1-x86_64-unknown-linux-musl.tar.gz",
+                    'a',
+                ),
+                sum("paapeos-agent-1.0.0-rc.1-x86_64-pc-windows-msvc.zip", 'c'),
+                sum("paapeos-agent-1.0.0~rc.1-1.x86_64.rpm", 'e'),
+                sum("paapeos-agent_1.0.0~rc.1_amd64.deb", 'f'),
+            ],
+        });
+        let unix = &scripts.unix.body;
+        assert!(unix.contains("release_version='1.0.0-rc.1'\n"));
+        assert!(unix.contains(&format!(
+            "release_sums='{}  paapeos-agent-1.0.0-rc.1-x86_64-unknown-linux-musl.tar.gz'\n",
+            "a".repeat(64)
+        )));
+        let windows = &scripts.windows.body;
+        assert!(windows.contains("$ReleaseVersion = '1.0.0-rc.1'\n"));
+        assert!(windows.contains(&format!(
+            "    '{}  paapeos-agent-1.0.0-rc.1-x86_64-pc-windows-msvc.zip'\n",
+            "c".repeat(64)
+        )));
+        // The packages are not the agent's archive, and stay out.
+        assert!(!unix.contains('~') && !windows.contains('~'));
+        // Were a `~` ever written, it would be between single quotes,
+        // where neither shell expands it.
+        assert_eq!(sh_quote("~rc.1"), "'~rc.1'");
+        assert_eq!(ps_quote("~rc.1"), "'~rc.1'");
+    }
+
+    #[test]
     fn quotes_hold_whatever_they_carry() {
         assert_eq!(sh_quote("it's"), "'it'\\''s'");
         assert_eq!(ps_quote("it's"), "'it''s'");
