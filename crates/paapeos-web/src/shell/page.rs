@@ -755,7 +755,17 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                         h2 class="h1" { (tx.t("shell.about")) }
                         dl class="facts" { div { dt { (tx.t("shell.version")) } dd { (input.version) } } }
                         p class="note" { (tx.t("shell.logos")) }
-                        a class="lnk" href="/" { (tx.t("shell.classic")) }
+                        div class="acts" {
+                            a class="lnk" href="/" { (tx.t("shell.classic")) }
+                            // The system menu is not on a phone's bar: signing
+                            // out is here too, at every size.
+                            @if let Some(csrf) = input.csrf {
+                                form method="post" action="/logout" {
+                                    input type="hidden" name="csrf" value=(csrf);
+                                    button class="btn" type="submit" { (tx.t("shell.sign_out")) }
+                                }
+                            }
+                        }
                     }
                     section data-pane="themes" hidden {
                         h2 class="h1" { (tx.t("shell.edit_themes")) }

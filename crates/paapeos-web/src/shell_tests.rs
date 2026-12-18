@@ -741,3 +741,33 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
     .await;
     assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
 }
+
+#[tokio::test]
+async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
+    let lab = shell_lab(true, false);
+    let signed = call(
+        &lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &format!("token={OPERATOR}&next=%2F"),
+    )
+    .await;
+    let cookie = signed
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(auth::SESSION_COOKIE))
+        .and_then(|v| v.split(';').next())
+        .unwrap()
+        .to_string();
+    let page = call(&lab, "GET", "/shell", &[("cookie", &cookie)], "").await;
+    let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
+    let settings = &settings[..settings.find("</template>").unwrap()];
+    assert!(settings.contains("action=\"/logout\""));
+    // Without a browser session there is nothing to sign out of.
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(!page.body.contains("action=\"/logout\""));
+}
