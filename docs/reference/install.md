@@ -41,12 +41,21 @@ f=$(mktemp) && curl --proto '=https' -fsSL -o "$f" 'https://paapeos.example.org/
 Windows PowerShell, as administrator:
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $f = Join-Path $env:TEMP ('paapeos-install-' + [guid]::NewGuid() + '.ps1'); Invoke-WebRequest -UseBasicParsing -Uri 'https://paapeos.example.org/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne '<sha256>') { Remove-Item $f; throw 'paapeos-install: the script does not match its checksum' }; $env:PAAPEOS_ENROLMENT_TOKEN = '<token>'; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Url 'https://paapeos.example.org'; Remove-Item Env:\PAAPEOS_ENROLMENT_TOKEN; Remove-Item $f
+& { $ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $d = Join-Path $env:ProgramFiles ('paapeOS-install-' + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; try { $f = Join-Path $d 'install.ps1'; Invoke-WebRequest -UseBasicParsing -Uri 'https://paapeos.example.org/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne '<sha256>') { throw 'paapeos-install: the script does not match its checksum' }; $env:PAAPEOS_ENROLMENT_TOKEN = '<token>'; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Url 'https://paapeos.example.org' } finally { Remove-Item Env:\PAAPEOS_ENROLMENT_TOKEN -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue } }
 ```
 
+The Windows line saves, checks and runs the script in a directory of its
+own under `C:\Program Files`, where only administrators and the system may
+write, and removes it and the token from the session whatever happens; the
+script unpacks the agent in such a directory too, closed to all but
+Administrators and SYSTEM. A program of the signed-in user, which can write
+in `%TEMP%` even when PowerShell is elevated, cannot change either between
+the check and the run.
+
 To **remove** the agent, run the same line without the token: on Linux and
-macOS end it with `sh "$f" --uninstall; rm -f "$f"`, on Windows with
-`powershell -NoProfile -ExecutionPolicy Bypass -File $f -Uninstall; Remove-Item $f`.
+macOS end it with `sh "$f" --uninstall; rm -f "$f"`, on Windows put
+`powershell -NoProfile -ExecutionPolicy Bypass -File $f -Uninstall` in place
+of the token and the `powershell` call that follows it.
 It takes away the service, the binary, the agent's directory (with its
 credential and its log) and its account. The machine stays in the pool's
 list until an operator removes it (`paapeos pool remove <id>`).

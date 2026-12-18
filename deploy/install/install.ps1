@@ -68,10 +68,31 @@ if (-not $ReleaseSource.StartsWith('https://') -and -not $ReleaseSource.StartsWi
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$work = Join-Path ([IO.Path]::GetTempPath()) ('paapeos-install-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $work | Out-Null
+# The archive is checked, unpacked and run where only administrators and
+# the system may write. %TEMP% is the signed-in user's even in an elevated
+# PowerShell, and a program of theirs could replace paapeos-agent.exe
+# between the check and the run. Under Program Files nobody else can write
+# from the start; the directory is then closed to all but Administrators
+# and SYSTEM, inheritance cut, before anything is put in it. A dry run,
+# which needs no administrator, uses %TEMP%: nothing runs elevated.
+$under = $env:ProgramFiles
+$elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($DryRun -and -not $elevated) { $under = [IO.Path]::GetTempPath() }
+$work = Join-Path $under ('paapeOS-install-' + [guid]::NewGuid().ToString('N'))
 $code = 1
 try {
+    New-Item -ItemType Directory -Path $work | Out-Null
+    if ($elevated) {
+        # Its owner is already Administrators (an elevated token's default).
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-32-544', 'S-1-5-18') {
+            $who = New-Object Security.Principal.SecurityIdentifier $sid
+            $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+                $who, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+        }
+        Set-Acl -Path $work -AclObject $acl
+    }
     $file = Join-Path $work $archive
     Say "downloading $archive"
     try {

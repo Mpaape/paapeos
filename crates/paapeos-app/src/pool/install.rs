@@ -247,20 +247,27 @@ pub fn line(system: System, server: &str, scripts: &Scripts, action: Action<'_>)
             )
         }
         System::Windows => {
-            let (set, run, unset) = match action {
+            let (set, run) = match action {
                 Action::Install { token } => (
                     format!("$env:PAAPEOS_ENROLMENT_TOKEN = {}; ", ps_quote(token)),
                     format!("-Url {}", ps_quote(server)),
-                    "Remove-Item Env:\\PAAPEOS_ENROLMENT_TOKEN; ",
                 ),
-                Action::Uninstall => (String::new(), "-Uninstall".to_string(), ""),
+                Action::Uninstall => (String::new(), "-Uninstall".to_string()),
             };
+            // The script is saved, checked and run in a directory of its own
+            // under Program Files, where only administrators and the system
+            // may write: a program of the signed-in user, which can write in
+            // %TEMP% even when this PowerShell is elevated, cannot change it
+            // between the check and the run (ADR 43).
             format!(
-                "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; \
-                 $f = Join-Path $env:TEMP ('paapeos-install-' + [guid]::NewGuid() + '.ps1'); \
+                "& {{ $ErrorActionPreference = 'Stop'; \
+                 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+                 $d = Join-Path $env:ProgramFiles ('paapeOS-install-' + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; \
+                 try {{ $f = Join-Path $d 'install.ps1'; \
                  Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile $f; \
-                 if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne {}) {{ Remove-Item $f; throw 'paapeos-install: the script does not match its checksum' }}; \
-                 {set}powershell -NoProfile -ExecutionPolicy Bypass -File $f {run}; {unset}Remove-Item $f",
+                 if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne {}) {{ throw 'paapeos-install: the script does not match its checksum' }}; \
+                 {set}powershell -NoProfile -ExecutionPolicy Bypass -File $f {run} }} \
+                 finally {{ Remove-Item Env:\\PAAPEOS_ENROLMENT_TOKEN -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }} }}",
                 ps_quote(&format!("{server}/install.ps1")),
                 ps_quote(&scripts.windows.sha256),
             )
@@ -385,6 +392,46 @@ mod tests {
     }
 
     #[test]
+    fn the_windows_lines_of_the_reference_and_of_ci_are_the_pages() {
+        let scripts = Scripts::new(release());
+        let with = |server: &str, token: &str, sum: &str, action: &str| {
+            let action = if action == "install" {
+                Action::Install { token }
+            } else {
+                Action::Uninstall
+            };
+            line(System::Windows, server, &scripts, action).replace(&scripts.windows.sha256, sum)
+        };
+        let reference = include_str!("../../../../docs/reference/install.md");
+        assert!(reference.contains(&with(
+            "https://paapeos.example.org",
+            "<token>",
+            "<sha256>",
+            "install"
+        )));
+        let ci = include_str!("../../../../.github/workflows/ci.yml");
+        assert!(ci.contains(&with("@URL@", "@TOKEN@", "@SUM@", "install")));
+        assert!(ci.contains(&with("@URL@", "@TOKEN@", "@SUM@", "uninstall")));
+    }
+
+    #[test]
+    fn the_windows_script_unpacks_where_only_administrators_write() {
+        let script = WINDOWS_TEMPLATE;
+        assert!(script.contains("$under = $env:ProgramFiles"));
+        // %TEMP% only for a dry run without an administrator.
+        assert_eq!(script.matches("GetTempPath()").count(), 1);
+        assert!(script
+            .contains("if ($DryRun -and -not $elevated) { $under = [IO.Path]::GetTempPath() }"));
+        // Closed to all but Administrators and SYSTEM before anything is
+        // put in it, and removed whatever happens.
+        let closed = script.find("Set-Acl -Path $work").unwrap();
+        assert!(closed < script.find("Invoke-WebRequest").unwrap());
+        assert!(script.contains("SetAccessRuleProtection($true, $false)"));
+        assert!(script.contains("'S-1-5-32-544', 'S-1-5-18'"));
+        assert!(script.contains("} finally {\n    Remove-Item -Recurse -Force -Path $work"));
+    }
+
+    #[test]
     fn each_script_carries_only_its_agents() {
         let scripts = Scripts::new(release());
         let unix = &scripts.unix.body;
@@ -480,8 +527,16 @@ mod tests {
         assert!(windows.contains(&format!(
             "$env:PAAPEOS_ENROLMENT_TOKEN = '{token}'; powershell"
         )));
-        assert!(windows.contains("-File $f -Url 'https://paapeos.example.org';"));
-        assert!(windows.ends_with("Remove-Item Env:\\PAAPEOS_ENROLMENT_TOKEN; Remove-Item $f"));
+        assert!(windows.contains("-File $f -Url 'https://paapeos.example.org' }"));
+        // Saved, checked and run where only administrators write, and
+        // removed with the token whatever happens.
+        assert!(windows.contains("$d = Join-Path $env:ProgramFiles ("));
+        assert!(windows.contains("$f = Join-Path $d 'install.ps1'"));
+        assert!(!windows.contains("TEMP"));
+        assert!(windows.contains("$ErrorActionPreference = 'Stop'"));
+        assert!(windows.ends_with(
+            "finally { Remove-Item Env:\\PAAPEOS_ENROLMENT_TOKEN -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue } }"
+        ));
         // The token is never an argument of a program.
         for text in [&linux, &windows] {
             assert_eq!(text.matches(token).count(), 1);
