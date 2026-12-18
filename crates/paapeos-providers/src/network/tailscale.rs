@@ -143,7 +143,13 @@ impl Tailscale {
             ))
             .query(query)
             .bearer_auth(token);
-        json_capped(request, PROVIDER, max).await
+        let answer = json_capped(request, PROVIDER, max).await;
+        if matches!(answer, Err(ProviderError::Unauthorized(_))) {
+            // A token made from the OAuth client and refused (the client
+            // was revoked, or its scopes changed) is not kept.
+            *self.token.lock().await = None;
+        }
+        answer
     }
 }
 
