@@ -786,6 +786,50 @@ pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Html {
     bare_with(cx, title, waiting.refresh, body)
 }
 
+/// What the page an invitation's link opens shows.
+pub(crate) enum EnrolView {
+    /// The button that redeems the invitation in the link's fragment.
+    Offer,
+    /// The invitation is unknown, spent or expired.
+    Gone,
+    /// This browser is signed in already.
+    SignedIn,
+    /// Invitations cannot be read now.
+    Unavailable,
+}
+
+/// The page of an invitation: it asks before signing this browser in. It
+/// is the same for every invitation: the ticket is in the link's fragment,
+/// which the server never sees. `pwa.js` copies it into the form's hidden
+/// field, takes it off the address and enables the button; without the
+/// script, or without a ticket, the button stays off and a hint says why.
+pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
+    let title = cx.t("device.enrol_title");
+    let body = html! {
+        h1 { (title) }
+        @match view {
+            EnrolView::Offer => {
+                p class="lead" { (cx.t("device.enrol_lead")) }
+                form method="post" action=(crate::controllers::device::ENROL_PATH) class="login" autocomplete="off" data-enrol="" {
+                    input type="hidden" name="ticket" value="";
+                    button type="submit" class="button primary wide" disabled { (icon("devices")) span { (cx.t("device.enrol_button")) } }
+                }
+                p class="hint" data-enrol-missing="" { (cx.t("device.enrol_missing")) }
+            },
+            EnrolView::Gone => {
+                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.enrol_gone")) } }
+            },
+            EnrolView::SignedIn => {
+                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.enrol_signed_in")) } }
+            },
+            EnrolView::Unavailable => {
+                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.unavailable")) } }
+            },
+        }
+    };
+    bare(cx, title, body)
+}
+
 /// What the approval page shows.
 pub(crate) enum ApproveView<'a> {
     /// The field to enter a code, filled with `code`.

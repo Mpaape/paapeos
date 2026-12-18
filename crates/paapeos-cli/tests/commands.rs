@@ -157,21 +157,29 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
     let config = scratch("enrolment").join("config.toml");
     let client = Client::new(ClientConfig::new(&url).unwrap()).unwrap();
     let code = client.device_code("Terminal").await.unwrap();
-    let reply = run(
-        &[
+    let approve = |yes: bool| {
+        let mut args = vec![
             "--url",
-            &url,
+            url.as_str(),
             "--token",
             OPERATOR,
             "devices",
             "approve",
-            &code.user_code,
+            code.user_code.as_str(),
             "--json",
-        ],
-        &config,
-    )
-    .await
-    .unwrap();
+        ];
+        if yes {
+            args.push("--yes");
+        }
+        args
+    };
+    // Off a terminal, nothing is approved blind: it must be asked for.
+    // (On a terminal the command would ask, so the check needs none.)
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let blind = run(&approve(false), &config).await;
+        assert!(matches!(blind, Err(CliError::Usage(_))), "{blind:?}");
+    }
+    let reply = run(&approve(true), &config).await.unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&reply).unwrap()["approved"],
         true
@@ -190,12 +198,16 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
         "viewer",
     ];
     let shown = run(&args, &config).await.unwrap();
-    assert!(shown.contains('█') && shown.contains("/device/enrol?ticket="));
+    assert!(shown.contains('█') && shown.contains("/device/enrol#"));
+    assert!(!shown.contains("?ticket="));
     args.push("--json");
     let raw = run(&args, &config).await.unwrap();
     let link: paapeos_core::session::DeviceInvitation = serde_json::from_str(&raw).unwrap();
     assert!(link.url.starts_with(&url));
-    let ticket = link.url.split_once("?ticket=").unwrap().1;
+    let ticket = link.url.split_once("/device/enrol#").unwrap().1;
+    assert_eq!(ticket.len(), 64);
+    assert_eq!(link.id.len(), 8);
+    assert!(shown.contains("Invitation "));
     assert!(!format!("{link:?}").contains(ticket));
     let credential = client.enrol_device(ticket).await.unwrap();
     assert_eq!(credential.role, paapeos_core::model::Role::Viewer);
