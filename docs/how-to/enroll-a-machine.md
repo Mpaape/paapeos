@@ -16,6 +16,18 @@ NAT. The first time through, follow the
   whoever controls the network can read the machine's credential and send it
   work (the agent warns).
 
+## The quickest way: one line
+
+On the server's web interface, **Pool → Enrol a machine** (`/pool/enrol`)
+creates the token and shows, under it, a line for Linux, one for macOS and
+one for Windows, already filled in. Paste the one for the machine's system
+in a terminal there (on Windows, a PowerShell opened as administrator). It
+downloads the install script from the server, checks the script's checksum,
+then the agent's against the release the server proved signed, and does
+steps 2 and 3 below. What each line installs, and the line that removes it
+all: [installing on each system](../reference/install.md). The rest of this
+page is the same, by hand.
+
 ## 1. Create an enrolment token
 
 On any computer with the `paapeos` command, signed in as an operator:
@@ -29,14 +41,14 @@ joins and runs the agent in the foreground (handy for a try); step 3
 installs it as a service instead:
 
 ```text
-paapeos-agent join --url https://paapeos.example.org --token paapeos_enrol_... && paapeos-agent run
+PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_... paapeos-agent join --url https://paapeos.example.org && paapeos-agent run
 ```
 
 `--ttl 15m` makes it shorter (at least one minute, at most seven days);
 `--server http://192.0.2.10:8080` uses another address when the machine
 reaches the server at one different from yours. The web interface does the
-same on `/pool/enrol`. The token is shown once; treat it like a password
-until it is used.
+same on `/pool/enrol`, with the one-line installers below the token. The
+token is shown once; treat it like a password until it is used.
 
 ## 2. Get the agent
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **One line installs the agent on Linux, macOS and Windows** ([ADR 43](docs/adr/0043-installers.md), [reference](docs/reference/install.md)). The enrolment page (`/pool/enrol`) now shows, under the new token, a line for each system, already filled in: it downloads the install script from the server, checks the script's SHA-256, and runs it; the script picks the agent for the system and processor, checks its archive against the release's checksums and installs it as a service that joins the pool. The same line with `--uninstall` (`-Uninstall` on Windows) removes the service, the binary, the agent's directory and its account. The enrolment token travels in the environment, never in an argument, and is valid once.
+- The server serves the two scripts at `/install` (POSIX `sh`) and `/install.ps1` (PowerShell), filled in from a release whose `SHA256SUMS` it proved signed by the release workflow: the Sigstore bundle is verified in Rust, offline, against Fulcio's chain and Rekor's signed entry timestamp compiled in. Without a valid signature no script is served, and the page says why. `[pool.install]` sets a mirror of the release files (`releases`), the signing repository and the version; `[http] extra_ca_files` applies to a mirror.
+- Releases carry **RPM packages** (`paapeos`, `paapeos-server`, `paapeos-agent`, for `x86_64` and `aarch64`) beside the Debian ones, an **MSI of the agent** for Windows (the agent and the command in `C:\Program Files\paapeOS` and on `PATH`; removing it runs `paapeos-agent uninstall --purge`), a **winget manifest** of that MSI and **Homebrew formulas** for the command and the agent, all from the same binaries and listed in the signed `SHA256SUMS`.
+
+### Changed
+
+- The join command that `paapeos pool enroll` and the enrolment page print puts the token in the environment (`PAAPEOS_ENROLMENT_TOKEN=... paapeos-agent join --url ...`) instead of an argument that the process list shows.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added
