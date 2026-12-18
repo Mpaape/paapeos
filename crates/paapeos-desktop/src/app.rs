@@ -40,6 +40,8 @@ enum UserEvent {
     Declared(Declared),
     /// The server refused the credential.
     Revoked,
+    /// The server confirmed it no longer accepts the credential.
+    SignInAgain,
     /// A program page's message.
     Message(Message),
     /// Load this path of the shell in the main window.
@@ -120,6 +122,7 @@ struct App {
     waiting: Option<String>,
     normal: Placement,
     connecting: Arc<AtomicBool>,
+    checking: Arc<AtomicBool>,
 }
 
 /// Opens paapeOS. Returns only when it cannot start; the window's loop
@@ -220,6 +223,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
             fullscreen: false,
         },
         connecting: Arc::new(AtomicBool::new(false)),
+        checking: Arc::new(AtomicBool::new(false)),
     };
     match app.url.clone() {
         Some(url) => app.connect(url),
@@ -508,10 +512,8 @@ impl App {
                 self.show(Screen::Kept { run_only: true });
             }
             UserEvent::Declared(declared) => *write(&self.shared.declared) = declared,
-            UserEvent::Revoked => {
-                if let Some(server) = self.shared.server() {
-                    self.keeper.forget(server.as_str());
-                }
+            UserEvent::Revoked => self.confirm_revoked(),
+            UserEvent::SignInAgain => {
                 if let Some(proxy) = self.shared.proxy() {
                     proxy.set_credential(None);
                 }
@@ -533,6 +535,32 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A request was refused with the credential: it is forgotten only
+    /// when the server confirms it no longer accepts it (a single refusal
+    /// may be a route the device may not call, or a passing fault).
+    fn confirm_revoked(&self) {
+        if self.checking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(Ok(config)) = self
+            .url
+            .as_deref()
+            .map(|url| self.settings.client_config(url))
+        else {
+            self.checking.store(false, Ordering::SeqCst);
+            return;
+        };
+        let keeper = self.keeper.clone();
+        let shared = self.shared.clone();
+        let checking = self.checking.clone();
+        self.runtime.spawn(async move {
+            if let Ok(true) = signin::confirm_revoked(&config, &keeper).await {
+                shared.send(UserEvent::SignInAgain);
+            }
+            checking.store(false, Ordering::SeqCst);
+        });
     }
 
     fn on_message(&mut self, message: Message) {

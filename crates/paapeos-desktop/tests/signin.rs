@@ -221,3 +221,35 @@ impl Vault for SharedVault {
         self.0.forget(server)
     }
 }
+
+#[tokio::test]
+async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
+    let url = serve(false).await;
+    let config = config(&url);
+    let vault = Arc::new(MemoryVault::default());
+    let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
+    let client = Client::new(config.clone()).unwrap();
+    let pending = signin::ask(&client, &signin::device_name()).await.unwrap();
+    approve(&url, &pending.user_code, "desktop").await;
+    let credential = signin::wait(&client, &pending).await.unwrap();
+    let _ = signin::finish(&config, &keeper, &credential);
+    let server = config.base().as_str().to_string();
+
+    // One refused request (a route it may not call, a moment of trouble)
+    // does not cost the device its credential.
+    assert!(!signin::confirm_revoked(&config, &keeper).await.unwrap());
+    assert_eq!(
+        vault.load(&server).unwrap().as_deref(),
+        Some(credential.as_str())
+    );
+
+    // Revoked for real: the server says so, and the credential is forgotten.
+    let owner = Client::new(config.clone().with_token(OPERATOR)).unwrap();
+    let paapeos_core::Section::Ready(sessions) = owner.sessions().await.unwrap().sessions else {
+        panic!("the sessions are listed");
+    };
+    let device = sessions.iter().find(|s| s.name == "owner/desktop").unwrap();
+    owner.revoke_session(&device.id).await.unwrap();
+    assert!(signin::confirm_revoked(&config, &keeper).await.unwrap());
+    assert_eq!(vault.load(&server).unwrap(), None);
+}

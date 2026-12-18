@@ -115,6 +115,31 @@ pub async fn start(config: &ClientConfig, keeper: &Keeper) -> Result<Start, Clie
     }
 }
 
+/// After a request was refused with the stored credential: asks the
+/// server who this is, and forgets the credential only when the server
+/// no longer accepts it. Returns whether it was forgotten (or there was
+/// none), so the program must sign in again.
+///
+/// # Errors
+///
+/// Any [`ClientError`] but [`ClientError::Unauthorized`]: the server could
+/// not say, and the credential is kept.
+pub async fn confirm_revoked(config: &ClientConfig, keeper: &Keeper) -> Result<bool, ClientError> {
+    let server = config.base().as_str();
+    let Some(credential) = keeper.load(server) else {
+        return Ok(true);
+    };
+    let client = Client::new(config.clone().with_token(credential))?;
+    match client.whoami().await {
+        Ok(me) if me.signed_in => Ok(false),
+        Ok(_) | Err(ClientError::Unauthorized(_)) => {
+            keeper.forget(server);
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Asks the server for a code, as `device_name`.
 ///
 /// # Errors
