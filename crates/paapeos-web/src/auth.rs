@@ -37,7 +37,8 @@
 
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
-    self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, Poll, Waiting,
+    self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, NewInvitation, Poll,
+    Redeemer, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
@@ -66,13 +67,6 @@ pub(crate) const DEVICE_LOGIN_COOKIE: &str = "paapeos_device_login";
 /// The path the device-code cookie is sent to.
 pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
 
-/// The cookie that holds an invitation's ticket between opening its link
-/// and pressing the button, so the ticket leaves the address at once.
-pub(crate) const INVITE_COOKIE: &str = "paapeos_invite";
-
-/// The page an invitation's link opens, and the only path its cookie is
-/// sent to.
-pub(crate) const INVITE_PATH: &str = "/device/enrol";
 /// What a program's credential starts with, so secret scanners and the
 /// server tell it from an API token.
 pub const DEVICE_CREDENTIAL_PREFIX: &str = "paapeos_device_";
@@ -391,21 +385,6 @@ impl SessionCookie {
         format!(
             "{DEVICE_LOGIN_COOKIE}={value}; Path={DEVICE_LOGIN_PATH}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
         )
-    }
-
-    /// The `Set-Cookie` header value that keeps an invitation's ticket for
-    /// `max_age` seconds. `SameSite=Lax`: the link is opened from another
-    /// application, and the page it redirects to must still read it, while
-    /// a form on another site cannot press the button with it.
-    pub(crate) fn invitation(ticket: &str, max_age: u64) -> String {
-        format!(
-            "{INVITE_COOKIE}={ticket}; Path={INVITE_PATH}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
-        )
-    }
-
-    /// The `Set-Cookie` header value that removes the invitation's cookie.
-    pub(crate) fn clear_invitation() -> String {
-        format!("{INVITE_COOKIE}=; Path={INVITE_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
     }
 
     /// The `Set-Cookie` header value that removes the device-code cookie.
@@ -816,7 +795,10 @@ impl Auth {
 
     /// Only a configured personal token proves the holder's identity here.
     /// A device bearer or issued key cannot stand in for that token.
-    fn token_approver(&self, bearer: &str) -> Result<Approver, DeviceLoginError> {
+    /// The person whose personal API token is `bearer`, approving or
+    /// inviting from the API; `from` is the caller's address, as the
+    /// trusted-proxy rule gives it, and names where they approved from.
+    fn token_approver(&self, bearer: &str, from: &str) -> Result<Approver, DeviceLoginError> {
         let token = self
             .token(bearer)
             .filter(|token| token.principal.role.for_people())
@@ -825,24 +807,41 @@ impl Auth {
                     "a personal API token is required".to_string(),
                 ))
             })?;
+        let from: String = from.chars().take(80).collect();
         Ok(Approver {
             session: None,
             principal: token.principal.clone(),
             origin: token.origin.clone(),
             origin_role: token.principal.role,
-            device: "API".to_string(),
+            device: if from.is_empty() {
+                "API".to_string()
+            } else {
+                format!("API ({from})")
+            },
         })
+    }
+
+    /// The request waiting with `code`, for the holder of the personal API
+    /// token `bearer` to see before approving it.
+    pub(crate) async fn lookup_with_token(
+        &self,
+        bearer: &str,
+        code: &str,
+    ) -> Result<Option<Waiting>, DeviceLoginError> {
+        let by = self.token_approver(bearer, "")?;
+        self.lookup_device(&by.principal, code).await
     }
 
     pub(crate) async fn approve_with_token(
         &self,
         bearer: &str,
+        from: &str,
         code: &str,
         role: Option<Role>,
         remember: bool,
         name: Option<&str>,
     ) -> Result<(), DeviceLoginError> {
-        let by = self.token_approver(bearer)?;
+        let by = self.token_approver(bearer, from)?;
         let role = role.unwrap_or_else(|| by.principal.role.min(Role::Viewer));
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         devices
@@ -857,29 +856,38 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)
     }
 
+    /// Makes a single-use invitation for `device`, with `role`, by the
+    /// operator whose own token is `bearer`, calling from `from`. Returns
+    /// the ticket (never kept: only its digest is), the invitation's id,
+    /// which names it in the audit log, and its lifetime in seconds.
     pub(crate) async fn invite_device(
         &self,
         bearer: &str,
+        from: &str,
         device: String,
         role: Role,
-    ) -> Result<(String, u64), DeviceLoginError> {
-        let by = self.token_approver(bearer)?;
+    ) -> Result<(String, String, u64), DeviceLoginError> {
+        let by = self.token_approver(bearer, from)?;
         if !self.remembers() {
             return Err(DeviceLoginError::Unavailable);
         }
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let ticket = random_hex::<32>().map_err(|_| DeviceLoginError::NoRandomness)?;
+        let id = random_hex::<4>().map_err(|_| DeviceLoginError::NoRandomness)?;
         let lifetime = devices
             .invite(
                 &by,
-                SecretDigest(digest(&ticket)),
-                device,
-                role,
+                NewInvitation {
+                    id: id.clone(),
+                    secret: SecretDigest(digest(&ticket)),
+                    device,
+                    role,
+                },
                 time::now_unix(),
             )
             .await
             .map_err(DeviceLoginError::Refused)?;
-        Ok((ticket, lifetime))
+        Ok((ticket, id, lifetime))
     }
 
     /// Whether `ticket` is an invitation's shape: 64 hexadecimal digits.
@@ -887,36 +895,24 @@ impl Auth {
         ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
-    /// What the invitation `ticket` grants, without spending it.
-    pub(crate) async fn peek_invitation(
-        &self,
-        ticket: &str,
-    ) -> Result<Option<device_login::Invited>, DeviceLoginError> {
-        if !Self::ticket_shape(ticket) {
-            return Ok(None);
-        }
-        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
-        devices
-            .peek(&SecretDigest(digest(ticket)), time::now_unix())
-            .await
-            .map_err(DeviceLoginError::Refused)
-    }
-
+    /// Spends the invitation `ticket` for `by` and opens its session.
+    /// [`Collected::Invalid`] for a ticket that is not an invitation's
+    /// shape; unknown, spent and expired ones are refused alike
+    /// ([`DeviceError::NotFound`]).
     pub(crate) async fn enrol_device(
         &self,
         ticket: &str,
-        kind: SessionKind,
+        by: &Redeemer,
     ) -> Result<Collected, DeviceLoginError> {
         if !Self::ticket_shape(ticket) {
             return Ok(Collected::Invalid);
         }
         let now = time::now_unix();
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
-        let mut grant = devices
-            .redeem(&SecretDigest(digest(ticket)), now)
+        let grant = devices
+            .redeem(&SecretDigest(digest(ticket)), by, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
-        grant.kind = kind;
         let (record, secret) = self
             .open_grant(grant, now)
             .await

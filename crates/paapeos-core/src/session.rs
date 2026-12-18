@@ -281,7 +281,9 @@ pub struct SessionRecord {
     pub approved_from: Option<String>,
     /// The id of the session that approved this one, when another device
     /// did. When that session is found copied or is revoked, this one ends
-    /// with it.
+    /// with it. When an API token approved or invited it, the origin of
+    /// that token (`token:…`, as [`SessionRecord::origin`]): the session
+    /// ends when that token leaves the configuration or is replaced.
     #[serde(default)]
     pub approved_by: Option<String>,
     /// Whether the person asked to stay signed in on this device: the
@@ -395,8 +397,13 @@ pub struct DeviceAuthorization {
 /// A single-use sign-in URL. Display privately and never log it.
 #[derive(Serialize, Deserialize)]
 pub struct DeviceInvitation {
-    /// The full link, including the secret ticket.
+    /// The full link: the page `/device/enrol`, with the secret ticket in
+    /// its fragment (`#<ticket>`), which a browser never sends to a server.
     pub url: String,
+    /// A short id that names the invitation in the audit log; not secret,
+    /// and no part of the ticket.
+    #[serde(default)]
+    pub id: String,
     /// Seconds until the grant expires.
     pub expires_in: u64,
 }
@@ -405,9 +412,28 @@ impl std::fmt::Debug for DeviceInvitation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeviceInvitation")
             .field("url", &"<redacted>")
+            .field("id", &self.id)
             .field("expires_in", &self.expires_in)
             .finish()
     }
+}
+
+/// A device waiting for approval, as `POST /api/v1/device/lookup` shows
+/// it to a person before they approve it: what asks, from where and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAsking {
+    /// Its user code, in two groups of four.
+    pub user_code: String,
+    /// What will hold the session: a browser, or a program.
+    pub kind: SessionKind,
+    /// A rough name for the device; empty when it could not be told.
+    pub device: String,
+    /// Where it asked from; empty when it could not be told.
+    pub from: String,
+    /// When it asked, as an RFC 3339 timestamp in UTC.
+    pub requested_at: String,
+    /// When the request expires, as an RFC 3339 timestamp in UTC.
+    pub expires_at: String,
 }
 
 /// What an approved device collects: a credential of its own, sent as a

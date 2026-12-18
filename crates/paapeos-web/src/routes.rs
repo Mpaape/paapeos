@@ -922,7 +922,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/device/enrol",
             Page,
-            "Show what a single-use invitation grants, with a button; spends nothing",
+            "The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing",
             || get(device::enrol),
         )
         .with(Access::Public),
@@ -930,7 +930,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/device/enrol",
             Page,
-            "Redeem a single-use invitation for a remembered browser session; same site only",
+            "Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket",
             || post(device::enrol_redeem),
         )
         .with(Access::Public),
@@ -1048,6 +1048,15 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Approve a short code with a personal API token",
             || post(device::api_approve),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/device/lookup",
+            Api,
+            "What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code})",
+            || post(device::api_lookup),
         )
         .with(Access::Act)
         .for_members(),

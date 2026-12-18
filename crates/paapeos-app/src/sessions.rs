@@ -134,7 +134,8 @@ pub struct NewSession {
     /// The device that approved this one, when another device did.
     pub approved_from: Option<String>,
     /// The id of the session that approved this one, when another device
-    /// did (see [`SessionRecord::approved_by`]).
+    /// did, or the origin of the API token that approved or invited it
+    /// (see [`SessionRecord::approved_by`]).
     pub approved_by: Option<String>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a

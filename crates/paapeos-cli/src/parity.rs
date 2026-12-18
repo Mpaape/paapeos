@@ -367,6 +367,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "POST",
+        "/api/v1/device/lookup",
+        "devices approve",
+        Tui::Gap("paapeos devices approve shows what asks before approving"),
+    ),
+    entry(
+        "POST",
         "/api/v1/device/code",
         "login",
         Tui::Gap("paapeos login shows the code and waits"),

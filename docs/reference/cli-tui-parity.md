@@ -104,6 +104,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
 | `POST` | `/api/v1/device/approve` | `paapeos devices approve` | Gap | approve a waiting device once with paapeos devices approve |
+| `POST` | `/api/v1/device/lookup` | `paapeos devices approve` | Gap | paapeos devices approve shows what asks before approving |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
