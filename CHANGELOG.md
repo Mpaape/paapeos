@@ -20,10 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - On a phone the parts of Settings and the filters of Services are a row of chips, so the screen opens on what they show.
   - The Studio (icon `palette`) and the parts of Settings have glyphs of their own, and each action in search its own icon instead of the paapeOS mark.
   - The copy button, the logos' credit and the names of the accent colours are translated.
-
-### Added
-
-- A browser test of the shell in CI (`crates/paaped/tests/shell_browser.rs`): Chrome walks the home screen, a group, a module's window, search, Settings and edit mode at a desktop's and a phone's size, in light and dark, and fails on a console error or a request that fails; its screenshots are kept with the run. It reads every module through the real adapters from `shell_lab`, an example of `paaped` that answers as the products do from the adapters' fixtures (`cargo run -p paaped --example shell_lab -- <dir>`), which anyone can start to look at the shell full.
 - A source of files (`smb`, `folder`) is no longer an app that does not answer: a service with `category` is listed among the apps only when its `url` is a page to open (`http://` or `https://`), so a lab with file sources no longer says "Something needs you" for them. The state of a source of files in the service map is whether its root lists, instead of "unknown" ([#67](https://github.com/Mpaape/paapeos/issues/67)).
 - The machine agent no longer reports an attempt from a session the server already said was replaced: when an attempt's lease ran out while the refusal of its heartbeat was on its way, its "fenced" report still went out after the agent knew a later session had taken over. It is forgotten now, as every attempt of a replaced session is ([#62](https://github.com/Mpaape/paapeos/issues/62)).
 
@@ -33,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Device approval** from the terminal with `paapeos devices approve <code>`. Use `devices list` and `devices revoke` to manage access. `sessions` remains an alias.
 - Adapter `tailscale` for the capability `access`, **read only**: the devices of a Tailscale tailnet through the Tailscale API v2 (who is in, who is online, whose each one is), the subnets and exit nodes each device offers and whether an administrator approved them, when each device's key ends (or that it never does), and the tailnet's own keys with when they end, never their secret. A read-only API access token or an OAuth client's secret in `token_file`; `url` only for a proxy in front of the API. It never enrols nor revokes, and the screens offer neither. Funnel and Serve are not shown: the API does not report them. See [the adapters reference](docs/reference/adapters.md#tailscale).
 - A way in may say, per device, when its key ends and what networks it offers, and list its own keys: the Network page and `paapeos net access` show them as columns and a table only when the service tells them. A way in may also be read only. In the JSON API, `Peer` has the optional `key_expiry` and `routes`, and `AccessView` has `keys` and `read_only`.
+- A browser test of the shell in CI (`crates/paaped/tests/shell_browser.rs`): Chrome walks the home screen, a group, a module's window, search, Settings and edit mode at a desktop's and a phone's size, in light and dark, and fails on a console error or a request that fails; its screenshots are kept with the run. It reads every module through the real adapters from `shell_lab`, an example of `paaped` that answers as the products do from the adapters' fixtures (`cargo run -p paaped --example shell_lab -- <dir>`), which anyone can start to look at the shell full.
 
 ### Changed
 
