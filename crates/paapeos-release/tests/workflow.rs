@@ -104,3 +104,17 @@ fn the_checksums_are_signed_in_rekor_v1() {
         .expect("the checksums are signed");
     assert!(sign.contains("--use-signing-config=false"), "{sign}");
 }
+
+#[test]
+fn each_file_is_summed_once() {
+    // The globs overlap (`paapeos-agent_X.deb` is also `paapeos-*`): 0.12.0
+    // listed every Debian package twice.
+    let summing: Vec<&str> = WORKFLOW
+        .lines()
+        .filter(|line| line.contains("sha256sum") && !line.trim_start().starts_with('#'))
+        .collect();
+    assert!(!summing.is_empty());
+    for line in summing {
+        assert!(line.contains("| sort -u | xargs sha256sum"), "{line}");
+    }
+}

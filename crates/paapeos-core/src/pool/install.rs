@@ -173,11 +173,17 @@ pub fn parse_sums(text: &str) -> Result<Vec<FileSum>, String> {
         if !hex_ok || !name_ok {
             return Err(bad());
         }
-        if sums.iter().any(|sum: &FileSum| sum.name == name) {
-            return Err(format!(
-                "SHA256SUMS line {} lists {name} a second time",
-                number + 1
-            ));
+        // A file listed again with the same sum is the same line (the
+        // workflow's globs overlapped up to 0.12.0); with another sum it is
+        // refused instead of one of the two winning.
+        if let Some(earlier) = sums.iter().find(|sum: &&FileSum| sum.name == name) {
+            if !earlier.sha256.eq_ignore_ascii_case(hex) {
+                return Err(format!(
+                    "SHA256SUMS line {} lists {name} again with another sum",
+                    number + 1
+                ));
+            }
+            continue;
         }
         sums.push(FileSum {
             name: name.to_string(),
@@ -267,8 +273,10 @@ mod tests {
         assert!(
             parse_sums(&format!("{a}  one.zip\n{}  one.zip\n", "b".repeat(64)))
                 .unwrap_err()
-                .contains("second time")
+                .contains("another sum")
         );
+        let twice = parse_sums(&format!("{a}  one.zip\n{}  one.zip\n", "A".repeat(64))).unwrap();
+        assert_eq!(twice.len(), 1);
     }
 
     #[test]

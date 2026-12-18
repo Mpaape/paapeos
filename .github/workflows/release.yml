@@ -399,7 +399,8 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
         run: |
-          (cd dist && sha256sum paaped-* paapeos-* *.deb *.rpm *.msi > ../files.sums)
+          # Each file once: the globs overlap (paapeos-agent_X.deb is also paapeos-*).
+          (cd dist && printf '%s\n' paaped-* paapeos-* *.deb *.rpm *.msi | sort -u | xargs sha256sum > ../files.sums)
           mkdir manifests
           cargo run --locked -q -p paapeos-release -- --release "$VERSION" --repository "$REPOSITORY" \
             --sums files.sums --out manifests
@@ -435,7 +436,8 @@ jobs:
       - name: Checksums of everything, the manifests included
         run: |
           cp config.example.toml dist/
-          cd dist && sha256sum paaped-* paapeos-* *.deb *.rpm *.msi *.yaml *.rb config.example.toml > SHA256SUMS
+          # Each file once: the globs overlap (paapeos-agent_X.deb is also paapeos-*).
+          cd dist && printf '%s\n' paaped-* paapeos-* *.deb *.rpm *.msi *.yaml *.rb config.example.toml | sort -u | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the checksums (keyless)
