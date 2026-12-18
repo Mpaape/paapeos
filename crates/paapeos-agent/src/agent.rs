@@ -30,7 +30,9 @@ use paapeos_core::api::pool::{
     AgentTiming, Dispatch, HeartbeatRequest, LogsRequest, PoolRefusalKind, ReportRequest,
     SessionRequest, SessionResponse, StartRequest, WorkRequest,
 };
-use paapeos_core::pool::{AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration};
+use paapeos_core::pool::{
+    AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration, Sample,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -282,7 +284,21 @@ struct Session {
     end: watch::Sender<Option<End>>,
     slots: Arc<Semaphore>,
     sampler: Arc<Mutex<Sampler>>,
+    /// The last sample taken, for the next heartbeat.
+    sample: watch::Sender<Option<Sample>>,
     contact: Mutex<Contact>,
+    /// Counts the times the server answered a heartbeat again after it had
+    /// stopped answering: what waits to be sent goes at once.
+    answers_again: watch::Sender<u64>,
+}
+
+/// Aborts a task when dropped: what a task started for itself ends with it.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// What the session knows of its contact with the server.
@@ -315,10 +331,12 @@ impl Session {
             held: Mutex::new(BTreeMap::new()),
             end: watch::channel(None).0,
             slots: Arc::new(Semaphore::new(max_tasks as usize)),
+            sample: watch::channel(None).0,
             contact: Mutex::new(Contact {
                 connected: true,
                 ..Contact::default()
             }),
+            answers_again: watch::channel(0).0,
         });
         session.write_status();
         let heartbeats = tokio::spawn(session.clone().heartbeats());
@@ -472,6 +490,7 @@ impl Session {
             Ok(()) => {
                 if !contact.connected {
                     tracing::info!("the server answers again");
+                    self.answers_again.send_modify(|count| *count += 1);
                 }
                 contact.connected = true;
                 contact.last_heartbeat_unix = Some(now_unix());
@@ -490,13 +509,14 @@ impl Session {
     // ---------------------------------------------------------- heartbeats
 
     async fn heartbeats(self: Arc<Self>) {
-        // Processor use is measured between two readings.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _samples = AbortOnDrop(tokio::spawn(self.clone().samples()));
+        // The first heartbeat carries a sample.
+        let mut sampled = self.sample.subscribe();
+        let _ = sampled.wait_for(Option::is_some).await;
         loop {
             // Every `heartbeat_seconds` from when the last one began, not
-            // from when its answer came: taking the sample and the round
-            // trip take time, more on a busy machine, and a lease is only
-            // a few heartbeats long.
+            // from when its answer came: the round trip takes time, more
+            // on a busy machine, and a lease is only a few heartbeats long.
             let began = Instant::now();
             self.heartbeat().await;
             if self.replaced() {
@@ -507,8 +527,38 @@ impl Session {
         }
     }
 
+    /// Samples the machine's load every `heartbeat_seconds`, apart from
+    /// the heartbeats: measuring takes longer the busier the machine is
+    /// (above a second on a loaded one), and a heartbeat that waited for
+    /// it would come too late to renew a lease. A heartbeat carries the
+    /// last sample; the server ignores one it already has.
+    async fn samples(self: Arc<Self>) {
+        // Processor use is measured between two readings.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        loop {
+            let began = Instant::now();
+            let running: Vec<(AttemptKey, u32)> = self
+                .lock_held()
+                .iter()
+                .filter_map(|(key, held)| held.pid.map(|pid| (*key, pid)))
+                .collect();
+            let sampler = self.sampler.clone();
+            let sample = tokio::task::spawn_blocking(move || {
+                sampler
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sample(&running)
+            })
+            .await
+            .unwrap_or_default();
+            self.sample.send_replace(Some(sample));
+            let every = Duration::from_secs(self.timing().heartbeat_seconds.max(1));
+            tokio::time::sleep_until(began + every).await;
+        }
+    }
+
     async fn heartbeat(&self) {
-        let (held, running): (Vec<AttemptRef>, Vec<(AttemptKey, u32)>) = {
+        let held: Vec<AttemptRef> = {
             let table = self.lock_held();
             // A machine that slept past a lease kills the attempt before it
             // says anything to the server.
@@ -523,23 +573,9 @@ impl Session {
                     fence
                 });
             }
-            (
-                table.values().map(|held| held.reference).collect(),
-                table
-                    .iter()
-                    .filter_map(|(key, held)| held.pid.map(|pid| (*key, pid)))
-                    .collect(),
-            )
+            table.values().map(|held| held.reference).collect()
         };
-        let sampler = self.sampler.clone();
-        let sample = tokio::task::spawn_blocking(move || {
-            sampler
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .sample(&running)
-        })
-        .await
-        .unwrap_or_default();
+        let sample = self.sample.borrow().clone().unwrap_or_default();
         let sent = Instant::now();
         let request = HeartbeatRequest {
             incarnation: self.incarnation,
@@ -1058,7 +1094,10 @@ impl Session {
             attempt: reference,
             outcome,
         };
+        let mut answers_again = self.answers_again.subscribe();
         loop {
+            // What comes after this, the next try waits for.
+            answers_again.borrow_and_update();
             // A later session cannot report for this one: an attempt that
             // ended as the server said so (its lease ran out while the
             // refusal was on its way) is forgotten, not reported.
@@ -1091,7 +1130,13 @@ impl Session {
             if self.replaced() {
                 return;
             }
-            tokio::time::sleep(backoff.wait()).await;
+            // Tried again after a while, or as soon as a heartbeat finds
+            // the server answering again, so that what ended during a
+            // partition reaches it when the partition heals.
+            tokio::select! {
+                () = tokio::time::sleep(backoff.wait()) => {}
+                _ = answers_again.changed() => {}
+            }
         }
     }
 }
