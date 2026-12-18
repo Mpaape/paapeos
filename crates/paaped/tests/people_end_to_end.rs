@@ -252,3 +252,189 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
     };
     assert!(!config_before.contains("[people"));
 }
+
+/// Signs in to the web pages with `token`: the session cookie.
+async fn browser(lab: &Lab, token: &str) -> String {
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/login", lab.url()))
+        .form(&[("token", token), ("next", "/")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 303);
+    response
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| !value.contains("Max-Age=0"))
+        .and_then(|value| value.split(';').next())
+        .expect("a session cookie")
+        .to_string()
+}
+
+/// The page at `path` for the browser holding `cookie`.
+async fn page(lab: &Lab, path: &str, cookie: &str) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .get(format!("{}/{path}", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
+}
+
+/// What a form of a screen sends to `/actions/command`.
+async fn press(lab: &Lab, cookie: &str, csrf: &str, command: &Value) -> u16 {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/actions/command", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .form(&[("csrf", csrf), ("command", &command.to_string())])
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// Lets a device in for `name` and returns the credential it collects.
+async fn device_of(lab: &Lab, name: &str) -> String {
+    let (device_code, user_code) = ask_to_sign_in(lab).await;
+    let (status, invited) = act(
+        lab,
+        "people_invite_device",
+        json!({ "name": name, "code": user_code }),
+    )
+    .await;
+    assert_eq!(status, 200, "{invited}");
+    let (status, credential) = collect(lab, &device_code).await;
+    assert_eq!(status, 200, "{credential}");
+    credential["access_token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_reads_and_changes_nobody_and_a_screen_s_form_needs_its_token() {
+    let lab = Lab::start("people-rules").await;
+    let v = version(&lab).await;
+    for (name, step) in [("ana", 0), ("bea", 1)] {
+        let (status, added) = act(
+            &lab,
+            "people_add",
+            json!({ "name": name, "role": "member", "version": v + step }),
+        )
+        .await;
+        assert_eq!(status, 200, "{added}");
+    }
+    let ana = device_of(&lab, "ana").await;
+    let bea = device_of(&lab, "bea").await;
+
+    // ---- A member opens no settings, hers or anyone's.
+    for path in [
+        "api/v1/settings",
+        "api/v1/settings/history",
+        "settings/people",
+        "settings/people/bea",
+        "settings/people/ana",
+    ] {
+        let (status, body) = get_as(&lab, path, &ana).await;
+        assert_eq!(status, 403, "{path}: {body}");
+        assert!(!body.contains("bea"), "{path}: {body}");
+    }
+    // She sees her own devices only.
+    let (status, sessions) = get_as(&lab, "api/v1/sessions", &ana).await;
+    assert_eq!(status, 200, "{sessions}");
+    assert!(sessions.contains("\"ana\""), "{sessions}");
+    assert!(!sessions.contains("\"bea\""), "{sessions}");
+
+    // ---- Nor does she change anyone, herself included, tried or not.
+    let v = version(&lab).await;
+    let refused = [
+        (
+            "people_add",
+            json!({ "name": "zoe", "role": "member", "version": v }),
+        ),
+        (
+            "people_set",
+            json!({ "name": "bea", "display": "B", "version": v }),
+        ),
+        (
+            "people_set",
+            json!({ "name": "ana", "role": "operator", "version": v }),
+        ),
+        ("people_remove", json!({ "name": "bea", "version": v })),
+        (
+            "people_link",
+            json!({ "name": "ana", "service": "files", "as": "owner", "version": v }),
+        ),
+        (
+            "people_invite_device",
+            json!({ "name": "bea", "code": "BCDF-GHJK" }),
+        ),
+        ("people_end_session", json!({ "id": "s" })),
+        ("people_revoke_credential", json!({ "id": "c" })),
+    ];
+    for (id, arguments) in &refused {
+        for dry in [true, false] {
+            let (status, body) = act_as(&lab, id, &ana, arguments.clone(), dry).await;
+            if dry
+                && !matches!(
+                    *id,
+                    "people_add" | "people_set" | "people_remove" | "people_link"
+                )
+            {
+                // These cannot be tried: refused before the role is asked.
+                assert!(status >= 400, "{id}: {body}");
+                continue;
+            }
+            assert_eq!(status, 403, "{id} (dry run {dry}): {body}");
+        }
+    }
+    assert_eq!(version(&lab).await, v, "nothing was saved");
+    let (status, _) = get_as(&lab, "api/v1/sections", &bea).await;
+    assert_eq!(status, 200, "bea's device still works");
+
+    // ---- A screen's form acts only with the session's own token.
+    let cookie = browser(&lab, support::OPERATOR_TOKEN).await;
+    let (status, people) = page(&lab, "settings/people", &cookie).await;
+    assert_eq!(status, 200, "{people}");
+    let at = people.find("name=\"csrf\" value=\"").expect("a form") + 19;
+    let csrf = people[at..at + 64].to_string();
+    let add_zoe = serde_json::to_value(paapeos_core::presentation::ui::Command::call(
+        "people_add",
+        json!({ "name": "zoe", "role": "member", "version": v }),
+    ))
+    .unwrap();
+    for wrong in ["", "forged", &"0".repeat(64)] {
+        assert_eq!(press(&lab, &cookie, wrong, &add_zoe).await, 403);
+    }
+    assert_eq!(version(&lab).await, v, "no form without its token saved");
+    // With it, the same form saves.
+    let status = press(&lab, &cookie, &csrf, &add_zoe).await;
+    assert!(status == 303 || status == 200, "{status}");
+    assert_eq!(version(&lab).await, v + 1);
+
+    // ---- No secret is kept or shown with the people.
+    let (_, settings) = get_as(&lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
+    let (_, history) = get_as(&lab, "api/v1/settings/history", support::OPERATOR_TOKEN).await;
+    let (_, screen) = page(&lab, "settings/people/ana", &cookie).await;
+    let audit = serde_json::to_string(&lab.audit().await).unwrap();
+    for (what, text) in [
+        ("settings", &settings),
+        ("history", &history),
+        ("screen", &screen),
+        ("audit", &audit),
+    ] {
+        for secret in [ana.as_str(), bea.as_str(), support::OPERATOR_TOKEN] {
+            let tail = &secret[secret.len() - 24..];
+            assert!(!text.contains(tail), "{what} shows a secret");
+        }
+    }
+}
