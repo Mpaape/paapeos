@@ -2053,6 +2053,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paapeos-release"
+version = "0.12.0"
+dependencies = [
+ "clap",
+ "paapeos-core",
+]
+
+[[package]]
 name = "paapeos-service"
 version = "0.12.0"
 dependencies = [
