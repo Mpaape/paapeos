@@ -965,8 +965,10 @@ impl DeviceLogins {
     /// [`DeviceError::NotAllowed`] when `by` is no operator or `person`'s
     /// role is above `by`'s or not a person's; [`DeviceError::NotFound`] for
     /// no such request; [`DeviceError::TooMany`] past the lookups allowed;
-    /// [`DeviceError::NotAudited`] when it cannot be recorded, in which
-    /// case nothing changes. Every refusal is recorded too.
+    /// [`DeviceError::NoticeUnavailable`] when the private notice cannot be
+    /// saved; [`DeviceError::NotAudited`] when the audit record cannot be
+    /// written. Neither failure lets the device collect a grant. A notice
+    /// already saved before an audit failure remains in the centre.
     pub async fn admit(
         &self,
         by: &Approver,
