@@ -616,15 +616,11 @@ async fn a_person_is_linked_to_an_account_and_unlinked() {
         )
         .await;
     assert!(matches!(nobody, Err(SettingsError::NotFound(_))));
-    // Removing ana takes her out of the account too.
+    // Removing ana takes her out of the account too; it named nobody
+    // else, so it leaves with her.
     settings
         .save(&ops, 4, Edit::RemovePerson { name: "ana".into() }, false)
         .await
         .unwrap();
-    let mail = service_in(&settings.merged(), "mail").unwrap();
-    assert!(mail
-        .options
-        .get("readers")
-        .and_then(toml::Value::as_array)
-        .is_none_or(Vec::is_empty));
+    assert!(service_in(&settings.merged(), "mail").is_none());
 }
