@@ -24,13 +24,13 @@ axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 # Manual pages, made from the commands themselves (`<command> man <dir>`).
 clap_mangen = "0.3"
-dirs = "6"
+dirs = "7"
 futures = "0.3"
 # Random secrets: enrolment tokens, machine credentials, sessions.
 getrandom = "0.4"
-maud = "0.27"
+maud = "0.28"
 # The agent kills the process group of a task it must fence (Unix only).
-nix = { version = "0.30", default-features = false, features = ["signal", "process"] }
+nix = { version = "0.32", default-features = false, features = ["signal", "process"] }
 redb = "5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
@@ -44,7 +44,7 @@ sha2 = "0.11"
 # Capacity and live load of the machine the agent runs on (and the free space
 # of its scratch disk). 0.38 is the newest release whose minimum Rust is not
 # above `rust-version`.
-sysinfo = { version = "0.38", default-features = false, features = ["system", "disk", "network"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"] }
 # The agent unpacks a task's input bundle (a tar archive) after checking its
 # digest. Without extended attributes.
 tar = { version = "0.4", default-features = false }
@@ -52,7 +52,7 @@ tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net", "fs", "sync", "io-util"] }
-toml = "0.8"
+toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
