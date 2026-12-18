@@ -2452,3 +2452,4 @@
 "desktop.denied" = "A entrada foi negada no outro dispositivo."
 "desktop.expired" = "O código expirou antes de ser aprovado."
 "desktop.unreachable" = "O servidor em {url} não respondeu: {reason}"
+"desktop.shell_off" = "Este servidor ainda não serve o shell visual: quem o administra liga com shell = true em [server]."

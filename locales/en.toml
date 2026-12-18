@@ -2452,3 +2452,4 @@
 "desktop.denied" = "The sign-in was denied on the other device."
 "desktop.expired" = "The code expired before it was approved."
 "desktop.unreachable" = "The server at {url} did not answer: {reason}"
+"desktop.shell_off" = "This server does not serve the visual shell yet: its owner turns it on with shell = true in [server]."
