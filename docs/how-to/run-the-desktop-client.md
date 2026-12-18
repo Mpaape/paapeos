@@ -23,7 +23,8 @@ The window uses the webview the system already has, so the program stays
 small. Building it on Linux needs the development files of WebKitGTK 4.1
 and GTK 3 (Debian and Ubuntu: `libwebkit2gtk-4.1-dev libgtk-3-dev`;
 Fedora: `webkit2gtk4.1-devel gtk3-devel`; Arch: `webkit2gtk-4.1 gtk3`).
-Windows and macOS need nothing more than Rust.
+On Linux the window also needs Rust 1.92 or newer (the GTK crates ask
+for it). Windows and macOS need nothing more than Rust.
 
 ```sh
 cargo build --release -p paapeos-desktop --features window

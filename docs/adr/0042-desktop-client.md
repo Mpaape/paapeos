@@ -114,9 +114,11 @@ tested on every system, and an executor that writes it.
   defaults. Letting an approved device read and write its approver's
   preferences is a change to the server, left for its own decision.
 - Building the window on Linux needs the development files of WebKitGTK 4.1
-  and GTK 3; running it needs WebKitGTK 4.1, which every current desktop
-  distribution packages. Windows needs the WebView2 runtime; macOS nothing.
-  The crate's tests need none of them.
+  and GTK 3, and Rust 1.92 (the GTK crates ask for it; the rest of the
+  crate builds on the workspace's `rust-version`); running it needs
+  WebKitGTK 4.1, which every current desktop distribution packages.
+  Windows needs the WebView2 runtime; macOS nothing. The crate's tests
+  need none of them.
 - Every request of the shell takes one more hop inside the program. It is a
   local call; the server sees the same requests it sees from the command
   line, now with `via` `api`.
