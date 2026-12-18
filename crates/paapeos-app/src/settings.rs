@@ -44,11 +44,13 @@ pub const HISTORY_PREFIX: &str = "settings/history/";
 pub const CHANGE_ACTION: &str = "settings.change";
 
 /// A result built and ready to be swapped in.
+#[async_trait]
 pub trait Prepared: Send {
     /// What the screen should say about it: what needs a restart.
     fn notes(&self) -> Vec<String>;
-    /// Puts it in place of the running one.
-    fn swap(self: Box<Self>);
+    /// Puts it in place of the running one, and ends at once what no
+    /// longer has a place in it (the devices of a person removed, ADR 43).
+    async fn swap(self: Box<Self>);
 }
 
 /// What the composition root does with a merged configuration: build all
@@ -554,7 +556,9 @@ impl Settings {
             Edit::Service(request) => Some(request.id.clone()),
             _ => None,
         };
-        let overlay = self.edited(&current.overlay, &before, edit).await?;
+        let overlay = self
+            .edited(&current.overlay, &before, edit, current.version + 1)
+            .await?;
         let after = merge(&self.file, &overlay).map_err(SettingsError::Invalid)?;
         let changed = changes(&before, &after);
         if changed.is_empty() && !dry_run {
@@ -633,7 +637,7 @@ impl Settings {
                 .await;
             return Err(SettingsError::Store(error));
         }
-        prepared.swap();
+        prepared.swap().await;
         if let Ok(mut live) = self.live.write() {
             live.version = next.clone();
             live.ignored = None;
@@ -675,6 +679,7 @@ impl Settings {
         overlay: &Overlay,
         merged: &toml::Table,
         edit: Edit,
+        version: u64,
     ) -> Result<Overlay, SettingsError> {
         let mut next = overlay.clone();
         let check_id = |id: &str| {
@@ -738,6 +743,7 @@ impl Settings {
                     )));
                 }
                 next = next.without(&key);
+                self.keep_generations(&mut next, merged, version)?;
             }
             Edit::Network { resolvers, names } => {
                 if resolvers.is_none() && names.is_none() {
@@ -816,8 +822,13 @@ impl Settings {
                 }
                 let change = next.people.entry(name).or_default();
                 if new {
-                    // A name taken out before and given again starts anew.
-                    *change = paapeos_core::settings::PersonChange::default();
+                    // A name taken out before and given again starts anew,
+                    // as another generation: the devices and credentials of
+                    // the one before are not theirs (ADR 43).
+                    *change = paapeos_core::settings::PersonChange {
+                        generation: Some(version),
+                        ..Default::default()
+                    };
                 }
                 if let Some(display) = display {
                     let display = display.trim().to_string();
@@ -907,19 +918,44 @@ impl Settings {
                 let change = next.services.entry(service).or_default();
                 change.entry = Some(entry);
             }
-            Edit::Restore { version } => {
+            Edit::Restore { version: to } => {
                 let bytes = self
                     .store
-                    .get(&history_key(version))
+                    .get(&history_key(to))
                     .await
                     .map_err(store_error)?
-                    .ok_or_else(|| SettingsError::NotFound(format!("no version {version}")))?;
+                    .ok_or_else(|| SettingsError::NotFound(format!("no version {to}")))?;
                 let old: Version = serde_json::from_slice(&bytes)
                     .map_err(|error| SettingsError::Invalid(error.to_string()))?;
                 next = old.overlay;
+                self.keep_generations(&mut next, merged, version)?;
             }
         }
         Ok(next)
+    }
+
+    /// After going back to an older version or to the file's value: a
+    /// person who is in the roster now keeps the generation they have, and
+    /// one who comes back gets a new one, `version`. Going back never
+    /// brings a generation of before, with its devices and credentials,
+    /// back to life (ADR 43).
+    fn keep_generations(
+        &self,
+        next: &mut Overlay,
+        before: &toml::Table,
+        version: u64,
+    ) -> Result<(), SettingsError> {
+        let now = Roster::from_table(before).map_err(SettingsError::Invalid)?;
+        let after = merge(&self.file, next).map_err(SettingsError::Invalid)?;
+        let after = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+        for person in after.people() {
+            let generation = now.generation(&person.name).unwrap_or(version);
+            if generation != person.generation {
+                let entry = next.people.entry(person.name.clone()).or_default();
+                entry.generation = (generation != 0).then_some(generation);
+            }
+        }
+        Ok(())
     }
 }
 

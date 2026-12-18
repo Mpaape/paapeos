@@ -8,7 +8,7 @@
 //! recorded in the audit log before anything changes.
 
 use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential};
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::{Own, OwnGrant};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::session::SecretDigest;
@@ -89,6 +89,9 @@ pub struct Issue {
     /// only a person may grant what is their own (`reads`), never a
     /// program issuing for another.
     pub by_person: bool,
+    /// The issuer's generation in the roster, when they are one of its
+    /// people (ADR 43).
+    pub owner_generation: Option<u64>,
 }
 
 /// The credentials use case.
@@ -124,10 +127,27 @@ impl Credentials {
         presented: &SecretDigest,
         now: u64,
     ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
+        self.verify_owned(id, presented, now, |_| true).await
+    }
+
+    /// As [`Credentials::verify`], and refused unless `owned` says the
+    /// credential still belongs to its issuer (ADR 43): not once they left
+    /// the roster, nor when the person of that name is now another one.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Store`] when the store fails.
+    pub async fn verify_owned(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+        owned: impl Fn(&CredentialRecord) -> bool,
+    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
-        let valid = record.secret.matches(presented) && record.live(now);
+        let valid = record.secret.matches(presented) && record.live(now) && owned(&record);
         if valid
             && record
                 .last_used_at
@@ -285,6 +305,7 @@ impl Credentials {
             secret: issue.secret,
             reads,
             last_used_at: None,
+            owner_generation: issue.owner_generation,
         };
         let target = describe(&record);
         self.audit
@@ -343,6 +364,16 @@ impl Credentials {
         id: &str,
         now: u64,
     ) -> Result<Option<AuditEvent>, CredentialError> {
+        self.revoke_because(by, id, now, None).await
+    }
+
+    async fn revoke_because(
+        &self,
+        by: &Principal,
+        id: &str,
+        now: u64,
+        reason: Option<&str>,
+    ) -> Result<Option<AuditEvent>, CredentialError> {
         if !by.role.may_act() {
             return Err(CredentialError::NotAllowed(
                 "only an operator may revoke a credential".into(),
@@ -351,7 +382,10 @@ impl Credentials {
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
-        let target = describe(&record);
+        let target = match reason {
+            Some(reason) => format!("{}: {reason}", describe(&record)),
+            None => describe(&record),
+        };
         self.audit
             .record(event(
                 &by.name,
@@ -386,6 +420,47 @@ impl Credentials {
             ))
         })?;
         Ok(Some(done))
+    }
+
+    /// Revokes every credential the person `owner` issued, because they
+    /// left the roster or changed (ADR 43), as `by` with `reason`. Returns
+    /// how many were revoked.
+    ///
+    /// # Errors
+    ///
+    /// The first [`CredentialError`]; the others are still tried.
+    pub async fn revoke_owned_by(
+        &self,
+        owner: &str,
+        by: &str,
+        reason: &str,
+        now: u64,
+    ) -> Result<usize, CredentialError> {
+        let actor = Principal {
+            name: by.to_string(),
+            role: Role::Operator,
+        };
+        let mut revoked = 0;
+        let mut first = None;
+        for record in self.all().await? {
+            if record.owner != owner {
+                continue;
+            }
+            match self
+                .revoke_because(&actor, &record.id, now, Some(reason))
+                .await
+            {
+                Ok(Some(_)) => revoked += 1,
+                Ok(None) => {}
+                Err(error) => {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        match first {
+            Some(error) => Err(error),
+            None => Ok(revoked),
+        }
     }
 
     async fn record(&self, id: &str) -> Result<Option<CredentialRecord>, CredentialError> {
@@ -479,7 +554,6 @@ fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome, now: u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::model::Role;
     use paapeos_store::MemoryStore;
 
     fn operator() -> Principal {
@@ -501,6 +575,7 @@ mod tests {
             id: format!("{id:032x}"),
             secret: SecretDigest([id; 32]),
             by_person: true,
+            owner_generation: None,
         }
     }
 

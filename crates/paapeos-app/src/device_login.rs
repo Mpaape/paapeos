@@ -918,9 +918,9 @@ impl DeviceLogins {
         Ok(())
     }
 
-    /// Lets in the device waiting with `code` for `person`, with the
-    /// person's role, for `by`, an operator (ADR 43). The grant's origin is
-    /// the person's place in the roster
+    /// Lets in the device waiting with `code` for `person`, of the roster's
+    /// `generation`, with the person's role, for `by`, an operator (ADR 43).
+    /// The grant's origin is the person's place in the roster
     /// ([`paapeos_core::roster::person_origin`]), not `by`'s credential:
     /// the device lasts while the person is in the roster with that role,
     /// and not while `by`'s session does (a device let in for someone else
@@ -946,6 +946,7 @@ impl DeviceLogins {
         by: &Approver,
         code: &str,
         person: &Principal,
+        generation: u64,
         remember: bool,
         now: u64,
     ) -> Result<Admitted, DeviceError> {
@@ -978,7 +979,7 @@ impl DeviceLogins {
         );
         let state = State::Approved(Box::new(Grant {
             principal: person.clone(),
-            origin: paapeos_core::roster::person_origin(&person.name),
+            origin: paapeos_core::roster::person_origin(&person.name, generation),
             origin_role: person.role,
             kind: pending.kind,
             device: pending.device.clone(),
@@ -2102,7 +2103,7 @@ mod tests {
         // A viewer lets nobody in for someone else.
         assert!(matches!(
             lab.logins
-                .admit(&approver(Role::Viewer), "BCDF-GHJK", &ana, false, 1)
+                .admit(&approver(Role::Viewer), "BCDF-GHJK", &ana, 0, false, 1)
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
@@ -2113,19 +2114,26 @@ mod tests {
         };
         assert!(matches!(
             lab.logins
-                .admit(&approver(Role::Operator), "BCDF-GHJK", &machine, false, 1)
+                .admit(
+                    &approver(Role::Operator),
+                    "BCDF-GHJK",
+                    &machine,
+                    0,
+                    false,
+                    1
+                )
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
         assert_eq!(
             lab.logins
-                .admit(&approver(Role::Operator), "ZZZZ-ZZZZ", &ana, true, 1)
+                .admit(&approver(Role::Operator), "ZZZZ-ZZZZ", &ana, 0, true, 1)
                 .await,
             Err(DeviceError::NotFound)
         );
         let admitted = lab
             .logins
-            .admit(&approver(Role::Operator), "bcdf ghjk", &ana, true, 2)
+            .admit(&approver(Role::Operator), "bcdf ghjk", &ana, 3, true, 2)
             .await
             .unwrap();
         // What the person is told: who let in what.
@@ -2141,7 +2149,7 @@ mod tests {
             panic!("approved");
         };
         assert_eq!(grant.principal, ana);
-        assert_eq!(grant.origin, "person:ana");
+        assert_eq!(grant.origin, "person:ana#3");
         assert_eq!(grant.origin_role, Role::Member);
         assert!(grant.remember);
         // It does not end with the approver's session, and its own list

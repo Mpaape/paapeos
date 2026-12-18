@@ -302,6 +302,11 @@ pub struct PersonChange {
     /// accounts with them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// The generation Settings gave a person it added
+    /// ([`crate::roster::PersonEntry::generation`]): the version of the
+    /// settings that added them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
 }
 
 /// A key of the overlay for the person `name`.
@@ -590,6 +595,9 @@ fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> 
         }
         if let Some(display) = &change.display {
             entry.insert("display".into(), to_value(display)?);
+        }
+        if let Some(generation) = change.generation {
+            entry.insert("generation".into(), to_value(&generation)?);
         }
     }
     let sees: Option<BTreeSet<&str>> = if change.removed {

@@ -173,6 +173,12 @@ pub struct CredentialRecord {
     /// never, or not known (ADR 43).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<u64>,
+    /// The generation of the person who issued it, when they were one of
+    /// the roster ([`crate::roster::Person::generation`]): someone added
+    /// later under the same name does not inherit it, nor what it was
+    /// granted of their own things.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_generation: Option<u64>,
 }
 
 impl CredentialRecord {
@@ -328,6 +334,7 @@ mod tests {
             secret: SecretDigest([7; 32]),
             reads: Vec::new(),
             last_used_at: None,
+            owner_generation: None,
         };
         let shown = serde_json::to_string(&record.info()).unwrap();
         assert!(!shown.contains(&SecretDigest([7; 32]).to_hex()));

@@ -529,3 +529,97 @@ async fn a_member_reads_and_changes_nobody_and_a_screen_s_form_needs_its_token()
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_person_ends_what_they_held_and_nobody_inherits_it() {
+    let lab = Lab::start("people-departed").await;
+    let v0 = version(&lab).await;
+    let (status, added) = act(
+        &lab,
+        "people_add",
+        json!({ "name": "ana", "role": "member", "version": v0 }),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+    let ana = device_of(&lab, "ana").await;
+    let (status, added) = act(
+        &lab,
+        "people_add",
+        json!({ "name": "bea", "role": "operator", "version": v0 + 1 }),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+    let bea = device_of(&lab, "bea").await;
+    // bea, an operator, issues a program from her own device; it is hers.
+    let (status, issued) = call(
+        &lab,
+        reqwest::Method::POST,
+        "api/v1/credentials",
+        &bea,
+        Some(json!({ "name": "bea-helper", "kind": "agent", "role": "viewer" })),
+    )
+    .await;
+    assert_eq!(status, 201, "{issued}");
+    let program = serde_json::from_str::<Value>(&issued).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(get_as(&lab, "api/v1/whoami", &program).await.0, 200);
+    let ana_session = {
+        let (_, sessions) = get_as(&lab, "api/v1/sessions", support::OPERATOR_TOKEN).await;
+        assert!(sessions.contains("\"ana\""), "{sessions}");
+        sessions
+    };
+
+    // ---- Removed: ended at once, not only refused at their next request.
+    let v = version(&lab).await;
+    for (name, step) in [("ana", 0), ("bea", 1)] {
+        let (status, removed) = act(
+            &lab,
+            "people_remove",
+            json!({ "name": name, "version": v + step }),
+        )
+        .await;
+        assert_eq!(status, 200, "{removed}");
+    }
+    let (_, sessions) = get_as(&lab, "api/v1/sessions", support::OPERATOR_TOKEN).await;
+    assert!(
+        !sessions.contains("\"ana\""),
+        "{sessions} (was {ana_session})"
+    );
+    let (_, credentials) = get_as(&lab, "api/v1/credentials", support::OPERATOR_TOKEN).await;
+    assert!(!credentials.contains("bea-helper"), "{credentials}");
+    assert_eq!(get_as(&lab, "api/v1/whoami", &program).await.0, 401);
+    let audit = lab.audit().await;
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.action == "credential.revoke" && e.target.contains("bea-helper")),
+        "{audit:?}"
+    );
+
+    // ---- Added again under the same name, with nothing used between:
+    // another person, who inherits nothing.
+    let v = version(&lab).await;
+    let (status, again) = act(
+        &lab,
+        "people_add",
+        json!({ "name": "ana", "role": "member", "version": v }),
+    )
+    .await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(get_as(&lab, "api/v1/whoami", &ana).await.0, 401);
+
+    // ---- Nor does going back in the history bring a device back.
+    let v = version(&lab).await;
+    let (status, restored) = act(
+        &lab,
+        "settings_restore",
+        json!({ "to": v0 + 2, "version": v }),
+    )
+    .await;
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(get_as(&lab, "api/v1/whoami", &ana).await.0, 401);
+    assert_eq!(get_as(&lab, "api/v1/whoami", &bea).await.0, 401);
+    assert_eq!(get_as(&lab, "api/v1/whoami", &program).await.0, 401);
+}

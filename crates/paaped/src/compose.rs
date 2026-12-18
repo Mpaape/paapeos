@@ -162,16 +162,19 @@ struct Ready {
     people: paapeos_core::roster::Roster,
 }
 
+#[async_trait]
 impl Prepared for Ready {
     fn notes(&self) -> Vec<String> {
         self.notes.clone()
     }
 
-    fn swap(self: Box<Self>) {
+    async fn swap(self: Box<Self>) {
         // The people first: a request served by the new state already
-        // finds who they are now (ADR 43).
-        self.runtime.auth.set_roster(self.people);
+        // finds who they are now (ADR 43); then what those who left or
+        // changed held is ended, not only refused.
+        let departed = self.runtime.auth.set_roster(self.people);
         self.runtime.serve(self.state);
+        self.runtime.auth.end_departed(&departed, "settings").await;
     }
 }
 

@@ -486,6 +486,16 @@ pub(crate) enum OpenError {
     Sessions(SessionError),
 }
 
+/// A person who left the roster, or whose role or generation changed
+/// (ADR 43): what they held is ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Departed {
+    /// Their name.
+    pub name: String,
+    /// Why, for the audit log.
+    pub reason: String,
+}
+
 /// The token holders, the sessions and the access mode.
 ///
 /// A clone shares the sessions, the devices waiting for approval and the
@@ -703,9 +713,83 @@ impl Auth {
     /// with the settings changed here gives now. Every clone sees it at
     /// once; a session whose person left or changed role ends at its next
     /// request.
-    pub fn set_roster(&self, roster: Roster) {
-        if let Ok(mut current) = self.roster.write() {
-            *current = roster;
+    pub fn set_roster(&self, roster: Roster) -> Vec<Departed> {
+        let Ok(mut current) = self.roster.write() else {
+            return Vec::new();
+        };
+        let departed = current
+            .people()
+            .filter_map(|before| {
+                let reason = match roster.get(&before.name) {
+                    None => "they are no longer a person of this house".to_string(),
+                    Some(now) if now.generation != before.generation => {
+                        "they were removed and added again".to_string()
+                    }
+                    Some(now) if now.role != before.role => format!(
+                        "their role is now {}, not {}",
+                        now.role.slug(),
+                        before.role.slug()
+                    ),
+                    Some(_) => return None,
+                };
+                Some(Departed {
+                    name: before.name.clone(),
+                    reason,
+                })
+            })
+            .collect();
+        *current = roster;
+        departed
+    }
+
+    /// Ends at once everything `departed` held (ADR 43): their sessions,
+    /// the devices let in for them and the programs they approved, and the
+    /// credentials of programs they issued, with what those were granted
+    /// of their own things. Each is recorded in the audit log as done by
+    /// `by`. What cannot be ended now is refused at its next request all
+    /// the same, since the roster no longer gives it.
+    pub async fn end_departed(&self, departed: &[Departed], by: &str) {
+        let now = time::now_unix();
+        for person in departed {
+            if let Some(sessions) = &self.sessions {
+                let name = person.name.as_str();
+                if let Err(error) = sessions
+                    .end_where(
+                        |record| paapeos_core::credentials::holder(&record.principal.name) == name,
+                        by,
+                        &person.reason,
+                        now,
+                    )
+                    .await
+                {
+                    report(&error);
+                }
+            }
+            if let Some(credentials) = &self.credentials {
+                if let Err(error) = credentials
+                    .revoke_owned_by(&person.name, by, &person.reason, now)
+                    .await
+                {
+                    eprintln!("paapeos-web: credentials of \"{}\": {error}", person.name);
+                }
+            }
+        }
+    }
+
+    /// Whether the credential `record` still belongs to its issuer: not
+    /// when they were removed from the roster, nor when the person of
+    /// that name now is another one (ADR 43).
+    fn still_owned(&self, record: &CredentialRecord) -> bool {
+        let Ok(roster) = self.roster.read() else {
+            return false;
+        };
+        if roster.removed(&record.owner) {
+            return false;
+        }
+        match (record.owner_generation, roster.generation(&record.owner)) {
+            (Some(then), Some(now)) => then == now,
+            (Some(_), None) => false,
+            (None, _) => true,
         }
     }
 
@@ -751,7 +835,9 @@ impl Auth {
             return Ok(None);
         };
         credentials
-            .verify(id, &SecretDigest(digest(secret)), now)
+            .verify_owned(id, &SecretDigest(digest(secret)), now, |record| {
+                self.still_owned(record)
+            })
             .await
             .map_err(|error| error.to_string())
     }
@@ -782,6 +868,9 @@ impl Auth {
             id,
             secret: SecretDigest(digest(&secret)),
             by_person,
+            owner_generation: self
+                .roster()
+                .generation(paapeos_core::credentials::holder(&by.name)),
         };
         let record = credentials
             .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
@@ -1192,11 +1281,24 @@ impl Auth {
         }
         // A device let in for a person (ADR 43): it lives while that person
         // is in the roster with the same role.
-        if let Some(person) = record.origin.strip_prefix(PERSON_ORIGIN) {
+        if record.origin.starts_with(PERSON_ORIGIN) {
+            let Some((person, generation)) = paapeos_core::roster::person_of_origin(&record.origin)
+            else {
+                return Err("a device let in for a person no origin names".to_string());
+            };
             let roster = self
                 .roster
                 .read()
                 .map_err(|_| "the roster cannot be read".to_string())?;
+            // Someone added again under a freed name is another person.
+            if roster
+                .generation(person)
+                .is_some_and(|now| now != generation)
+            {
+                return Err(format!(
+                    "\"{person}\" was removed and added again: the devices of the one before are ended"
+                ));
+            }
             return match roster.role(person) {
                 None => Err(format!(
                     "\"{person}\" is no longer a person of this house: their devices are ended"
@@ -1580,7 +1682,14 @@ impl Auth {
         };
         if let Some((person, remember)) = person {
             return devices
-                .admit(&approver, code, &person, remember, time::now_unix())
+                .admit(
+                    &approver,
+                    code,
+                    &person,
+                    self.roster().generation(&person.name).unwrap_or(0),
+                    remember,
+                    time::now_unix(),
+                )
                 .await
                 .map(Some)
                 .map_err(DeviceLoginError::Refused);
@@ -1621,7 +1730,14 @@ impl Auth {
             role,
         };
         devices
-            .admit(&approver, code, &person, remember, time::now_unix())
+            .admit(
+                &approver,
+                code,
+                &person,
+                self.roster().generation(&person.name).unwrap_or(0),
+                remember,
+                time::now_unix(),
+            )
             .await
             .map_err(DeviceLoginError::Refused)
     }

@@ -36,14 +36,37 @@ use std::collections::{BTreeMap, BTreeSet};
 /// session lives while that person is in the roster with the same role.
 pub const PERSON_ORIGIN: &str = "person:";
 
-/// The origin of a session let in for the person `name`.
+/// The origin of a session let in for the person `name`, of the
+/// `generation` the roster gives them ([`Person::generation`]): a person
+/// added again under the same name is another generation, and inherits
+/// none of the devices of the one before.
 ///
 /// ```
-/// assert_eq!(paapeos_core::roster::person_origin("ana"), "person:ana");
+/// use paapeos_core::roster::{person_origin, person_of_origin};
+///
+/// assert_eq!(person_origin("ana", 0), "person:ana");
+/// assert_eq!(person_origin("ana", 7), "person:ana#7");
+/// assert_eq!(person_of_origin("person:ana#7"), Some(("ana", 7)));
+/// assert_eq!(person_of_origin("person:ana"), Some(("ana", 0)));
+/// assert_eq!(person_of_origin("token:00"), None);
 /// ```
 #[must_use]
-pub fn person_origin(name: &str) -> String {
-    format!("{PERSON_ORIGIN}{name}")
+pub fn person_origin(name: &str, generation: u64) -> String {
+    if generation == 0 {
+        format!("{PERSON_ORIGIN}{name}")
+    } else {
+        format!("{PERSON_ORIGIN}{name}#{generation}")
+    }
+}
+
+/// The person and the generation an origin of [`person_origin`] names.
+#[must_use]
+pub fn person_of_origin(origin: &str) -> Option<(&str, u64)> {
+    let rest = origin.strip_prefix(PERSON_ORIGIN)?;
+    match rest.split_once('#') {
+        None => Some((rest, 0)),
+        Some((name, generation)) => Some((name, generation.parse().ok()?)),
+    }
 }
 
 /// The longest display name, in characters.
@@ -78,6 +101,11 @@ pub struct PersonEntry {
     /// Taken out of the roster, their token with them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// Which person of this name it is: Settings gives a person it adds a
+    /// generation of their own, so that someone added later under a freed
+    /// name inherits nothing of the one before. Absent, `0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
 }
 
 /// One person of the roster.
@@ -96,6 +124,10 @@ pub struct Person {
     /// The sections whose readers name them, by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sees: Vec<String>,
+    /// Which person of this name it is ([`PersonEntry::generation`]): what
+    /// their devices and credentials are bound to besides the name.
+    #[serde(default)]
+    pub generation: u64,
 }
 
 impl Person {
@@ -205,6 +237,7 @@ impl Roster {
                     role,
                     token: token.is_some(),
                     sees: Vec::new(),
+                    generation: entry.and_then(|entry| entry.generation).unwrap_or(0),
                 },
             );
         }
@@ -246,6 +279,7 @@ impl Roster {
                         role,
                         token: true,
                         sees: Vec::new(),
+                        generation: 0,
                     };
                     (name, person)
                 })
@@ -264,6 +298,12 @@ impl Roster {
     #[must_use]
     pub fn role(&self, name: &str) -> Option<Role> {
         self.get(name).map(|person| person.role)
+    }
+
+    /// The generation of the person `name`, when they are in the roster.
+    #[must_use]
+    pub fn generation(&self, name: &str) -> Option<u64> {
+        self.get(name).map(|person| person.generation)
     }
 
     /// Whether `name` was taken out of the roster here: a token with that

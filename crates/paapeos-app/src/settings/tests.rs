@@ -30,11 +30,12 @@ struct Ready {
     swapped: Arc<Mutex<Vec<toml::Table>>>,
 }
 
+#[async_trait]
 impl Prepared for Ready {
     fn notes(&self) -> Vec<String> {
         Vec::new()
     }
-    fn swap(self: Box<Self>) {
+    async fn swap(self: Box<Self>) {
         self.swapped.lock().unwrap().push(self.merged);
     }
 }
@@ -405,6 +406,51 @@ fn set_role(name: &str, role: Role) -> Edit {
 
 fn roster(settings: &Settings) -> Roster {
     Roster::from_table(&settings.merged()).unwrap()
+}
+
+#[tokio::test]
+async fn a_name_given_again_or_brought_back_is_never_a_generation_of_before() {
+    let (settings, _store) = house();
+    let ops = operator();
+    let generation = |settings: &Settings| roster(settings).generation("ana");
+    settings
+        .save(&ops, 0, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    let first = generation(&settings).unwrap();
+    assert_ne!(
+        first, 0,
+        "a person added here has a generation of their own"
+    );
+    settings
+        .save(&ops, 1, Edit::RemovePerson { name: "ana".into() }, false)
+        .await
+        .unwrap();
+    // Given again, with nothing between: another person.
+    settings
+        .save(&ops, 2, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    let second = generation(&settings).unwrap();
+    assert_ne!(second, first);
+    // Going back to when the first was there keeps the one there now,
+    // which then changes nothing.
+    let same = settings
+        .save(&ops, 3, Edit::Restore { version: 1 }, false)
+        .await;
+    assert!(matches!(same, Err(SettingsError::Invalid(_))), "{same:?}");
+    assert_eq!(generation(&settings), Some(second));
+    // Removed, then brought back by the history: a new generation again.
+    settings
+        .save(&ops, 3, Edit::RemovePerson { name: "ana".into() }, false)
+        .await
+        .unwrap();
+    settings
+        .save(&ops, 4, Edit::Restore { version: 1 }, false)
+        .await
+        .unwrap();
+    let third = generation(&settings).unwrap();
+    assert!(![0, first, second].contains(&third), "{third}");
 }
 
 #[tokio::test]
