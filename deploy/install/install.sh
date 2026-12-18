@@ -68,8 +68,9 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-[ -n "$release_version" ] && [ -n "$release_source" ] && [ -n "$release_sums" ] ||
+if [ -z "$release_version" ] || [ -z "$release_source" ] || [ -z "$release_sums" ]; then
 	fail "this copy names no release: download it from a paapeOS server (its /install)"
+fi
 
 case $(uname -s) in
 Linux) system=unknown-linux-musl ;;
