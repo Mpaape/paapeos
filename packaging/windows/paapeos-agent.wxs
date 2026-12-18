@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The paapeOS machine agent for Windows, as an MSI: it puts paapeos-agent.exe
+  and paapeos.exe in C:\Program Files\paapeOS (where `paapeos-agent install`
+  keeps the agent) and on the system's PATH. Joining the pool and the service
+  stay with `paapeos-agent install`, run from there; removing the package
+  first runs `paapeos-agent uninstall -\-purge`, so nothing is left. Built by
+  the release workflow with the WiX Toolset 3.14 (candle and light, on
+  Windows) from the release's binaries. ADR 43.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="paapeOS agent" Language="1033" Version="$(var.Version)"
+           Manufacturer="paapeOS contributors" UpgradeCode="6B1F3C52-9C1E-4D0A-8E1D-5A2F0C7E9B43">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
+             Description="paapeOS machine agent" Comments="https://github.com/Mpaape/paapeos"/>
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Mpaape/paapeos"/>
+    <Property Id="ARPCOMMENTS" Value="Join the pool with: paapeos-agent install --url https://your-server (as administrator, with PAAPEOS_ENROLMENT_TOKEN set)"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer paapeOS agent is already installed."/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="paapeOS">
+          <Component Id="Agent" Guid="3E0C6A51-7B7F-4C64-9B2E-0D9A8F1C2B11" Win64="yes">
+            <File Id="AgentExe" Name="paapeos-agent.exe" Source="$(var.Binaries)/paapeos-agent.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="Command" Guid="8D2B4F63-1A9C-4E57-A3B0-6C5E7F8D9A22" Win64="yes">
+            <File Id="CommandExe" Name="paapeos.exe" Source="$(var.Binaries)/paapeos.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="License" Guid="A47C9E15-2D3B-4F68-B1C0-9E8D7F6A5B33" Win64="yes">
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.Root)/LICENSE" KeyPath="yes"/>
+          </Component>
+          <Component Id="Path" Guid="C5E8A2D7-4B1F-4A93-8E6C-2F0B9D7A1C44" Win64="yes">
+            <CreateFolder/>
+            <Environment Id="PathEntry" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last" Action="set" System="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Agent"/>
+      <ComponentRef Id="Command"/>
+      <ComponentRef Id="License"/>
+      <ComponentRef Id="Path"/>
+    </Feature>
+
+    <!-- Removing the package removes the service, its directory and its
+         account first; an upgrade keeps them. -->
+    <CustomAction Id="AgentUninstall" FileKey="AgentExe" ExeCommand="uninstall --purge"
+                  Execute="deferred" Impersonate="no" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="AgentUninstall" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

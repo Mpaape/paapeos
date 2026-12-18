@@ -212,6 +212,22 @@ more than `heartbeat_seconds`; `offline_after_seconds` more than
 | `aging_seconds` | `600` | How long a waiting task waits before it climbs one priority class. |
 | `hold_after_seconds` | `900` | How long a task that fits nowhere waits before a machine is held for it. |
 
+### `[pool.install]`
+
+The one-line installers ([ADR 43](../adr/0043-installers.md),
+[reference](install.md)): `/install` and `/install.ps1`, and the line for
+each system on the enrolment page. The first time a script is asked for,
+the server reads `<releases>/v<version>/SHA256SUMS` and its Sigstore
+bundle, and checks that the release workflow of `repository` signed it;
+without that, no script is served and the page says why.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `true` | Whether the scripts are served and the enrolment page shows the lines (with `[pool] enabled`). |
+| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. `http://` is allowed for a mirror; the signature is checked either way. No `user:password@`: the address is written into the public scripts. |
+| `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
+| `version` | string | this server's | The version of the agent the scripts install. |
+
 ### `[pool.profiles.<name>]`
 
 Every task names a profile and gets only what it allows. A profile without
@@ -543,10 +559,10 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr` and `seerr`. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |

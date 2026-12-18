@@ -475,6 +475,26 @@ async fn serve(
         if config.updates.enabled {
             pool = pool.with_package_reports(stores.state.clone());
         }
+        // The one-line installers (ADR 43): the release is read and its
+        // signature checked the first time a script is asked for.
+        if config.pool.install.enabled {
+            let install = &config.pool.install;
+            let releases = paapeos_providers::releases::SignedReleases::trusting(
+                install.releases.as_deref(),
+                install.repository.as_deref(),
+                &http.extra_ca_files,
+            )
+            .map_err(|error| anyhow::anyhow!("[pool.install]: {error}"))?;
+            let version = install
+                .version
+                .clone()
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+            tracing::info!(source = %releases.source(), %version, "the pool serves install scripts at /install and /install.ps1");
+            pool = pool.with_installers(Arc::new(paapeos_app::pool::install::Installers::new(
+                Arc::new(releases),
+                version,
+            )));
+        }
         if let Some(runner) = cluster_runner {
             let options = RunnerOptions {
                 pending_seconds: runner.settings().pending_seconds,

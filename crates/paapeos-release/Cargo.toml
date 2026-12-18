@@ -1,0 +1,17 @@
+[package]
+name = "paapeos-release"
+description = "Files the release workflow writes from a release's checksums: the winget manifest and the Homebrew formulas (ADR 43). Not shipped."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+paapeos-core.workspace = true

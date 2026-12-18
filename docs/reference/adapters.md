@@ -25,6 +25,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
+| `prowlarr` | indexers | required | **required**, `X-Api-Key` | – |
+| `bazarr` | subtitles | required | **required**, `X-API-KEY` | – |
 | `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
 | `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
 | `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
@@ -256,6 +258,26 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+
+## prowlarr
+
+Indexers of a [Prowlarr](https://prowlarr.com/) indexer manager, written from its official API description (`openapi.json` in [Prowlarr/Prowlarr](https://github.com/Prowlarr/Prowlarr), API v1). `token_file` holds the API key (Settings → General), sent as `X-Api-Key`.
+
+| | |
+|---|---|
+| Reads | `GET /api/v1/indexer`, `GET /api/v1/indexerstatus` and `GET /api/v1/health` |
+| Shows | How many indexers are configured and enabled; the ones that failed or that Prowlarr disabled, with when they were disabled until and when they failed last (the status list is read first, the status embedded in each indexer when the list has none); the warnings and errors of the health route |
+| Healthy | No failing indexer and no health issue: a good notice with the enabled count |
+
+## bazarr
+
+Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
+
+| | |
+|---|---|
+| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health` |
+| Shows | The first 10 wanted episodes and 10 wanted films with the missing languages by name, the episode as Bazarr writes it (`1x2 — Title`); how many episodes and films are missing subtitles in all; how many providers have problems; the health issues, each with its object and issue |
+| Healthy | No wanted item and no health issue: a good notice |
 
 ## firefly-iii
 

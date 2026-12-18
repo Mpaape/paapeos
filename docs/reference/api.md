@@ -404,6 +404,8 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
 | `GET` | `/manifest.webmanifest` | system | public | Web app manifest, to install the interface as an app |
 | `GET` | `/sw.js` | system | public | Service worker: keeps the offline page and the interface's files, never data |
+| `GET` | `/install` | system | public | The install script for Linux and macOS, filled in from a release whose signature this server checked (ADR 43) |
+| `GET` | `/install.ps1` | system | public | The install script for Windows PowerShell, filled in from a release whose signature this server checked (ADR 43) |
 | `GET` | `/offline` | system | public | What the installed app shows when the server cannot be reached |
 
 Module routes (`/api/v1/<module>`) answer the module's aggregate as

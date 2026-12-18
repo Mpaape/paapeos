@@ -1,0 +1,41 @@
+[
+  {
+    "id": 1,
+    "name": "Alpha Tracker",
+    "enable": true,
+    "protocol": "torrent",
+    "privacy": "private",
+    "priority": 25
+  },
+  {
+    "id": 2,
+    "name": "Beta Indexer",
+    "enable": true,
+    "protocol": "usenet",
+    "privacy": "public",
+    "priority": 25
+  },
+  {
+    "id": 3,
+    "name": "Gamma",
+    "enable": false,
+    "protocol": "torrent",
+    "privacy": "public",
+    "priority": 25
+  },
+  {
+    "id": 4,
+    "name": "Delta",
+    "enable": true,
+    "protocol": "torrent",
+    "privacy": "semiPrivate",
+    "priority": 25,
+    "status": {
+      "id": 4,
+      "indexerId": 4,
+      "disabledTill": null,
+      "mostRecentFailure": null,
+      "initialFailure": "2026-01-01T00:00:00Z"
+    }
+  }
+]

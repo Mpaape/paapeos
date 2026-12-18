@@ -34,6 +34,11 @@ pub struct Entry {
     pub tui: Tui,
 }
 
+/// Why the install scripts have no command: the machine being installed
+/// fetches them, before it has any paapeOS program (ADR 43).
+const INSTALL_SCRIPT: &str =
+    "fetched by the machine being installed, before it has any paapeOS program; `paapeos pool enroll` prints the join command";
+
 const fn entry(method: &'static str, path: &'static str, cli: &'static str, tui: Tui) -> Entry {
     Entry {
         method,
@@ -907,6 +912,18 @@ pub const ROUTES: &[Entry] = &[
         "/sw.js",
         "--",
         Tui::Gap("the web interface's service worker"),
+    ),
+    entry(
+        "GET",
+        "/install",
+        "--",
+        Tui::Gap(INSTALL_SCRIPT),
+    ),
+    entry(
+        "GET",
+        "/install.ps1",
+        "--",
+        Tui::Gap(INSTALL_SCRIPT),
     ),
     entry(
         "GET",

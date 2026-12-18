@@ -221,12 +221,13 @@ async fn show_machine(client: &Client, id: MachineId, ctx: &mut Ctx<'_>) -> Resu
 }
 
 /// The one line that joins a machine and starts its agent, to paste on it.
+/// The token goes in the environment, never in an argument (ADR 43).
 #[must_use]
 pub(crate) fn join_command(server: &str, token: &str) -> String {
     format!(
-        "paapeos-agent join --url {} --token {} && paapeos-agent run",
-        shell_word(server.trim_end_matches('/')),
-        shell_word(token)
+        "PAAPEOS_ENROLMENT_TOKEN={} paapeos-agent join --url {} && paapeos-agent run",
+        shell_word(token),
+        shell_word(server.trim_end_matches('/'))
     )
 }
 
@@ -907,10 +908,10 @@ mod tests {
     fn the_join_command_is_one_line_to_paste() {
         assert_eq!(
             join_command("https://paapeos.example.org/", "paapeos_enrol_abc-123"),
-            "paapeos-agent join --url https://paapeos.example.org --token paapeos_enrol_abc-123 \
-             && paapeos-agent run"
+            "PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_abc-123 paapeos-agent join \
+             --url https://paapeos.example.org && paapeos-agent run"
         );
-        assert!(join_command("http://192.0.2.10:8080", "a b").contains("--token 'a b'"));
+        assert!(join_command("http://192.0.2.10:8080", "a b").contains("TOKEN='a b' "));
     }
 
     #[test]

@@ -1,0 +1,30 @@
+[
+  {
+    "id": 1,
+    "source": "Indexer",
+    "type": "warning",
+    "message": "Indexer 'Gamma' is disabled",
+    "wikiUrl": "https://wiki.servarr.com/prowlarr"
+  },
+  {
+    "id": 2,
+    "source": "App",
+    "type": "ok",
+    "message": "All good",
+    "wikiUrl": null
+  },
+  {
+    "id": 3,
+    "source": "Application",
+    "type": "error",
+    "message": "Applications are unavailable",
+    "wikiUrl": null
+  },
+  {
+    "id": 4,
+    "source": "Indexer",
+    "type": "notice",
+    "message": null,
+    "wikiUrl": null
+  }
+]
