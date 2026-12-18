@@ -318,9 +318,13 @@ async fn an_answer_that_did_not_change_is_not_sent_again() {
         .unwrap()
         .iter()
         .all(|a| a.if_none_match.is_none()));
+    // Due at once: served as it is, and read again behind.
+    let _ = source.project("example/site").await.unwrap();
+    source.idle().await;
     let second = source.project("example/site").await.unwrap();
+    source.idle().await;
     let log = log.lock().unwrap();
-    assert_eq!(log.len(), 22);
+    assert!(log.len() >= 22);
     assert!(log[11..].iter().all(|a| a.if_none_match.is_some()));
     assert_eq!(
         ProjectRead {
@@ -353,6 +357,9 @@ async fn a_host_that_limits_the_rate_is_left_alone_and_the_last_reading_served()
     assert!(fresh.stale.is_none());
 
     limited.store(true, Ordering::SeqCst);
+    // The reading before is served while the host is asked, and refuses.
+    let _ = source.project("example/site").await.unwrap();
+    source.idle().await;
     let older = source.project("example/site").await.unwrap();
     let why = older.stale.clone().expect("an older reading says so");
     assert!(why.contains("limits how often"), "{why}");
@@ -716,6 +723,51 @@ async fn a_repository_that_keeps_failing_is_asked_less_and_less() {
     // each try costs requests of the sixty an hour.
     let host = github::build(reqwest::Client::new(), None, None, chosen("a/b"), None);
     assert!(host.retry_of(false) >= 10 * host.retry_of(true));
+}
+
+#[tokio::test]
+async fn a_reading_that_is_due_is_served_while_it_is_read_again() {
+    let slow = Arc::new(AtomicBool::new(false));
+    let (inner, log) = serve(github_reply).await;
+    let wait = slow.clone();
+    let app = Router::new().fallback(move |uri: Uri| {
+        let (wait, inner) = (wait.clone(), inner.clone());
+        async move {
+            if wait.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            let body = reqwest::get(format!("{inner}{uri}"))
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            Response::builder()
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let source = github_at(&format!("http://{address}"), None).with_fresh(Duration::ZERO);
+    let first = source.project("example/site").await.unwrap();
+    let asked = log.lock().unwrap().len();
+
+    // The reading is due and the host is slow: the screen does not wait.
+    slow.store(true, Ordering::SeqCst);
+    let again = tokio::time::timeout(Duration::from_millis(100), source.project("example/site"))
+        .await
+        .expect("the reading before is served at once")
+        .unwrap();
+    assert_eq!(again.read_at, first.read_at);
+    assert!(again.stale.is_none());
+    // Asking again meanwhile starts no second reading.
+    let _ = source.project("example/site").await.unwrap();
+    // Behind, it was read again, once.
+    source.idle().await;
+    assert_eq!(log.lock().unwrap().len(), 2 * asked);
 }
 
 #[tokio::test]

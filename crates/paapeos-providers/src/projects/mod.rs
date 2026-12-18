@@ -186,6 +186,8 @@ struct Inner<H> {
     kept: Mutex<HashMap<String, Kept>>,
     /// One reading of a repository at a time.
     reading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The repositories being read again behind a reading that is served.
+    behind: Mutex<std::collections::HashSet<String>>,
 }
 
 /// A code host's projects, read through `H` and kept between readings.
@@ -212,6 +214,7 @@ impl<H: Host> Projects<H> {
                 retry: None,
                 kept: Mutex::default(),
                 reading: Mutex::default(),
+                behind: Mutex::default(),
             }),
         }
     }
@@ -234,6 +237,20 @@ impl<H: Host> Projects<H> {
         self
     }
 
+    /// Waits until nothing is being read again behind.
+    #[cfg(test)]
+    pub(crate) async fn idle(&self) {
+        while !self
+            .inner
+            .behind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// The host's first wait after a failure.
     #[cfg(test)]
     pub(crate) fn retry_of(&self, with_token: bool) -> Duration {
@@ -250,6 +267,13 @@ impl<H: Host> Inner<H> {
             return None;
         }
         kept.answer()
+    }
+
+    /// The last reading of `repository` that worked, however old, marked
+    /// as older when the last try failed.
+    fn last(&self, repository: &str) -> Option<ProjectRead> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.get(repository)?.answer()?.ok()
     }
 
     /// One reading, and whether it was asked with a token.
@@ -366,10 +390,32 @@ impl<H: Host> ProjectSource for Projects<H> {
         if let Some(served) = inner.served(repository) {
             return served;
         }
-        // In a task of its own: whoever asked may stop waiting, and the
-        // reading still ends and is kept for the next one who asks.
-        let inner = self.inner.clone();
+        // Always in a task of its own: whoever asked may stop waiting, and
+        // the reading still ends and is kept for the next one who asks.
+        let reading = self.inner.clone();
         let repository = repository.to_string();
+        if let Some(last) = inner.last(&repository) {
+            // There is a reading, only due: a screen does not wait for the
+            // host. It is served as it is and read again behind, once.
+            let started = inner
+                .behind
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(repository.clone());
+            if started {
+                tokio::spawn(async move {
+                    let _ = reading.refresh(&repository).await;
+                    reading
+                        .behind
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&repository);
+                });
+            }
+            return Ok(last);
+        }
+        // Nothing was ever read: this one waits for the first reading.
+        let inner = reading;
         tokio::spawn(async move { inner.refresh(&repository).await })
             .await
             .unwrap_or_else(|_| {
