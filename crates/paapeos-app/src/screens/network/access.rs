@@ -3,7 +3,9 @@
 
 use super::super::Texts;
 use paapeos_core::model::{time, Health, Module};
-use paapeos_core::network::access::{AccessKind, Enrolment, ProbeIssue};
+use paapeos_core::network::access::{
+    AccessKey, AccessKind, Enrolment, KeyExpiry, KeyKind, PeerRoute, ProbeIssue,
+};
 use paapeos_core::network::action::NetworkForm;
 use paapeos_core::network::{AccessView, NetworkAction, Peer, Probe};
 use paapeos_core::presentation::ui::{
@@ -135,7 +137,66 @@ pub fn table(tx: &Texts, views: &[AccessView]) -> Block {
     }
 }
 
-fn peer_row(tx: &Texts, source: &str, peer: &Peer, may_act: bool) -> Vec<Cell> {
+/// When a key ends: a date, "never", or a warning once it has ended.
+fn ends(tx: &Texts, expiry: Option<KeyExpiry>, now: u64) -> Cell {
+    match expiry {
+        Some(KeyExpiry::Never) => Cell::text(tx.t("network.key_never")),
+        Some(KeyExpiry::At { at }) if at <= now => Cell::Warning {
+            text: tx
+                .t("network.key_ended")
+                .replace("{at}", &time::rfc3339(at)),
+        },
+        Some(KeyExpiry::At { at }) => Cell::text(time::rfc3339(at)),
+        _ => Cell::Empty,
+    }
+}
+
+/// What a device offers to the rest of the network: its routes, the
+/// default ones as "exit node", each marked when not approved yet.
+fn routes(tx: &Texts, routes: Option<&[PeerRoute]>) -> Cell {
+    let Some(routes) = routes else {
+        return Cell::Empty;
+    };
+    if routes.is_empty() {
+        return Cell::text(tx.t("network.publishes_nothing"));
+    }
+    let mut said = Vec::new();
+    let exit: Vec<&PeerRoute> = routes.iter().filter(|route| route.is_exit()).collect();
+    if !exit.is_empty() {
+        let approved = exit.iter().all(|route| route.approved);
+        said.push(if approved {
+            tx.t("network.exit_node")
+        } else {
+            tx.t("network.not_approved")
+                .replace("{route}", &tx.t("network.exit_node"))
+        });
+    }
+    for route in routes.iter().filter(|route| !route.is_exit()) {
+        said.push(if route.approved {
+            route.prefix.clone()
+        } else {
+            tx.t("network.not_approved")
+                .replace("{route}", &route.prefix)
+        });
+    }
+    Cell::code(said.join(", "))
+}
+
+/// Which optional columns the devices of a way in fill.
+#[derive(Clone, Copy)]
+struct Extra {
+    expiry: bool,
+    routes: bool,
+}
+
+fn peer_row(
+    tx: &Texts,
+    source: &str,
+    peer: &Peer,
+    may_act: bool,
+    extra: Extra,
+    now: u64,
+) -> Vec<Cell> {
     let state = match (peer.enabled, peer.online) {
         (false, _) => Cell::Status {
             health: Health::Down,
@@ -158,6 +219,12 @@ fn peer_row(tx: &Texts, source: &str, peer: &Peer, may_act: bool) -> Vec<Cell> {
         peer.last_seen
             .map_or(Cell::Empty, |at| Cell::text(time::rfc3339(at))),
     ];
+    if extra.expiry {
+        row.push(ends(tx, peer.key_expiry, now));
+    }
+    if extra.routes {
+        row.push(routes(tx, peer.routes.as_deref()));
+    }
     if may_act {
         row.push(Cell::Command {
             label: tx.t("network.revoke"),
@@ -212,6 +279,14 @@ pub fn place(tx: &Texts, view: &AccessView, may_act: bool, remote_access: bool) 
         }
         Section::Failed(error) => tx.failed(tx.t("network.from_outside"), error),
     });
+    // A way in paapeOS only reads offers neither enrolling nor revoking.
+    let may_act = may_act && !view.read_only;
+    let now = time::now_unix();
+    let peers = view.peers.ready().map(Vec::as_slice).unwrap_or_default();
+    let extra = Extra {
+        expiry: peers.iter().any(|peer| peer.key_expiry.is_some()),
+        routes: peers.iter().any(|peer| peer.routes.is_some()),
+    };
     let mut columns = vec![
         Column::text(tx.t("infra.name")),
         Column::text(tx.t("network.owner")),
@@ -219,6 +294,12 @@ pub fn place(tx: &Texts, view: &AccessView, may_act: bool, remote_access: bool) 
         Column::text(tx.t("infra.state")),
         Column::text(tx.t("network.last_seen")),
     ];
+    if extra.expiry {
+        columns.push(Column::text(tx.t("network.key_ends")));
+    }
+    if extra.routes {
+        columns.push(Column::text(tx.t("network.publishes")));
+    }
     if may_act {
         columns.push(Column::text(String::new()));
     }
@@ -230,12 +311,28 @@ pub fn place(tx: &Texts, view: &AccessView, may_act: bool, remote_access: bool) 
             columns,
             rows: peers
                 .iter()
-                .map(|peer| peer_row(tx, &view.id, peer, may_act))
+                .map(|peer| peer_row(tx, &view.id, peer, may_act, extra, now))
                 .collect(),
         },
         Section::NotConfigured => tx.empty(tx.t("network.devices")),
         Section::Failed(error) => tx.failed(tx.t("network.devices"), error),
     });
+    match &view.keys {
+        Section::Ready(keys) if keys.is_empty() => blocks.push(tx.empty(tx.t("network.keys"))),
+        Section::Ready(keys) => blocks.push(keys_table(tx, keys, now)),
+        // A way in without keys of its own adds nothing.
+        Section::NotConfigured => {}
+        Section::Failed(error) => blocks.push(tx.failed(tx.t("network.keys"), error)),
+    }
+    if view.read_only {
+        blocks.push(Block::Notice {
+            title: tx.t("network.enrol"),
+            tone: Tone::Empty,
+            text: tx.t("network.read_only_access"),
+            detail: None,
+            code: None,
+        });
+    }
     if may_act && remote_access {
         blocks.push(Block::Form {
             title: tx.t("network.enrol"),
@@ -270,6 +367,46 @@ pub fn place(tx: &Texts, view: &AccessView, may_act: bool, remote_access: bool) 
         module: Module::Network,
         title: view.name.clone(),
         blocks,
+    }
+}
+
+fn key_kind(tx: &Texts, kind: KeyKind) -> String {
+    tx.t(match kind {
+        KeyKind::Auth => "network.key_auth",
+        KeyKind::Api => "network.key_api",
+        KeyKind::Client => "network.key_client",
+        KeyKind::Federated => "network.key_federated",
+        _ => "network.unknown",
+    })
+}
+
+/// The service's own keys, the next to end first.
+fn keys_table(tx: &Texts, keys: &[AccessKey], now: u64) -> Block {
+    let mut keys: Vec<&AccessKey> = keys.iter().collect();
+    keys.sort_by_key(|key| (key.expires.is_none(), key.expires));
+    Block::Table {
+        title: tx.t("network.keys"),
+        note: Some(tx.t("network.keys_note")),
+        columns: vec![
+            Column::text(tx.t("network.key")),
+            Column::text(tx.t("network.kind")),
+            Column::text(tx.t("network.key_description")),
+            Column::text(tx.t("network.key_created")),
+            Column::text(tx.t("network.key_ends")),
+        ],
+        rows: keys
+            .into_iter()
+            .map(|key| {
+                vec![
+                    Cell::code(key.id.as_str()),
+                    Cell::text(key_kind(tx, key.kind)),
+                    key.description.as_deref().map_or(Cell::Empty, Cell::text),
+                    key.created
+                        .map_or(Cell::Empty, |at| Cell::text(time::rfc3339(at))),
+                    ends(tx, key.expires.map(|at| KeyExpiry::At { at }), now),
+                ]
+            })
+            .collect(),
     }
 }
 
