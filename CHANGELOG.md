@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When a push or webhook whose connection is never opened reaches its time limit, the delivery is reported as unreachable (nothing went) rather than interrupted (it may have arrived).
 - What to look at in the security screen names what an internal authority permits beyond the house, instead of the placeholder `{beyond}`.
 
 ## [0.11.0] - 2026-12-17
