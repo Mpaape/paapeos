@@ -99,6 +99,23 @@ pub const SETTINGS_RESTORE: &str = "settings_restore";
 pub const PEOPLE_END_SESSION: &str = "people_end_session";
 /// Revoke a program's credential.
 pub const PEOPLE_REVOKE: &str = "people_revoke_credential";
+/// Add a person (ADR 43).
+pub const PEOPLE_ADD: &str = "people_add";
+/// Change a person: display name, role, sections.
+pub const PEOPLE_SET: &str = "people_set";
+/// Take a person out, with their sections and accounts.
+pub const PEOPLE_REMOVE: &str = "people_remove";
+/// Link a person to an account of a service, or unlink them.
+pub const PEOPLE_LINK: &str = "people_link";
+/// The people actions that are changes of settings: checked, dry-run,
+/// audited and undone as every other (ADR 43).
+pub const PEOPLE_SETTINGS: [&str; 4] = [PEOPLE_ADD, PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK];
+
+/// Whether `id` is an action of settings (ADR 30, 43).
+#[must_use]
+pub fn is_settings(id: &str) -> bool {
+    id.starts_with("settings_") || PEOPLE_SETTINGS.contains(&id)
+}
 
 fn text(name: &str, max: u32, description: &str) -> ActionParam {
     let mut param = ActionParam::new(name, ParamKind::String, description);
@@ -222,6 +239,15 @@ fn version() -> ActionParam {
     )
 }
 
+/// The person an action of people is about.
+fn person() -> ActionParam {
+    text(
+        "name",
+        64,
+        "The person's name: what they are known by everywhere; it never changes",
+    )
+}
+
 fn optional_text(name: &str, max: u32, description: &str) -> ActionParam {
     text(name, max, description).optional()
 }
@@ -326,6 +352,54 @@ fn settings() -> Vec<ActionSpec> {
             confirm: Some("Go back to the settings of version {to}?"),
             params: vec![from(0, "to", "The version to go back to"), version()],
             ..Native::operator(SETTINGS_RESTORE, "Go back to an earlier version", "Save the settings as they were at an earlier version, as a new version.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                person(),
+                choice("role", &["operator", "viewer", "member"], "What they may do: operator acts, viewer reads every module, member sees what is shown to the household"),
+                optional_text("display", 64, "The name people read"),
+                version(),
+            ],
+            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a person to the house. They hold no token: a device is let in for them with people_invite_device.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                person(),
+                optional_text("display", 64, "The name people read; empty forgets the one given here"),
+                choice("role", &["operator", "viewer", "member"], "Their role; their devices sign in again").optional(),
+                object(
+                    "sees",
+                    json!({ "type": ["array", "string"], "items": { "type": "string" } }),
+                    "Exactly the sections, among those that name their readers, they read: a list of section ids, or one per line",
+                )
+                .optional(),
+                version(),
+            ],
+            ..Native::operator(PEOPLE_SET, "Change a person", "Rename a person (their display name), change their role, or choose the sections they read. Their name never changes.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            dry_run: true,
+            confirm: Some("Remove {name}? Their devices are signed out and their accounts unlinked; Settings → History brings them back."),
+            params: vec![person(), version()],
+            ..Native::operator(PEOPLE_REMOVE, "Remove a person", "Take a person out: their token of the file is refused, their devices end, and they leave every section and account. The last operator is never removed.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                person(),
+                text("service", 64, "The service: an inbox, a photo library, a folder"),
+                choice("as", &["owner", "reader"], "owner: the account is theirs alone (options.person); reader: it is shared with them (options.readers)"),
+                ActionParam::new("linked", ParamKind::Boolean, "true links them; false unlinks them").optional(),
+                version(),
+            ],
+            ..Native::operator(PEOPLE_LINK, "Link a person to an account", "Link a person to their own folders, photos or inbox, or to one shared with them, or unlink them.")
         }
         .spec(),
         Native {

@@ -3,19 +3,21 @@
 
 use super::{done, json_of, off, read, Ran, Refused};
 use crate::people::last_way_in;
-use crate::settings::{Edit, SettingsError};
+use crate::settings::{Edit, LinkKind, SettingsError};
 use crate::Service;
 use paapeos_core::api::actions::{DryRun, ErrorBody, ErrorKind};
 use paapeos_core::config::ResolverEntry;
 use paapeos_core::model::Principal;
+use paapeos_core::model::Role;
 use paapeos_core::settings::{SectionLayout, ServiceRequest};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 use super::catalog::{
-    PEOPLE_END_SESSION, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE,
-    SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_SERVICE,
+    PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET, SETTINGS_DISABLE,
+    SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE,
+    SETTINGS_SERVICE,
 };
 
 /// The envelope of a refusal of the settings use cases.
@@ -80,6 +82,16 @@ fn names(value: &Value) -> Result<Vec<String>, ErrorBody> {
         Value::Array(_) => serde_json::from_value(value.clone())
             .map_err(|_| ErrorBody::new(ErrorKind::Invalid, "a list of names").needs("names")),
         _ => Err(ErrorBody::new(ErrorKind::Invalid, "a list of names").needs("names")),
+    }
+}
+
+/// A person's role, as the actions of people take it.
+fn role(value: &Value) -> Result<Role, ErrorBody> {
+    match value.as_str() {
+        Some("operator") => Ok(Role::Operator),
+        Some("viewer") => Ok(Role::Viewer),
+        Some("member") => Ok(Role::Member),
+        _ => Err(ErrorBody::new(ErrorKind::Invalid, "operator, viewer or member").needs("role")),
     }
 }
 
@@ -150,6 +162,29 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
         SETTINGS_NETWORK => Edit::Network {
             resolvers: rest.get("resolvers").map(resolvers).transpose()?,
             names: rest.get("names").map(names).transpose()?,
+        },
+        PEOPLE_ADD | PEOPLE_SET => Edit::Person {
+            name: text("name")?,
+            display: rest
+                .get("display")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            role: rest.get("role").map(role).transpose()?,
+            sees: rest.get("sees").map(names).transpose()?,
+            new: id == PEOPLE_ADD,
+        },
+        PEOPLE_REMOVE => Edit::RemovePerson {
+            name: text("name")?,
+        },
+        PEOPLE_LINK => Edit::Link {
+            person: text("name")?,
+            service: text("service")?,
+            how: match text("as")?.as_str() {
+                "owner" => LinkKind::Owner,
+                "reader" => LinkKind::Reader,
+                _ => return Err(ErrorBody::new(ErrorKind::Invalid, "owner or reader").needs("as")),
+            },
+            linked: rest.get("linked").and_then(Value::as_bool).unwrap_or(true),
         },
         SETTINGS_INTERFACE => {
             let interface: Interface = read(arguments)?;

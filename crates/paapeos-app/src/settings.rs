@@ -23,9 +23,10 @@
 use paapeos_core::async_trait;
 use paapeos_core::config::{ResolverEntry, ServiceEntry};
 use paapeos_core::credentials::ActorKind;
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal, Role};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::roster::Roster;
 use paapeos_core::settings::{
     self, changes, check_files, merge, service_key, Change, Overlay, Policy, Refusal,
     SectionLayout, ServiceChange, ServiceRequest, Version, HISTORY_KEPT,
@@ -178,6 +179,58 @@ pub enum Edit {
         /// That version.
         version: u64,
     },
+    /// Add a person, or change one (ADR 43): absent fields keep theirs.
+    Person {
+        /// Their name: what everything records them as. It never changes.
+        name: String,
+        /// The name people read; empty forgets the one given here.
+        display: Option<String>,
+        /// Their role.
+        role: Option<Role>,
+        /// Exactly the sections, among those that name their readers, they
+        /// read.
+        sees: Option<Vec<String>>,
+        /// A new person: refused when the name is taken.
+        new: bool,
+    },
+    /// Take a person out, with their sections and accounts.
+    RemovePerson {
+        /// Their name.
+        name: String,
+    },
+    /// Link a person to an account of a service, or unlink them.
+    Link {
+        /// The person.
+        person: String,
+        /// The service: an inbox, a photo library, a folder.
+        service: String,
+        /// How: theirs alone (`options.person`) or shared with them
+        /// (`options.readers`).
+        how: LinkKind,
+        /// Linked (`true`) or not (`false`).
+        linked: bool,
+    },
+}
+
+/// How a person is linked to an account (ADR 31, 43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    /// The account is theirs alone: `options.person`.
+    Owner,
+    /// The account is shared with them: `options.readers`.
+    Reader,
+}
+
+impl LinkKind {
+    /// The option of the service it sets.
+    #[must_use]
+    pub fn option(self) -> &'static str {
+        match self {
+            LinkKind::Owner => "person",
+            LinkKind::Reader => "readers",
+        }
+    }
 }
 
 /// What a save, or its dry run, answers.
@@ -313,6 +366,48 @@ pub fn service_in(table: &toml::Table, id: &str) -> Option<ServiceEntry> {
         .iter()
         .find(|entry| entry.get("id").and_then(toml::Value::as_str) == Some(id))
         .and_then(|entry| entry.clone().try_into().ok())
+}
+
+/// Refuses a change of the roster that would leave the house with no
+/// operator, or one by which `actor`, an operator, takes themselves out or
+/// gives up their role while no other operator remains (ADR 43).
+///
+/// # Errors
+///
+/// [`SettingsError::Refused`] naming the person, or
+/// [`SettingsError::Invalid`] when `after` holds no readable roster.
+pub fn keeps_an_operator(
+    actor: &Principal,
+    before: &toml::Table,
+    after: &toml::Table,
+) -> Result<(), SettingsError> {
+    let after = Roster::from_table(after).map_err(SettingsError::Invalid)?;
+    let was_operator = Roster::from_table(before)
+        .ok()
+        .and_then(|roster| roster.role(&actor.name))
+        == Some(Role::Operator);
+    let still_operator = after.role(&actor.name) == Some(Role::Operator);
+    if was_operator && !still_operator && !after.operator_besides(Some(&actor.name)) {
+        return Err(SettingsError::Refused(Refusal {
+            field: "name".into(),
+            message: "you are the only operator: make another person an operator first".into(),
+        }));
+    }
+    if !after.has_operator() {
+        return Err(SettingsError::Refused(Refusal {
+            field: "role".into(),
+            message: "this would leave no operator: keep at least one person who is an operator"
+                .into(),
+        }));
+    }
+    Ok(())
+}
+
+fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
+    SettingsError::Refused(Refusal {
+        field: field.into(),
+        message: message.into(),
+    })
 }
 
 /// Resolves a path as the system does; `None` when it does not exist.
@@ -464,6 +559,12 @@ impl Settings {
         let changed = changes(&before, &after);
         if changed.is_empty() && !dry_run {
             return Err(SettingsError::Invalid("this changes nothing".to_string()));
+        }
+        if changed
+            .iter()
+            .any(|change| change.key.starts_with("people."))
+        {
+            keeps_an_operator(actor, &before, &after)?;
         }
         let prepared = self
             .apply
@@ -683,6 +784,128 @@ impl Settings {
                         slot.hidden = layout.hidden;
                     }
                 }
+            }
+            Edit::Person {
+                name,
+                display,
+                role,
+                sees,
+                new,
+            } => {
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                if !paapeos_core::credentials::valid_name(&name) {
+                    return Err(person_refusal(
+                        "name",
+                        "1 to 64 letters, digits, - _ . (not starting with sso-)",
+                    ));
+                }
+                let known = roster.get(&name).is_some();
+                if new && known {
+                    return Err(person_refusal("name", "a person already has this name"));
+                }
+                if !new && !known {
+                    return Err(SettingsError::NotFound(format!("no person \"{name}\"")));
+                }
+                if new && role.is_none() {
+                    return Err(person_refusal("role", "a new person needs a role"));
+                }
+                if let Some(role) = role {
+                    if !role.for_people() {
+                        return Err(person_refusal("role", "operator, viewer or member"));
+                    }
+                }
+                let change = next.people.entry(name).or_default();
+                if new {
+                    // A name taken out before and given again starts anew.
+                    *change = paapeos_core::settings::PersonChange::default();
+                }
+                if let Some(display) = display {
+                    let display = display.trim().to_string();
+                    if display.is_empty() {
+                        change.display = None;
+                    } else if paapeos_core::roster::valid_display(&display) {
+                        change.display = Some(display);
+                    } else {
+                        return Err(person_refusal(
+                            "display",
+                            "1 to 64 characters, none of them a control character",
+                        ));
+                    }
+                }
+                if role.is_some() {
+                    change.role = role;
+                }
+                if let Some(mut sees) = sees {
+                    sees.sort();
+                    sees.dedup();
+                    change.sees = Some(sees);
+                }
+            }
+            Edit::RemovePerson { name } => {
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                if roster.get(&name).is_none() {
+                    return Err(SettingsError::NotFound(format!("no person \"{name}\"")));
+                }
+                next.people.insert(
+                    name,
+                    paapeos_core::settings::PersonChange {
+                        removed: true,
+                        ..Default::default()
+                    },
+                );
+            }
+            Edit::Link {
+                person,
+                service,
+                how,
+                linked,
+            } => {
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                if roster.get(&person).is_none() {
+                    return Err(SettingsError::NotFound(format!("no person \"{person}\"")));
+                }
+                check_id(&service)?;
+                let current = service_in(merged, &service)
+                    .ok_or_else(|| SettingsError::NotFound(format!("no service \"{service}\"")))?;
+                let mut options = current.options.clone();
+                match (how, linked) {
+                    (LinkKind::Owner, true) => {
+                        options.insert("person".into(), toml::Value::String(person.clone()));
+                    }
+                    (LinkKind::Owner, false) => {
+                        if options.get("person").and_then(toml::Value::as_str)
+                            == Some(person.as_str())
+                        {
+                            options.remove("person");
+                        }
+                    }
+                    (LinkKind::Reader, linked) => {
+                        let mut readers: Vec<toml::Value> = options
+                            .get("readers")
+                            .and_then(toml::Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        readers.retain(|reader| reader.as_str() != Some(person.as_str()));
+                        if linked {
+                            readers.push(toml::Value::String(person.clone()));
+                        }
+                        if readers.is_empty() {
+                            options.remove("readers");
+                        } else {
+                            options.insert("readers".into(), toml::Value::Array(readers));
+                        }
+                    }
+                }
+                let request = ServiceRequest {
+                    id: service.clone(),
+                    options: Some(options),
+                    ..ServiceRequest::default()
+                };
+                let entry = request.entry(Some(&current))?;
+                let from_file = service_in(&self.file, &service);
+                check_files(&entry, from_file.as_ref(), &self.policy, &resolve)?;
+                let change = next.services.entry(service).or_default();
+                change.entry = Some(entry);
             }
             Edit::Restore { version } => {
                 let bytes = self
