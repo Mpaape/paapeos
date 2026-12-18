@@ -76,7 +76,7 @@ pub fn admit(
     if webview != SHELL_WEBVIEW {
         return Err(Refusal::NotTheShell);
     }
-    if !Url::parse(address.trim()).is_ok_and(|url| same_origin(&url, local)) {
+    if !Url::parse(address.trim()).is_ok_and(|url| addressed_to_local(&url, local)) {
         return Err(Refusal::NotTheLocalOrigin);
     }
     let mut origin = false;
@@ -97,6 +97,21 @@ pub fn admit(
     Ok(())
 }
 
+/// The Windows custom-protocol handler receives the original scheme and
+/// authority, with the browser's HTTP prefix removed by wry. Its headers
+/// still identify the browser's actual HTTP origin.
+fn addressed_to_local(address: &Url, local: &Url) -> bool {
+    if !address.username().is_empty() || address.password().is_some() {
+        return false;
+    }
+    same_origin(address, local)
+        || (local.as_str() == "http://paapeos.localhost/"
+            && address.scheme() == SCHEME
+            && address
+                .host_str()
+                .is_some_and(|host| host.eq_ignore_ascii_case("localhost"))
+            && address.port().is_none())
+}
 /// Same scheme, host (as the engine compares it, case aside) and port.
 fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme()

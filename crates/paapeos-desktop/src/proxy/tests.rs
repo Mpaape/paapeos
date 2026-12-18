@@ -201,6 +201,7 @@ fn only_the_local_origin_itself_is_answered() {
         "http://paapeos.localhost/shell",
         "http://PAAPEOS.localhost/shell",
         "http://paapeos.localhost:80/api/v1/whoami?x=1",
+        "paapeos://localhost/api/v1/whoami",
     ] {
         assert_eq!(
             admit(SHELL_WEBVIEW, "GET", fine, &[], &local),
@@ -214,7 +215,10 @@ fn only_the_local_origin_itself_is_answered() {
         "http://paapeos.localhost:8080/api/v1/whoami",
         "https://paapeos.localhost/api/v1/whoami",
         "http://paapeos/api/v1/whoami",
-        "paapeos://localhost/api/v1/whoami",
+        "paapeos://example.org/api/v1/whoami",
+        "paapeos://localhost.example.org/api/v1/whoami",
+        "paapeos://localhost:8080/api/v1/whoami",
+        "paapeos://user@localhost/api/v1/whoami",
         "",
         "not an address",
     ] {
