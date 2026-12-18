@@ -288,16 +288,16 @@ async fn serve(
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    // The settings changed from paapeOS (ADR 30): over the file, through
-    // the same checks. A bad overlay never stops the server: it starts on
-    // the file alone and the settings screens say why.
+    // Settings are laid over the file and checked. If the non-roster
+    // settings fail, the server still applies the roster changes. An
+    // unreadable roster cannot safely be served.
     let (loaded, ignored) = overlay(&cli, &policy, stores.state.as_ref()).await?;
     let effective = match (&ignored, loaded.overlay.is_empty()) {
         (None, false) => match merged_settings(&file, &loaded.overlay, &http) {
             Ok(settings) => Ok(settings),
             Err(error) => {
                 tracing::error!(
-                    "the settings changed from paapeOS (version {}) do not pass the checks, so the server runs on the file alone: {error}",
+                    "the settings changed from paapeOS (version {}) do not pass the checks, so the server runs on the file alone with roster changes: {error}",
                     loaded.version
                 );
                 Err(error)
@@ -975,6 +975,27 @@ fn studio_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unreadable_settings_do_not_fall_back_to_the_file_roster() {
+        use paapeos_core::ports::StateStore;
+        let cli = Cli::parse_from(["paaped"]);
+        let policy = paapeos_core::settings::Policy::default();
+        let store = paapeos_store::MemoryStore::default();
+        let (version, ignored) = overlay(&cli, &policy, &store).await.unwrap();
+        assert_eq!(version.version, 0);
+        assert!(ignored.is_none());
+        store
+            .put(
+                paapeos_app::settings::CURRENT_KEY,
+                b"unreadable overlay".to_vec(),
+            )
+            .await
+            .unwrap();
+        assert!(overlay(&cli, &policy, &store).await.is_err());
+        let ignore = Cli::parse_from(["paaped", "--ignore-settings"]);
+        assert!(overlay(&ignore, &policy, &store).await.is_err());
+    }
 
     #[test]
     fn check_warns_about_the_older_key_and_a_source_that_runs_nothing() {
