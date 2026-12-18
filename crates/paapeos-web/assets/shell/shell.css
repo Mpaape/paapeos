@@ -72,6 +72,8 @@ template{display:none}
 .g-overview{--g1:#6fdab0;--g2:#14866a}.g-finance{--g1:#7bd88f;--g2:#1f8a4c}.g-health{--g1:#ff8fa3;--g2:#d6335c}
 .g-messages{--g1:#6cb6ff;--g2:#2a6fe0}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-library{--g1:#4ac694;--g2:#1c7d5c}
 .g-news{--g1:#ff9e7a;--g2:#c2452f}.g-games{--g1:#c49bff;--g2:#7a46e0}.g-study{--g1:#ffd36b;--g2:#c68a0a}.g-files{--g1:#7cc4ff;--g2:#2b6fb8}
+.g-studio{--g1:#ff9ad5;--g2:#c2378f}.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-history{--g1:#f6c177;--g2:#b7791f}.g-interface{--g1:#a3b8cc;--g2:#3f566b}
+.g-projects{--g1:#8ad0b8;--g2:#2f7d6a}.g-updates{--g1:#7fd3a3;--g2:#1f8f5a}.g-photos{--g1:#ffb0c0;--g2:#d2557a}
 .ic.g-launcher,.ic.g-search{background:#f4f6f7}
 .pile{--s:56px;width:var(--s);height:var(--s);position:relative;flex:none;display:block}
 .pile>.ic{--s:inherit}
@@ -80,12 +82,12 @@ template{display:none}
 .rm{display:none}
 
 /* ---------- dock ---------- */
-#dock{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:calc(28px*var(--r,1));z-index:30;max-width:calc(100% - 20px);overflow-x:auto;scrollbar-width:none;
+#dock{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:calc(6px*var(--dk,1));padding:8px 10px;border-radius:calc(28px*var(--r,1));z-index:30;max-width:calc(100% - 20px);overflow-x:auto;scrollbar-width:none;
   background:rgb(var(--surf)/var(--gd));-webkit-backdrop-filter:blur(var(--gb)) saturate(1.8);backdrop-filter:blur(var(--gb)) saturate(1.8);
   box-shadow:var(--neon),inset 0 1px 0 rgba(255,255,255,.3),0 20px 44px -18px rgba(8,28,36,.5)}
 #dock::-webkit-scrollbar{display:none}
-.di{position:relative;width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:calc(15px*var(--r,1));transition:transform .28s var(--spring)}
-.di .ic,.di .pile{--s:52px}
+.di{position:relative;width:calc(60px*var(--dk,1));height:calc(60px*var(--dk,1));flex:none;display:grid;place-items:center;border-radius:calc(15px*var(--r,1));transition:transform .28s var(--spring)}
+.di .ic,.di .pile{--s:calc(52px*var(--dk,1))}
 #os.desktop .di:hover{transform:translateY(-4px) scale(1.08)}
 .di:active{transform:scale(.94)}
 .di .nm{display:none}
@@ -97,24 +99,28 @@ template{display:none}
 .dsep{width:1.5px;height:42px;margin:0 6px;border-radius:1px;background:var(--on-wall);opacity:.2;flex:none}
 #os.mobile #dock{left:12px;right:12px;bottom:14px;transform:none;justify-content:space-between;padding:10px 14px;border-radius:calc(32px*var(--r,1));max-width:none}
 #os.mobile .di{width:56px;height:56px}
-#os.mobile .rail,#os.mobile #dock .dsep{display:none}
 #os.desktop .di[data-sys="search"]{display:none}
 
-/* ---------- pages (phone) ---------- */
-#pages,#dots{display:none}
-#os.mobile #pages{display:flex;position:absolute;inset:48px 0 138px 0;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-behavior:smooth}
+/* ---------- pages of groups: a phone's screen, and the desktop above the dock ---------- */
+#pages{display:flex;position:absolute;inset:48px 0 138px 0;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-behavior:smooth}
+#os.desktop #pages{inset:64px 0 150px 0}
 #pages::-webkit-scrollbar{display:none}
 .pg{flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always;display:grid;grid-template-columns:repeat(3,1fr);align-content:end;gap:18px 0;padding:0 10px 4px}
 .hi{display:flex;flex-direction:column;align-items:center;gap:8px;padding:6px 0 2px;border-radius:calc(18px*var(--r,1));position:relative;min-height:44px}
 .hi .pile{--s:64px}
 .hi .bdg{right:calc(50% - 38px);top:2px}
 .nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
-#os.mobile #dots{display:flex;position:absolute;left:0;right:0;bottom:92px;height:44px;justify-content:center}
+#dots{display:flex;position:absolute;left:0;right:0;bottom:92px;height:44px;justify-content:center}
+#os.desktop #dots{bottom:102px}
+#os.desktop .pg{grid-template-columns:repeat(3,132px);justify-content:center;align-content:center;gap:30px 28px}
+#os.desktop .hi .nm{max-width:128px}
+#os.desktop .hi:hover .pile{transform:translateY(-3px) scale(1.06)}
+.hi .pile{transition:transform .28s var(--spring)}
 #dots button{width:44px;height:44px;display:flex;align-items:center;justify-content:center}
 #dots i{width:7px;height:7px;border-radius:4px;background:var(--on-wall);opacity:.36;transition:.25s var(--ease)}
 #dots [aria-current="true"] i{width:18px;opacity:.9}
-#hint{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);color:var(--on-wall);text-shadow:var(--wall-glow);font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center}
-#os.mobile #hint{bottom:136px;left:16px;right:16px;max-width:none;transform:none}
+#hint{position:absolute;left:50%;top:60px;transform:translateX(-50%);color:var(--on-wall);text-shadow:var(--wall-glow);font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center}
+#os.mobile #hint{top:auto;bottom:136px;left:16px;right:16px;max-width:none;transform:none}
 #os.mobile:has(#hint:not([hidden])) #pages{bottom:186px}
 
 /* ---------- layers ---------- */
@@ -254,6 +260,10 @@ template{display:none}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
+/* On a phone a wide table scrolls sideways; a shade on the edge that hides
+   columns says there is more. */
+#os.mobile .tw{background:linear-gradient(90deg,var(--bg) 40%,transparent) left/28px 100% no-repeat local,linear-gradient(270deg,var(--bg) 40%,transparent) right/28px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.28),transparent) left/14px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.28),transparent) right/14px 100% no-repeat scroll}
+#os.mobile .tw table{font-size:13px}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:10px 10px;vertical-align:middle}
 thead th{font-size:12.5px;color:var(--ink2s);font-weight:700}
@@ -328,7 +338,14 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .lg{display:flex;align-items:center;gap:11px;min-height:44px;padding:0 8px;margin:0 -8px;border-radius:calc(12px*var(--r,1));font-weight:600}.lg .ic{--s:30px;border-radius:calc(8px*var(--r,1))}
 #os.desktop .lg:hover{background:var(--hover)}
 #os.mobile .set{flex-direction:column}
-#os.mobile .side{width:auto;padding:0}
+/* On a phone the parts of Settings and the filters of Services are a row
+   of chips above what they show, not a list that fills the first screen. */
+#os.mobile .side{width:auto;padding:2px 2px 8px;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding-left:20px;padding-right:20px}
+#os.mobile .side::-webkit-scrollbar{display:none}
+#os.mobile .side .sdh{display:none}
+#os.mobile .side .sb{flex:none;width:auto;min-height:44px;padding:0 14px 0 8px;border-radius:999px;background:var(--fill);gap:8px;white-space:nowrap}
+#os.mobile .side .sb[aria-current="true"]{background:var(--sel)}
+#os.mobile .side .sb .ic,#os.mobile .side .sbi{--s:26px;width:26px;height:26px}
 #os.mobile .pane{padding:12px 0}
 #os.mobile .sfi{display:none}
 .sheet .fit .ic{--s:64px}
@@ -343,8 +360,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .fld{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;flex-wrap:wrap}
 .fld>span:first-child,.fld>label{font-weight:600}
 .fld.col{flex-direction:column;align-items:stretch;gap:8px;padding:10px 0 4px}
-.tms{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:6px 4px 4px}
-.tms::-webkit-scrollbar{display:none}
+.tms{display:flex;flex-wrap:wrap;gap:10px 6px;padding:6px 4px 4px}
 .tm{flex:none;width:104px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0;border-radius:calc(14px*var(--r,1))}
 .tn{font-size:12.5px;font-weight:600;max-width:98px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mq{position:relative;display:block;width:88px;height:56px;border-radius:calc(13px*var(--r,1));box-shadow:0 5px 12px -5px rgba(8,28,36,.55)}
@@ -425,5 +441,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile #b-new span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #os.mobile .bt{padding:0 10px;min-width:44px;justify-content:center}
 .ly.away{opacity:0;pointer-events:none}
-/* A heading takes the focus so a screen reader starts there; it is not a control. */
-#os :is(h1,h2,h3,.h1)[tabindex="-1"]:focus{outline:none}
+/* A heading, a window's headline or a window takes the focus so a screen
+   reader starts there; none of them is a control, so no ring is drawn. */
+#os [tabindex="-1"]:focus{outline:none}

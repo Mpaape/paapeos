@@ -279,32 +279,39 @@ fn a_secret_in_an_option_is_refused() {
 
 #[test]
 fn credential_files_come_from_the_file_or_the_allowed_directory() {
+    let absolute = |path: &str| {
+        #[cfg(windows)]
+        let path = format!("C:{path}");
+        PathBuf::from(path)
+    };
     let resolve = |path: &Path| -> Option<PathBuf> {
         // A pretend file system: /srv/secrets/link points outside.
-        match path.to_str()? {
-            "/srv/secrets" => Some(PathBuf::from("/srv/secrets")),
-            "/srv/secrets/plex.token" => Some(PathBuf::from("/srv/secrets/plex.token")),
-            "/srv/secrets/link" => Some(PathBuf::from("/etc/shadow")),
-            "/srv/secrets/../../etc/shadow" => Some(PathBuf::from("/etc/shadow")),
-            _ => None,
+        if path == absolute("/srv/secrets") || path == absolute("/srv/secrets/plex.token") {
+            Some(path.to_owned())
+        } else if path == absolute("/srv/secrets/link")
+            || path == absolute("/srv/secrets/../../etc/shadow")
+        {
+            Some(absolute("/etc/shadow"))
+        } else {
+            None
         }
     };
     let mut file_entry = entry("films", "plex", "http://192.0.2.20:32400");
-    file_entry.token_file = Some("/etc/paapeos/plex.token".into());
+    file_entry.token_file = Some(absolute("/etc/paapeos/plex.token"));
     let mut wanted = file_entry.clone();
     let closed = Policy::default();
     // The file's own reference, for the same service: allowed.
     assert!(check_files(&wanted, Some(&file_entry), &closed, &resolve).is_ok());
     // Any other file, without files_dir: refused.
-    wanted.token_file = Some("/srv/secrets/plex.token".into());
+    wanted.token_file = Some(absolute("/srv/secrets/plex.token"));
     assert!(check_files(&wanted, Some(&file_entry), &closed, &resolve).is_err());
     // The file's reference for another service does not count.
     let mut other = wanted.clone();
     other.id = "music".into();
-    other.token_file = Some("/etc/paapeos/plex.token".into());
+    other.token_file = Some(absolute("/etc/paapeos/plex.token"));
     assert!(check_files(&other, None, &closed, &resolve).is_err());
     let open = Policy {
-        files_dir: Some("/srv/secrets".into()),
+        files_dir: Some(absolute("/srv/secrets")),
         ..Policy::default()
     };
     assert!(check_files(&wanted, Some(&file_entry), &open, &resolve).is_ok());
@@ -315,7 +322,11 @@ fn credential_files_come_from_the_file_or_the_allowed_directory() {
         "relative/file",
         "/srv/secrets",
     ] {
-        wanted.token_file = Some(outside.into());
+        wanted.token_file = Some(if outside.starts_with('/') {
+            absolute(outside)
+        } else {
+            outside.into()
+        });
         assert!(
             check_files(&wanted, None, &open, &resolve).is_err(),
             "{outside} must be refused"

@@ -441,7 +441,8 @@ fn uninstall(purge: bool, dry_run: bool) -> i32 {
 #[cfg(windows)]
 fn service(dir: Option<PathBuf>, args: RunArgs) -> i32 {
     use std::sync::{Mutex, OnceLock};
-    static WORK: OnceLock<Mutex<Option<(Option<PathBuf>, RunArgs)>>> = OnceLock::new();
+    type ServiceWork = (Option<PathBuf>, RunArgs);
+    static WORK: OnceLock<Mutex<Option<ServiceWork>>> = OnceLock::new();
     fn body(stop: std::sync::mpsc::Receiver<()>) -> i32 {
         let taken = WORK
             .get()

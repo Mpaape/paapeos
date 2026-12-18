@@ -45,6 +45,20 @@
   /* ---------- form factor, clock, tooltips ---------- */
   function fit() { os.classList.toggle('mobile', mqPhone.matches); os.classList.toggle('desktop', !mqPhone.matches); drawDots(); }
   mqPhone.addEventListener('change', fit);
+  /* the dock keeps every icon in sight: with many groups the icons shrink
+     (down to a size still easy to hit) instead of running off the screen */
+  function fitDock() {
+    const dock = $('#dock');
+    if (!dock) return;
+    if (phone()) { dock.style.removeProperty('--dk'); return; }
+    const items = $$('.di', dock).filter(d => getComputedStyle(d).display !== 'none');
+    const seps = $$('.dsep', dock).filter(d => getComputedStyle(d).display !== 'none').length;
+    const room = os.clientWidth - 20 - 20 - seps * 14;
+    const want = items.length * 66 - 6;
+    dock.style.setProperty('--dk', String(Math.max(0.6, Math.min(1, room / Math.max(want, 1)))));
+  }
+  new ResizeObserver(fitDock).observe(os);
+  new MutationObserver(fitDock).observe($('#dock'), { childList: true });
   const clock = $('#clock');
   const fmt = d => d.toLocaleTimeString(DATA.lang, { hour: '2-digit', minute: '2-digit' });
   function tick() { const d = new Date(); clock.textContent = fmt(d); clock.dateTime = d.toISOString(); }
@@ -53,7 +67,9 @@
   let tipEl = null;
   function tip(el) {
     untip();
-    const t = el.querySelector('.tip');
+    // An app pinned to the dock is named by its label, which the dock
+    // does not draw; the name a screen reader hears is its aria-label.
+    const t = el.querySelector('.tip') || el.querySelector('.nm');
     if (!t || phone()) return;
     tipEl = h('span', { class: 'tip', 'aria-hidden': 'true' }, t.textContent);
     document.body.append(tipEl);
@@ -170,7 +186,7 @@
       out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a });
     }));
     $$('#pages [data-group]').forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
-    DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id }));
+    DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     return out;
   }
   function score(entry, words) {
@@ -178,7 +194,13 @@
     if (!words.every(w => all.includes(w))) return 0;
     return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), 0);
   }
-  function openSearch(from) {
+  /* an action's line icon, kept once in the page; the mark when it has none */
+  function actionIcon(name) {
+    const tpl = $('#action-icons');
+    const svg = name && tpl ? tpl.content.querySelector(`[data-l="${name}"] svg`) : null;
+    return svg ? svg.cloneNode(true) : glyph('#b-brand svg');
+  }
+    function openSearch(from) {
     const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: T.search, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
     const q = h('label', { class: 'q' }, glyph('#b-search svg'), input);
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
@@ -193,7 +215,7 @@
       rows[sel].scrollIntoView({ block: 'nearest' });
     };
     const row = (entry, n) => {
-      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, glyph('#b-brand svg'));
+      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
       icon.classList && icon.classList.remove('rm');
       const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon, h('span', {}, entry.name), h('span', { class: 'hint' }, entry.kind === 'action' ? '↵' : T.open));
       r.addEventListener('click', () => run(entry));
@@ -237,7 +259,7 @@
       remember(entry.key);
       closeLayer(false);
       if (entry.kind === 'app') activate(entry.el, from);
-      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); const r = phone() ? b : $(`#dock [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), r || b || from); }
+      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
       else action(entry.id, from);
     }
   }
@@ -254,7 +276,7 @@
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
     if (id === 'settings') { location.href = '/shell#settings'; return; }
     if (id === 'services') { location.href = '/services'; return; }
-    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox' }[id] || '/pool/enrol'; return; }
+    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology' }[id] || '/pool/enrol'; return; }
   }
 
   /* ---------- preferences: kept on the server, per person ---------- */
@@ -368,16 +390,18 @@
     await load();
     if (unread) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); }
   }
-  function bellDot() { $('#b-bell .dot').hidden = !unread; }
+  function bellDot() { const d = $('#b-bell .dot'); if (d) d.hidden = !unread; }
 
   /* ---------- staying current: health and notifications; "no data since HH:MM" when the server is silent ---------- */
   let lastOk = Date.now(), quiet = false;
   async function poll() {
     const [n, o] = await Promise.all([
-      api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null),
-      api('GET', '/api/v1/overview').catch(() => null),
+      DATA.centre ? api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null) : null,
+      // A member does not read the lab's health: whether the server
+      // answers is all their shell asks.
+      api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(() => null),
     ]);
-    const alive = (n && n.status < 500) || (o && o.ok);
+    const alive = (n && n.status < 500) || (o && (DATA.lab ? o.ok : o.status < 500));
     if (!alive) {
       if (!quiet) { quiet = true; os.dataset.health = 'unknown'; }
       const off = $('#offline');
@@ -389,7 +413,7 @@
     lastOk = Date.now();
     if (quiet) { quiet = false; $('#offline').hidden = true; }
     if (n && n.ok && n.body) { unread = n.body.unread || 0; bellDot(); }
-    if (o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
+    if (DATA.lab && o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
   }
   function healthIcon(state) {
     if (os.dataset.health === state && !quiet) return;
@@ -416,10 +440,9 @@
       if (fresh) poll();
     }
   }
-  setInterval(events, 10000);
-  events();
+  if (DATA.lab) { setInterval(events, 10000); events(); }
 
-  /* ---------- pages and dots (phone) ---------- */
+  /* ---------- pages and dots ---------- */
   const pages = $('#pages');
   function drawDots() {
     const dots = $('#dots'), n = $$('.pg', pages).length;
@@ -434,6 +457,15 @@
   }
   function markDot() { const i = Math.round(pages.scrollLeft / (pages.clientWidth || 1)); $$('#dots button').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); }
   pages.addEventListener('scroll', () => requestAnimationFrame(markDot), { passive: true });
+  /* on a desktop the wheel turns the pages, one at a time */
+  let turned = 0;
+  pages.addEventListener('wheel', e => {
+    if (phone() || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || $$('.pg', pages).length < 2) return;
+    e.preventDefault();
+    if (Date.now() - turned < 450) return;
+    turned = Date.now();
+    pages.scrollBy({ left: Math.sign(e.deltaY) * pages.clientWidth });
+  }, { passive: false });
 
   /* ---------- the one hint of the first run ---------- */
   const HINT = 'paapeos.shell.hint';
@@ -466,7 +498,7 @@
   $('#b-search').addEventListener('click', e => openSearch(e.currentTarget));
   $('#b-brand').addEventListener('click', e => openMenu(e.currentTarget));
   $('#b-health').addEventListener('click', e => openHealth(e.currentTarget));
-  $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
+  if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
     if (e.key === 'Escape') { if (LY) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
@@ -489,7 +521,7 @@
   }
   swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
   swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
-  swipe($('#bar'), { down: () => openBell($('#b-bell')) });
+  if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) });
   /* a sheet goes away when pulled down by its grip */
   $('#layers').addEventListener('touchstart', e => {
     const grab = e.target.closest('.grab');
@@ -586,7 +618,7 @@
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
-    if (c.target) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
@@ -627,7 +659,7 @@
       case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
       case 'notice': {
         const copy = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
-        if (copy) { copy.setAttribute('aria-label', 'Copy'); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast('✓'))); }
+        if (copy) { copy.setAttribute('aria-label', T.copy); copy.setAttribute('title', T.copy); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast(T.copied), () => S.toast(T.failed))); }
         return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copy) : null);
       }
       case 'form': return form(b, ctx);
@@ -702,7 +734,9 @@
     const v = win.views[win.views.length - 1];
     win.body.replaceChildren(v.node);
     win.title.textContent = v.title || win.name;
-    win.back.hidden = win.views.length < 2;
+    // On a phone the app fills the screen: back is always there, and at
+    // the first view it closes the app.
+    win.back.hidden = !S.phone() && win.views.length < 2;
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     const head = win.body.querySelector('h1,h2,.lead');
