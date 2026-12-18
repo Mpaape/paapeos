@@ -336,4 +336,24 @@ mod tests {
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         assert!(!error.to_string().contains("nope"), "{error}");
     }
+
+    #[tokio::test]
+    async fn failures_are_typed() {
+        let routes = || {
+            vec![
+                (
+                    "GET /api/Library/libraries",
+                    crate::fake::Reply::fixture("kavita", "libraries.json"),
+                ),
+                (
+                    "POST /api/Series/on-deck",
+                    crate::fake::Reply::fixture("kavita", "on-deck.json"),
+                ),
+            ]
+        };
+        crate::fake::check_failures(routes, 1, ANSWER_MAX, |client, url, key| async move {
+            Kavita::new(client, &url, None, key).library().await
+        })
+        .await;
+    }
 }

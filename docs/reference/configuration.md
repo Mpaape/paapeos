@@ -548,7 +548,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr` and `seerr`. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
-| `category` | string | no | When set, the service is also a tile on the Apps screen, in this group. |
+| `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
 | `options` | table | no | `[services.options]`: settings only that adapter understands. An unknown option is an error. |
 
