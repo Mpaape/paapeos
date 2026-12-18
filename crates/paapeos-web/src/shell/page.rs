@@ -266,19 +266,19 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
     }
     texts.insert("pairs".into(), serde_json::Value::Object(pairs));
     let mut actions = vec![
-        json!({ "id": "theme-dark", "name": tx.t("shell.theme_dark"), "words": "dark night theme" }),
-        json!({ "id": "theme-light", "name": tx.t("shell.theme_light"), "words": "light day theme" }),
-        json!({ "id": "edit", "name": tx.t("shell.edit_home"), "words": "edit arrange home" }),
-        json!({ "id": "settings", "name": tx.t("shell.settings"), "words": "settings appearance theme" }),
-        json!({ "id": "services", "name": tx.t("shell.services"), "words": "services" }),
-        json!({ "id": "classic", "name": tx.t("shell.classic"), "words": "classic" }),
+        json!({ "id": "theme-dark", "icon": "moon", "name": tx.t("shell.theme_dark"), "words": "dark night theme" }),
+        json!({ "id": "theme-light", "icon": "sun", "name": tx.t("shell.theme_light"), "words": "light day theme" }),
+        json!({ "id": "edit", "icon": "pen", "name": tx.t("shell.edit_home"), "words": "edit arrange home" }),
+        json!({ "id": "settings", "icon": "sliders", "name": tx.t("shell.settings"), "words": "settings appearance theme" }),
+        json!({ "id": "services", "icon": "grid", "name": tx.t("shell.services"), "words": "services" }),
+        json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
     if input.pool {
-        actions.push(json!({ "id": "place:enrolment_form", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
-        actions.push(json!({ "id": "place:task_form", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
+        actions.push(json!({ "id": "place:enrolment_form", "icon": "plus", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
+        actions.push(json!({ "id": "place:task_form", "icon": "server", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
     }
     if input.outbox {
-        actions.push(json!({ "id": "place:outbox", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
+        actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
     }
     let data = json!({
         "lang": input.lang.code(),
@@ -473,6 +473,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                             }
                         }
                     }
+                    template id="action-icons" {
+                        @for name in ACTION_ICONS { i data-l=(name) { (line(name)) } }
+                    }
                     script type="application/json" id="shell-data" { (PreEscaped(data)) }
                 }
             }
@@ -617,6 +620,25 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
     }
 }
 
+/// The glyph of one part of the server's settings.
+fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
+    use paapeos_core::settings::SettingsPart;
+    match part {
+        SettingsPart::Services => "services",
+        SettingsPart::Network => "network",
+        SettingsPart::Certificates => "security",
+        SettingsPart::People => "people",
+        SettingsPart::Interface => "interface",
+        SettingsPart::History => "history",
+        _ => "settings",
+    }
+}
+
+/// The line icons search draws beside its actions, kept once in the page.
+const ACTION_ICONS: [&str; 9] = [
+    "moon", "sun", "pen", "sliders", "grid", "arrow", "plus", "server", "bell",
+];
+
 /// A theme's thumbnail: its wallpaper, a glass window with text and an
 /// accent, a dock; coloured by the `th-<id>` class of the theme stylesheet.
 fn mini(id: &str) -> Markup {
@@ -673,7 +695,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                     // The settings of the server (ADR 30): each part a place
                     // the server draws, opened in this window.
                     @for part in paapeos_core::settings::SettingsPart::ALL.iter().filter(|_| input.server_settings) {
-                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
+                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph(part_glyph(*part).into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
                     }
                 }
                 div class="pane" {

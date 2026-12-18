@@ -184,7 +184,7 @@
       out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a });
     }));
     $$('#pages [data-group]').forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
-    DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id }));
+    DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     return out;
   }
   function score(entry, words) {
@@ -192,7 +192,13 @@
     if (!words.every(w => all.includes(w))) return 0;
     return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), 0);
   }
-  function openSearch(from) {
+  /* an action's line icon, kept once in the page; the mark when it has none */
+  function actionIcon(name) {
+    const tpl = $('#action-icons');
+    const svg = name && tpl ? tpl.content.querySelector(`[data-l="${name}"] svg`) : null;
+    return svg ? svg.cloneNode(true) : glyph('#b-brand svg');
+  }
+    function openSearch(from) {
     const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: T.search, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
     const q = h('label', { class: 'q' }, glyph('#b-search svg'), input);
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
@@ -207,7 +213,7 @@
       rows[sel].scrollIntoView({ block: 'nearest' });
     };
     const row = (entry, n) => {
-      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, glyph('#b-brand svg'));
+      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
       icon.classList && icon.classList.remove('rm');
       const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon, h('span', {}, entry.name), h('span', { class: 'hint' }, entry.kind === 'action' ? '↵' : T.open));
       r.addEventListener('click', () => run(entry));
