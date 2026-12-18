@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **People set from Settings** ([ADR 43](docs/adr/0043-people-in-settings.md), [how to](docs/how-to/manage-people.md)): add a person, rename them, give them a role (operator, viewer, member), choose the sections they read and remove them from **Settings → People**, with no file to edit and no token to hand out. Each change can be tried first, is in the audit log, and is undone from Settings → History. The holders of `[[auth.tokens]]` are the first people; the file may also declare people with no token as `[people.<name>]`.
+- **Invite a device**: a person's new device shows a short code and an operator lets it in for them, from their page, `paapeos people invite` or the action `people_invite_device`; it signs in as them, with their role, and lasts while they are a person of the house with that role. An operator's device is let in from `/device?for=<name>`, where your own proof is asked again. This is where the single-use invitation will fit.
+- A person's page lists their devices, with **End**, and their accounts: **Make it theirs** (`options.person`), **Share it with them** (`options.readers`) and **Unlink**, for inboxes, photo libraries and folders.
+- **Programs** under Settings → People: the credentials of agents and other programs with their role and last use, revoked there; `GET /api/v1/credentials` and `paapeos agents list` show the last use too.
+- `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|programs]`, and the actions `people_add`, `people_set`, `people_remove`, `people_link` and `people_invite_device` for the API, MCP and the terminal interface. English, Spanish and Portuguese.
+
+### Changed
+
+- The settings' overlay holds the people: a token of the file whose person is removed from Settings is refused, and a role changed there wins over the token's; their sessions end at their next request. Nothing else of `[auth]` can be changed from paapeOS.
+- A save of settings that would leave the server with no operator is refused, and so is removing yourself, or giving up your own role, while no other operator exists, going back in the history included.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added

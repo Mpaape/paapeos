@@ -1,7 +1,7 @@
 # How to change settings from paapeOS
 
-Change the services, the DNS servers and names, and what the interface
-starts from without touching `config.toml`, which may be read only. paapeOS
+Change the services, the DNS servers and names, the people, and what the
+interface starts from without touching `config.toml`, which may be read only. paapeOS
 keeps the change in its own store, lays it over the file, and applies it at
 once ([ADR 30](../adr/0030-settings.md)).
 
@@ -70,9 +70,15 @@ paaped --config /etc/paapeos/config.toml settings reset   # forget every change,
 paaped --config /etc/paapeos/config.toml --ignore-settings # or start without them, once
 ```
 
+## People
+
+People, their roles, what they see, their devices and their accounts are
+changed from **Settings → People** too: see
+[how to manage people](manage-people.md).
+
 ## What stays in the file
 
-Authentication, the listen address, the state path, `[http]`, the pool,
+How people sign in (the mode, the tokens themselves, single sign-on), the listen address, the state path, `[http]`, the pool,
 installed apps, communications, and everything listed in
 [the configuration reference](../reference/configuration.md#settings-changed-here)
 can only be changed in the file. To turn changes from paapeOS off entirely:

@@ -1,6 +1,6 @@
 # 30. Settings: a checked overlay over the file, applied live
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed. Amended by [ADR 43](0043-people-in-settings.md): the overlay holds the people.
 
 ## Context
 
