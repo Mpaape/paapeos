@@ -37,3 +37,8 @@ eframe = { version = "0.33.3", default-features = false, features = [
 package = "org.example.paapeos"
 apk_name = "paapeos"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+
+# The platform the APK is compiled against; the CI job installs the same one.
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 35

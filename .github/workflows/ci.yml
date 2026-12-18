@@ -441,12 +441,18 @@ jobs:
       - name: Build the Android app (debug APK)
         # cargo-apk packages the paapeos-android cdylib into a debug APK. It
         # finds the SDK's build tools and the NDK through the environment
-        # below; both are already on the runner.
+        # below; both are already on the runner. The platform it compiles
+        # against is the crate's `target_sdk_version`, installed here so the
+        # build does not depend on which platforms the runner image carries.
         run: |
           ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
           test -d "$ndk" || { echo "::error::the runner has no Android NDK"; exit 1; }
           export ANDROID_NDK_HOME="$ndk"
-          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -d "$sdk" || { echo "::error::the runner has no Android SDK"; exit 1; }
+          unset ANDROID_SDK_ROOT
+          export ANDROID_HOME="$sdk"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35"
           cargo install cargo-apk --version 0.10.0 --locked
           cargo apk build -p paapeos-android
           test -f target/debug/apk/paapeos.apk || { echo "::error::no debug APK was built"; exit 1; }
