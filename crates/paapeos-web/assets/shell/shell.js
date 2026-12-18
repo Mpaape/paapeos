@@ -702,7 +702,9 @@
     const v = win.views[win.views.length - 1];
     win.body.replaceChildren(v.node);
     win.title.textContent = v.title || win.name;
-    win.back.hidden = win.views.length < 2;
+    // On a phone the app fills the screen: back is always there, and at
+    // the first view it closes the app.
+    win.back.hidden = !S.phone() && win.views.length < 2;
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     const head = win.body.querySelector('h1,h2,.lead');
