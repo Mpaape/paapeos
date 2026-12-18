@@ -98,9 +98,21 @@ pub fn sh_quote(text: &str) -> String {
 }
 
 /// `text` between single quotes for `PowerShell`.
+///
+/// `PowerShell` also ends a single-quoted string at the typographic single
+/// quotes (U+2018 to U+201B), so each of them is doubled too.
 #[must_use]
 pub fn ps_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn agent_archives<'a>(release: &'a CheckedRelease, suffixes: &'a [&str]) -> Vec<String> {
@@ -396,6 +408,7 @@ mod tests {
     fn quotes_hold_whatever_they_carry() {
         assert_eq!(sh_quote("it's"), "'it'\\''s'");
         assert_eq!(ps_quote("it's"), "'it''s'");
+        assert_eq!(ps_quote("it\u{2019}s"), "'it\u{2019}\u{2019}s'");
     }
 
     #[test]
