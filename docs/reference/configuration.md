@@ -543,7 +543,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `opnsense`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr` and `seerr`. |
@@ -708,7 +708,7 @@ notes and service URLs.
 |---|---|---|---|
 | `names` | list of strings | `[]` | Names to resolve besides the hosts of the apps. |
 | `check_app_hosts` | boolean | `true` | Resolve the host of every app on every DNS server. |
-| `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
+| `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`; `tailscale` is read only and never lets one in). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
 | `query_log` | boolean | `false` | Whether operators may read what each device asked a DNS filter for (`GET /api/v1/network/filters/{id}/queries`, `paapeos net queries`). It shows what people browse: off by default, and even when on it never reaches `/context.md`, the MCP tools, the server's log or the audit log ([ADR 28](../adr/0028-network-services.md)). |
 | `resolvers` | list of tables | `[]` | The DNS servers, as `[[network.resolvers]]`. Without any, the DNS comparison is not configured. |
 

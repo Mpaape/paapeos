@@ -4,7 +4,7 @@
 //!
 //! Every icon is decorative (`aria-hidden`): the text next to it names it.
 
-use maud::{html, Markup, PreEscaped};
+use maud::{html, Html};
 use paapeos_core::model::Module;
 
 /// The paapeOS mark: a rounded square with a `p` and a status light.
@@ -107,22 +107,22 @@ fn shape(name: &str) -> &'static str {
 }
 
 /// A decorative line icon.
-pub(crate) fn icon(name: &str) -> Markup {
+pub(crate) fn icon(name: &str) -> Html {
     html! {
         svg class="icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"
             fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" {
-            (PreEscaped(shape(name)))
+            (Html::from_already_escaped_const(shape(name)))
         }
     }
 }
 
 /// The icon of a module.
-pub(crate) fn module(module: Module) -> Markup {
+pub(crate) fn module(module: Module) -> Html {
     icon(module.slug())
 }
 
 /// The mark, as an image the browser caches; decorative, next to the name.
-pub(crate) fn logo(version: &str) -> Markup {
+pub(crate) fn logo(version: &str) -> Html {
     html! { img class="logo" src=(format!("/assets/icon.svg?v={version}")) alt="" width="32" height="32"; }
 }
 
