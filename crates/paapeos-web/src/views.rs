@@ -803,7 +803,7 @@ pub(crate) enum EnrolView {
 /// which the server never sees. `pwa.js` copies it into the form's hidden
 /// field, takes it off the address and enables the button; without the
 /// script, or without a ticket, the button stays off and a hint says why.
-pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Markup {
+pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
     let title = cx.t("device.enrol_title");
     let body = html! {
         h1 { (title) }
