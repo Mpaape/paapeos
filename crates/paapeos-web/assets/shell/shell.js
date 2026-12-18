@@ -618,7 +618,7 @@
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
-    if (c.target) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);

@@ -351,6 +351,19 @@ impl Browser {
         ));
     }
 
+    /// Moves the mouse over the element `selector` finds.
+    fn hover(&mut self, what: &str, selector: &str) {
+        let selector = serde_json::to_string(selector).expect("a string");
+        self.wait_for(what, &format!("document.querySelector({selector})"));
+        let at = self.eval(&format!(
+            "(() => {{ const r = document.querySelector({selector}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+        ));
+        self.call(
+            "Input.dispatchMouseEvent",
+            serde_json::json!({"type": "mouseMoved", "x": at[0], "y": at[1]}),
+        );
+    }
+
     /// Presses one key.
     fn key(&mut self, key: &str, code: u32, modifiers: u32) {
         for kind in ["rawKeyDown", "keyUp"] {
@@ -476,6 +489,32 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     assert_eq!(cut, 0, "{size}: dock icons cut at the screen's edge");
 
+    // The groups are on the home screen at every size, each with its name.
+    let groups = browser.eval(
+        "[...document.querySelectorAll('#pages [data-group]')].filter(g => g.offsetParent !== null && g.querySelector('.nm').textContent.trim()).length",
+    );
+    assert!(
+        groups.as_u64().unwrap_or(0) > 0,
+        "{size}: the home screen shows no group"
+    );
+    // The dock holds what is pinned and open, not every group; each of its
+    // icons has a name, and on a desktop a tooltip says it.
+    let unnamed = browser.eval(
+        "[...document.querySelectorAll('#dock .di')].filter(d => !(d.getAttribute('aria-label') || '').trim()).length",
+    );
+    assert_eq!(unnamed, 0, "{size}: a dock icon has no name");
+    let rail = browser.eval("document.querySelectorAll('#dock [data-group]').length");
+    assert_eq!(rail, 0, "{size}: the dock repeats the groups");
+    if !phone {
+        browser.hover("All apps in the dock", "#dock [data-sys='launcher']");
+        browser.wait_for(
+            "the dock's tooltip",
+            "(document.querySelector('body > .tip') || {}).textContent === document.querySelector('#dock [data-sys=\"launcher\"]').getAttribute('aria-label')",
+        );
+        shot(browser, "1-dock-tooltip");
+        browser.hover("the wallpaper", "#bar");
+    }
+
     // The keyboard reaches the bar first, and every stop has a name.
     browser.key("Tab", 9, 0);
     let named = browser.eval(
@@ -484,12 +523,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     assert_eq!(named, true, "{size}: the first Tab stop has no name");
 
     // A group: one icon, its apps in a balloon.
-    let group = if phone {
-        "#pages [data-group]"
-    } else {
-        "#dock .rail[data-group]"
-    };
-    browser.click("a group", group);
+    browser.click("a group", "#pages [data-group]");
     browser.wait_for(
         "the group's apps",
         "document.querySelector('#layers .pop .gi')",
@@ -590,7 +624,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     let apps = browser.eval(
-        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"]'; \
+        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"]'; \
          const all = [...document.querySelectorAll(q), ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll(q)])]; \
          return [...new Set(all.map(a => a.dataset.open))]; })()",
     );
@@ -602,6 +636,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "section:projects",
         "section:files",
         "section:updates",
+        "place:topology",
     ] {
         assert!(
             apps.iter().any(|app| app == wanted),
@@ -622,6 +657,84 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         shot(browser, &format!("8-{}", app.replace(':', "-")));
         browser.nothing_went_wrong(&format!("{size}: {app}"));
     }
+
+    // The lab topology, from Infrastructure's card, in the same window.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.open('module:infra', null, null)");
+    browser.click(
+        "the card of the lab topology",
+        "#wins .wb .card[data-kind='topology']",
+    );
+    browser.wait_for(
+        "the topology in the window",
+        "[...document.querySelectorAll('#wins .tt')].some(t => /topology/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
+    );
+    shot(browser, "10-topology");
+    browser.nothing_went_wrong(&format!("{size}: the topology"));
+
+    // All apps, by function and A to Z.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
+    shot(browser, "11-all-apps");
+    browser.click("A to Z", "#layers .lpm [data-view='az']");
+    browser.wait_for(
+        "All apps from A to Z",
+        "document.querySelector('#layers .fgs[data-view=\"az\"]:not([hidden]) .gi')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: All apps"));
+
+    // Health, then notifications: each a layer of the bar.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("health", "#b-health");
+    browser.wait_for(
+        "the health sentence",
+        "document.querySelector('#layers .hb .hl')",
+    );
+    shot(browser, "12-health");
+    browser.nothing_went_wrong(&format!("{size}: health"));
+    browser.key("Escape", 27, 0);
+    browser.click("notifications", "#b-bell");
+    browser.wait_for(
+        "the notifications",
+        "document.querySelector('#layers .nl .n') || [...document.querySelectorAll('#layers .nl .none')].some(p => p.textContent !== DATA_LOADING)"
+            .replace("DATA_LOADING", "JSON.parse(document.getElementById('shell-data').textContent).texts.loading")
+            .as_str(),
+    );
+    shot(browser, "13-notifications");
+    browser.nothing_went_wrong(&format!("{size}: notifications"));
+
+    // The system menu, on a desktop's bar.
+    if !phone {
+        browser.key("Escape", 27, 0);
+        browser.click("the system menu", "#b-brand");
+        browser.wait_for(
+            "the menu",
+            "document.querySelector('#layers [role=\"menu\"] [role=\"menuitem\"]')",
+        );
+        shot(browser, "14-menu");
+        browser.nothing_went_wrong(&format!("{size}: the system menu"));
+    }
+
+    // The Services explorer, and a service's sheet.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.services(null)");
+    browser.wait_for(
+        "the Services explorer",
+        "document.querySelector('#wins .sv')",
+    );
+    shot(browser, "15-services");
+    browser.click("a service", "#wins .sv");
+    browser.wait_for(
+        "a service's sheet",
+        "document.querySelector('#wins .fit .h1')",
+    );
+    shot(browser, "16-service-sheet");
+    browser.nothing_went_wrong(&format!("{size}: Services"));
 
     // Edit mode, from Settings, and out of it.
     browser.open(&format!("{base}/shell?edit#settings"));
