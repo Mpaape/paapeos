@@ -19,6 +19,12 @@ const KEY_PREFIX: &str = "credentials/";
 /// Where each credential's name points to its id, so single sign-on can
 /// tell a name is a program's without reading the records (ADR 22).
 pub const NAME_PREFIX: &str = "credential-names/";
+/// When each credential was last used (`credential-used/<id>`), kept
+/// apart from the record so that noting a use never writes the record a
+/// revocation removes.
+const USED_PREFIX: &str = "credential-used/";
+/// A use is noted at most once a minute per credential.
+const USE_EVERY: u64 = 60;
 /// Where single sign-on binds the names of people to their subject
 /// (`sso/names/<provider>/<name>`): a credential never takes one.
 const SSO_NAMES: &str = "sso/names/";
@@ -121,8 +127,20 @@ impl Credentials {
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
-        Ok((record.secret.matches(presented) && record.live(now))
-            .then(|| (record.principal(), record.kind, record.grant())))
+        let valid = record.secret.matches(presented) && record.live(now);
+        if valid
+            && record
+                .last_used_at
+                .is_none_or(|last| now >= last + USE_EVERY)
+        {
+            // Best effort: a store that cannot note the use still lets the
+            // program in; the list then shows an older use.
+            let _ = self
+                .store
+                .put(&used_key(id), now.to_string().into_bytes())
+                .await;
+        }
+        Ok(valid.then(|| (record.principal(), record.kind, record.grant())))
     }
 
     /// Every credential, live or expired, newest first, for an operator.
@@ -266,6 +284,7 @@ impl Credentials {
             expires_at,
             secret: issue.secret,
             reads,
+            last_used_at: None,
         };
         let target = describe(&record);
         self.audit
@@ -353,6 +372,9 @@ impl Credentials {
         if deleted.is_ok() {
             deleted = self.store.delete(&name_key(&record.name)).await;
         }
+        if deleted.is_ok() {
+            deleted = self.store.delete(&used_key(id)).await;
+        }
         let outcome = match deleted {
             Ok(()) => AuditOutcome::Succeeded,
             Err(error) => AuditOutcome::Failed(error.to_string()),
@@ -378,7 +400,20 @@ impl Credentials {
         else {
             return Ok(None);
         };
-        Ok(serde_json::from_slice(&bytes).ok())
+        let Ok(mut record) = serde_json::from_slice::<CredentialRecord>(&bytes) else {
+            return Ok(None);
+        };
+        // When it was last used is read apart; a store that cannot say
+        // leaves it unknown.
+        record.last_used_at = self
+            .store
+            .get(&used_key(id))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| text.parse().ok());
+        Ok(Some(record))
     }
 
     async fn all(&self) -> Result<Vec<CredentialRecord>, CredentialError> {
@@ -400,6 +435,10 @@ impl Credentials {
 
 fn key(id: &str) -> String {
     format!("{KEY_PREFIX}{id}")
+}
+
+fn used_key(id: &str) -> String {
+    format!("{USED_PREFIX}{id}")
 }
 
 fn name_key(name: &str) -> String {
@@ -468,6 +507,34 @@ mod tests {
     fn use_case() -> (Credentials, Arc<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         (Credentials::new(store.clone(), store.clone()), store)
+    }
+
+    #[tokio::test]
+    async fn a_use_is_noted_at_most_once_a_minute_and_listed() {
+        let (credentials, _store) = use_case();
+        let record = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        async fn listed(credentials: &Credentials) -> Option<u64> {
+            credentials.list(&operator()).await.unwrap()[0].last_used_at
+        }
+        assert_eq!(listed(&credentials).await, None, "never used yet");
+        let secret = SecretDigest([1; 32]);
+        credentials.verify(&record.id, &secret, 200).await.unwrap();
+        assert_eq!(listed(&credentials).await, Some(200));
+        credentials.verify(&record.id, &secret, 230).await.unwrap();
+        assert_eq!(listed(&credentials).await, Some(200), "within the minute");
+        credentials.verify(&record.id, &secret, 261).await.unwrap();
+        assert_eq!(listed(&credentials).await, Some(261));
+        // A wrong secret is no use.
+        credentials
+            .verify(&record.id, &SecretDigest([2; 32]), 400)
+            .await
+            .unwrap();
+        assert_eq!(listed(&credentials).await, Some(261));
+        let info = credentials.list(&operator()).await.unwrap()[0].info();
+        assert!(info.last_used_at.unwrap().starts_with("1970-01-01T00:04"));
     }
 
     #[tokio::test]

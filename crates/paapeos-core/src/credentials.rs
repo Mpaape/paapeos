@@ -169,6 +169,10 @@ pub struct CredentialRecord {
     /// empty, which is every credential issued before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<Own>,
+    /// When it was last used, in unix seconds, to the minute; `None` when
+    /// never, or not known (ADR 43).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<u64>,
 }
 
 impl CredentialRecord {
@@ -208,6 +212,7 @@ impl CredentialRecord {
             created_at: time::rfc3339(self.created_at),
             expires_at: self.expires_at.map(time::rfc3339),
             reads: self.reads.clone(),
+            last_used_at: self.last_used_at.map(time::rfc3339),
         }
     }
 }
@@ -235,6 +240,10 @@ pub struct CredentialInfo {
     /// What it reads of its issuer's own things (ADR 31).
     #[serde(default)]
     pub reads: Vec<Own>,
+    /// When it was last used, as an RFC 3339 timestamp in UTC, to the
+    /// minute; absent when never (ADR 43).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
 }
 
 /// What `POST /api/v1/credentials` takes.
@@ -318,6 +327,7 @@ mod tests {
             expires_at: Some(10),
             secret: SecretDigest([7; 32]),
             reads: Vec::new(),
+            last_used_at: None,
         };
         let shown = serde_json::to_string(&record.info()).unwrap();
         assert!(!shown.contains(&SecretDigest([7; 32]).to_hex()));
