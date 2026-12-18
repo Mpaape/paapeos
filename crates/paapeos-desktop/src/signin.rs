@@ -1,0 +1,208 @@
+//! Signing in by device approval (ADR 12): the program asks for a code,
+//! shows it with its QR code, a person approves it from a device where
+//! they are signed in, and the program collects a credential of its own,
+//! kept in the vault.
+//!
+//! [`start`] decides what the program does when it opens: the server needs
+//! no sign-in, the vault already holds a credential the server accepts, or
+//! it must sign in. A credential the server no longer accepts is forgotten
+//! there.
+
+use crate::vault::{Keeper, Kept};
+use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll};
+use paapeos_core::session::DeviceRefusal;
+use std::future::Future;
+use std::time::Duration;
+
+/// Seconds a device waits more after each `slow_down` (RFC 8628 §3.5).
+const SLOW_DOWN: u64 = 5;
+
+/// What the program does when it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// The server needs no sign-in (open mode): open the shell as it is.
+    Open,
+    /// The vault holds a credential the server accepts.
+    SignedIn {
+        /// The credential, sent as a bearer token.
+        credential: String,
+        /// Who the server says it is, such as `owner/desktop`.
+        name: String,
+    },
+    /// Nothing the server accepts: sign in by approval.
+    SignIn,
+}
+
+/// Why signing in did not end with a credential.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SignInError {
+    /// A person denied the request.
+    #[error("the request was denied")]
+    Denied,
+    /// The code expired before anyone approved it.
+    #[error("the code expired before it was approved")]
+    Expired,
+    /// The server refused it for another reason, in its words.
+    #[error("the server refused: {0}")]
+    Refused(String),
+    /// The server could not be asked.
+    #[error(transparent)]
+    Client(#[from] ClientError),
+}
+
+/// A request waiting for a person's approval.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Pending {
+    /// The code a person compares and approves, such as `BCDF-GHJK`.
+    pub user_code: String,
+    /// Where a signed-in person approves it.
+    pub verification_uri: String,
+    /// The same address with the code in it, for a link or a QR code.
+    pub verification_uri_complete: String,
+    /// The QR code of `verification_uri_complete`, an SVG image drawn by
+    /// the server, when it drew one.
+    pub qr_svg: Option<String>,
+    /// Seconds until the request expires.
+    pub expires_in: u64,
+    pub(crate) interval: u64,
+    pub(crate) device_code: String,
+}
+
+impl std::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pending")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_in", &self.expires_in)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How the approval screen names this device: the program and its system,
+/// such as `paapeOS desktop · linux`.
+#[must_use]
+pub fn device_name() -> String {
+    format!("paapeOS desktop · {}", std::env::consts::OS)
+}
+
+/// What the program does when it opens, for the server `config` names.
+///
+/// # Errors
+///
+/// Any [`ClientError`] but [`ClientError::Unauthorized`]: the server could
+/// not be asked. A credential kept in the vault is then kept, since the
+/// server did not say it was revoked.
+pub async fn start(config: &ClientConfig, keeper: &Keeper) -> Result<Start, ClientError> {
+    let server = config.base().as_str();
+    if let Some(credential) = keeper.load(server) {
+        let client = Client::new(config.clone().with_token(credential.clone()))?;
+        match client.whoami().await {
+            Ok(me) if me.signed_in => {
+                return Ok(Start::SignedIn {
+                    credential,
+                    name: me.name.unwrap_or_default(),
+                })
+            }
+            Ok(_) | Err(ClientError::Unauthorized(_)) => keeper.forget(server),
+            Err(error) => return Err(error),
+        }
+    }
+    match Client::new(config.clone())?.whoami().await {
+        Ok(me) if me.mode == "open" => Ok(Start::Open),
+        Ok(_) | Err(ClientError::Unauthorized(_)) => Ok(Start::SignIn),
+        Err(error) => Err(error),
+    }
+}
+
+/// Asks the server for a code, as `device_name`.
+///
+/// # Errors
+///
+/// [`ClientError`] when the server cannot be asked or refuses (too many
+/// requests, device sign-in not available).
+pub async fn ask(client: &Client, device_name: &str) -> Result<Pending, ClientError> {
+    let asked = client.device_code(device_name).await?;
+    Ok(Pending {
+        user_code: asked.user_code,
+        verification_uri: asked.verification_uri,
+        verification_uri_complete: asked.verification_uri_complete,
+        qr_svg: asked.qr_svg,
+        expires_in: asked.expires_in,
+        interval: asked.interval.max(1),
+        device_code: asked.device_code,
+    })
+}
+
+/// Waits for a person to approve `pending`, asking the server every
+/// interval, and returns the credential.
+///
+/// # Errors
+///
+/// [`SignInError::Denied`], [`SignInError::Expired`], or
+/// [`SignInError::Refused`] with the server's reason.
+pub async fn wait(client: &Client, pending: &Pending) -> Result<String, SignInError> {
+    wait_with(
+        pending,
+        |code| {
+            let client = client.clone();
+            let code = code.to_string();
+            async move { client.device_token(&code).await }
+        },
+        tokio::time::sleep,
+    )
+    .await
+}
+
+/// [`wait`], with the poll and the sleep given, so its rules are tested
+/// without a clock.
+pub(crate) async fn wait_with<P, PF, S, SF>(
+    pending: &Pending,
+    mut poll: P,
+    mut sleep: S,
+) -> Result<String, SignInError>
+where
+    P: FnMut(&str) -> PF,
+    PF: Future<Output = Result<DevicePoll, ClientError>>,
+    S: FnMut(Duration) -> SF,
+    SF: Future<Output = ()>,
+{
+    let mut interval = pending.interval.max(1);
+    let mut waited = 0;
+    loop {
+        if waited >= pending.expires_in {
+            return Err(SignInError::Expired);
+        }
+        sleep(Duration::from_secs(interval)).await;
+        waited += interval;
+        match poll(&pending.device_code).await {
+            Ok(DevicePoll::Approved(credential)) => return Ok(credential.access_token),
+            Ok(DevicePoll::Refused(body)) => match body.error {
+                DeviceRefusal::AuthorizationPending => {}
+                DeviceRefusal::SlowDown => interval += SLOW_DOWN,
+                DeviceRefusal::AccessDenied => return Err(SignInError::Denied),
+                DeviceRefusal::ExpiredToken => return Err(SignInError::Expired),
+                other => {
+                    return Err(SignInError::Refused(if body.error_description.is_empty() {
+                        other.slug().to_string()
+                    } else {
+                        body.error_description
+                    }))
+                }
+            },
+            // The server or the network is away for a moment: the code is
+            // still good until it expires.
+            Err(ClientError::Unreachable(_) | ClientError::Timeout(_)) => {}
+            Err(error) => return Err(SignInError::Client(error)),
+        }
+    }
+}
+
+/// Keeps the credential collected for the server `config` names.
+#[must_use]
+pub fn finish(config: &ClientConfig, keeper: &Keeper, credential: &str) -> Kept {
+    keeper.store(config.base().as_str(), credential)
+}
+
+#[cfg(test)]
+mod tests;

@@ -43,3 +43,9 @@ png = { version = "0.18", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 mslnk = "0.1"
+
+[dev-dependencies]
+axum.workspace = true
+paapeos-app.workspace = true
+paapeos-store.workspace = true
+paapeos-web.workspace = true
