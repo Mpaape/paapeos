@@ -518,6 +518,9 @@ fn event_line(event: &Event) -> Line {
                 _ => Role::Plain,
             },
         ),
+        EventKind::DeviceAdmitted { subject, text, .. } => {
+            (format!("{} · {}", clean(subject), clean(text)), Role::Warn)
+        }
         EventKind::Unknown => (String::new(), Role::Muted),
     };
     Line::of(

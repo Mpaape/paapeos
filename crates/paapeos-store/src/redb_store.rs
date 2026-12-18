@@ -594,6 +594,18 @@ impl NotificationStore for RedbStore {
             .await
     }
 
+    async fn notify_one(
+        &self,
+        user: &str,
+        kind: EventKind,
+        unix: u64,
+        keep: usize,
+    ) -> ProviderResult<u64> {
+        let user = user.to_string();
+        self.pool_write(move |tables| platform::notify_one(tables, &user, kind, unix, keep))
+            .await
+    }
+
     async fn delivered(&self) -> ProviderResult<u64> {
         self.pool(|tables| platform::delivered(tables)).await
     }
@@ -1042,12 +1054,37 @@ mod tests {
                 .await
                 .unwrap();
             store.deliver(&event, &["ana".into()], 10).await.unwrap();
+            let private = store
+                .notify_one(
+                    "ana",
+                    EventKind::DeviceAdmitted {
+                        subject: "A device was let in as you".into(),
+                        text: "An operator admitted a device".into(),
+                        by: "operator".into(),
+                        device: "phone".into(),
+                        from: "browser".into(),
+                    },
+                    11,
+                    10,
+                )
+                .await
+                .unwrap();
+            assert_eq!(private, 2);
         }
         let store = RedbStore::open(&file.0).unwrap();
         assert_eq!(store.apps().await.unwrap().len(), 1);
-        assert_eq!(store.last().await.unwrap(), 1);
+        assert_eq!(store.last().await.unwrap(), 2);
         assert_eq!(store.delivered().await.unwrap(), 1);
-        assert_eq!(store.unread("ana").await.unwrap(), 1);
+        assert_eq!(store.unread("ana").await.unwrap(), 2);
+        assert!(
+            matches!(&store.notifications("ana", true, 10).await.unwrap()[0].event.kind, EventKind::DeviceAdmitted { by, .. } if by == "operator")
+        );
+        assert!(store
+            .notifications("operator", false, 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(store.read(0, 10).await.unwrap().events.len(), 1);
         let next = store
             .append(
                 EventKind::TaskFinished {
@@ -1059,7 +1096,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(next.seq, 2, "sequence numbers are never reused");
+        assert_eq!(next.seq, 3, "sequence numbers are never reused");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

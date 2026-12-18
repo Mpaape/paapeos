@@ -37,8 +37,8 @@
 
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
-    self, Admitted, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, NewInvitation,
-    Poll, Redeemer, Waiting,
+    self, AdmissionNotice, Admitted, Approver, Decision, DeviceAdmission, DeviceError,
+    DeviceLogins, DeviceRequest, NewInvitation, Poll, Redeemer, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
@@ -235,12 +235,14 @@ pub(crate) struct ProviderSession {
 
 /// Whom an approved device is for: a program's own name, or the person it
 /// is let in for when that is not the approver (ADR 22, 43).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Named<'a> {
     /// The program's name: it acts as `<approver>/<name>`.
     pub program: Option<&'a str>,
     /// The person it is let in for, with their role.
     pub person: Option<&'a str>,
+    /// The private admission notice, when admitting for a person.
+    pub notice: Option<&'a AdmissionNotice<'a>>,
 }
 
 /// The caller of one request, as the `identify` middleware found it.
@@ -1627,6 +1629,7 @@ impl Auth {
         let Named {
             program: name,
             person,
+            notice,
         } = named;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let sessions = self
@@ -1711,13 +1714,17 @@ impl Auth {
             device: record.device,
         };
         if let Some((person, generation, remember)) = person {
+            let notice = notice.ok_or(DeviceLoginError::Unavailable)?;
             return devices
                 .admit(
                     &approver,
                     code,
-                    &person,
-                    generation,
-                    remember,
+                    DeviceAdmission {
+                        person: &person,
+                        generation,
+                        remember,
+                        notice,
+                    },
                     time::now_unix(),
                 )
                 .await
@@ -1752,6 +1759,7 @@ impl Auth {
         name: &str,
         code: &str,
         remember: bool,
+        notice: Option<&AdmissionNotice<'_>>,
     ) -> Result<Admitted, DeviceLoginError> {
         let approver = self.token_approver(bearer, from)?;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
@@ -1768,13 +1776,17 @@ impl Auth {
             name: name.to_string(),
             role: target.role,
         };
+        let notice = notice.ok_or(DeviceLoginError::Unavailable)?;
         devices
             .admit(
                 &approver,
                 code,
-                &person,
-                target.access_generation,
-                remember,
+                DeviceAdmission {
+                    person: &person,
+                    generation: target.access_generation,
+                    remember,
+                    notice,
+                },
                 time::now_unix(),
             )
             .await

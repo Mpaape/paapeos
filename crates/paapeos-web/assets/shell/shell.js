@@ -362,6 +362,7 @@
       case 'task_finished': return `#${e.task} · ${e.state}`;
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
       case 'message': return e.subject || e.text || '';
+      case 'device_admitted': return e.text || e.subject || '';
       default: return e.kind || '';
     }
   }

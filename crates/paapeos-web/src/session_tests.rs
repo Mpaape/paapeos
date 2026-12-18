@@ -1918,7 +1918,7 @@ async fn the_offline_page_the_app_keeps_says_nothing_about_the_caller() {
 mod credentials;
 
 /// The server of [`server`], with `roster` as the people of the house.
-fn server_with_people(store: &Arc<MemoryStore>, roster: &str) -> Router {
+async fn server_with_people(store: &Arc<MemoryStore>, roster: &str) -> Router {
     let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
     let auth =
         Auth::from_settings(&settings)
@@ -1938,8 +1938,20 @@ fn server_with_people(store: &Arc<MemoryStore>, roster: &str) -> Router {
     auth_table.insert("tokens".into(), toml::Value::Array(tokens));
     table.insert("auth".into(), toml::Value::Table(auth_table));
     auth.set_roster(paapeos_core::roster::Roster::from_table(&table).unwrap());
+    let bus = Arc::new(
+        paapeos_app::events::Bus::new(
+            store.clone(),
+            Arc::new(paapeos_core::ports::SystemClock),
+            100,
+            8,
+        )
+        .await
+        .unwrap(),
+    );
+    let notifier = Arc::new(paapeos_app::events::Notifier::new(bus, store.clone(), None));
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
-        .with_audit(store.clone());
+        .with_audit(store.clone())
+        .with_notifier(notifier);
     router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -1958,7 +1970,8 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
     let server = server_with_people(
         &store,
         "[people.ana]\nrole = \"member\"\n[people.bea]\nrole = \"operator\"\n",
-    );
+    )
+    .await;
     let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
     // The page names whom it is for.
     let code = ask_for_a_code(&server, "ana-phone").await;
@@ -2014,6 +2027,39 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
     )
     .await;
     assert_eq!(whoami.status, StatusCode::OK, "{}", whoami.body);
+    // The local centre works with communications disabled and no subscriptions.
+    let notes = call(
+        &server,
+        "GET",
+        "/api/v1/notifications",
+        &[("authorization", &ana)],
+        "",
+    )
+    .await;
+    assert_eq!(notes.status, StatusCode::OK, "{}", notes.body);
+    let notes = notes.json();
+    let events = notes["notifications"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event"]["kind"], "device_admitted");
+    assert_eq!(events[0]["event"]["by"], "phone");
+    assert!(events[0]["event"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("ana-phone"));
+    let other = call(
+        &server,
+        "GET",
+        "/api/v1/notifications",
+        &[("cookie", &phone)],
+        "",
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.body);
+    assert!(other.json()["notifications"].as_array().unwrap().is_empty());
+    let events = paapeos_core::ports::EventLog::read(store.as_ref(), 0, 100)
+        .await
+        .unwrap();
+    assert!(events.events.is_empty());
     // Every refusal and the admission are in the audit log, with who let
     // what in for whom.
     let audit = store.recent(50).await.unwrap();

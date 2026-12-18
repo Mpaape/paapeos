@@ -257,6 +257,30 @@ pub struct Admitted {
     pub from: String,
 }
 
+/// The person and proof generation for a device admission, with its
+/// mandatory private notice.
+pub struct DeviceAdmission<'a> {
+    /// The person whose device will be admitted.
+    pub person: &'a Principal,
+    /// Their current access generation.
+    pub generation: u64,
+    /// Whether their browser should stay signed in.
+    pub remember: bool,
+    /// The mandatory private notice.
+    pub notice: &'a AdmissionNotice<'a>,
+}
+
+/// The localized notice of an admission. Its placeholders are filled
+/// with the actual device and approver before the device may collect it.
+pub struct AdmissionNotice<'a> {
+    /// The local notification centre.
+    pub notifier: &'a crate::events::Notifier,
+    /// A localized subject.
+    pub subject: String,
+    /// Localized text containing the device, approver, location and time placeholders.
+    pub text: String,
+}
+
 /// What an approved device collects, to open its session with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
@@ -327,6 +351,8 @@ pub enum DeviceError {
     NotAllowed(String),
     /// The audit log could not be written, so nothing was done.
     NotAudited(String),
+    /// The private notice could not be saved, so the device was not admitted.
+    NoticeUnavailable(String),
 }
 
 impl std::fmt::Display for DeviceError {
@@ -343,7 +369,7 @@ impl std::fmt::Display for DeviceError {
             DeviceError::NotFound => {
                 f.write_str("no device is waiting with this code: it may have expired")
             }
-            DeviceError::NotAllowed(message) | DeviceError::NotAudited(message) => {
+            DeviceError::NotAllowed(message) | DeviceError::NotAudited(message) | DeviceError::NoticeUnavailable(message) => {
                 f.write_str(message)
             }
         }
@@ -945,11 +971,15 @@ impl DeviceLogins {
         &self,
         by: &Approver,
         code: &str,
-        person: &Principal,
-        generation: u64,
-        remember: bool,
+        admission: DeviceAdmission<'_>,
         now: u64,
     ) -> Result<Admitted, DeviceError> {
+        let DeviceAdmission {
+            person,
+            generation,
+            remember,
+            notice,
+        } = admission;
         if !by.principal.role.may_act() {
             return Err(DeviceError::NotAllowed(
                 "only an operator lets a device in for someone else".to_string(),
@@ -988,6 +1018,37 @@ impl DeviceLogins {
             approved_by: None,
             remember,
         }));
+        let admitted = Admitted {
+            person: person.name.clone(),
+            by: by.principal.name.clone(),
+            device,
+            from: by.device.clone(),
+        };
+        let text = notice
+            .text
+            .replace("{by}", &admitted.by)
+            .replace("{device}", &admitted.device)
+            .replace("{from}", &admitted.from)
+            .replace("{when}", &time::rfc3339(now));
+        notice
+            .notifier
+            .device_admitted(
+                &admitted.person,
+                paapeos_core::events::EventKind::DeviceAdmitted {
+                    subject: notice.subject.clone(),
+                    text,
+                    by: admitted.by.clone(),
+                    device: admitted.device.clone(),
+                    from: admitted.from.clone(),
+                },
+                now,
+            )
+            .await
+            .map_err(|error| {
+                DeviceError::NoticeUnavailable(format!(
+                    "the person could not be told of the admission, so nothing was done: {error}"
+                ))
+            })?;
         let decided = event(
             &by.principal.name,
             ADMIT_ACTION,
@@ -1001,12 +1062,7 @@ impl DeviceLogins {
         )
         .await?;
         pending.state = state;
-        Ok(Admitted {
-            person: person.name.clone(),
-            by: by.principal.name.clone(),
-            device,
-            from: by.device.clone(),
-        })
+        Ok(admitted)
     }
 
     /// What the request `id` holds for a device presenting the secret
@@ -2105,7 +2161,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_device_is_let_in_for_a_person_with_their_role_by_an_operator_only() {
+        use paapeos_core::ports::{EventLog, NotificationStore, SystemClock};
         let lab = lab();
+        let bus = Arc::new(
+            crate::events::Bus::new(lab.audit.clone(), Arc::new(SystemClock), 100, 8)
+                .await
+                .unwrap(),
+        );
+        let notifier = crate::events::Notifier::new(bus, lab.audit.clone(), None);
+        let notice = AdmissionNotice {
+            notifier: &notifier,
+            subject: "A device was let in as you".into(),
+            text: "{by} let in {device} from {from} at {when}".into(),
+        };
         lab.logins
             .request(ask("r", 1, "BCDFGHJK", SessionKind::Browser), 0)
             .await
@@ -2117,7 +2185,17 @@ mod tests {
         // A viewer lets nobody in for someone else.
         assert!(matches!(
             lab.logins
-                .admit(&approver(Role::Viewer), "BCDF-GHJK", &ana, 0, false, 1)
+                .admit(
+                    &approver(Role::Viewer),
+                    "BCDF-GHJK",
+                    DeviceAdmission {
+                        person: &ana,
+                        generation: 0,
+                        remember: false,
+                        notice: &notice
+                    },
+                    1
+                )
                 .await,
             Err(DeviceError::NotAllowed(_))
         ));
@@ -2131,9 +2209,12 @@ mod tests {
                 .admit(
                     &approver(Role::Operator),
                     "BCDF-GHJK",
-                    &machine,
-                    0,
-                    false,
+                    DeviceAdmission {
+                        person: &machine,
+                        generation: 0,
+                        remember: false,
+                        notice: &notice
+                    },
                     1
                 )
                 .await,
@@ -2141,19 +2222,58 @@ mod tests {
         ));
         assert_eq!(
             lab.logins
-                .admit(&approver(Role::Operator), "ZZZZ-ZZZZ", &ana, 0, true, 1)
+                .admit(
+                    &approver(Role::Operator),
+                    "ZZZZ-ZZZZ",
+                    DeviceAdmission {
+                        person: &ana,
+                        generation: 0,
+                        remember: true,
+                        notice: &notice
+                    },
+                    1
+                )
                 .await,
             Err(DeviceError::NotFound)
         );
         let admitted = lab
             .logins
-            .admit(&approver(Role::Operator), "bcdf ghjk", &ana, 3, true, 2)
+            .admit(
+                &approver(Role::Operator),
+                "bcdf ghjk",
+                DeviceAdmission {
+                    person: &ana,
+                    generation: 3,
+                    remember: true,
+                    notice: &notice,
+                },
+                2,
+            )
             .await
             .unwrap();
         // What the person is told: who let in what.
         assert_eq!(admitted.person, "ana");
         assert_eq!(admitted.by, "phone");
         assert!(admitted.device.contains("browser"), "{admitted:?}");
+        let notes = NotificationStore::notifications(lab.audit.as_ref(), "ana", false, 10)
+            .await
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(!notes[0].read);
+        assert!(
+            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, from, .. } if by == "phone" && device.contains("browser") && from.contains("Firefox"))
+        );
+        assert!(
+            NotificationStore::notifications(lab.audit.as_ref(), "phone", false, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(EventLog::read(lab.audit.as_ref(), 0, 10)
+            .await
+            .unwrap()
+            .events
+            .is_empty());
         let Poll::Approved(grant) = lab
             .logins
             .poll("r", &digest(1), SessionKind::Browser, 10)

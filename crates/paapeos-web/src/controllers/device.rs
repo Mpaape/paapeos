@@ -24,7 +24,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::device_login::Redeemer;
-use paapeos_app::device_login::{Admitted, Decision, DeviceError};
+use paapeos_app::device_login::{AdmissionNotice, Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Role};
 use paapeos_core::session::{
@@ -406,15 +406,20 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
     };
     let decided = match form.person.as_deref().map(str::trim) {
         Some(person) if !person.is_empty() => {
+            let notice = admission_notice(&state);
             match state
                 .auth
-                .admit_with_token(&token, &from, person, &form.code, form.remember)
+                .admit_with_token(
+                    &token,
+                    &from,
+                    person,
+                    &form.code,
+                    form.remember,
+                    notice.as_ref(),
+                )
                 .await
             {
-                Ok(admitted) => {
-                    tell_the_person(&state, &admitted).await;
-                    Ok(())
-                }
+                Ok(_) => Ok(()),
                 Err(error) => {
                     let actor = state.auth.verify(&token).or(state
                         .auth
@@ -886,6 +891,7 @@ pub(crate) async fn decide(
                 .into_response()
         }
     };
+    let notice = admission_notice(&state);
     let decided = state
         .auth
         .decide_device(
@@ -897,6 +903,7 @@ pub(crate) async fn decide(
             crate::auth::Named {
                 program: Some(form.name.as_str()),
                 person: Some(form.person.as_str()),
+                notice: notice.as_ref(),
             },
         )
         .await;
@@ -907,9 +914,6 @@ pub(crate) async fn decide(
                 .admit_refused(&principal.name, &form.person, error)
                 .await;
         }
-    }
-    if let Ok(Some(admitted)) = &decided {
-        tell_the_person(&state, admitted).await;
     }
     let (status, view) = match decided {
         Ok(_) => (
@@ -950,37 +954,16 @@ pub(crate) async fn decide(
     (status, page(views::device_approve(&cx, &view))).into_response()
 }
 
-/// Tells a person, in their notification centre, that a device was let in
-/// as them (ADR 44): what it is, who let it in, from where and when, and
-/// where to end it. Nothing is sent when communications are not on; the
-/// audit log has it all the same.
-async fn tell_the_person(state: &Shared, admitted: &Admitted) {
-    use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
-    let Some(comms) = state.service.comms() else {
-        return;
-    };
+/// The mandatory private notice, translated before admission. It is saved
+/// before the device can collect its credentials, even with comms off.
+fn admission_notice(state: &Shared) -> Option<AdmissionNotice<'_>> {
+    let notifier = state.service.notifier()?;
     let lang = state.server.default_lang;
-    let fill = |key: &str| {
-        state
-            .i18n
-            .t(lang, key)
-            .replace("{by}", &admitted.by)
-            .replace("{device}", &admitted.device)
-            .replace("{from}", &admitted.from)
-            .replace("{when}", &time::rfc3339(time::now_unix()))
-    };
-    let message = Message {
-        kind: MessageKind::Transactional,
-        priority: Priority::High,
-        recipient: Recipient::User(admitted.person.clone()),
-        subject: fill("device.admitted_subject").chars().take(150).collect(),
-        text: fill("device.admitted_text").chars().take(4000).collect(),
-        html: None,
-        dedup_key: None,
-    };
-    if let Err(error) = comms.publish("devices", message).await {
-        eprintln!("paapeos-web: a person could not be told of a device let in as them: {error}");
-    }
+    Some(AdmissionNotice {
+        notifier,
+        subject: state.i18n.t(lang, "device.admitted_subject").to_string(),
+        text: state.i18n.t(lang, "device.admitted_text").to_string(),
+    })
 }
 
 #[cfg(test)]
