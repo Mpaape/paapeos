@@ -17,14 +17,55 @@ use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
 
 /// Runs the command line of this process and returns its exit code.
-pub async fn main() -> std::process::ExitCode {
-    let cli = match <Cli as clap::Parser>::try_parse() {
+///
+/// What [`start`] does with the process's arguments and standard output.
+pub fn main() -> std::process::ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+    start(args, &mut std::io::stdout())
+}
+
+/// Runs one command line, from the program's name on, and returns its exit
+/// code; what it prints goes to `out`, its errors to standard error (as
+/// JSON to `out` with `--json`).
+///
+/// The command runs on a thread with
+/// [`PROGRAM_STACK_BYTES`](paapeos_core::stack::PROGRAM_STACK_BYTES) of
+/// stack, the same on every system, whatever stack the caller has: built
+/// unoptimised, parsing the command line alone needs more than the one
+/// mebibyte Windows gives a program's first thread.
+pub fn start<I, T>(args: I, out: &mut (dyn Write + Send)) -> std::process::ExitCode
+where
+    I: IntoIterator<Item = T> + Send,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let ran = paapeos_core::stack::on_program_stack(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        Ok::<_, std::io::Error>(runtime.block_on(command_line(args, out)))
+    });
+    match ran.and_then(|code| code) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("paapeos: cannot start: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Parses a command line and runs it.
+async fn command_line<I, T>(args: I, out: &mut dyn Write) -> std::process::ExitCode
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let cli = match <Cli as clap::Parser>::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
     let json = cli.global.json;
-    let mut stdout = std::io::stdout();
-    match run(&cli, &mut stdout).await {
+    match run(&cli, &mut *out).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(CliError::OutputClosed) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -37,7 +78,7 @@ pub async fn main() -> std::process::ExitCode {
                         json!({ "error": { "kind": error.kind(), "message": error.to_string() } })
                     }
                 };
-                let _ = writeln!(stdout, "{}", pretty(&body));
+                let _ = writeln!(out, "{}", pretty(&body));
             } else {
                 eprintln!("paapeos: {}", clean(&error.to_string()));
                 if let Some(envelope) = error.envelope() {

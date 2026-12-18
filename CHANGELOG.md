@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A source of files (`smb`, `folder`) is no longer an app that does not answer: a service with `category` is listed among the apps only when its `url` is a page to open (`http://` or `https://`), so a lab with file sources no longer says "Something needs you" for them. The state of a source of files in the service map is whether its root lists, instead of "unknown" ([#67](https://github.com/Mpaape/paapeos/issues/67)).
+- The machine agent no longer reports an attempt from a session the server already said was replaced: when an attempt's lease ran out while the refusal of its heartbeat was on its way, its "fenced" report still went out after the agent knew a later session had taken over. It is forgotten now, as every attempt of a replaced session is ([#62](https://github.com/Mpaape/paapeos/issues/62)).
+
 ### Added
 
 - **Single-use device invitations** with `paapeos devices invite --role viewer --name Pocket`. Scan the QR code or open the private link to sign in and remember the device. [First device](docs/how-to/sign-in-on-a-new-device.md#first-device) · [ADR 40](docs/adr/0040-device-enrolment.md).
@@ -16,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Opening a device invitation's link no longer signs anyone in. `GET /device/enrol` only shows what the invitation grants and a button; the button (`POST /device/enrol`, same site only) spends it. A chat's link preview, a mail scanner or a browser's prefetch that fetches the link leaves the invitation for the person.
 - The invitation's ticket leaves the address at once: `GET /device/enrol?ticket=…` keeps it in an `HttpOnly` cookie sent only to `/device/enrol` and redirects there, so it is not kept in the browser's history nor sent in a `Referer`, and the page and its button never write it.
+### Fixed
+
+- **`paapeos`, `paaped` and `paapeos-agent` built without optimisation no longer overflow the stack on Windows** (#61). Windows gives a program's first thread, and the thread a service is started on, one mebibyte; parsing the command line of `paapeos` alone needed more. The three programs now do their work on a thread with eight mebibytes on every system (`paapeos_core::stack`). Pull requests build Windows unoptimised again, like Linux and macOS.
 
 ## [0.12.0] - 2026-12-18
 
