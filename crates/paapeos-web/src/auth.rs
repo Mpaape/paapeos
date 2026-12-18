@@ -2152,8 +2152,8 @@ mod tests {
         let file = dir.join("token");
         std::fs::write(&file, "paapeos_from-a-secret-0123456789\n").unwrap();
         let raw = format!(
-            "mode = \"token\"\n[[tokens]]\nname = \"agent\"\nrole = \"viewer\"\ntoken_file = \"{}\"\n",
-            file.display()
+            "mode = \"token\"\n[[tokens]]\nname = \"agent\"\nrole = \"viewer\"\ntoken_file = {}\n",
+            toml::Value::String(file.to_str().unwrap().to_owned())
         );
         let auth = Auth::from_settings(&settings(&raw)).unwrap();
         assert_eq!(

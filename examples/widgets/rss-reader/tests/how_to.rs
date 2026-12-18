@@ -79,5 +79,10 @@ fn the_adapter_is_the_whole_snippet_of_step_five() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/rss_reader.rs"),
     )
     .unwrap();
-    assert_eq!(code.trim_end(), adapter.trim_end());
+    // A checkout on Windows may end the lines with `\r\n`; the guide's
+    // snippet is compared line by line, whatever ends them.
+    assert_eq!(
+        code.replace("\r\n", "\n").trim_end(),
+        adapter.replace("\r\n", "\n").trim_end()
+    );
 }

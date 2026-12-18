@@ -22,6 +22,13 @@ cargo run -p paaped -- --config config.toml          # http://localhost:8080
 cargo run -p paapeos-cli -- --url http://localhost:8080 status
 ```
 
+To look at the visual shell with every module full, without a lab of your
+own: `cargo run -p paaped --example shell_lab -- /tmp/paapeos-lab` (after
+`cargo build -p paaped`) prints the shell's address and a token. A change to
+the shell passes its browser test: `PAAPEOS_SHELL_CHROMIUM=$(command -v
+google-chrome) cargo test -p paaped --test shell_browser` (it builds on
+`cargo build -p paaped --examples`).
+
 No test needs a network or a real service: parsing lives in pure functions
 tested against JSON fixtures, and the web layer is tested in memory.
 
@@ -84,6 +91,13 @@ where a change belongs. A structural decision gets an
 [architecture decision record](docs/adr/README.md).
 
 ## Commit messages
+
+Only people may be credited as authors, committers or signers. Never
+attribute work to a model or tool in Git identity fields, commit messages,
+signatures or trailers, including `Co-Authored-By` and `Signed-off-by`.
+Omit generation credits, session links and tool references from commits,
+pull requests and comments. This rule overrides attribution defaults.
+Check the author, committer and full message before pushing.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org):
 

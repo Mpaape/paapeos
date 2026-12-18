@@ -41,8 +41,15 @@ the same name.
 Little information per screen, more one layer at a time:
 
 - **At rest** the screen shows the bar (the paapeOS mark for the system
-  menu, search, one health indicator, notifications, the clock) and the
-  dock. Nothing is written on the wallpaper.
+  menu, search, one health indicator, notifications, the clock), the groups
+  on pages of at most six, each with its name, and the dock. The dock holds
+  All apps, the apps you pinned and the windows that are open, never the
+  groups: each of its icons says its name in a tooltip when the mouse is
+  over it or the keyboard reaches it, and to a screen reader by its label.
+  With many windows open its icons shrink so that every one stays in sight.
+  On a desktop the wheel or the dots turn the pages. The bell is drawn only
+  for a person who has a notification centre (a viewer or an operator signed
+  in, with events on); nobody else's shell asks for notifications.
 - **A group** is one icon, the symbol of its subject; it is never fanned
   into its apps nor drawn over another. Clicking it opens a glass balloon
   with its apps in a grid: at most eight, then "See all".
@@ -65,12 +72,16 @@ Little information per screen, more one layer at a time:
   data as current.
 - **Real apps keep their logos** (the dashboard-icons collection,
   Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
-  An icon name the shell does not know is drawn as a neutral shape.
+  A service whose logo is not in the collection wears the glyph of what it
+  does (a VPN the network's, a smart home's the house's), never a mark
+  drawn from memory. An icon name the shell does not know is drawn as a
+  neutral shape.
 
 ## On a phone
 
 The same page, drawn for a narrow screen: the bar keeps the time, the health
-indicator and the bell; the groups sit on pages of at most six, with dots to
+indicator and the bell (the system menu is not there: Settings holds what it
+offers, Sign out included, in About); the groups sit on pages of at most six, with dots to
 turn them; the dock holds search, the apps you pinned and All apps. A swipe
 up opens the drawer of All apps, a pull of the bar shows notifications, a
 pull of the wallpaper opens search, and the phone's back gesture closes
@@ -84,10 +95,16 @@ with the consequence written, and runs through the same route as every
 other front end; the use case checks the role and audits. A window moves by
 its title bar (or with Alt and the arrows), comes forward when clicked,
 minimizes to the dock and goes back one view at a time. On a phone the same
-app opens full screen, and the back gesture goes up one view.
+app opens full screen with a back button, which goes up one view or, at the
+first, closes the app; the back gesture does the same. A table wider than
+the phone scrolls sideways, with a shade on the edge that hides columns.
+On a phone, the parts of Settings and the filters of Services are a row of
+chips above what they show.
 
 An app with an interface of its own (a service of the registry with an
-address, a web app) opens that interface in a new tab.
+address, a web app) opens that interface in a new tab. The lab topology
+opens in a window, as its tables of links and devices; its diagram is on
+the classic page.
 
 The Services explorer lists the services of the registry, by function (the
 sections their data shows in) or by the machine they run on, as icons or a
@@ -129,4 +146,23 @@ The shell draws only what the person signed in may see (ADR 22): sections
 and installed apps outside their audience are not drawn, and the
 registry, the web apps, Services and the lab's health are for viewers and
 operators. A member of the household sees their sections, keeps their own
-arrangement and theme, and sees the health of their own apps.
+arrangement and theme, and sees the health of their own apps; their shell
+asks for neither the lab's health nor its events, only whether the server
+answers. The server's settings are listed in Settings only to a viewer or
+an operator who signed in.
+
+## Looking at it, and its test
+
+`cargo run -p paaped --example shell_lab -- <dir>` starts a server with
+every module full: one fake service on the loopback interface answers as
+the products behind the adapters do, from the adapters' own fixtures, and
+the real adapters read it. It prints the shell's address and a token to
+sign in with. CI walks the shell in Chrome on the same lab, at a desktop's
+and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`):
+the home screen and the dock's tooltip, a group, search, edit mode, every
+part of Settings, the window of every module and section All apps lists,
+the lab topology, All apps, health, notifications, the system menu, the
+Services explorer and a service's sheet. It fails on a console
+error, a script error, a request that fails or answers `4xx` or `5xx`, and a
+window that never draws its screen, and keeps the screenshots with the run. The audit of December 2026 is in
+[docs/design/audit](../design/audit/shell-2026-12.md).

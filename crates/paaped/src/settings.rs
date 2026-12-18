@@ -384,6 +384,9 @@ mod tests {
             .take_while(|line| line.starts_with('#'))
             .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
             .collect();
+        // The Unix example needs a drive to be absolute on Windows.
+        #[cfg(windows)]
+        let block = block.replace("/etc/paapeos/secrets", "C:/etc/paapeos/secrets");
         let settings = Settings::from_toml(&format!("{block}{interface}")).expect(
             "the commented [settings] and [interface] of config.example.toml must stay valid",
         );

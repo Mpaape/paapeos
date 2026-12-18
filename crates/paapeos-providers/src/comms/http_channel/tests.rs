@@ -66,8 +66,8 @@ impl Drop for Dir {
 
 fn webhook(dir: &Dir, url: &str, extra: &str) -> Result<WebhookChannel, String> {
     let raw = format!(
-        "url = \"{url}\"\nsecret_file = \"{}\"\ntimeout_seconds = 1\n{extra}",
-        dir.0.join("secret").display()
+        "url = \"{url}\"\nsecret_file = {}\ntimeout_seconds = 1\n{extra}",
+        toml::Value::String(dir.0.join("secret").to_string_lossy().into_owned())
     );
     WebhookChannel::new(
         "hook",
@@ -275,8 +275,8 @@ async fn push_posts_json_with_its_token() {
     let dir = Dir::new("push");
     let (base, received) = server(|| (AxumStatus::OK, "{\"id\":\"abc\"}").into_response()).await;
     let raw = format!(
-        "url = \"{base}/\"\ntopic = \"lab\"\ntoken_file = \"{}\"\nallow_private = true\nallow_http = true\n",
-        dir.0.join("token").display()
+        "url = \"{base}/\"\ntopic = \"lab\"\ntoken_file = {}\nallow_private = true\nallow_http = true\n",
+        toml::Value::String(dir.0.join("token").to_string_lossy().into_owned())
     );
     let channel = PushChannel::new(
         "phone",

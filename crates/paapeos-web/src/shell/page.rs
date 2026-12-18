@@ -35,6 +35,17 @@ pub(crate) struct PageInput<'a> {
     pub csrf: Option<&'a str>,
     /// Whether the person's preferences are kept.
     pub kept: bool,
+    /// Whether the person has a notification centre: a viewer or an
+    /// operator signed in, and events on. Without one the bell is not drawn
+    /// and nothing asks for notifications.
+    pub centre: bool,
+    /// Whether the person reads the lab's health and events (ADR 22): a
+    /// member does not, and their shell asks for neither.
+    pub lab: bool,
+    /// Whether the person may read the server's settings (ADR 30): a
+    /// viewer or an operator who signed in, on a server that has them.
+    /// Without it Settings holds only the shell's own parts.
+    pub server_settings: bool,
     /// Whether the machine pool is on (its forms are places to search).
     pub pool: bool,
     /// Whether the outbox is a place to search: communications are on and
@@ -70,6 +81,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Url(url) => (url.clone(), true),
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
+        Open::Topology => ("/infra/topology".to_string(), false),
     }
 }
 
@@ -81,6 +93,7 @@ fn opens(open: &Open) -> String {
         Open::Service(id) => format!("service:{id}"),
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
+        Open::Topology => "place:topology".to_string(),
     }
 }
 
@@ -148,11 +161,6 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         lang: input.lang,
     };
     let home = input.home;
-    let docked: Vec<&str> = home
-        .dock
-        .iter()
-        .map(|i| home.items[*i].key.as_str())
-        .collect();
     let health = health_word(input.health);
     let health_label = format!(
         "{}: {}",
@@ -180,6 +188,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("show_more", "shell.show_more"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),
+        ("copy", "shell.copy"),
+        ("copied", "shell.copied"),
         ("minimize", "shell.minimize"),
         ("back", "shell.back"),
         ("open", "shell.open"),
@@ -253,25 +263,27 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     }
     texts.insert("pairs".into(), serde_json::Value::Object(pairs));
     let mut actions = vec![
-        json!({ "id": "theme-dark", "name": tx.t("shell.theme_dark"), "words": "dark night theme" }),
-        json!({ "id": "theme-light", "name": tx.t("shell.theme_light"), "words": "light day theme" }),
-        json!({ "id": "edit", "name": tx.t("shell.edit_home"), "words": "edit arrange home" }),
-        json!({ "id": "settings", "name": tx.t("shell.settings"), "words": "settings appearance theme" }),
-        json!({ "id": "services", "name": tx.t("shell.services"), "words": "services" }),
-        json!({ "id": "classic", "name": tx.t("shell.classic"), "words": "classic" }),
+        json!({ "id": "theme-dark", "icon": "moon", "name": tx.t("shell.theme_dark"), "words": "dark night theme" }),
+        json!({ "id": "theme-light", "icon": "sun", "name": tx.t("shell.theme_light"), "words": "light day theme" }),
+        json!({ "id": "edit", "icon": "pen", "name": tx.t("shell.edit_home"), "words": "edit arrange home" }),
+        json!({ "id": "settings", "icon": "sliders", "name": tx.t("shell.settings"), "words": "settings appearance theme" }),
+        json!({ "id": "services", "icon": "grid", "name": tx.t("shell.services"), "words": "services" }),
+        json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
     if input.pool {
-        actions.push(json!({ "id": "place:enrolment_form", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
-        actions.push(json!({ "id": "place:task_form", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
+        actions.push(json!({ "id": "place:enrolment_form", "icon": "plus", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
+        actions.push(json!({ "id": "place:task_form", "icon": "server", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
     }
     if input.outbox {
-        actions.push(json!({ "id": "place:outbox", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
+        actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
     }
     let data = json!({
         "lang": input.lang.code(),
         "texts": texts,
         "actions": actions,
         "kept": input.kept,
+        "centre": input.centre,
+        "lab": input.lab,
         "hidden": home.hidden.iter().map(|i| home.items[*i].key.as_str()).collect::<Vec<_>>(),
         "prefs": input.prefs,
     });
@@ -326,7 +338,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         button id="b-done" class="bt" hidden { i { (line("check")) } span { (tx.t("shell.done")) } }
                         button class="bb" id="b-search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /" { (line("search")) }
                         button class="bb" id="b-health" aria-label=(health_label) aria-haspopup="dialog" { (icons::health(health)) }
-                        button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
+                        @if input.centre {
+                            button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
+                        }
                         time id="clock" {}
                     }
                     div id="offline" role="status" hidden {}
@@ -358,18 +372,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             @let item = &home.items[*i];
                             (app(&tx, item, "di mv"))
                         }
-                        @if !home.groups.is_empty() { i class="dsep" aria-hidden="true" {} }
-                        @for page in &home.pages {
-                            @for g in page {
-                                @let group = &home.groups[*g];
-                                @let mark = super::home::worst(group.items.iter().filter(|i| !docked.contains(&home.items[**i].key.as_str())).filter_map(|i| home.items[*i].health));
-                                button class="di mv rail" data-group=(group.id) aria-haspopup="dialog"
-                                    aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(&tx, mark))) {
-                                    (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
-                                    span class="tip" aria-hidden="true" { (group.name) }
-                                }
-                            }
-                        }
+                        // The groups are on the home screen, at every size;
+                        // the dock holds All apps, the apps you pinned and
+                        // the windows that are open.
                     }
                     p id="hint" hidden data-phone=(tx.t("shell.first_hint_phone")) { (hint) }
                     div id="layers" {}
@@ -455,6 +460,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                 }
                             }
                         }
+                    }
+                    template id="action-icons" {
+                        @for name in ACTION_ICONS { i data-l=(name) { (line(name)) } }
                     }
                     script type="application/json" id="shell-data" { (Html::from_already_escaped(data)) }
                 }
@@ -557,7 +565,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", info.name, state_label(tx, mark))) {
-                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter))) (badge(mark))
+                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
                                 span class="svt" { b { (info.name) } small { (state(status.health)) } }
                             }
                         }
@@ -570,7 +578,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let info = &status.service;
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
-                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter)))
+                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities)))
                     div {
                         h3 class="h1" { (info.name) }
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
@@ -599,6 +607,25 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         }
     }
 }
+
+/// The glyph of one part of the server's settings.
+fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
+    use paapeos_core::settings::SettingsPart;
+    match part {
+        SettingsPart::Services => "services",
+        SettingsPart::Network => "network",
+        SettingsPart::Certificates => "security",
+        SettingsPart::People => "people",
+        SettingsPart::Interface => "interface",
+        SettingsPart::History => "history",
+        _ => "settings",
+    }
+}
+
+/// The line icons search draws beside its actions, kept once in the page.
+const ACTION_ICONS: [&str; 9] = [
+    "moon", "sun", "pen", "sliders", "grid", "arrow", "plus", "server", "bell",
+];
 
 /// A theme's thumbnail: its wallpaper, a glass window with text and an
 /// accent, a dock; coloured by the `th-<id>` class of the theme stylesheet.
@@ -655,8 +682,8 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph("overview".into()))) span { (tx.t("shell.about")) } }
                     // The settings of the server (ADR 30): each part a place
                     // the server draws, opened in this window.
-                    @for part in paapeos_core::settings::SettingsPart::ALL {
-                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
+                    @for part in paapeos_core::settings::SettingsPart::ALL.iter().filter(|_| input.server_settings) {
+                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph(part_glyph(*part).into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
                     }
                 }
                 div class="pane" {
@@ -674,7 +701,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             span { (tx.t("shell.color")) }
                             div class="sws" role="group" aria-label=(tx.t("shell.color")) {
                                 @for (id, colour) in theme::accents() {
-                                    button class={ "swt sw-" (id) } data-accent=(colour.to_string()) aria-pressed="false" aria-label=(id) { i {} }
+                                    button class={ "swt sw-" (id) } data-accent=(colour.to_string()) aria-pressed="false" aria-label=(tx.t(&format!("shell.accent.{id}"))) { i {} }
                                 }
                                 label class="swt outra" title=(tx.t("shell.other_color")) {
                                     input type="color" data-accent-pick aria-label=(tx.t("shell.other_color"));
@@ -715,8 +742,18 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     section data-pane="about" hidden {
                         h2 class="h1" { (tx.t("shell.about")) }
                         dl class="facts" { div { dt { (tx.t("shell.version")) } dd { (input.version) } } }
-                        p class="note" { "Logos: dashboard-icons by homarr-labs, Apache License 2.0." }
-                        a class="lnk" href="/" { (tx.t("shell.classic")) }
+                        p class="note" { (tx.t("shell.logos")) }
+                        div class="acts" {
+                            a class="lnk" href="/" { (tx.t("shell.classic")) }
+                            // The system menu is not on a phone's bar: signing
+                            // out is here too, at every size.
+                            @if let Some(csrf) = input.csrf {
+                                form method="post" action="/logout" {
+                                    input type="hidden" name="csrf" value=(csrf);
+                                    button class="btn" type="submit" { (tx.t("shell.sign_out")) }
+                                }
+                            }
+                        }
                     }
                     section data-pane="themes" hidden {
                         h2 class="h1" { (tx.t("shell.edit_themes")) }

@@ -501,6 +501,13 @@ pub(crate) async fn shell_page(
         theme: &theme,
         csrf: caller.csrf.as_deref(),
         kept,
+        centre: lab && caller.is_person() && state.service.notifier().is_some(),
+        lab,
+        server_settings: state.service.settings().is_some()
+            && caller
+                .principal
+                .as_ref()
+                .is_some_and(|p| p.role.may_read() && p.role >= paapeos_core::model::Role::Viewer),
         pool: state.pool().is_some(),
         outbox: lab && state.service.comms().is_some(),
         prefs: prefs.to_value(),

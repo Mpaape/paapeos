@@ -1,0 +1,781 @@
+//! The visual shell in a real browser, at a desktop's size and a phone's,
+//! in light and dark, with every module fed from fixtures: the home
+//! screen, a group, a module's window, search, Settings and edit mode.
+//! Any error in the browser's console, any script error, any request that
+//! fails or answers `4xx` or `5xx` fails the test.
+//!
+//! The test needs a Chromium or Chrome program, named in
+//! `PAAPEOS_SHELL_CHROMIUM`; without it the test says it was skipped and
+//! passes, as no other test of the workspace needs a browser. CI names it.
+//! With `PAAPEOS_SHELL_SHOTS` naming a directory, a screenshot of every step
+//! is kept there (CI keeps them as an artefact).
+//!
+//! The lab is the `shell_lab` example of this crate (`cargo test` builds
+//! it): one fake upstream answers as the products behind the adapters do,
+//! from the adapters' fixtures, and the real server reads it. The browser
+//! is driven over its debugging connection, and every step waits for what
+//! it expects to be on the page.
+
+use base64::Engine as _;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// How long a step may take before the test gives up.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// The `shell_lab` example, running, and what it printed.
+struct Lab {
+    process: Child,
+    /// Held open: the lab stops when it closes.
+    input: Option<ChildStdin>,
+    dir: PathBuf,
+    url: String,
+    token: String,
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        // Closing its input stops the lab, which stops the server.
+        drop(self.input.take());
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(20) {
+            if matches!(self.process.try_wait(), Ok(Some(_))) {
+                let _ = std::fs::remove_dir_all(&self.dir);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Lab {
+    fn start() -> Lab {
+        let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
+        let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
+        let program = server.parent().unwrap().join("examples").join(name);
+        assert!(
+            program.is_file(),
+            "{} is missing: build it with cargo build -p paaped --examples",
+            program.display()
+        );
+        let dir =
+            std::env::temp_dir().join(format!("paapeos-shell-browser-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut process = Command::new(program)
+            .arg(&dir)
+            .arg("--until-stdin-closes")
+            .env("PAAPED", &server)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("the lab starts");
+        let input = process.stdin.take();
+        let mut lines = BufReader::new(process.stdout.take().expect("its output")).lines();
+        let (mut url, mut token) = (None, None);
+        while url.is_none() || token.is_none() {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| {
+                    panic!("the lab stopped; see {}", dir.join("paaped.log").display())
+                })
+                .expect("a line");
+            if let Some(shell) = line.strip_prefix("SHELL_URL=") {
+                url = Some(shell.trim_end_matches("/shell").to_owned());
+            }
+            if let Some(value) = line.strip_prefix("TOKEN=") {
+                token = Some(value.to_owned());
+            }
+        }
+        // The rest of what it prints is read and dropped, so it never
+        // blocks on a full pipe.
+        std::thread::spawn(move || for _ in lines {});
+        Lab {
+            process,
+            input,
+            dir,
+            url: url.unwrap(),
+            token: token.unwrap(),
+        }
+    }
+}
+
+/// A headless Chromium, the debugging connection to its one page, and
+/// what went wrong on the page since it was last asked.
+struct Browser {
+    process: Child,
+    profile: PathBuf,
+    socket: Option<TcpStream>,
+    sent: u64,
+    problems: Vec<String>,
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.profile);
+    }
+}
+
+impl Browser {
+    fn start(chromium: &str) -> Browser {
+        let profile =
+            std::env::temp_dir().join(format!("paapeos-shell-chromium-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&profile);
+        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let process = Command::new(chromium)
+            .args([
+                "--headless",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--no-first-run",
+                "--hide-scrollbars",
+                "--remote-debugging-port=0",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("about:blank")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Chromium runs");
+        let mut browser = Browser {
+            process,
+            profile,
+            socket: None,
+            sent: 0,
+            problems: Vec::new(),
+        };
+        let port: u16 = eventually("the DevTools port", || {
+            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+                .ok()?
+                .lines()
+                .next()?
+                .parse()
+                .ok()
+        });
+        let path = eventually("the page's DevTools address", || {
+            let listed: serde_json::Value = serde_json::from_str(&get(port, "/json/list")?).ok()?;
+            let page = listed
+                .as_array()?
+                .iter()
+                .find(|target| target["type"] == "page")?;
+            let address = page["webSocketDebuggerUrl"].as_str()?;
+            Some(address[address.find("/devtools/")?..].to_owned())
+        });
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("the DevTools port");
+        socket
+            .set_read_timeout(Some(PATIENCE))
+            .expect("a time limit");
+        write!(
+            socket,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: cGFhcGVvcy1zaGVsbC10ZQ==\r\n\r\n"
+        )
+        .expect("the upgrade is sent");
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).expect("the upgrade's answer");
+            answer.push(byte[0]);
+        }
+        assert!(
+            answer.starts_with(b"HTTP/1.1 101"),
+            "{}",
+            String::from_utf8_lossy(&answer)
+        );
+        browser.socket = Some(socket);
+        for domain in ["Page", "Runtime", "Log", "Network"] {
+            browser.call(&format!("{domain}.enable"), serde_json::json!({}));
+        }
+        browser
+    }
+
+    fn socket(&self) -> &TcpStream {
+        self.socket.as_ref().expect("connected")
+    }
+
+    /// Sends one debugging command and waits for its answer; the events
+    /// that come before it are looked at on the way.
+    fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.sent += 1;
+        let id = self.sent;
+        let message = serde_json::json!({"id": id, "method": method, "params": params}).to_string();
+        let mut frame = vec![0x81];
+        match message.len() {
+            length @ 0..=125 => frame.push(0x80 | u8::try_from(length).expect("small")),
+            length @ 126..=65535 => {
+                frame.push(0x80 | 126);
+                frame.extend(u16::try_from(length).expect("fits").to_be_bytes());
+            }
+            length => {
+                frame.push(0x80 | 127);
+                frame.extend(u64::try_from(length).expect("fits").to_be_bytes());
+            }
+        }
+        frame.extend([0; 4]);
+        frame.extend(message.as_bytes());
+        self.socket()
+            .write_all(&frame)
+            .expect("the command is sent");
+        loop {
+            let answer: serde_json::Value =
+                serde_json::from_slice(&self.message()).expect("DevTools answers JSON");
+            if answer["id"] == id {
+                assert!(answer["error"].is_null(), "{method}: {answer}");
+                return answer["result"].clone();
+            }
+            self.event(&answer);
+        }
+    }
+
+    /// Keeps what an event says went wrong.
+    fn event(&mut self, event: &serde_json::Value) {
+        let params = &event["params"];
+        let problem = match event["method"].as_str() {
+            Some("Runtime.consoleAPICalled")
+                if matches!(params["type"].as_str(), Some("error" | "warning")) =>
+            {
+                Some(format!("console.{}: {}", params["type"], params["args"]))
+            }
+            Some("Runtime.exceptionThrown") => Some(format!(
+                "script error: {}",
+                params["exceptionDetails"]["exception"]["description"]
+            )),
+            Some("Log.entryAdded") if params["entry"]["level"] == "error" => Some(format!(
+                "console: {} {}",
+                params["entry"]["text"], params["entry"]["url"]
+            )),
+            Some("Network.responseReceived")
+                if params["response"]["status"].as_u64().unwrap_or(0) >= 400 =>
+            {
+                Some(format!(
+                    "answered {}: {}",
+                    params["response"]["status"], params["response"]["url"]
+                ))
+            }
+            // A request the page itself gave up on (a navigation away) is
+            // not a failure.
+            Some("Network.loadingFailed") if params["canceled"] != true => Some(format!(
+                "request failed: {} {}",
+                params["errorText"], params["requestId"]
+            )),
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            self.problems.push(problem);
+        }
+    }
+
+    /// Reads one whole message, putting its frames together.
+    fn message(&mut self) -> Vec<u8> {
+        let mut socket = self.socket();
+        let mut message = Vec::new();
+        loop {
+            let mut head = [0; 2];
+            socket.read_exact(&mut head).expect("a frame");
+            let length = match head[1] & 0x7f {
+                126 => {
+                    let mut bytes = [0; 2];
+                    socket.read_exact(&mut bytes).expect("a length");
+                    u64::from(u16::from_be_bytes(bytes))
+                }
+                127 => {
+                    let mut bytes = [0; 8];
+                    socket.read_exact(&mut bytes).expect("a length");
+                    u64::from_be_bytes(bytes)
+                }
+                short => u64::from(short),
+            };
+            let mut payload = vec![0; usize::try_from(length).expect("fits")];
+            socket.read_exact(&mut payload).expect("a payload");
+            if head[0] & 0x0f <= 1 {
+                message.extend(payload);
+                if head[0] & 0x80 != 0 {
+                    return message;
+                }
+            }
+        }
+    }
+
+    fn open(&mut self, url: &str) {
+        self.call("Page.navigate", serde_json::json!({"url": url}));
+    }
+
+    /// The value of a script run on the page.
+    fn eval(&mut self, expression: &str) -> serde_json::Value {
+        let result = self.call(
+            "Runtime.evaluate",
+            serde_json::json!({
+                "expression": expression,
+                "returnByValue": true,
+                "awaitPromise": true,
+            }),
+        );
+        assert!(
+            result["exceptionDetails"].is_null(),
+            "{expression}: {}",
+            result["exceptionDetails"]
+        );
+        result["result"]["value"].clone()
+    }
+
+    /// Waits until `condition`, a script, is true on the page.
+    fn wait_for(&mut self, what: &str, condition: &str) {
+        let started = Instant::now();
+        loop {
+            if self.eval(&format!("!!({condition})")) == true {
+                return;
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "the page never showed {what} ({condition})"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Clicks the element `selector` finds, as a person would.
+    fn click(&mut self, what: &str, selector: &str) {
+        let selector = serde_json::to_string(selector).expect("a string");
+        self.wait_for(what, &format!("document.querySelector({selector})"));
+        self.eval(&format!(
+            "(() => {{ const el = document.querySelector({selector}); el.scrollIntoView({{block: 'nearest', inline: 'nearest'}}); el.click(); }})()"
+        ));
+    }
+
+    /// Moves the mouse over the element `selector` finds.
+    fn hover(&mut self, what: &str, selector: &str) {
+        let selector = serde_json::to_string(selector).expect("a string");
+        self.wait_for(what, &format!("document.querySelector({selector})"));
+        let at = self.eval(&format!(
+            "(() => {{ const r = document.querySelector({selector}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+        ));
+        self.call(
+            "Input.dispatchMouseEvent",
+            serde_json::json!({"type": "mouseMoved", "x": at[0], "y": at[1]}),
+        );
+    }
+
+    /// Presses one key.
+    fn key(&mut self, key: &str, code: u32, modifiers: u32) {
+        for kind in ["rawKeyDown", "keyUp"] {
+            self.call(
+                "Input.dispatchKeyEvent",
+                serde_json::json!({
+                    "type": kind, "key": key,
+                    "windowsVirtualKeyCode": code, "modifiers": modifiers,
+                }),
+            );
+        }
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.call("Input.insertText", serde_json::json!({"text": text}));
+    }
+
+    /// The page's size, touch and colour scheme.
+    fn emulate(&mut self, width: u32, height: u32, phone: bool, dark: bool) {
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            serde_json::json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": phone}),
+        );
+        self.call(
+            "Emulation.setTouchEmulationEnabled",
+            serde_json::json!({"enabled": phone}),
+        );
+        self.call(
+            "Emulation.setEmulatedMedia",
+            serde_json::json!({"features": [{"name": "prefers-color-scheme", "value": if dark { "dark" } else { "light" }}]}),
+        );
+    }
+
+    /// Keeps a picture of the page, when `PAAPEOS_SHELL_SHOTS` names
+    /// where.
+    fn shot(&mut self, name: &str) {
+        let Some(dir) = std::env::var_os("PAAPEOS_SHELL_SHOTS") else {
+            return;
+        };
+        // What was just opened finishes moving first.
+        std::thread::sleep(Duration::from_millis(400));
+        let picture = self.call(
+            "Page.captureScreenshot",
+            serde_json::json!({"format": "png"}),
+        );
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(picture["data"].as_str().expect("a picture"))
+            .expect("base64");
+        let dir = Path::new(&dir);
+        std::fs::create_dir_all(dir).expect("the directory of the pictures");
+        std::fs::write(dir.join(format!("{name}.png")), bytes).expect("the picture is kept");
+    }
+
+    /// Fails with everything that went wrong since the last look.
+    fn nothing_went_wrong(&mut self, step: &str) {
+        // Events that came after the last answer are read too.
+        self.eval("1");
+        let problems = std::mem::take(&mut self.problems);
+        assert!(problems.is_empty(), "{step}:\n  {}", problems.join("\n  "));
+    }
+}
+
+/// Tries until it gives something, for as long as [`PATIENCE`].
+fn eventually<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(value) = attempt() {
+            return value;
+        }
+        assert!(started.elapsed() < PATIENCE, "never got {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The body of a plain `GET` to the browser's debugging port.
+fn get(port: u16, path: &str) -> Option<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(PATIENCE)).ok()?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )
+    .ok()?;
+    let mut reader = BufReader::new(stream);
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? <= 2 {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok()?;
+            }
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+/// Waits for the home screen and its script: the page is drawn by the
+/// server, and the script that makes it work fills in the clock.
+fn home(browser: &mut Browser) {
+    browser.wait_for(
+        "the home screen and its script",
+        "document.readyState === 'complete' && document.querySelector('#dock .di') && document.querySelector('#clock').textContent !== ''",
+    );
+}
+
+/// One walk through the shell at one size and colour scheme.
+fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let shot = |browser: &mut Browser, step: &str| browser.shot(&format!("{size}-{step}"));
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.nothing_went_wrong(&format!("{size}: home"));
+    shot(browser, "1-home");
+
+    // Every icon of the dock is in sight: none runs off the screen.
+    let cut = browser.eval(
+        "[...document.querySelectorAll('#dock .di')].filter(d => getComputedStyle(d).display !== 'none')\
+         .filter(d => { const r = d.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length",
+    );
+    assert_eq!(cut, 0, "{size}: dock icons cut at the screen's edge");
+
+    // The groups are on the home screen at every size, each with its name.
+    let groups = browser.eval(
+        "[...document.querySelectorAll('#pages [data-group]')].filter(g => g.offsetParent !== null && g.querySelector('.nm').textContent.trim()).length",
+    );
+    assert!(
+        groups.as_u64().unwrap_or(0) > 0,
+        "{size}: the home screen shows no group"
+    );
+    // The dock holds what is pinned and open, not every group; each of its
+    // icons has a name, and on a desktop a tooltip says it.
+    let unnamed = browser.eval(
+        "[...document.querySelectorAll('#dock .di')].filter(d => !(d.getAttribute('aria-label') || '').trim()).length",
+    );
+    assert_eq!(unnamed, 0, "{size}: a dock icon has no name");
+    let rail = browser.eval("document.querySelectorAll('#dock [data-group]').length");
+    assert_eq!(rail, 0, "{size}: the dock repeats the groups");
+    if !phone {
+        browser.hover("All apps in the dock", "#dock [data-sys='launcher']");
+        browser.wait_for(
+            "the dock's tooltip",
+            "(document.querySelector('body > .tip') || {}).textContent === document.querySelector('#dock [data-sys=\"launcher\"]').getAttribute('aria-label')",
+        );
+        shot(browser, "1-dock-tooltip");
+        browser.hover("the wallpaper", "#bar");
+    }
+
+    // The keyboard reaches the bar first, and every stop has a name.
+    browser.key("Tab", 9, 0);
+    let named = browser.eval(
+        "(() => { const a = document.activeElement; return !!a && a !== document.body && !!(a.getAttribute('aria-label') || a.textContent.trim()); })()",
+    );
+    assert_eq!(named, true, "{size}: the first Tab stop has no name");
+
+    // A group: one icon, its apps in a balloon.
+    browser.click("a group", "#pages [data-group]");
+    browser.wait_for(
+        "the group's apps",
+        "document.querySelector('#layers .pop .gi')",
+    );
+    shot(browser, "2-group");
+    browser.nothing_went_wrong(&format!("{size}: a group"));
+
+    // A module's window, drawn from the API, with its back or close.
+    browser.click(
+        "a module's app",
+        "#layers .pop .gi[data-open^='module:'], #layers .pop .gi[data-open^='section:']",
+    );
+    browser.wait_for(
+        "the module's screen",
+        "document.querySelector('#wins .wb .scr')",
+    );
+    let back = browser.eval(
+        "[...document.querySelectorAll('#wins .wc')].some(b => !b.hidden && b.offsetParent !== null)",
+    );
+    assert_eq!(back, true, "{size}: the window has no way out");
+    shot(browser, "3-window");
+    browser.nothing_went_wrong(&format!("{size}: a module's window"));
+
+    // Search: Ctrl K on a desktop, the dock's magnifier on a phone.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    if phone {
+        browser.click("search", "#dock [data-sys='search']");
+    } else {
+        browser.key("k", 75, 2);
+    }
+    browser.wait_for("the search field", "document.querySelector('#search-res')");
+    browser.type_text("med");
+    browser.wait_for(
+        "what search found",
+        "document.querySelectorAll('#search-res .r').length > 0",
+    );
+    shot(browser, "4-search");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "what search opened",
+        "document.querySelector('#wins .wb .scr')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: search"));
+
+    // Settings: every part of its own, and a theme chosen and kept.
+    browser.open(&format!("{base}/shell?settings#settings"));
+    browser.wait_for(
+        "Settings",
+        "document.querySelector('#wins [data-pane=\"appearance\"]:not([hidden])')",
+    );
+    shot(browser, "5-settings");
+    for part in ["home", "about", "appearance"] {
+        browser.click(
+            "a part of Settings",
+            &format!("#wins .sb[data-cat='{part}']"),
+        );
+        browser.wait_for(
+            "the part",
+            &format!("document.querySelector('#wins [data-pane=\"{part}\"]:not([hidden])')"),
+        );
+    }
+    for theme in ["dark", "auto"] {
+        browser.click("a theme", &format!("#wins .tm[data-theme='{theme}']"));
+        browser.wait_for(
+            "the theme kept",
+            &format!("document.querySelector('#wins .tm[data-theme=\"{theme}\"][aria-pressed=\"true\"]')"),
+        );
+    }
+    browser.nothing_went_wrong(&format!("{size}: Settings"));
+
+    // Every part of the server's settings, each drawn in Settings' window.
+    let parts = browser
+        .eval("[...document.querySelectorAll('#wins .sb[data-place]')].map(b => b.dataset.place)");
+    let parts: Vec<String> = serde_json::from_value(parts).expect("the parts");
+    assert!(
+        !parts.is_empty(),
+        "{size}: the operator sees no part of the server's settings"
+    );
+    for part in &parts {
+        // An address that differs from the last one, or the browser only
+        // moves to its fragment and draws nothing again.
+        browser.open(&format!("{base}/shell?settings={part}#settings"));
+        browser.click(
+            "a part of the server's settings",
+            &format!("#wins .sb[data-place='{part}']"),
+        );
+        browser.wait_for(
+            &format!("the server's settings: {part}"),
+            "document.querySelector('#wins .wb .scr')",
+        );
+        shot(browser, &format!("6-settings-{part}"));
+        browser.nothing_went_wrong(&format!("{size}: Settings > {part}"));
+    }
+
+    // The window of every module and every section All apps lists, each
+    // drawn from the API without an error.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    let apps = browser.eval(
+        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"]'; \
+         const all = [...document.querySelectorAll(q), ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll(q)])]; \
+         return [...new Set(all.map(a => a.dataset.open))]; })()",
+    );
+    let apps: Vec<String> = serde_json::from_value(apps).expect("the apps");
+    for wanted in [
+        "module:security",
+        "module:network",
+        "module:infra",
+        "section:projects",
+        "section:files",
+        "section:updates",
+        "place:topology",
+    ] {
+        assert!(
+            apps.iter().any(|app| app == wanted),
+            "{size}: {wanted} is not among the apps: {apps:?}"
+        );
+    }
+    for app in &apps {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        let open = serde_json::to_string(app).expect("a string");
+        browser.eval(&format!(
+            "window.paapeosShell.open({open}, document.querySelector('[data-open=' + JSON.stringify({open}) + ']'))"
+        ));
+        browser.wait_for(
+            &format!("the window of {app}"),
+            "document.querySelector('#wins .wb .scr')",
+        );
+        shot(browser, &format!("8-{}", app.replace(':', "-")));
+        browser.nothing_went_wrong(&format!("{size}: {app}"));
+    }
+
+    // The lab topology, from Infrastructure's card, in the same window.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.open('module:infra', null, null)");
+    browser.click(
+        "the card of the lab topology",
+        "#wins .wb .card[data-kind='topology']",
+    );
+    browser.wait_for(
+        "the topology in the window",
+        "[...document.querySelectorAll('#wins .tt')].some(t => /topology/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
+    );
+    shot(browser, "10-topology");
+    browser.nothing_went_wrong(&format!("{size}: the topology"));
+
+    // All apps, by function and A to Z.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
+    shot(browser, "11-all-apps");
+    browser.click("A to Z", "#layers .lpm [data-view='az']");
+    browser.wait_for(
+        "All apps from A to Z",
+        "document.querySelector('#layers .fgs[data-view=\"az\"]:not([hidden]) .gi')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: All apps"));
+
+    // Health, then notifications: each a layer of the bar.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("health", "#b-health");
+    browser.wait_for(
+        "the health sentence",
+        "document.querySelector('#layers .hb .hl')",
+    );
+    shot(browser, "12-health");
+    browser.nothing_went_wrong(&format!("{size}: health"));
+    browser.key("Escape", 27, 0);
+    browser.click("notifications", "#b-bell");
+    browser.wait_for(
+        "the notifications",
+        "document.querySelector('#layers .nl .n') || [...document.querySelectorAll('#layers .nl .none')].some(p => p.textContent !== DATA_LOADING)"
+            .replace("DATA_LOADING", "JSON.parse(document.getElementById('shell-data').textContent).texts.loading")
+            .as_str(),
+    );
+    shot(browser, "13-notifications");
+    browser.nothing_went_wrong(&format!("{size}: notifications"));
+
+    // The system menu, on a desktop's bar.
+    if !phone {
+        browser.key("Escape", 27, 0);
+        browser.click("the system menu", "#b-brand");
+        browser.wait_for(
+            "the menu",
+            "document.querySelector('#layers [role=\"menu\"] [role=\"menuitem\"]')",
+        );
+        shot(browser, "14-menu");
+        browser.nothing_went_wrong(&format!("{size}: the system menu"));
+    }
+
+    // The Services explorer, and a service's sheet.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.services(null)");
+    browser.wait_for(
+        "the Services explorer",
+        "document.querySelector('#wins .sv')",
+    );
+    shot(browser, "15-services");
+    browser.click("a service", "#wins .sv");
+    browser.wait_for(
+        "a service's sheet",
+        "document.querySelector('#wins .fit .h1')",
+    );
+    shot(browser, "16-service-sheet");
+    browser.nothing_went_wrong(&format!("{size}: Services"));
+
+    // Edit mode, from Settings, and out of it.
+    browser.open(&format!("{base}/shell?edit#settings"));
+    browser.click("Home screen and Dock", "#wins .sb[data-cat='home']");
+    browser.click(
+        "Edit home screen",
+        "#wins [data-pane='home'] [data-act='edit']",
+    );
+    browser.wait_for(
+        "edit mode",
+        "document.querySelector('#b-done') && !document.querySelector('#b-done').hidden",
+    );
+    shot(browser, "7-edit");
+    browser.click("Done", "#b-done");
+    browser.wait_for("edit mode left", "document.querySelector('#b-done').hidden");
+    browser.nothing_went_wrong(&format!("{size}: edit mode"));
+}
+
+#[test]
+fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start();
+    let mut browser = Browser::start(&chromium);
+
+    // Signing in, as a person does, with the operator's token.
+    browser.open(&format!("{}/login", lab.url));
+    browser.wait_for("the sign-in form", "document.querySelector('#token')");
+    let token = serde_json::to_string(&lab.token).expect("a string");
+    browser.eval(&format!(
+        "document.querySelector('#token').value = {token}; document.querySelector('form button.primary').click()"
+    ));
+    browser.wait_for("signing in", "location.pathname !== '/login'");
+
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+        for dark in [false, true] {
+            browser.emulate(width, height, phone, dark);
+            let name = format!("{size}-{}", if dark { "dark" } else { "light" });
+            walk(&mut browser, &lab.url, &name, phone);
+        }
+    }
+}
