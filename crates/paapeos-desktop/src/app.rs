@@ -7,7 +7,7 @@ use crate::{icon, outside};
 use paapeos_client::{Client, Url};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
-use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Destination};
+use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Destination, Pace};
 use paapeos_desktop::page::{message_from, render, Message, Screen, OWN_PAGE};
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
@@ -26,6 +26,10 @@ use wry::{http, NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBu
 /// How long the shell's requests may take: longer than the command's, a
 /// page waits for its slowest service.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How many windows and browser tabs may open in ten seconds: more than a
+/// person clicks, fewer than a page that opens them in a loop.
+const OPENINGS: usize = 5;
 
 /// What the program's tasks and handlers ask the window's loop to do.
 #[derive(Debug)]
@@ -123,6 +127,8 @@ struct App {
     normal: Placement,
     connecting: Arc<AtomicBool>,
     checking: Arc<AtomicBool>,
+    /// Windows and browser tabs open at a bounded pace, whatever a page asks.
+    pace: Pace,
 }
 
 /// Opens paapeOS. Returns only when it cannot start; the window's loop
@@ -224,6 +230,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         },
         connecting: Arc::new(AtomicBool::new(false)),
         checking: Arc::new(AtomicBool::new(false)),
+        pace: Pace::new(OPENINGS, Duration::from_secs(10)),
     };
     match app.url.clone() {
         Some(url) => app.connect(url),
@@ -641,8 +648,16 @@ impl App {
     fn go(&mut self, destination: Destination, target: &EventLoopWindowTarget<UserEvent>) {
         match destination {
             Destination::Shell(path) => self.on_event(UserEvent::Load(path), target),
-            Destination::App { app, address } => self.open_app(&app, &address, target),
-            Destination::Browser(url) => outside::open(&url),
+            Destination::App { app, address } => {
+                if self.pace.allow(std::time::Instant::now()) {
+                    self.open_app(&app, &address, target);
+                }
+            }
+            Destination::Browser(url) => {
+                if self.pace.allow(std::time::Instant::now()) {
+                    outside::open(&url);
+                }
+            }
             Destination::Refused => {}
         }
     }

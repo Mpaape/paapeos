@@ -334,3 +334,20 @@ fn a_server_path_with_doubled_slashes_never_breaks_the_rule() {
         Destination::Shell("/shell".into())
     );
 }
+
+#[test]
+fn windows_and_tabs_open_at_a_bounded_pace() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut pace = Pace::new(3, Duration::from_secs(10));
+    assert!(pace.allow(start));
+    assert!(pace.allow(start + Duration::from_millis(10)));
+    assert!(pace.allow(start + Duration::from_millis(20)));
+    // A page that opens a fourth at once is refused, and a burst after it too.
+    assert!(!pace.allow(start + Duration::from_millis(30)));
+    assert!(!pace.allow(start + Duration::from_secs(9)));
+    // Once the oldest leaves the span, one more may open, and only one.
+    let later = start + Duration::from_millis(10_005);
+    assert!(pace.allow(later));
+    assert!(!pace.allow(later));
+}

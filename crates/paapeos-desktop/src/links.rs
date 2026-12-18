@@ -221,6 +221,43 @@ pub fn decide_in_app(
     })
 }
 
+/// How many windows and browser tabs may open in a while: a page, the
+/// shell's or a service's, cannot open them without end.
+#[derive(Debug, Clone)]
+pub struct Pace {
+    most: usize,
+    per: std::time::Duration,
+    opened: std::collections::VecDeque<std::time::Instant>,
+}
+
+impl Pace {
+    /// At most `most` openings in any span of `per`.
+    #[must_use]
+    pub fn new(most: usize, per: std::time::Duration) -> Pace {
+        Pace {
+            most,
+            per,
+            opened: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// Whether one more may open at `now`; counts it when it may.
+    pub fn allow(&mut self, now: std::time::Instant) -> bool {
+        while self
+            .opened
+            .front()
+            .is_some_and(|first| now.saturating_duration_since(*first) >= self.per)
+        {
+            self.opened.pop_front();
+        }
+        if self.opened.len() >= self.most {
+            return false;
+        }
+        self.opened.push_back(now);
+        true
+    }
+}
+
 fn acceptable(text: &str) -> Option<Url> {
     let url = Url::parse(text.trim()).ok()?;
     let fine = matches!(url.scheme(), "http" | "https")
