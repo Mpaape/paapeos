@@ -121,3 +121,9 @@ What the shell keeps for a person (the theme and the arrangement of the
 home screen) is kept under the program's own name, so the desktop starts
 with the defaults even when your browser has your own arrangement: see the
 consequences in [ADR 42](../adr/0042-desktop-client.md).
+
+The buttons of a section's screen that run a command answer "Sign in with
+a browser session to run this" in the desktop client for now: the shell's
+script asks for a browser session's token that the program does not have.
+Use a browser for those until the shell learns that the program's
+credential is enough (ADR 42).

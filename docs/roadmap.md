@@ -96,8 +96,9 @@ Not promises; the order the work makes sense in. What has shipped is in
    opening a conversation and a deck.
 7. **Native clients** (Android, Android TV) in Rust, on top of
    `/api/v1/` and the block contract; the desktop one is in place. Next
-   for it: the shell's preferences of the person who approved it rather
-   than its own, packages per system that wrap the same binary, and
+   for it: the shell's buttons that run commands, which still ask for a
+   browser session; the shell's preferences of the person who approved it
+   rather than its own, packages per system that wrap the same binary, and
    notifications of the system.
 8. **paapeOS on Samsung TVs** (Tizen), under study. One app installed
    once, from which the household opens everything it watches:
