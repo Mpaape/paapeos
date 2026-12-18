@@ -677,6 +677,48 @@ async fn only_the_repositories_named_are_ever_asked() {
 }
 
 #[tokio::test]
+async fn a_repository_that_keeps_failing_is_asked_less_and_less() {
+    let (url, log) = serve(github_reply).await;
+    let asked = || log.lock().unwrap().len();
+    // A repository that is not there: every reading fails the same way.
+    let gone = github::build(
+        reqwest::Client::new(),
+        Some(&url),
+        None,
+        chosen("example/gone"),
+        None,
+    )
+    .with_retry(Duration::from_millis(300));
+    assert!(gone.project("example/gone").await.is_err());
+    let first = asked();
+    assert!(first > 0);
+    // After the first wait it is tried again...
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(gone.project("example/gone").await.is_err());
+    let second = asked();
+    assert!(second > first, "tried again after the wait");
+    // ...and then the wait is twice as long: the same pause is not enough.
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(gone.project("example/gone").await.is_err());
+    assert_eq!(asked(), second, "not asked again within the longer wait");
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(gone.project("example/gone").await.is_err());
+    assert!(asked() > second, "asked again once the longer wait passed");
+
+    // The waits, as they are without the test's short one.
+    let minute = Duration::from_secs(60);
+    assert_eq!(backoff(minute, 1), minute);
+    assert_eq!(backoff(minute, 2), 2 * minute);
+    assert_eq!(backoff(minute, 5), 16 * minute);
+    assert_eq!(backoff(minute, 12), MAX_RETRY);
+    assert_eq!(backoff(minute, u32::MAX), MAX_RETRY);
+    // Without a token GitHub is tried again much later than with one:
+    // each try costs requests of the sixty an hour.
+    let host = github::build(reqwest::Client::new(), None, None, chosen("a/b"), None);
+    assert!(host.retry_of(false) >= 10 * host.retry_of(true));
+}
+
+#[tokio::test]
 async fn a_forgejo_repository_is_read_with_its_token() {
     let (url, log) = serve(|asked| {
         let name = match asked.path.strip_prefix("/api/v1/repos/ana/site") {

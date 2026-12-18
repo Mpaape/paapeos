@@ -154,6 +154,10 @@ impl Host for Forgejo {
         Duration::from_secs(2 * 60)
     }
 
+    fn retry(&self, _with_token: bool) -> Duration {
+        Duration::from_secs(60)
+    }
+
     async fn read(
         &self,
         fetch: &Fetch,

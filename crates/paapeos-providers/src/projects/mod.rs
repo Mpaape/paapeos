@@ -30,8 +30,20 @@ use std::time::{Duration, Instant};
 
 /// The longest one whole reading of a repository may take.
 const DEADLINE: Duration = Duration::from_secs(45);
-/// How long a failed reading is not tried again.
-const RETRY: Duration = Duration::from_secs(30);
+/// The longest a repository that keeps failing waits for its next try.
+pub(crate) const MAX_RETRY: Duration = Duration::from_secs(60 * 60);
+
+/// How long a repository waits for its next try after `failures` readings
+/// in a row failed: `base`, doubled for each failure after the first, at
+/// most [`MAX_RETRY`]. A repository that is not there, or a token that is
+/// refused, fails the same way every time; asking again at once would
+/// spend the host's allowance on it and take the other projects down too.
+pub(crate) fn backoff(base: Duration, failures: u32) -> Duration {
+    let doubled = 1u32
+        .checked_shl(failures.saturating_sub(1))
+        .and_then(|times| base.checked_mul(times));
+    doubled.map_or(MAX_RETRY, |wait| wait.min(MAX_RETRY))
+}
 /// Most repositories one service reads.
 pub const MAX_REPOSITORIES: usize = 20;
 /// Most pages of the issues with the decision label, asked for on their
@@ -118,6 +130,10 @@ pub(crate) trait Host: Send + Sync + 'static {
     /// How long a reading is served again, with and without a token.
     fn fresh(&self, with_token: bool) -> Duration;
 
+    /// How long a reading that failed waits for its first new try, with
+    /// and without a token; each further failure doubles it ([`backoff`]).
+    fn retry(&self, with_token: bool) -> Duration;
+
     /// Reads one repository, whole, within the page limits.
     async fn read(
         &self,
@@ -137,6 +153,8 @@ struct Kept {
     error: Option<ProviderError>,
     /// Until when this is served without asking the host.
     until: Instant,
+    /// How many readings in a row failed.
+    failures: u32,
 }
 
 impl Kept {
@@ -163,6 +181,8 @@ struct Inner<H> {
     token_file: Option<PathBuf>,
     /// Replaces [`Host::fresh`]; the tests set it.
     fresh: Option<Duration>,
+    /// Replaces [`Host::retry`]; the tests set it.
+    retry: Option<Duration>,
     kept: Mutex<HashMap<String, Kept>>,
     /// One reading of a repository at a time.
     reading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -189,6 +209,7 @@ impl<H: Host> Projects<H> {
                 chosen,
                 token_file,
                 fresh: None,
+                retry: None,
                 kept: Mutex::default(),
                 reading: Mutex::default(),
             }),
@@ -203,6 +224,21 @@ impl<H: Host> Projects<H> {
         }
         self
     }
+
+    /// The same, trying a failed reading again after `retry` first.
+    #[cfg(test)]
+    pub(crate) fn with_retry(mut self, retry: Duration) -> Projects<H> {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.retry = Some(retry);
+        }
+        self
+    }
+
+    /// The host's first wait after a failure.
+    #[cfg(test)]
+    pub(crate) fn retry_of(&self, with_token: bool) -> Duration {
+        self.inner.host.retry(with_token)
+    }
 }
 
 impl<H: Host> Inner<H> {
@@ -216,24 +252,29 @@ impl<H: Host> Inner<H> {
         kept.answer()
     }
 
-    async fn ask(&self, repository: &str) -> ProviderResult<(ProjectRead, bool)> {
+    /// One reading, and whether it was asked with a token.
+    async fn ask(&self, repository: &str) -> (ProviderResult<ProjectRead>, bool) {
+        let with_token = self.token_file.is_some();
         let token = match &self.token_file {
-            Some(path) => Some(secret(path, "code host token").await?),
+            Some(path) => match secret(path, "code host token").await {
+                Ok(token) => Some(token),
+                Err(error) => return (Err(error), with_token),
+            },
             None => None,
         };
-        let with_token = token.is_some();
         let auth = token.map_or(Auth::Anonymous, |token| self.host.auth(token));
         let read = self
             .host
             .read(&self.fetch, &auth, repository, &self.chosen.decision_label);
-        match tokio::time::timeout(DEADLINE, read).await {
-            Ok(read) => read.map(|read| (read, with_token)),
+        let read = match tokio::time::timeout(DEADLINE, read).await {
+            Ok(read) => read,
             Err(_) => Err(ProviderError::Timeout(format!(
                 "{}: reading {repository} took longer than {} s",
                 self.host.provider(),
                 DEADLINE.as_secs()
             ))),
-        }
+        };
+        (read, with_token)
     }
 
     /// Reads `repository` unless someone just did, and keeps the outcome.
@@ -249,11 +290,11 @@ impl<H: Host> Inner<H> {
         if let Some(served) = self.served(repository) {
             return served;
         }
-        let outcome = self.ask(repository).await;
+        let (outcome, with_token) = self.ask(repository).await;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = kept.remove(repository).and_then(|kept| kept.read);
+        let before = kept.remove(repository);
         let now = match outcome {
-            Ok((mut read, with_token)) => {
+            Ok(mut read) => {
                 read.read_at = time::now_unix();
                 read.stale = None;
                 Kept {
@@ -261,14 +302,27 @@ impl<H: Host> Inner<H> {
                     error: None,
                     until: Instant::now()
                         + self.fresh.unwrap_or_else(|| self.host.fresh(with_token)),
+                    failures: 0,
                 }
             }
-            Err(error) => Kept {
-                read: before,
-                error: Some(error),
-                // A host that limits the rate is not asked before its time.
-                until: Instant::now() + self.fetch.paused().map_or(RETRY, |left| left.max(RETRY)),
-            },
+            Err(error) => {
+                let failures = before
+                    .as_ref()
+                    .map_or(0, |kept| kept.failures)
+                    .saturating_add(1);
+                let wait = backoff(
+                    self.retry.unwrap_or_else(|| self.host.retry(with_token)),
+                    failures,
+                );
+                Kept {
+                    read: before.and_then(|kept| kept.read),
+                    error: Some(error),
+                    // A host that limits the rate is not asked before its
+                    // own time either.
+                    until: Instant::now() + self.fetch.paused().map_or(wait, |left| left.max(wait)),
+                    failures,
+                }
+            }
         };
         let answer = now.answer();
         kept.insert(repository.to_string(), now);

@@ -381,6 +381,11 @@ impl Host for GitHub {
         Duration::from_secs(if with_token { 2 * 60 } else { 20 * 60 })
     }
 
+    fn retry(&self, with_token: bool) -> Duration {
+        // Without a token every try is paid from sixty requests an hour.
+        Duration::from_secs(if with_token { 60 } else { 10 * 60 })
+    }
+
     async fn read(
         &self,
         fetch: &Fetch,
