@@ -172,3 +172,18 @@ fn this_machine_is_reached_directly_never_through_a_proxy() {
         );
     }
 }
+
+#[test]
+fn the_web_views_data_goes_where_it_is_told() {
+    let path = PathBuf::from("/c/config.toml");
+    let told = Settings::combine(
+        &options(&["--data-dir", "/tmp/desktop-test"]),
+        file(""),
+        path.clone(),
+    );
+    assert_eq!(told.profiles(), Some(PathBuf::from("/tmp/desktop-test")));
+    let default = Settings::combine(&options(&[]), file(""), path);
+    if let Some(dir) = default.profiles() {
+        assert!(dir.ends_with("paapeos-desktop"), "{}", dir.display());
+    }
+}

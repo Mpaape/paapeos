@@ -36,6 +36,10 @@ pub struct Options {
     /// in the user's configuration directory, under paapeos/].
     #[arg(long, global = true, env = "PAAPEOS_CONFIG", value_name = "PATH")]
     pub config: Option<PathBuf>,
+    /// Where the web views keep their data [default: `paapeos-desktop`
+    /// in the user's local data directory].
+    #[arg(long, global = true, env = "PAAPEOS_DESKTOP_DATA", value_name = "PATH")]
+    pub data_dir: Option<PathBuf>,
     /// Open in full screen, whatever was remembered.
     #[arg(long)]
     pub fullscreen: bool,
@@ -63,6 +67,8 @@ pub struct Settings {
     pub ca_cert: Option<PathBuf>,
     /// Time limit for each request.
     pub timeout: Duration,
+    /// Where the web views keep their data, when not the default.
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Settings {
@@ -89,7 +95,19 @@ impl Settings {
             url: options.url.clone().or(file.url),
             ca_cert: options.ca_cert.clone().or(file.ca_cert),
             timeout: Duration::from_secs(file.timeout_seconds.unwrap_or(10).max(1)),
+            data_dir: options.data_dir.clone(),
             path,
+        }
+    }
+
+    /// The folder the web views keep their data under: `--data-dir` as it
+    /// is, else `paapeos-desktop` in the user's local data directory;
+    /// `None` when the system names none.
+    #[must_use]
+    pub fn profiles(&self) -> Option<PathBuf> {
+        match &self.data_dir {
+            Some(dir) => Some(dir.clone()),
+            None => crate::profile::root(crate::profile::local_data_dir()),
         }
     }
 

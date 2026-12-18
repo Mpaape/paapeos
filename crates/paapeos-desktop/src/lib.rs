@@ -5,6 +5,7 @@ pub mod install;
 pub mod links;
 pub mod page;
 pub mod place;
+pub mod profile;
 pub mod proxy;
 pub mod signin;
 pub mod vault;
