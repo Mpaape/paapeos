@@ -153,7 +153,10 @@ the same blocks; `paapeos people ...` sends the same actions.
   roster, but not their devices: those were ended.
 - People who sign in with the provider are not added to the roster: their
   role comes from the provider's groups (ADR 17), and Settings shows their
-  sessions.
+  sessions. A name of the roster belongs to its person: a sign-in with the
+  provider under that name, or a program's credential issued with it, is
+  refused, as for a token's name, so nobody reads another person's things
+  by sharing a name (ADR 31).
 - A device let in by code for an operator still needs the operator's token
   typed again; until ADR 40, the command line lets in devices of members
   and viewers only.

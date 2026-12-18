@@ -1164,11 +1164,16 @@ impl Auth {
         self.sso.as_ref().and(self.sso_name.as_deref())
     }
 
-    /// Whether `name` is the name of a configured API token: a person signed
-    /// in with the provider may not take it.
+    /// Whether `name` is the name of a configured API token or of a person
+    /// of the roster (ADR 43): a person signed in with the provider, and a
+    /// program's credential, may not take it.
     #[must_use]
     pub fn is_token_name(&self, name: &str) -> bool {
         self.tokens.iter().any(|token| token.principal.name == name)
+            || self
+                .roster
+                .read()
+                .is_ok_and(|roster| roster.get(name).is_some())
     }
 
     /// Opens a browser session for someone the provider signed in, on the
