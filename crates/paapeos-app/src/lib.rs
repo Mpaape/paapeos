@@ -40,6 +40,7 @@ pub mod network;
 pub mod people;
 pub mod personal;
 pub mod pool;
+pub mod projects;
 pub mod screens;
 pub mod security;
 pub mod sessions;
@@ -708,6 +709,7 @@ impl Service {
             // What the house is like, without the actions of any person.
             Capability::Home => json(serde_json::to_value(self.home_state().await)),
             Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
+            Capability::Projects => json(serde_json::to_value(self.projects().await)),
             // An inbox is its person's, never an app's (ADR 26).
             Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
                 AppRefusalKind::Forbidden,

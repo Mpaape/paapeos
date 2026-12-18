@@ -18,7 +18,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `openai` | models | required | optional, bearer (API key) | – |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` |
 | `hangar` | models (and its download queue) | required | optional, bearer | – |
-| `forgejo` | code | required | optional, `Authorization: token` | – |
+| `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` |
+| `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` |
 | `plex` | media | required | **required**, `X-Plex-Token` | – |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
@@ -48,7 +49,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - **Timeouts.** `[http] timeout_seconds` (5) limits each request; each screen section also has its own limit, so one slow service never holds a page.
 - **TLS.** Certificates are checked against the built-in web roots, plus `[http] extra_ca_files`. There is no switch to turn verification off.
-- **Redirects.** Followed only to the same host, and never from `https` to `http`, so a token in a header does not reach another host. A redirect that is not followed is an error that says so.
+- **Redirects.** Followed only to the same scheme, host and port, so a token in a header does not reach another host or another service of the same machine. A redirect that is not followed is an error that says so: a service that redirects `http` to `https` is given its `https` address.
 - **Errors.** HTTP 401 and 403 are `unauthorized`, 404 and 410 `not_found`, timeouts `timeout`. A body without the list an API must return (`data`, `items`, `records`, `MediaContainer`) is `invalid`, never an empty list.
 - **Paging.** Lists are read page by page up to a fixed number of pages (below), so a large installation is not cut at the first page and a wrong filter cannot make paapeOS read a whole public service.
 
@@ -199,6 +200,24 @@ Forgejo or Gitea. The token needs read access only.
 | | |
 |---|---|
 | Reads | `GET /api/v1/repos/search?limit=50&page=N&sort=updated&order=desc`, until `X-Total-Count` is reached, at most 20 pages (1000 repositories) |
+| `repositories` | Optional. A list of `owner/name`: each is also read as a project ([ADR 37](../adr/0037-projects.md), [reference](projects.md)). Without it the service only lists repositories. |
+| `decision_label` | The label that marks an issue as waiting for the owner; `needs-decision` when absent. Needs `repositories`. |
+| Projects read | Under `/api/v1/repos/{owner}/{name}`: `/milestones?state=open`, `/issues?state=open&type=issues`, `/pulls?state=open&sort=recentupdate`, `/branches`, `/releases`; `/issues?state=closed&type=issues&milestones={title}&limit=1` for the first three milestones (what is done is the list's length, `X-Total-Count`); `/commits/{sha}/status` for the ten most recently updated pull requests; and, when the open issues are cut, `/labels` and `/issues?...&labels={name}`. Lists are paged with `limit=50` up to the limits of the [projects reference](projects.md#limits). A status of `warning` is read as not known. |
+| Writes | Nothing |
+
+## github
+
+Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (version `2022-11-28`): the repositories `repositories` names, each read as a project ([ADR 37](../adr/0037-projects.md), [reference](projects.md), [how to](../how-to/follow-your-projects.md)). A public repository needs no token. Without one GitHub allows 60 requests an hour for an address, so a reading is kept twelve minutes for each repository of the service (twenty at least) instead of two.
+
+| | |
+|---|---|
+| `url` | Optional: `https://api.github.com`. For GitHub Enterprise Server, `https://<host>/api/v3`. |
+| `token_file` | Optional. A fine-grained personal access token with read-only access to Metadata, Issues, Pull requests, Contents, Commit statuses and Checks, sent as `Authorization: Bearer`. |
+| `repositories` | **Required.** A list of `owner/name`, from 1 to 20. |
+| `decision_label` | The label that marks an issue as waiting for the owner; `needs-decision` when absent. |
+| Reads | Under `/repos/{owner}/{name}`: `/milestones?state=open&sort=due_on&direction=asc`, `/issues?state=open` (pull requests in it are left out), `/pulls?state=open&sort=updated&direction=desc`, `/branches`, `/releases`; `/issues?milestone={number}&state=closed` for the current milestone and, with a token, the next two (what is done is its issues not closed as `not_planned` or `duplicate`); and, for the most recently updated pull requests (ten with a token, two without), `/commits/{sha}/check-runs` and `/commits/{sha}/status`. The repository itself is not asked for. Lists are paged with `per_page=100` up to the limits of the [projects reference](projects.md#limits). |
+| Caching | Every answer with an `ETag` is asked again with `If-None-Match`. On a rate limit (`429`, or `403` with `X-RateLimit-Remaining: 0` or `Retry-After`) GitHub is not asked again until the time it gives, and the last reading is shown as older. A reading that fails is tried again after one minute (ten without a token), doubled for each failure in a row up to an hour. At most four requests at a time. |
+| Writes | Nothing |
 
 ## plex
 

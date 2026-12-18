@@ -309,6 +309,13 @@ pub enum Command {
     },
     /// The game libraries: platforms, how many games, the newest ones.
     Games,
+    /// How the work on your repositories is going (ADR 37): what waits
+    /// for you, then one line per project. Read from the code hosts.
+    Projects {
+        /// What to do; nothing to list the projects.
+        #[command(subcommand)]
+        command: Option<ProjectsCommand>,
+    },
     /// Your own study decks: what is due, adding cards, and reviewing them
     /// with spaced repetition (SM-2).
     Study {
@@ -905,6 +912,19 @@ pub enum MessagesCommand {
         /// Do not ask first.
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+}
+
+/// What `paapeos projects` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ProjectsCommand {
+    /// What waits for you, and one line per project.
+    List,
+    /// One project in detail: its roadmap, what is in progress and to do,
+    /// its pull requests with their checks, its releases.
+    Show {
+        /// The project, `service/owner/name`, as the list names it.
+        project: String,
     },
 }
 

@@ -1,0 +1,7 @@
+{
+  "total_count": 2,
+  "check_runs": [
+    { "id": 7, "name": "test (ubuntu-latest)", "status": "completed", "conclusion": "failure" },
+    { "id": 8, "name": "lint", "status": "in_progress", "conclusion": null }
+  ]
+}

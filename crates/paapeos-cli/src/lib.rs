@@ -14,6 +14,7 @@ pub mod messages;
 pub mod network;
 pub mod parity;
 pub mod pool;
+pub mod projects;
 pub mod render;
 pub mod security;
 pub mod settings;

@@ -1,0 +1,11 @@
+{
+  "id": 7,
+  "name": "site",
+  "full_name": "ana/site",
+  "description": "",
+  "private": true,
+  "html_url": "https://git.example.org/ana/site",
+  "default_branch": "main",
+  "open_issues_count": 2,
+  "open_pr_counter": 1
+}

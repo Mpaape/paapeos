@@ -12,6 +12,7 @@ mod messages;
 mod network;
 mod personal;
 mod pool;
+mod projects;
 mod security;
 mod studio;
 mod study;

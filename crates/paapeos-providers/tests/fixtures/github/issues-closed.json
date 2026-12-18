@@ -1,0 +1,21 @@
+[
+  { "html_url": "https://github.com/example/site/issues/9", "number": 9, "state": "closed",
+    "state_reason": "completed", "title": "Front page", "labels": [],
+    "milestone": { "number": 3, "title": "0.12" } },
+  { "html_url": "https://github.com/example/site/issues/10", "number": 10, "state": "closed",
+    "state_reason": "completed", "title": "Footer", "labels": [],
+    "milestone": { "number": 3, "title": "0.12" } },
+  { "html_url": "https://github.com/example/site/issues/11", "number": 11, "state": "closed",
+    "state_reason": null, "title": "Closed before reasons existed", "labels": [],
+    "milestone": { "number": 3, "title": "0.12" } },
+  { "html_url": "https://github.com/example/site/issues/13", "number": 13, "state": "closed",
+    "state_reason": "not_planned", "title": "A blog", "labels": [],
+    "milestone": { "number": 3, "title": "0.12" } },
+  { "html_url": "https://github.com/example/site/issues/14", "number": 14, "state": "closed",
+    "state_reason": "duplicate", "title": "Front page again", "labels": [],
+    "milestone": { "number": 3, "title": "0.12" } },
+  { "html_url": "https://github.com/example/site/pull/15", "number": 15, "state": "closed",
+    "state_reason": null, "title": "Front page, merged", "labels": [],
+    "milestone": { "number": 3, "title": "0.12" },
+    "pull_request": { "html_url": "https://github.com/example/site/pull/15", "merged_at": "2026-12-02T10:00:00Z" } }
+]

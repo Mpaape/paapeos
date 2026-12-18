@@ -18,6 +18,8 @@ use paapeos_core::sections::SectionCatalog;
 pub const HOME: &str = "home";
 /// The section of the game libraries.
 pub const GAMES: &str = "games";
+/// The section of the projects (ADR 37).
+pub const PROJECTS: &str = "projects";
 
 /// How `asker` reads: an agent's credential as an agent, anyone else as a
 /// person (ADR 25).

@@ -715,6 +715,12 @@ pub enum Target {
         /// The service's id.
         service: String,
     },
+    /// One project in detail (ADR 37): what waits for the owner, its
+    /// roadmap, what is in progress, its pull requests and releases.
+    Project {
+        /// The project, `service/owner/name`.
+        project: String,
+    },
     /// Trust this device: the house's authority and the one right step for
     /// the reader's system (ADR 33).
     Trust,
@@ -739,6 +745,9 @@ impl Target {
             | Target::StudyReview { .. }
             | Target::Folder { .. }
             | Target::File { .. } => crate::model::Audience::Member,
+            // The use case shows a project to a member only through its
+            // declared section (ADR 37).
+            Target::Project { .. } => crate::model::Audience::Member,
             _ => crate::model::Audience::Viewer,
         }
     }
