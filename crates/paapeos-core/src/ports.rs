@@ -47,9 +47,9 @@ use crate::apps::{AppId, AppRecord, ManifestRevision};
 use crate::events::{Event, EventKind, EventPage, Notification, Topic};
 use crate::model::{
     Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Downloads, Filesystem, Health,
-    HealthSample, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback, Pool,
-    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind,
-    WorkloadRef,
+    HealthSample, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback,
+    Pool, Repository, Requests, Subtitles, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
+    WorkloadKind, WorkloadRef,
 };
 use crate::pool;
 use crate::session::SessionRecord;
@@ -427,6 +427,36 @@ pub trait RequestProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn requests(&self) -> ProviderResult<Requests>;
+}
+
+/// An indexer manager: its indexers and which ones are failing.
+#[async_trait]
+pub trait IndexerProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The indexers, how many are enabled, which are failing and the health
+    /// issues the manager reports.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn indexers(&self) -> ProviderResult<Indexers>;
+}
+
+/// A subtitle manager: what is missing subtitles and its health.
+#[async_trait]
+pub trait SubtitleProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The wanted subtitles, their totals, the providers with problems and
+    /// the health issues the manager reports.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn subtitles(&self) -> ProviderResult<Subtitles>;
 }
 
 /// A personal finance manager: the owner's accounts and balances. Its data
@@ -1581,6 +1611,10 @@ pub struct Providers {
     pub wanted: Vec<Arc<dyn WantedProvider>>,
     /// Every request manager, in configuration order.
     pub requests: Vec<Arc<dyn RequestProvider>>,
+    /// Every indexer manager, in configuration order.
+    pub indexers: Vec<Arc<dyn IndexerProvider>>,
+    /// Every subtitle manager, in configuration order.
+    pub subtitles: Vec<Arc<dyn SubtitleProvider>>,
     /// Every personal finance manager, in configuration order.
     pub finance: Vec<Arc<dyn FinanceProvider>>,
     /// Every training log, in configuration order.

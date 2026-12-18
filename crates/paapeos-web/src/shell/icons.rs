@@ -113,9 +113,12 @@ fn capability_glyph(capability: Capability) -> Option<&'static str> {
         Capability::Models => "ml",
         Capability::Vault => "vault",
         Capability::Code => "code",
-        Capability::Media | Capability::Downloads | Capability::Wanted | Capability::Requests => {
-            "media"
-        }
+        Capability::Media
+        | Capability::Downloads
+        | Capability::Wanted
+        | Capability::Requests
+        | Capability::Indexers
+        | Capability::Subtitles => "media",
         Capability::Finance => "finance",
         Capability::Fitness => "health",
         Capability::Reading => "library",

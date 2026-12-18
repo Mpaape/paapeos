@@ -43,6 +43,11 @@ pub enum Capability {
     Wanted,
     /// Requests for films and series waiting for approval.
     Requests,
+    /// Indexers of a media indexer manager: how many there are and which
+    /// ones are failing.
+    Indexers,
+    /// Missing subtitles and health issues of a subtitle manager.
+    Subtitles,
     /// Accounts and balances of a personal finance manager. Sensitive: shown
     /// only by a section the owner declares, to the audience it names
     /// (ADR 25).
@@ -91,7 +96,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 24] = [
+    pub const ALL: [Capability; 26] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -104,6 +109,8 @@ impl Capability {
         Capability::Downloads,
         Capability::Wanted,
         Capability::Requests,
+        Capability::Indexers,
+        Capability::Subtitles,
         Capability::Home,
         Capability::Messages,
         Capability::Games,
@@ -143,6 +150,8 @@ impl Capability {
             Capability::Downloads => "downloads",
             Capability::Wanted => "wanted",
             Capability::Requests => "requests",
+            Capability::Indexers => "indexers",
+            Capability::Subtitles => "subtitles",
             Capability::Finance => "finance",
             Capability::Fitness => "fitness",
             Capability::Reading => "reading",
@@ -186,7 +195,9 @@ impl Capability {
             Capability::Media
             | Capability::Downloads
             | Capability::Wanted
-            | Capability::Requests => &[Module::Media],
+            | Capability::Requests
+            | Capability::Indexers
+            | Capability::Subtitles => &[Module::Media],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
             Capability::Finance | Capability::Fitness | Capability::Reading | Capability::News => {

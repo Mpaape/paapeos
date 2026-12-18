@@ -197,6 +197,24 @@ url = "https://vault.example.internal"
 # url = "http://requests.example.internal:5055"
 # token_file = "/etc/paapeos/seerr-key"
 
+# Indexers, the ones failing and the health issues of a Prowlarr indexer
+# manager (API v1). token_file holds the API key (Settings > General), sent
+# as X-Api-Key.
+# [[services]]
+# id = "indexers"
+# adapter = "prowlarr"
+# url = "http://indexers.example.internal:9696"
+# token_file = "/etc/paapeos/prowlarr-key"
+
+# Missing subtitles, the first wanted items and the health issues of a Bazarr
+# subtitle manager. token_file holds its API key (Settings > General >
+# Security), sent as X-API-KEY.
+# [[services]]
+# id = "subtitles"
+# adapter = "bazarr"
+# url = "http://subtitles.example.internal:6767"
+# token_file = "/etc/paapeos/bazarr-key"
+
 # Accounts and balances of a Firefly III personal finance manager. Sensitive:
 # shown only by a section with shows = "finance", to the readers it names
 # (ADR 25). The token is a Personal Access Token.

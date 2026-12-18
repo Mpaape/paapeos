@@ -709,6 +709,8 @@ impl Service {
             Capability::Downloads => json(serde_json::to_value(self.media().await.downloads)),
             Capability::Wanted => json(serde_json::to_value(self.media().await.wanted)),
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
+            Capability::Indexers => json(serde_json::to_value(self.media().await.indexers)),
+            Capability::Subtitles => json(serde_json::to_value(self.media().await.subtitles)),
             // What the house is like, without the actions of any person.
             Capability::Home => json(serde_json::to_value(self.home_state().await)),
             Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
@@ -1749,13 +1751,27 @@ impl Service {
                 data: section(Some(provider.requests()), limit).await,
             }
         }));
-        let (servers, downloads, wanted, requests) =
-            tokio::join!(servers, downloads, wanted, requests);
+        let indexers = join_all(p.indexers.iter().map(|provider| async move {
+            MediaSource {
+                name: provider.name(),
+                data: section(Some(provider.indexers()), limit).await,
+            }
+        }));
+        let subtitles = join_all(p.subtitles.iter().map(|provider| async move {
+            MediaSource {
+                name: provider.name(),
+                data: section(Some(provider.subtitles()), limit).await,
+            }
+        }));
+        let (servers, downloads, wanted, requests, indexers, subtitles) =
+            tokio::join!(servers, downloads, wanted, requests, indexers, subtitles);
         Media {
             servers,
             downloads,
             wanted,
             requests,
+            indexers,
+            subtitles,
         }
     }
 

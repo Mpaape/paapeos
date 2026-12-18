@@ -567,6 +567,8 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
         && media.downloads.is_empty()
         && media.wanted.is_empty()
         && media.requests.is_empty()
+        && media.indexers.is_empty()
+        && media.subtitles.is_empty()
     {
         out.line("Not configured.");
     }
@@ -604,6 +606,51 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
                 "- {}: {} request(s) waiting for approval",
                 source.name, requests.pending
             ));
+        }
+    }
+    for source in &media.indexers {
+        match &source.data {
+            Section::Ready(indexers) => {
+                let mut line = format!(
+                    "- {}: {} of {} enabled",
+                    source.name, indexers.enabled, indexers.total
+                );
+                if !indexers.failing.is_empty() {
+                    line.push_str(&format!(", {} failing", indexers.failing.len()));
+                }
+                if !indexers.issues.is_empty() {
+                    line.push_str(&format!(", {} issue(s)", indexers.issues.len()));
+                }
+                out.line(line);
+            }
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.line(format!("- {}: failed to load ({error})", source.name));
+            }
+        }
+    }
+    for source in &media.subtitles {
+        match &source.data {
+            Section::Ready(subtitles) => {
+                let mut line = format!(
+                    "- {}: {} episodes and {} films missing subtitles",
+                    source.name, subtitles.episodes, subtitles.movies
+                );
+                if subtitles.provider_issues > 0 {
+                    line.push_str(&format!(
+                        ", {} provider(s) with problems",
+                        subtitles.provider_issues
+                    ));
+                }
+                if !subtitles.health.is_empty() {
+                    line.push_str(&format!(", {} health issue(s)", subtitles.health.len()));
+                }
+                out.line(line);
+            }
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.line(format!("- {}: failed to load ({error})", source.name));
+            }
         }
     }
     for server in &snapshot.media.servers {
