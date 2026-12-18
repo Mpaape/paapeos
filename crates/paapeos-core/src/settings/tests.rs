@@ -466,6 +466,7 @@ fn a_person_added_here_is_merged_into_the_roster_and_seen_as_a_key() {
             sees: Some(vec!["money".into()]),
             removed: false,
             generation: Some(4),
+            access_generation: None,
         },
     );
     assert!(overlay.sets("people.ana"));

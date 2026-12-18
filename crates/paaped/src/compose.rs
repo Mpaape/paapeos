@@ -200,7 +200,7 @@ impl Apply for Applier {
             let name = session.principal.name;
             (session.principal.role == Role::Operator
                 && roster.role(&name) == Some(Role::Operator)
-                && current.generation(&name) == roster.generation(&name))
+                && current.access_generation(&name) == roster.access_generation(&name))
             .then_some(name)
         })
         .collect()

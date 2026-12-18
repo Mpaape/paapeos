@@ -307,6 +307,9 @@ pub struct PersonChange {
     /// settings that added them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u64>,
+    /// Settings version that last changed this person's role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_generation: Option<u64>,
 }
 
 /// A key of the overlay for the person `name`.
@@ -598,6 +601,9 @@ fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> 
         }
         if let Some(generation) = change.generation {
             entry.insert("generation".into(), to_value(&generation)?);
+        }
+        if let Some(generation) = change.access_generation {
+            entry.insert("access_generation".into(), to_value(&generation)?);
         }
     }
     let sees: Option<BTreeSet<&str>> = if change.removed {

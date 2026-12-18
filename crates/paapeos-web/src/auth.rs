@@ -787,7 +787,7 @@ impl Auth {
         if roster.removed(owner) {
             return false;
         }
-        match (record.owner_generation, roster.generation(owner)) {
+        match (record.owner_generation, roster.access_generation(owner)) {
             (Some(then), Some(now)) => then == now,
             (Some(_), None) => false,
             (None, None | Some(0)) => true,
@@ -876,7 +876,7 @@ impl Auth {
             by_person,
             owner_generation: self
                 .roster()
-                .generation(paapeos_core::credentials::holder(&by.name)),
+                .access_generation(paapeos_core::credentials::holder(&by.name)),
         };
         let record = credentials
             .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
@@ -946,7 +946,11 @@ impl Auth {
     }
 
     fn token_origin(&self, token: &Token) -> String {
-        match self.roster().generation(&token.principal.name).unwrap_or(0) {
+        match self
+            .roster()
+            .access_generation(&token.principal.name)
+            .unwrap_or(0)
+        {
             0 => token.origin.clone(),
             generation => format!("{}#{generation}", token.origin),
         }
@@ -1310,7 +1314,7 @@ impl Auth {
                 .map_err(|_| "the roster cannot be read".to_string())?;
             // Someone added again under a freed name is another person.
             if roster
-                .generation(person)
+                .access_generation(person)
                 .is_some_and(|now| now != generation)
             {
                 return Err(format!(
@@ -1649,7 +1653,7 @@ impl Auth {
                         name: name.to_string(),
                         role: target.role,
                     },
-                    target.generation,
+                    target.access_generation,
                     remember,
                 ))
             }
@@ -1769,7 +1773,7 @@ impl Auth {
                 &approver,
                 code,
                 &person,
-                target.generation,
+                target.access_generation,
                 remember,
                 time::now_unix(),
             )

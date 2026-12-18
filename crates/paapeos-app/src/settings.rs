@@ -875,6 +875,7 @@ impl Settings {
                         return Err(person_refusal("role", "operator, viewer or member"));
                     }
                 }
+                let previous_role = roster.role(&name);
                 let change = next.people.entry(name).or_default();
                 if new {
                     // A name taken out before and given again starts anew,
@@ -882,6 +883,7 @@ impl Settings {
                     // the one before are not theirs (ADR 44).
                     *change = paapeos_core::settings::PersonChange {
                         generation: Some(version),
+                        sees: Some(Vec::new()),
                         ..Default::default()
                     };
                 }
@@ -899,6 +901,9 @@ impl Settings {
                     }
                 }
                 if role.is_some() {
+                    if !new && role != previous_role {
+                        change.access_generation = Some(version);
+                    }
                     change.role = role;
                 }
                 if let Some(mut sees) = sees {
@@ -1005,6 +1010,14 @@ impl Settings {
         let after = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
         for person in after.people() {
             let generation = now.generation(&person.name).unwrap_or(version);
+            let access_generation = match now.get(&person.name) {
+                Some(previous) if previous.role == person.role => previous.access_generation,
+                _ => version,
+            };
+            if access_generation != person.access_generation {
+                let entry = next.people.entry(person.name.clone()).or_default();
+                entry.access_generation = Some(access_generation);
+            }
             if generation != person.generation {
                 let entry = next.people.entry(person.name.clone()).or_default();
                 entry.generation = (generation != 0).then_some(generation);

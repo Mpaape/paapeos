@@ -107,6 +107,9 @@ pub struct PersonEntry {
     /// name inherits nothing of the one before. Absent, `0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u64>,
+    /// Version of the most recent access change; defaults to the identity generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_generation: Option<u64>,
 }
 
 /// One person of the roster.
@@ -129,6 +132,9 @@ pub struct Person {
     /// their devices and credentials are bound to besides the name.
     #[serde(default)]
     pub generation: u64,
+    /// Changes whenever the role changes, invalidating issued authentication.
+    #[serde(default)]
+    pub access_generation: u64,
 }
 
 impl Person {
@@ -240,6 +246,9 @@ impl Roster {
                         && entry.and_then(|entry| entry.generation).unwrap_or(0) == 0,
                     sees: Vec::new(),
                     generation: entry.and_then(|entry| entry.generation).unwrap_or(0),
+                    access_generation: entry
+                        .and_then(|entry| entry.access_generation.or(entry.generation))
+                        .unwrap_or(0),
                 },
             );
         }
@@ -282,6 +291,7 @@ impl Roster {
                         token: true,
                         sees: Vec::new(),
                         generation: 0,
+                        access_generation: 0,
                     };
                     (name, person)
                 })
@@ -306,6 +316,12 @@ impl Roster {
     #[must_use]
     pub fn generation(&self, name: &str) -> Option<u64> {
         self.get(name).map(|person| person.generation)
+    }
+
+    /// The generation of the current sign-in authority, including role changes.
+    #[must_use]
+    pub fn access_generation(&self, name: &str) -> Option<u64> {
+        self.get(name).map(|person| person.access_generation)
     }
 
     /// Whether `name` was taken out of the roster here: a token with that
