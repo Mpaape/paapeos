@@ -45,7 +45,8 @@ configuration (`paapeos_core::roster::Roster::from_table`):
 For a name both a token and `[people]` give, `[people]` decides the role.
 Removing a person here takes them out of the roster: a token of the file
 with their name is refused from then on (the file is not touched, as ADR 30
-wants, and the token works again if the change is undone). Renaming changes
+wants). An added or restored roster identity receives its own generation; a
+file token for the former identity cannot sign in as that generation. Renaming changes
 the display name only. The name stays, because every record that names the
 person keeps naming the same one; a different name is a new person.
 

@@ -236,7 +236,8 @@ impl Roster {
                     name: name.clone(),
                     display: entry.and_then(|entry| entry.display.clone()),
                     role,
-                    token: token.is_some(),
+                    token: token.is_some()
+                        && entry.and_then(|entry| entry.generation).unwrap_or(0) == 0,
                     sees: Vec::new(),
                     generation: entry.and_then(|entry| entry.generation).unwrap_or(0),
                 },

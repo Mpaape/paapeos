@@ -789,7 +789,8 @@ impl Auth {
         match (record.owner_generation, roster.generation(&record.owner)) {
             (Some(then), Some(now)) => then == now,
             (Some(_), None) => false,
-            (None, _) => true,
+            (None, None | Some(0)) => true,
+            (None, Some(_)) => false,
         }
     }
 
@@ -807,7 +808,11 @@ impl Auth {
     fn holder_of(&self, token: &Token) -> Option<Principal> {
         let roster = self.roster.read().ok()?;
         let name = &token.principal.name;
-        if roster.removed(name) {
+        if roster.removed(name)
+            || roster
+                .generation(name)
+                .is_some_and(|generation| generation != 0)
+        {
             return None;
         }
         Some(Principal {
@@ -2487,6 +2492,35 @@ mod tests {
         auth.set_roster(roster(PHONE_TOKEN));
         assert_eq!(auth.verify(PHONE).unwrap().role, Role::Operator);
         assert!(auth.resume(&cookie.value, now).await.is_none());
+    }
+
+    #[test]
+    fn a_recycled_roster_name_inherits_neither_a_file_token_nor_a_legacy_credential() {
+        let store = Arc::new(MemoryStore::default());
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        let record = CredentialRecord {
+            id: "0".repeat(32),
+            name: "helper".into(),
+            kind: ActorKind::Agent,
+            role: Role::Viewer,
+            owner: "phone".into(),
+            created_at: 0,
+            expires_at: None,
+            secret: SecretDigest([0; 32]),
+            reads: Vec::new(),
+            last_used_at: None,
+            owner_generation: None,
+        };
+        assert!(auth.still_owned(&record));
+        auth.set_roster(roster(&format!(
+            "{PHONE_TOKEN}[people.phone]\nrole = \"operator\"\ngeneration = 7\n"
+        )));
+        assert!(!auth.still_owned(&record));
+        assert!(auth.verify(PHONE).is_none());
+        assert!(!auth.roster().get("phone").unwrap().token);
+        let mut new_record = record;
+        new_record.owner_generation = Some(7);
+        assert!(auth.still_owned(&new_record));
     }
 
     #[tokio::test]

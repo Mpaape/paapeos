@@ -2211,6 +2211,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn person_names_are_valid_settings_paths() {
+        use paapeos_core::settings::SettingsPart;
+        assert_eq!(
+            target_path(&Target::Settings {
+                part: SettingsPart::People,
+                item: Some("Ana_S.2".into())
+            })
+            .as_deref(),
+            Some("/settings/people/Ana_S.2")
+        );
+        assert!(target_path(&Target::Settings {
+            part: SettingsPart::People,
+            item: Some("../other".into())
+        })
+        .is_none());
+    }
+
+    #[test]
     fn every_module_has_its_own_page_in_the_catalog() {
         let pages: Vec<&str> = catalog()
             .iter()
