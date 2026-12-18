@@ -130,3 +130,12 @@ and installed apps outside their audience are not drawn, and the
 registry, the web apps, Services and the lab's health are for viewers and
 operators. A member of the household sees their sections, keeps their own
 arrangement and theme, and sees the health of their own apps.
+
+## As an application
+
+On a computer, `paapeos-desktop` opens the shell in a window of its own,
+without tabs or an address bar, and opens the services the server lists in
+windows of their own ([ADR 42](../adr/0042-desktop-client.md),
+[how to](../how-to/run-the-desktop-client.md)). It draws the same page
+from the same server: the program only gives it a window, a credential
+from the system's vault and the rules of which address opens where.
