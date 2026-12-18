@@ -113,8 +113,11 @@ Not promises; the order the work makes sense in. What has shipped is in
    enough; the player opens a large HEVC file and changes audio and
    subtitles; another app opens from it; it reaches the server over a
    certificate the TV accepts; and how long an installation made in
-   developer mode lasts. The Android TV client shares everything but the
-   player and the packaging.
+   developer mode lasts. The prototype and the study behind it are in
+   the tree ([ADR 38](adr/0038-television-client-on-tizen.md),
+   [how to try it](how-to/try-the-tv-prototype.md)); what it shows on the
+   television is still to be recorded. The Android TV client shares
+   everything but the player and the packaging.
 9. **Updates, further.** Applying a machine's security packages through
    its agent (one machine at a time, never two control planes together,
    draining first), a snapshot adapter (CSI volume snapshots) so stateful

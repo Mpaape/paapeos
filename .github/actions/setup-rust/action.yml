@@ -29,3 +29,7 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.cache-key }}
+        # Only the main branch writes the cache. Every pull request used to
+        # write its own copy, the repository went over its cache allowance,
+        # and the copies the next run needed were the ones thrown away.
+        save-if: ${{ github.ref == 'refs/heads/main' }}

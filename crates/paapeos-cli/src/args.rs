@@ -428,6 +428,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<ShellCommand>,
     },
+    /// The television prototype (ADR 38): make the package a Samsung
+    /// television installs.
+    Tv {
+        /// What to do.
+        #[command(subcommand)]
+        command: TvCommand,
+    },
     /// Print a shell completion script.
     Completions {
         /// bash, zsh, fish, powershell or elvish.
@@ -438,6 +445,39 @@ pub enum Command {
         /// The directory; made when it does not exist.
         #[arg(value_name = "DIR")]
         dir: PathBuf,
+    },
+}
+
+/// What `paapeos tv` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum TvCommand {
+    /// Make the web package (`.wgt`) from the television module's files.
+    /// It is not signed: sign it with the television owner's certificates
+    /// before installing.
+    Pack {
+        /// The directory of the page, the manifest and the style sheet.
+        #[arg(long, value_name = "DIR", default_value = "crates/paapeos-tv/app")]
+        app: PathBuf,
+        /// The directory wasm-bindgen wrote the module and its glue into.
+        #[arg(long, value_name = "DIR")]
+        module: PathBuf,
+        /// The package to write.
+        #[arg(long, value_name = "FILE", default_value = "paapeos-tv.wgt")]
+        out: PathBuf,
+        /// The paapeOS server the television asks, such as
+        /// `https://paapeos.example.org`.
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+        /// A media address the diagnosis page asks the player to open.
+        #[arg(long, value_name = "URL")]
+        probe_media: Option<String>,
+        /// The id of another application the diagnosis page tries to open.
+        #[arg(long, value_name = "ID")]
+        probe_app: Option<String>,
+        /// The package id, ten letters or digits; the manifest's own when
+        /// not given.
+        #[arg(long, value_name = "ID")]
+        package_id: Option<String>,
     },
 }
 

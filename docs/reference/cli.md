@@ -552,6 +552,26 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 - `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
 - `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
 
+### `paapeos tv pack --module <dir> [--server URL] [--probe-media URL] [--probe-app ID]`
+
+Makes the web package (`.wgt`) of the television prototype
+([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server:
+
+```sh
+paapeos tv pack --module dist --out paapeos-tv.wgt \
+    --server https://paapeos.example.org \
+    --probe-media https://media.example.org/film.mkv --probe-app org.example.player
+```
+
+`--module` is the directory `wasm-bindgen` wrote the module into; `--app`
+(by default `crates/paapeos-tv/app`) holds the page, the manifest and the
+style sheet. The server's address and what the diagnosis page tries are
+written into the package's copy of the page, and the manifest lets the
+application reach those origins and no other. `--package-id` sets the
+television's name for it (ten letters or digits). The same files give the
+same bytes. The package is **not signed**: see
+[try the television prototype](../how-to/try-the-tv-prototype.md).
+
 ### `paapeos completions <shell>`
 
 Prints a completion script for `bash`, `zsh`, `fish`, `powershell` or `elvish`:
