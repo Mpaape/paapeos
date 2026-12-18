@@ -90,6 +90,10 @@ browser, and so does a link inside a service's window that leaves that
 service. The service's own sign-in is its own: its window keeps its
 cookies, and paapeOS's credential is never sent to it.
 
+A service's window has no address bar. paapeOS itself never asks for a
+password or a token in a window, only for an approval on another device:
+a window that asks for one is the service's own, or is imitating it.
+
 ## Options
 
 | Option | Environment | In the configuration file | What |

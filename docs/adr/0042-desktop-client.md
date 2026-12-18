@@ -47,8 +47,29 @@ API, is answered by the program, which forwards it to the server with
   `accept-language`), drops cookies, `origin` and `referer`, never follows
   a redirect itself, and maps a redirect to the server back to the local
   origin;
-- a `401` with the stored credential means it was revoked: the program
-  forgets it and asks to sign in again.
+- a `401` with the stored credential makes the program ask the server
+  who it is; only when the server no longer accepts the credential is it
+  forgotten and the person asked to sign in again;
+- it forwards only for the shell's own web view (it has an id, and any
+  other web view is answered `403`), and refuses a request whose
+  `Origin` or `Referer` is not the local origin. The services' windows
+  live in a web context of their own, where the local scheme is not even
+  registered: on Linux a scheme belongs to the context, and a service page
+  on the shell's context could otherwise send requests the program would
+  forward with the credential;
+- bodies are bounded both ways (64 MiB), and messages name an address by
+  its origin only, since a path or a query can carry a secret.
+
+**Only `https`, except on the same machine.** A plain `http://` address is
+refused: the credential, the device code and every request of the shell
+would cross the network in clear. A server on the same machine
+(`localhost`, `127.0.0.0/8`, `::1`) is accepted over `http`, and is then
+reached directly, never through the system's proxy.
+
+**The program's own pages** (the address, the code, a problem) are a
+document of the program's own, `about:blank`. A message from a page counts
+only when it comes from that document and after it has finished loading,
+so the shell's document it replaces can never speak for it.
 
 **Signing in is the device approval of ADR 12.** With no credential, the
 program asks for a code (`POST /api/v1/device/code`, through
@@ -83,6 +104,12 @@ service window that navigates out of its own origin sends that address to
 the browser too. The service's own sign-in is the service's: its window
 keeps its cookies in the program's data directory, and paapeOS's
 credential is never sent to it.
+A service's window has no address bar, so the person cannot see where it
+is: a service, or a page it lets in, can draw a screen that imitates a
+sign-in, paapeOS's own included. paapeOS never asks for a password or a
+token in a window, only for an approval on another device, and the how-to
+says so. Windows and browser tabs open at a bounded pace (five in ten
+seconds), so a page cannot open them without end.
 
 **The window is remembered.** Its size, position, maximised and full-screen
 state are kept in `desktop.toml` next to the configuration file of the
