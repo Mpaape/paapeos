@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Adapter `tailscale` for the capability `access`, **read only**: the devices of a Tailscale tailnet through the Tailscale API v2 (who is in, who is online, whose each one is), the subnets and exit nodes each device offers and whether an administrator approved them, when each device's key ends (or that it never does), and the tailnet's own keys with when they end, never their secret. A read-only API access token or an OAuth client's secret in `token_file`; `url` only for a proxy in front of the API. It never enrols nor revokes, and the screens offer neither. Funnel and Serve are not shown: the API does not report them. See [the adapters reference](docs/reference/adapters.md#tailscale).
+- A way in may say, per device, when its key ends and what networks it offers, and list its own keys: the Network page and `paapeos net access` show them as columns and a table only when the service tells them. A way in may also be read only. In the JSON API, `Peer` has the optional `key_expiry` and `routes`, and `AccessView` has `keys` and `read_only`.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added

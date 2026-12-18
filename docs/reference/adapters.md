@@ -40,6 +40,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `pihole` | dns_filter | required | optional, the password or an application password | – |
 | `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
 | `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` |
+| `tailscale` | access (read only) | optional (`https://api.tailscale.com/api/v2`) | **required**, bearer (an API access token, or an OAuth client's secret with `oauth_client_id`) | `tailnet`, `oauth_client_id` |
 | `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` |
 | `web` | – | required | refused | – |
 
@@ -446,6 +447,24 @@ A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet st
 | Enrol | `POST /api/client` `{name, expiresAt: null}`, then `GET /api/client/{id}/configuration`: the WireGuard file with the device's private key, shown once as text and QR code. When the file cannot be read, the new client is deleted again |
 | Revoke | `DELETE /api/client/{id}` |
 | `endpoint` | `host:port` devices dial (the server's WireGuard port); the host of `url` when absent |
+
+## tailscale
+
+A tailnet of Tailscale's own coordination service, **read only** ([ADR 28](../adr/0028-network-services.md)). Written from the API's OpenAPI description (`https://api.tailscale.com/api/v2?outputOpenapiSchema=true`, version `v2`, December 2026) and tailscale.com/kb/1215/oauth-clients. Tailscale calls the endpoints stable and the description itself unstable.
+
+| | |
+|---|---|
+| `url` | The API, `https://api.tailscale.com/api/v2` when absent; another address for a proxy in front of it |
+| `token_file` | An API access token (`tskey-api-...`), sent as `Authorization: Bearer`. With `oauth_client_id`, the secret of an OAuth client (`tskey-client-...`) instead: paapeOS trades it at `POST /oauth/token` for a token that lasts one hour, and makes another five minutes before it ends. Read scopes are enough: `devices:core:read`, and `auth_keys:read` or `api_access_tokens:read` for the keys |
+| `tailnet` | The tailnet id (`T1234CNTRL`, on the General settings page) or its legacy name; `-`, the credential's own tailnet, when absent |
+| `oauth_client_id` | The id of the OAuth client whose secret `token_file` holds |
+| Devices | `GET /tailnet/{tailnet}/devices?fields=all`: the machine name (`hostname`), whose it is (its tags when tagged, otherwise `user`), `addresses`, online (`connectedToControl`), `lastSeen`; a device not `authorized` or whose key has ended cannot come in |
+| When a key ends | `keyExpiryDisabled` is "never"; otherwise `expires`. A device without them says nothing, never a date made up |
+| What is published | `advertisedRoutes`, each approved when it is also in `enabledRoutes`; `0.0.0.0/0` and `::/0` are an exit node. Funnel and Serve are set on each device and the API does not report them, so paapeOS does not say what they publish |
+| Keys | `GET /tailnet/{tailnet}/keys`: id, kind (`keyType`: joins devices, API access, OAuth client, federated identity), description, `created`, `expires`; never the secret. Which keys a credential sees is Tailscale's rule: a person's API token sees that person's keys, an OAuth client's token its kind of key. An entry with only an id, as older answers gave, is read again with `GET /tailnet/{tailnet}/keys/{id}` (50 at most) |
+| Size | The devices answer is read up to 8 MiB, the keys up to 1 MiB, one key or a token up to 64 KiB; a longer answer is `invalid`, never cut and read in part |
+| Enrol, revoke | Never: devices are let in and taken out in Tailscale. The screens offer neither, and the API refuses both for this source |
+| From outside | Devices come in through Tailscale's coordination server, `controlplane.tailscale.com`, which the probe resolves |
 
 ## opnsense
 
