@@ -53,6 +53,11 @@ decides, 10 by default), asks for work by long poll, runs what it gets,
 sends its output and reports it. Only one `run` works from a directory at
 a time.
 
+Heartbeats send the latest available load sample while the next sample is
+measured independently. After a partition, the first successful heartbeat
+wakes the work poll and pending reports, so a retry backoff does not delay
+them after the connection returns.
+
 | Option | Default | Meaning |
 |---|---|---|
 | `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
