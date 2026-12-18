@@ -343,8 +343,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .fld{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;flex-wrap:wrap}
 .fld>span:first-child,.fld>label{font-weight:600}
 .fld.col{flex-direction:column;align-items:stretch;gap:8px;padding:10px 0 4px}
-.tms{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:6px 4px 4px}
-.tms::-webkit-scrollbar{display:none}
+.tms{display:flex;flex-wrap:wrap;gap:10px 6px;padding:6px 4px 4px}
 .tm{flex:none;width:104px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0;border-radius:calc(14px*var(--r,1))}
 .tn{font-size:12.5px;font-weight:600;max-width:98px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mq{position:relative;display:block;width:88px;height:56px;border-radius:calc(13px*var(--r,1));box-shadow:0 5px 12px -5px rgba(8,28,36,.55)}
