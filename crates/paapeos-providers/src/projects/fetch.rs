@@ -3,7 +3,7 @@
 //! `If-None-Match`, reads at most a bounded body, and stops asking a host
 //! that limits the rate until the time the host gives.
 //!
-//! An answer is cut down to the fields its adapter reads ([`Shape`])
+//! An answer is cut down to the fields its adapter reads (`Shape`)
 //! before it is kept or handed over: a code host sends whole users,
 //! repositories and descriptions with every item, and none of it is used.
 //! What is kept is bounded in bytes, oldest out first.
