@@ -2050,7 +2050,7 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
         &server,
         "GET",
         "/api/v1/notifications",
-        &[("cookie", &phone)],
+        &[("authorization", &format!("Bearer {OPERATOR}"))],
         "",
     )
     .await;
