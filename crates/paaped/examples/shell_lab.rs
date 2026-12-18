@@ -1462,6 +1462,16 @@ person = "{OPERATOR}"
             "Projetos",
             None,
         ),
+        ("files", "folder", 13, "Files", "Archivos", "Arquivos", None),
+        (
+            "updates",
+            "server",
+            14,
+            "Updates",
+            "Actualizaciones",
+            "Atualizações",
+            None,
+        ),
         (
             "studio",
             "palette",
