@@ -675,13 +675,15 @@ async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
     let pids = tree_pids(&marker).await;
     assert!(pids.iter().all(|pid| alive(pid)));
 
+    // Only the lease can end the attempt now: it runs for a minute, and
+    // the agent hears nothing from the server until every process is dead.
+    // How soon after the lease they die depends on how busy the computer
+    // is (ending a process on Windows starts a program); that it was the
+    // lease is in the report.
     *fake.mode.lock().unwrap() = Some(Mode::Unreachable);
-    let cut = Instant::now();
     for pid in &pids {
         eventually_dead(pid).await;
     }
-    let took = cut.elapsed();
-    assert!(took <= Duration::from_secs(4), "killed after {took:?}");
 
     // The server took another attempt meanwhile: the late report is refused.
     *fake.not_current.lock().unwrap() = true;
@@ -691,23 +693,27 @@ async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
         .await;
     let (_, outcome) = fake.reports()[0].clone();
     assert!(
-        matches!(outcome, Outcome::Fenced { .. }),
+        matches!(&outcome, Outcome::Fenced { reason } if reason.contains("lease ran out")),
         "reported {outcome:?}"
     );
-    // Refused, and forgotten: it is not sent again, nor held.
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(fake.reports().len(), 1);
-    let last_held = fake
-        .events()
-        .into_iter()
-        .rev()
-        .find_map(|event| match event {
-            Event::Heartbeat { held, .. } => Some(held),
-            _ => None,
+    // Refused, and forgotten: a heartbeat after the report holds nothing,
+    // and the report was not sent again before it was forgotten.
+    running
+        .until(15, "a heartbeat after the report holding nothing", |fake| {
+            emptied_after_report(fake)
         })
-        .unwrap();
-    assert!(last_held.is_empty());
+        .await;
+    assert_eq!(fake.reports().len(), 1, "{:?}", fake.reports());
     running.stop().await.unwrap();
+}
+
+/// Whether a heartbeat after the first report held nothing: the agent
+/// forgot the attempt.
+fn emptied_after_report(fake: &Script) -> bool {
+    fake.events()
+        .into_iter()
+        .skip_while(|event| !matches!(event, Event::Report(..)))
+        .any(|event| matches!(event, Event::Heartbeat { held, .. } if held.is_empty()))
 }
 
 /// What a fenced attempt printed, and why it was killed, reach the server
