@@ -81,6 +81,20 @@ pub fn read_message(text: &str) -> Option<Message> {
     })
 }
 
+/// The message a page sent, when it may speak to the program: only the
+/// program's own page (a document of its own, `about:blank`), and only
+/// once it has loaded, so the shell's document it replaces is gone.
+#[must_use]
+pub fn message_from(page: &str, loaded: bool, text: &str) -> Option<Message> {
+    if !loaded || page != OWN_PAGE {
+        return None;
+    }
+    read_message(text)
+}
+
+/// The address of the program's own pages, as the web view reports it.
+pub const OWN_PAGE: &str = "about:blank";
+
 /// The page for `screen`, in `lang`.
 ///
 /// # Examples

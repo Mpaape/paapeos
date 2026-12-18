@@ -139,3 +139,25 @@ fn base64_is_the_standard_one() {
     assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
 }
+
+#[test]
+fn a_message_counts_only_from_the_programs_own_page_once_loaded() {
+    let retry = r#"{"kind":"retry"}"#;
+    assert_eq!(
+        message_from("about:blank", true, retry),
+        Some(Message::Retry)
+    );
+    // Not loaded yet: the shell's document may still be there.
+    assert_eq!(message_from("about:blank", false, retry), None);
+    // The shell, a server or a service never speak to the program.
+    for page in [
+        "paapeos://localhost/shell",
+        "http://paapeos.localhost/shell",
+        "https://paapeos.homelab.example/shell",
+        "https://grafana.homelab.example/",
+        "",
+    ] {
+        assert_eq!(message_from(page, true, retry), None, "{page}");
+    }
+    assert_eq!(message_from("about:blank", true, "nonsense"), None);
+}

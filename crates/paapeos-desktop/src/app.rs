@@ -8,7 +8,7 @@ use paapeos_client::{Client, Url};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Destination};
-use paapeos_desktop::page::{read_message, render, Message, Screen};
+use paapeos_desktop::page::{message_from, render, Message, Screen, OWN_PAGE};
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
 use paapeos_desktop::signin::{self, SignInError, Start};
@@ -21,7 +21,7 @@ use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Fullscreen, Window, WindowBuilder, WindowId};
-use wry::{http, NewWindowResponse, WebContext, WebView, WebViewBuilder};
+use wry::{http, NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 /// How long the shell's requests may take: longer than the command's, a
 /// page waits for its slowest service.
@@ -55,7 +55,11 @@ struct Shared {
     server: RwLock<Option<Url>>,
     declared: RwLock<Declared>,
     proxy: RwLock<Option<Arc<Proxy>>>,
+    /// The program's own page is being shown: the web view may go to it.
     own_page: AtomicBool,
+    /// The program's own page has loaded: the document it replaced is gone,
+    /// and only now may the page speak to the program.
+    own_loaded: AtomicBool,
     events: Mutex<EventLoopProxy<UserEvent>>,
 }
 
@@ -139,6 +143,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         declared: RwLock::new(Declared::default()),
         proxy: RwLock::new(None),
         own_page: AtomicBool::new(true),
+        own_loaded: AtomicBool::new(false),
         events: Mutex::new(event_loop.create_proxy()),
     });
 
@@ -262,6 +267,7 @@ fn main_webview(
     let navigation = shared.clone();
     let new_window = shared.clone();
     let messages = shared.clone();
+    let loads = shared.clone();
     let builder = WebViewBuilder::new_with_web_context(context)
         .with_id(SHELL_WEBVIEW)
         .with_asynchronous_custom_protocol(SCHEME.into(), move |webview, request, responder| {
@@ -296,7 +302,7 @@ fn main_webview(
             });
         })
         .with_navigation_handler(move |url| {
-            if url == "about:blank" {
+            if url == OWN_PAGE {
                 return navigation.own_page.load(Ordering::SeqCst);
             }
             let local = local_origin();
@@ -327,13 +333,20 @@ fn main_webview(
             }
             NewWindowResponse::Deny
         })
-        .with_ipc_handler(move |request: http::Request<String>| {
-            // Only the program's own pages may speak: the shell and the
-            // services have nothing to say to the program.
-            if !messages.own_page.load(Ordering::SeqCst) {
-                return;
+        .with_on_page_load_handler(move |event, url| {
+            if matches!(event, PageLoadEvent::Finished)
+                && url == OWN_PAGE
+                && loads.own_page.load(Ordering::SeqCst)
+            {
+                loads.own_loaded.store(true, Ordering::SeqCst);
             }
-            if let Some(message) = read_message(request.body()) {
+        })
+        .with_ipc_handler(move |request: http::Request<String>| {
+            // Only the program's own pages may speak, once loaded: the
+            // shell and the services have nothing to say to the program.
+            let page = request.uri().to_string();
+            let loaded = messages.own_loaded.load(Ordering::SeqCst);
+            if let Some(message) = message_from(&page, loaded, request.body()) {
                 messages.send(UserEvent::Message(message));
             }
         })
@@ -380,6 +393,7 @@ fn respond(answer: &Answer) -> http::Response<Vec<u8>> {
 
 impl App {
     fn show(&mut self, screen: Screen) {
+        self.shared.own_loaded.store(false, Ordering::SeqCst);
         self.shared.own_page.store(true, Ordering::SeqCst);
         self.window.set_title("paapeOS");
         let html = render(&screen, &self.i18n, self.lang);
@@ -561,6 +575,7 @@ impl App {
         };
         proxy.set_credential(credential.clone());
         self.shared.own_page.store(false, Ordering::SeqCst);
+        self.shared.own_loaded.store(false, Ordering::SeqCst);
         let address = format!("{}shell", local_origin());
         if let Err(error) = self.webview.load_url(&address) {
             eprintln!("paapeos-desktop: cannot open the shell: {error}");
