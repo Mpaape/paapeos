@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Single-use device invitations** with `paapeos devices invite --role viewer --name Pocket`. Scan the QR code or open the private link to sign in and remember the device. [First device](docs/how-to/sign-in-on-a-new-device.md#first-device) · [ADR 40](docs/adr/0040-device-enrolment.md).
 - **Device approval** from the terminal with `paapeos devices approve <code>`. Use `devices list` and `devices revoke` to manage access. `sessions` remains an alias.
 
+### Changed
+
+- Dependencies brought up to date: `dirs` 7, `maud` 0.28, `nix` 0.32, `toml` 1.2, `cap-std` 4, `base64` 0.23, `tracing` 0.1.45 and `tracing-subscriber` 0.3.24. `sysinfo` stays at 0.38, because every newer release needs Rust 1.95 and the minimum Rust is still 1.90.
 ### Fixed
 
 - A source of files (`smb`, `folder`) is no longer an app that does not answer: a service with `category` is listed among the apps only when its `url` is a page to open (`http://` or `https://`), so a lab with file sources no longer says "Something needs you" for them. The state of a source of files in the service map is whether its root lists, instead of "unknown" ([#67](https://github.com/Mpaape/paapeos/issues/67)).
