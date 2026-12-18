@@ -185,15 +185,19 @@ mod tests {
     fn the_first_configuration_is_the_packages_with_this_systems_state() {
         let description = description();
         let linux = Layout::new(&description, &system(Os::Linux, Manager::Systemd), None);
-        assert_eq!(
-            first_config(&linux),
-            FIRST_CONFIG,
-            "on Linux, the same text"
-        );
+        // A simulated Unix layout still uses the host separator on join.
+        let unix_config = |layout: &Layout| {
+            let config = first_config(layout);
+            let parsed: toml::Value = toml::from_str(&config).unwrap();
+            let state = &parsed["state"]["path"];
+            let unix = state.as_str().unwrap().replace('\\', "/");
+            config.replace(&state.to_string(), &toml::Value::String(unix).to_string())
+        };
+        assert_eq!(unix_config(&linux), FIRST_CONFIG, "on Linux, the same text");
         assert!(FIRST_CONFIG.contains("listen = \"127.0.0.1:8080\""));
         assert!(FIRST_CONFIG.contains(STATE_IN_FIRST_CONFIG));
         let mac = Layout::new(&description, &system(Os::MacOs, Manager::Launchd), None);
-        assert!(first_config(&mac)
+        assert!(unix_config(&mac)
             .contains("path = \"/Library/Application Support/paapeos/data/state.redb\""));
         let windows = Layout::new(
             &description,
@@ -226,7 +230,7 @@ mod tests {
                 "{manager:?}"
             );
             let config = layout.config.as_deref().unwrap().to_string_lossy();
-            assert!(unit.contains(&*config), "{manager:?}");
+            assert!(unit.contains(&config.replace('\\', "/")), "{manager:?}");
             if let Some(account) = &layout.account {
                 assert!(unit.contains(account.as_str()), "{manager:?}");
             }

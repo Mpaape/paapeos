@@ -200,14 +200,14 @@ fn channel(
     );
     if let Some(tls) = auth {
         raw.push_str(&format!(
-            "username = \"lab\"\npassword_file = \"{}\"\n",
-            tls.dir.join("password").display()
+            "username = \"lab\"\npassword_file = {}\n",
+            toml::Value::String(tls.dir.join("password").to_string_lossy().into_owned())
         ));
     }
     if let Some(tls) = ca {
         raw.push_str(&format!(
-            "ca_file = \"{}\"\n",
-            tls.dir.join("ca.pem").display()
+            "ca_file = {}\n",
+            toml::Value::String(tls.dir.join("ca.pem").to_string_lossy().into_owned())
         ));
     }
     let options: SmtpOptions = toml::from_str(&raw).unwrap();
@@ -496,10 +496,10 @@ fn options_are_checked() {
         let options: SmtpOptions = toml::from_str(raw).unwrap();
         SmtpChannel::new("mail", options, &http)
     };
-    let password = tls.dir.join("password").display().to_string();
+    let password = toml::Value::String(tls.dir.join("password").to_string_lossy().into_owned());
     assert!(build("host = \"mail.example.com\"\nfrom = \"lab@example.com\"").is_ok());
     let plain_with_password = format!(
-        "host = \"mail.example.com\"\ntls = \"none\"\nfrom = \"lab@example.com\"\nusername = \"u\"\npassword_file = \"{password}\""
+        "host = \"mail.example.com\"\ntls = \"none\"\nfrom = \"lab@example.com\"\nusername = \"u\"\npassword_file = {password}"
     );
     assert!(build(&plain_with_password)
         .unwrap_err()
@@ -517,7 +517,7 @@ fn options_are_checked() {
     assert_eq!(channel.target(), "smtp mail.example.com:587 (starttls)");
     assert!(!format!("{channel:?}").contains("hunter2"));
     let with = build(&format!(
-        "host = \"mail.example.com\"\ntls = \"implicit\"\nfrom = \"lab@example.com\"\nusername = \"u\"\npassword_file = \"{password}\""
+        "host = \"mail.example.com\"\ntls = \"implicit\"\nfrom = \"lab@example.com\"\nusername = \"u\"\npassword_file = {password}"
     ))
     .unwrap();
     assert!(!format!("{with:?}").contains("hunter2"));
