@@ -1477,7 +1477,10 @@ fn core_catalog() -> Vec<Route> {
             "The caller's notifications, newest first, and how many are unread (unread, limit)",
             || get(apps::notifications),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        // Each person reads only their own: a member is told there
+        // of a device let in as them (ADR 43).
+        .for_members(),
         route(
             "POST",
             "/api/v1/notifications/read",
@@ -1485,7 +1488,10 @@ fn core_catalog() -> Vec<Route> {
             "Mark one of the caller's notifications read (id), or all of them",
             || post(apps::mark_read),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        // Each person reads only their own: a member is told there
+        // of a device let in as them (ADR 43).
+        .for_members(),
         route(
             "GET",
             "/api/v1/notifications/subscriptions",

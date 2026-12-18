@@ -1977,21 +1977,50 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
         "{}",
         page.body
     );
-    // A member's device needs no token typed again, and the role asked in
-    // the form is not what it gets: the person's is.
+    // Even a member's device needs the approver's own proof: a copy of the
+    // cookie alone lets nothing in as someone else.
+    let without = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "member",
+        "&person=ana",
+    )
+    .await;
+    assert_eq!(without.status, StatusCode::FORBIDDEN, "{}", without.body);
+    // With it, the role asked in the form is not what it gets: the
+    // person's is.
     let approved = decide_with(
         &server,
         &phone,
         &user_code,
         "approve",
         "operator",
-        "&person=ana",
+        &format!("&person=ana&token={OPERATOR}"),
     )
     .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
     let credential = poll(&server, &device_code).await.json();
     assert_eq!(credential["name"], "ana");
     assert_eq!(credential["role"], "member");
+    let ana = format!("Bearer {}", credential["access_token"].as_str().unwrap());
+    let whoami = call(
+        &server,
+        "GET",
+        "/api/v1/whoami",
+        &[("authorization", &ana)],
+        "",
+    )
+    .await;
+    assert_eq!(whoami.status, StatusCode::OK, "{}", whoami.body);
+    // Every refusal and the admission are in the audit log, with who let
+    // what in for whom.
+    let audit = store.recent(50).await.unwrap();
+    assert!(audit.iter().any(|e| e.action == "device.admit"
+        && e.actor == "phone"
+        && e.target.contains("for ana as member")
+        && e.target.contains("ana-phone")));
     // An operator's device needs the token typed again.
     let code = ask_for_a_code(&server, "bea-phone").await;
     let user_code = code["user_code"].as_str().unwrap().to_string();
@@ -2025,6 +2054,32 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
     let user_code = code["user_code"].as_str().unwrap().to_string();
     let refused = decide_with(&server, &tv, &user_code, "approve", "viewer", "&person=ana").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    // Her device does not fall when the operator who let it in signs out.
+    let sessions = call(&server, "GET", "/sessions", &[("cookie", &phone)], "").await;
+    let csrf = csrf_in(&sessions.body);
+    let out = call(
+        &server,
+        "POST",
+        "/logout",
+        &[("cookie", &phone), FORM],
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert!(
+        out.status.is_redirection() || out.status.is_success(),
+        "{}",
+        out.body
+    );
+    let whoami = call(
+        &server,
+        "GET",
+        "/api/v1/whoami",
+        &[("authorization", &ana)],
+        "",
+    )
+    .await;
+    assert_eq!(whoami.status, StatusCode::OK, "{}", whoami.body);
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
     // Nor is a name outside the roster let in.
     let refused = decide_with(
         &server,

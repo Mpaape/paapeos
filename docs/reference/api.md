@@ -43,6 +43,7 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
+`GET /api/v1/notifications`, `POST /api/v1/notifications/read`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
 audience is `member`. The household's routes are open to members too

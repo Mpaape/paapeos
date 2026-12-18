@@ -244,6 +244,19 @@ pub enum Decision {
     Deny,
 }
 
+/// A device let in for a person (ADR 43): what the person is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Admitted {
+    /// Whom it signs in as.
+    pub person: String,
+    /// Who let it in.
+    pub by: String,
+    /// What it is: browser or program, its rough name and address.
+    pub device: String,
+    /// The approver's device, by its rough name.
+    pub from: String,
+}
+
 /// What an approved device collects, to open its session with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
@@ -909,8 +922,12 @@ impl DeviceLogins {
     /// person's role, for `by`, an operator (ADR 43). The grant's origin is
     /// the person's place in the roster
     /// ([`paapeos_core::roster::person_origin`]), not `by`'s credential:
-    /// the device lasts while the person is in the roster with that role.
-    /// A program let in this way acts as the person themselves.
+    /// the device lasts while the person is in the roster with that role,
+    /// and not while `by`'s session does (a device let in for someone else
+    /// does not fall when its approver signs out). A program let in this
+    /// way acts as the person themselves. Whoever lets it in holds it and,
+    /// for a moment, acts as the person: the front end asks for `by`'s own
+    /// proof first, and the person is told ([`Admitted`]).
     ///
     /// Not to be confused with [`DeviceLogins::invite`], the single-use
     /// invitation of ADR 40, which an operator makes for themselves; this
@@ -923,7 +940,7 @@ impl DeviceLogins {
     /// role is above `by`'s or not a person's; [`DeviceError::NotFound`] for
     /// no such request; [`DeviceError::TooMany`] past the lookups allowed;
     /// [`DeviceError::NotAudited`] when it cannot be recorded, in which
-    /// case nothing changes.
+    /// case nothing changes. Every refusal is recorded too.
     pub async fn admit(
         &self,
         by: &Approver,
@@ -931,7 +948,7 @@ impl DeviceLogins {
         person: &Principal,
         remember: bool,
         now: u64,
-    ) -> Result<(), DeviceError> {
+    ) -> Result<Admitted, DeviceError> {
         if !by.principal.role.may_act() {
             return Err(DeviceError::NotAllowed(
                 "only an operator lets a device in for someone else".to_string(),
@@ -951,12 +968,13 @@ impl DeviceLogins {
         let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
         let remember = remember && pending.kind == SessionKind::Browser;
+        let device = pending.describe();
         let target = format!(
-            "{} for {} as {}{}",
-            pending.describe(),
+            "{device} for {} as {}{}, from {}",
             person.name,
             person.role.slug(),
-            if remember { ", remembered" } else { "" }
+            if remember { ", remembered" } else { "" },
+            by.device
         );
         let state = State::Approved(Box::new(Grant {
             principal: person.clone(),
@@ -964,8 +982,9 @@ impl DeviceLogins {
             origin_role: person.role,
             kind: pending.kind,
             device: pending.device.clone(),
-            approved_from: by.device.clone(),
-            approved_by: by.session.clone(),
+            // Shown in the person's own list of devices: who let it in.
+            approved_from: format!("{}, {}", by.principal.name, by.device),
+            approved_by: None,
             remember,
         }));
         let decided = event(
@@ -981,7 +1000,12 @@ impl DeviceLogins {
         )
         .await?;
         pending.state = state;
-        Ok(())
+        Ok(Admitted {
+            person: person.name.clone(),
+            by: by.principal.name.clone(),
+            device,
+            from: by.device.clone(),
+        })
     }
 
     /// What the request `id` holds for a device presenting the secret
@@ -2099,10 +2123,15 @@ mod tests {
                 .await,
             Err(DeviceError::NotFound)
         );
-        lab.logins
+        let admitted = lab
+            .logins
             .admit(&approver(Role::Operator), "bcdf ghjk", &ana, true, 2)
             .await
             .unwrap();
+        // What the person is told: who let in what.
+        assert_eq!(admitted.person, "ana");
+        assert_eq!(admitted.by, "phone");
+        assert!(admitted.device.contains("browser"), "{admitted:?}");
         let Poll::Approved(grant) = lab
             .logins
             .poll("r", &digest(1), SessionKind::Browser, 10)
@@ -2115,6 +2144,10 @@ mod tests {
         assert_eq!(grant.origin, "person:ana");
         assert_eq!(grant.origin_role, Role::Member);
         assert!(grant.remember);
+        // It does not end with the approver's session, and its own list
+        // of devices names who let it in.
+        assert_eq!(grant.approved_by, None);
+        assert!(grant.approved_from.starts_with("phone, "), "{grant:?}");
         let audited = actions(&lab.audit).await;
         assert!(audited
             .iter()

@@ -24,7 +24,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::device_login::Redeemer;
-use paapeos_app::device_login::{Decision, DeviceError};
+use paapeos_app::device_login::{Admitted, Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Role};
 use paapeos_core::session::{
@@ -406,10 +406,17 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
     };
     let decided = match form.person.as_deref().map(str::trim) {
         Some(person) if !person.is_empty() => {
-            state
+            match state
                 .auth
                 .admit_with_token(&token, &from, person, &form.code, form.remember)
                 .await
+            {
+                Ok(admitted) => {
+                    tell_the_person(&state, &admitted).await;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
         }
         _ => {
             state
@@ -874,8 +881,11 @@ pub(crate) async fn decide(
             },
         )
         .await;
+    if let Ok(Some(admitted)) = &decided {
+        tell_the_person(&state, admitted).await;
+    }
     let (status, view) = match decided {
-        Ok(()) => (
+        Ok(_) => (
             StatusCode::OK,
             ApproveView::Done {
                 approved: matches!(decision, Decision::Approve { .. }),
@@ -972,5 +982,38 @@ mod tests {
             complete,
             "https://paapeos.example.org/device?code=BCDF-GHJK"
         );
+    }
+}
+
+/// Tells a person, in their notification centre, that a device was let in
+/// as them (ADR 43): what it is, who let it in, from where and when, and
+/// where to end it. Nothing is sent when communications are not on; the
+/// audit log has it all the same.
+async fn tell_the_person(state: &Shared, admitted: &Admitted) {
+    use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
+    let Some(comms) = state.service.comms() else {
+        return;
+    };
+    let lang = state.server.default_lang;
+    let fill = |key: &str| {
+        state
+            .i18n
+            .t(lang, key)
+            .replace("{by}", &admitted.by)
+            .replace("{device}", &admitted.device)
+            .replace("{from}", &admitted.from)
+            .replace("{when}", &time::rfc3339(time::now_unix()))
+    };
+    let message = Message {
+        kind: MessageKind::Transactional,
+        priority: Priority::High,
+        recipient: Recipient::User(admitted.person.clone()),
+        subject: fill("device.admitted_subject").chars().take(150).collect(),
+        text: fill("device.admitted_text").chars().take(4000).collect(),
+        html: None,
+        dedup_key: None,
+    };
+    if let Err(error) = comms.publish("devices", message).await {
+        eprintln!("paapeos-web: a person could not be told of a device let in as them: {error}");
     }
 }

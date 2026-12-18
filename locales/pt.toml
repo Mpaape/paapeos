@@ -733,6 +733,8 @@
 "device.role" = "Papel concedido"
 "device.role_hint" = "No máximo o seu próprio papel. Um leitor lê; um operador lê e age."
 "device.for_person" = "Este dispositivo entra para {person}, com o papel dessa pessoa: entra como ela, não como você."
+"device.admitted_subject" = "Um dispositivo entrou como você"
+"device.admitted_text" = "{by} deixou um dispositivo entrar como você: {device}, de {from}, em {when}. Se você não pediu, encerre-o em Sessões (/sessions) e avise um operador."
 "device.confirm_token" = "Seu token de API, para conceder operador"
 "device.confirm_token_hint" = "Digite o token com que você entrou neste dispositivo. Ele é necessário para conceder operador: uma cópia do cookie deste navegador não basta. Se você entrou com um provedor de identidade, entre com ele de novo: nos cinco minutos seguintes nenhum token é pedido."
 "device.remember" = "Lembrar aquele dispositivo"

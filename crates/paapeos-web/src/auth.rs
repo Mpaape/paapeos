@@ -37,8 +37,8 @@
 
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
-    self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, NewInvitation, Poll,
-    Redeemer, Waiting,
+    self, Admitted, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, NewInvitation,
+    Poll, Redeemer, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
@@ -1493,7 +1493,7 @@ impl Auth {
         decision: Decision,
         confirm: &str,
         named: Named<'_>,
-    ) -> Result<(), DeviceLoginError> {
+    ) -> Result<Option<Admitted>, DeviceLoginError> {
         let Named {
             program: name,
             person,
@@ -1552,16 +1552,19 @@ impl Auth {
                         .sso
                         .as_ref()
                         .is_some_and(|sso| sso.fresh(&record.origin, now)));
-            if role.may_act() && !confirmed {
+            // Letting a device in as someone else asks for it whatever
+            // their role (ADR 43): whoever approves holds that device.
+            if (role.may_act() || person.is_some()) && !confirmed {
                 // Counted as a lookup, so the token cannot be guessed here.
                 devices
                     .lookup(principal, code, time::now_unix())
                     .await
                     .map_err(DeviceLoginError::Refused)?;
-                let why = if record.origin.starts_with(SSO_ORIGIN) {
-                    "to grant a role that may act, sign in again with the identity provider, which asks for the password again, then approve within five minutes"
-                } else {
-                    "to grant a role that may act, type the token this device signed in with"
+                let why = match (record.origin.starts_with(SSO_ORIGIN), person.is_some()) {
+                    (true, false) => "to grant a role that may act, sign in again with the identity provider, which asks for the password again, then approve within five minutes",
+                    (false, false) => "to grant a role that may act, type the token this device signed in with",
+                    (true, true) => "to let a device in for someone else, sign in again with the identity provider, which asks for the password again, then approve within five minutes",
+                    (false, true) => "to let a device in for someone else, type the token this device signed in with",
                 };
                 return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
                     why.to_string(),
@@ -1579,11 +1582,13 @@ impl Auth {
             return devices
                 .admit(&approver, code, &person, remember, time::now_unix())
                 .await
+                .map(Some)
                 .map_err(DeviceLoginError::Refused);
         }
         devices
             .decide_named(&approver, code, decision, name, time::now_unix())
             .await
+            .map(|()| None)
             .map_err(DeviceLoginError::Refused)
     }
 
@@ -1600,7 +1605,7 @@ impl Auth {
         name: &str,
         code: &str,
         remember: bool,
-    ) -> Result<(), DeviceLoginError> {
+    ) -> Result<Admitted, DeviceLoginError> {
         let approver = self.token_approver(bearer, from)?;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         if self.sessions.is_none() {

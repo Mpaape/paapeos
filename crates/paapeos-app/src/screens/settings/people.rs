@@ -246,11 +246,16 @@ pub fn person(
         rows: devices
             .iter()
             .map(|session| {
-                let device = if session.remember {
+                let mut device = if session.remember {
                     format!("{} · {}", session.device, tx.t("settings.remembered"))
                 } else {
                     session.device.clone()
                 };
+                // Who let it in, when someone did (ADR 43).
+                if let Some(from) = session.approved_from.as_deref().filter(|f| !f.is_empty()) {
+                    device.push_str(" · ");
+                    device.push_str(&tx.t("sessions.approved_from").replace("{device}", from));
+                }
                 let mut row = vec![
                     Cell::text(device),
                     Cell::text(role_text(tx, session.principal.role)),

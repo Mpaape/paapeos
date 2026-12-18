@@ -105,7 +105,7 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         )
     };
     let extra = format!(
-        "[[services]]\nid = \"ana-files\"\nadapter = \"folder\"\n[services.options]\npath = {path}\nreaders = [\"viewer\"]\n\n{files}{games}",
+        "[comms]\nenabled = true\n[comms.channels.inbox]\nadapter = \"centre\"\n[[comms.routes]]\nkinds = [\"transactional\"]\nchannels = [\"inbox\"]\n\n[[services]]\nid = \"ana-files\"\nadapter = \"folder\"\n[services.options]\npath = {path}\nreaders = [\"viewer\"]\n\n{files}{games}",
         path = toml_string(&ana_folder.display().to_string()),
         files = section("files", 17, ""),
         games = section("games", 15, "[sections.readers]\npeople = []"),
@@ -162,6 +162,17 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         assert_eq!(credential["name"], "ana");
         assert_eq!(credential["role"], "member");
         let ana = credential["access_token"].as_str().unwrap().to_string();
+        // She is told, in her own notification centre.
+        let told = support::eventually("ana is told", std::time::Duration::from_secs(10), || {
+            let lab = &lab;
+            let ana = ana.clone();
+            async move {
+                let (_, notes) = get_as(lab, "api/v1/notifications", &ana).await;
+                notes.contains("let a device in as you").then_some(notes)
+            }
+        })
+        .await;
+        assert!(told.contains("operator"), "{told}");
         // Letting a device in for someone is no action of the catalog: it
         // needs the approver's own proof, which an action cannot ask for.
         let (_, code) = ask_to_sign_in(&lab).await;
@@ -199,7 +210,10 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         assert!(sections.contains("\"games\""), "{sections}");
         let (_, files) = get_as(&lab, "api/v1/files", &ana).await;
         assert!(files.contains("ana-files"), "{files}");
-        // Her folder is hers: the operator does not read it.
+        // The operator's own token does not list her folder. Whoever lets a
+        // device in for her holds it, and for that moment acts as her: the
+        // defence is their proof, telling her and the audit log (ADR 43),
+        // not that it cannot be done.
         let (_, theirs) = get_as(&lab, "api/v1/files", support::OPERATOR_TOKEN).await;
         assert!(!theirs.contains("ana-files"), "{theirs}");
 
