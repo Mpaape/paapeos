@@ -194,7 +194,8 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
 
 /// Where a service's window may go: it stays on its own origin; anything
 /// else is decided as a link of the shell is, except that the shell's own
-/// pages open in the browser, never inside a service's window.
+/// pages open in the browser, never inside a service's window, and an
+/// address that cannot be read is refused.
 #[must_use]
 pub fn decide_in_app(
     app: &DeclaredApp,
@@ -203,7 +204,10 @@ pub fn decide_in_app(
     local: &Url,
     declared: &Declared,
 ) -> Option<Destination> {
-    let url = Url::parse(address.trim()).ok()?;
+    let Ok(url) = Url::parse(address.trim()) else {
+        // What cannot be read cannot be checked: it goes nowhere.
+        return Some(Destination::Refused);
+    };
     if app.same_origin(&url) {
         return None;
     }

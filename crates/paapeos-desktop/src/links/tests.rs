@@ -298,3 +298,19 @@ fn logos_are_looked_for_under_safe_names() {
         .unwrap();
     assert_eq!(media.logo_names, vec!["mediaserver".to_string()]);
 }
+
+#[test]
+fn a_service_window_refuses_an_address_it_cannot_read() {
+    let (server, local, declared) = lab();
+    let grafana = declared
+        .find(&url("https://grafana.homelab.example/"))
+        .unwrap()
+        .clone();
+    for odd in ["", "not an address", "https://", "http://[::1"] {
+        assert_eq!(
+            decide_in_app(&grafana, odd, &server, &local, &declared),
+            Some(Destination::Refused),
+            "{odd:?}"
+        );
+    }
+}
