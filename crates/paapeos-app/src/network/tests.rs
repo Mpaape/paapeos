@@ -293,12 +293,16 @@ const SECRET: &str = "PRIVATE-KEY-NEVER-KEPT";
 #[derive(Default)]
 struct Mesh {
     calls: Mutex<Vec<String>>,
+    read_only: bool,
 }
 
 #[async_trait]
 impl AccessPath for Mesh {
     fn kind(&self) -> paapeos_core::network::AccessKind {
         paapeos_core::network::AccessKind::Mesh
+    }
+    fn read_only(&self) -> bool {
+        self.read_only
     }
     async fn peers(&self) -> ProviderResult<Vec<paapeos_core::network::Peer>> {
         Ok(Vec::new())
@@ -326,7 +330,11 @@ impl AccessPath for Mesh {
 }
 
 fn with_mesh(remote_access: bool) -> (Service, Arc<Mesh>, Arc<MemoryStore>) {
-    let mesh = Arc::new(Mesh::default());
+    with_a_mesh(remote_access, Mesh::default())
+}
+
+fn with_a_mesh(remote_access: bool, mesh: Mesh) -> (Service, Arc<Mesh>, Arc<MemoryStore>) {
+    let mesh = Arc::new(mesh);
     let store = Arc::new(MemoryStore::default());
     let providers = Providers {
         access: vec![Source::new(
@@ -404,5 +412,40 @@ async fn an_enrolment_is_given_once_and_its_secret_is_never_kept() {
     assert!(
         !probe.ready().unwrap().works,
         "a private address cannot work from outside"
+    );
+}
+
+#[tokio::test]
+async fn a_way_in_paapeos_only_reads_is_never_asked_to_enrol_or_revoke() {
+    let (service, mesh, _) = with_a_mesh(
+        true,
+        Mesh {
+            read_only: true,
+            ..Mesh::default()
+        },
+    );
+    let operator = who(Role::Operator);
+    let enrolled = service
+        .network_act(&operator, enrol("phone"))
+        .await
+        .unwrap();
+    assert!(
+        matches!(enrolled.event.outcome, AuditOutcome::Refused(ref why) if why.contains("only reads"))
+    );
+    let revoke = ActionRequest {
+        action: NetworkAction::RevokePeer {
+            source: "vpn".into(),
+            peer: "12".into(),
+        },
+        confirm: true,
+    };
+    let revoked = service.network_act(&operator, revoke).await.unwrap();
+    assert!(matches!(revoked.event.outcome, AuditOutcome::Refused(_)));
+    assert!(mesh.calls.lock().unwrap().is_empty(), "nothing was asked");
+    let view = &service.network().await.access[0];
+    assert!(view.read_only);
+    assert!(
+        !view.keys.is_configured(),
+        "a way in without keys of its own says so"
     );
 }

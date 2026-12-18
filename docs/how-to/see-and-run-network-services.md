@@ -37,6 +37,19 @@ url = "https://192.0.2.1"
 token_file = "/etc/paapeos/opnsense-apikey.txt"
 ```
 
+A tailnet of Tailscale's own service is read, never changed: who is in and
+online, the subnets and exit nodes each device offers and whether they are
+approved, when each device's key ends, and the tailnet's own keys. It needs
+no `url`; give it a read-only API access token, or an OAuth client's secret
+with its id:
+
+```toml
+[[services]]
+id = "tailnet"
+adapter = "tailscale"
+token_file = "/etc/paapeos/tailscale-api-token"
+```
+
 `paaped --check` refuses an entry with a missing option or token. Every
 adapter's calls and the product version it was written for are in
 [the adapters reference](../reference/adapters.md).
@@ -58,7 +71,8 @@ and counts towards the limit of actions a minute that restarts share.
 ## 3. Let a device in (off by default)
 
 A new device can reach the lab from anywhere, so letting one in is refused
-until you allow it:
+until you allow it (a Tailscale tailnet is read only: let devices in from
+Tailscale itself):
 
 ```toml
 [network]
