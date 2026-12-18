@@ -345,4 +345,28 @@ mod tests {
         );
         std::fs::remove_dir_all(dir).ok();
     }
+
+    #[tokio::test]
+    async fn failures_are_typed() {
+        let routes = || {
+            vec![
+                (
+                    "GET /v1/feeds/counters",
+                    crate::fake::Reply::fixture("miniflux", "counters.json"),
+                ),
+                (
+                    "GET /v1/feeds",
+                    crate::fake::Reply::fixture("miniflux", "feeds.json"),
+                ),
+                (
+                    "GET /v1/entries",
+                    crate::fake::Reply::fixture("miniflux", "entries.json"),
+                ),
+            ]
+        };
+        crate::fake::check_failures(routes, 1, ANSWER_MAX, |client, url, key| async move {
+            Miniflux::new(client, &url, None, key).news().await
+        })
+        .await;
+    }
 }

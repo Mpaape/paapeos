@@ -290,7 +290,8 @@ pub struct ServiceStatus {
     /// The service.
     #[serde(flatten)]
     pub service: ServiceInfo,
-    /// Whether it answered its health address; `unknown` without one.
+    /// Whether it answered its health address, or, for a source of files,
+    /// whether its root lists; `unknown` without either.
     pub health: Health,
 }
 

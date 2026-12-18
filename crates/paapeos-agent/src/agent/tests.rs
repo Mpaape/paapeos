@@ -22,7 +22,7 @@ use paapeos_core::pool::{
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const CREDENTIAL: &str = "pe_machine_credential-for-tests-0001";
 
@@ -60,6 +60,12 @@ struct Script {
     cancel: Mutex<Vec<AttemptRef>>,
     /// Refuse the next heartbeat as coming from an older incarnation.
     old_incarnation: Mutex<bool>,
+    /// Answer that refusal only after the lease ran out, and hold every
+    /// output sent meanwhile until the agent has had it for a moment: what
+    /// the lease ended reaches its report only after the session is over.
+    late_refusal: Mutex<bool>,
+    /// Whether that refusal was answered.
+    refused: AtomicBool,
     /// Refuse reports (and logs) as not current.
     not_current: Mutex<bool>,
     /// Refuse sessions: the credential was revoked.
@@ -180,9 +186,13 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         incarnation: body.incarnation,
         held: body.held.clone(),
     });
-    if body.incarnation != fake.incarnation.load(Ordering::SeqCst)
-        || std::mem::take(&mut *fake.old_incarnation.lock().unwrap())
-    {
+    let old = std::mem::take(&mut *fake.old_incarnation.lock().unwrap());
+    if old && *fake.late_refusal.lock().unwrap() {
+        // Longer than the lease: what it held is fenced meanwhile.
+        tokio::time::sleep(Duration::from_secs(2 * timing().lease_seconds)).await;
+        fake.refused.store(true, Ordering::SeqCst);
+    }
+    if old || body.incarnation != fake.incarnation.load(Ordering::SeqCst) {
         return refuse(PoolRefusalKind::OldIncarnation);
     }
     let fence = std::mem::take(&mut *fake.fence.lock().unwrap());
@@ -240,6 +250,16 @@ async fn logs(Axum(fake): Axum<Fake>, Json(body): Json<LogsRequest>) -> Response
         return unreachable();
     }
     body.validate().unwrap();
+    if *fake.late_refusal.lock().unwrap() && !fake.refused.load(Ordering::SeqCst) {
+        for _ in 0..200 {
+            if fake.refused.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // The agent has read the refusal by now.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
     if *fake.not_current.lock().unwrap() {
         return refuse(PoolRefusalKind::NotCurrent);
     }
@@ -947,6 +967,36 @@ async fn an_old_incarnation_kills_what_it_held_and_opens_a_new_session() {
         .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(fake.reports().is_empty(), "reported from an old session");
+    running.stop().await.unwrap();
+}
+
+/// An attempt whose lease ran out while the server took its time to say
+/// the session was replaced is not reported once the agent knows it: a
+/// later session cannot report for this one (issue 62).
+#[cfg(unix)]
+#[tokio::test]
+async fn what_ended_as_the_session_was_replaced_is_not_reported_from_it() {
+    let fake = Fake::default();
+    let running = Running::start(fake.clone()).await;
+    let marker = running.marker("tree");
+    fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
+    let pids = tree_pids(&marker).await;
+    *fake.late_refusal.lock().unwrap() = true;
+    *fake.old_incarnation.lock().unwrap() = true;
+    for pid in &pids {
+        eventually_dead(pid).await;
+    }
+    running
+        .until(20, "a second session", |fake| {
+            fake.events().contains(&Event::Session(2))
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        fake.reports().is_empty(),
+        "reported from an old session: {:?}",
+        fake.events()
+    );
     running.stop().await.unwrap();
 }
 

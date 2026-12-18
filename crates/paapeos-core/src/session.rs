@@ -392,6 +392,24 @@ pub struct DeviceAuthorization {
     pub qr_svg: Option<String>,
 }
 
+/// A single-use sign-in URL. Display privately and never log it.
+#[derive(Serialize, Deserialize)]
+pub struct DeviceInvitation {
+    /// The full link, including the secret ticket.
+    pub url: String,
+    /// Seconds until the grant expires.
+    pub expires_in: u64,
+}
+
+impl std::fmt::Debug for DeviceInvitation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceInvitation")
+            .field("url", &"<redacted>")
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
+}
+
 /// What an approved device collects: a credential of its own, sent as a
 /// bearer token like an API token, and revocable like any session.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

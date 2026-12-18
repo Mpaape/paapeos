@@ -103,6 +103,10 @@ impl paapeos_core::ports::WorkloadDiagnostics for Doctor {
 }
 
 async fn serve() -> String {
+    serve_with_sessions(false).await
+}
+
+async fn serve_with_sessions(persistent: bool) -> String {
     let raw = format!(
         "mode = \"token\"\n\
          [[tokens]]\nname = \"laptop\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -117,7 +121,7 @@ async fn serve() -> String {
         diagnostics: vec![Sourced::new("cluster", Arc::new(Doctor))],
         ..Providers::default()
     };
-    // Sessions in memory, as a server without `[state] path` keeps them;
+    // A memory store with the requested session policy and
     // the audit log stamped as the server stamps it.
     let store = Arc::new(MemoryStore::default());
     let audit = paapeos_app::audit::stamped(store.clone());
@@ -134,7 +138,7 @@ async fn serve() -> String {
         server: ServerSettings::default(),
         auth: Auth::from_settings(&settings)
             .unwrap()
-            .with_sessions(store.clone(), audit.clone(), false)
+            .with_sessions(store.clone(), audit.clone(), persistent)
             .with_credentials(store, audit),
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
@@ -144,6 +148,80 @@ async fn serve() -> String {
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{address}")
+}
+
+#[tokio::test]
+async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
+    use paapeos_client::{Client, ClientConfig};
+    let url = serve_with_sessions(true).await;
+    let config = scratch("enrolment").join("config.toml");
+    let client = Client::new(ClientConfig::new(&url).unwrap()).unwrap();
+    let code = client.device_code("Terminal").await.unwrap();
+    let reply = run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "devices",
+            "approve",
+            &code.user_code,
+            "--json",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply).unwrap()["approved"],
+        true
+    );
+
+    let mut args = vec![
+        "--url",
+        url.as_str(),
+        "--token",
+        OPERATOR,
+        "devices",
+        "invite",
+        "--name",
+        "Pocket",
+        "--role",
+        "viewer",
+    ];
+    let shown = run(&args, &config).await.unwrap();
+    assert!(shown.contains('█') && shown.contains("/device/enrol?ticket="));
+    args.push("--json");
+    let raw = run(&args, &config).await.unwrap();
+    let link: paapeos_core::session::DeviceInvitation = serde_json::from_str(&raw).unwrap();
+    assert!(link.url.starts_with(&url));
+    let ticket = link.url.split_once("?ticket=").unwrap().1;
+    assert!(!format!("{link:?}").contains(ticket));
+    let credential = client.enrol_device(ticket).await.unwrap();
+    assert_eq!(credential.role, paapeos_core::model::Role::Viewer);
+    assert!(client.enrol_device(ticket).await.is_err());
+    let listing = run(
+        &["--url", &url, "--token", OPERATOR, "devices", "--json"],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(listing.contains(&credential.session));
+    assert!(!listing.contains(ticket));
+    run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "sessions",
+            "revoke",
+            &credential.session,
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
 }
 
 fn scratch(name: &str) -> PathBuf {

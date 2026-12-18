@@ -221,14 +221,14 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/sessions",
-        "sessions list",
-        Tui::Gap("a list to act on once; paapeos sessions"),
+        "devices list",
+        Tui::Gap("a list to act on once; paapeos devices"),
     ),
     entry(
         "POST",
         "/sessions/revoke",
-        "sessions revoke",
-        Tui::Gap("a list to act on once; paapeos sessions"),
+        "devices revoke",
+        Tui::Gap("a list to act on once; paapeos devices"),
     ),
     entry(
         "GET",
@@ -277,6 +277,12 @@ pub const ROUTES: &[Entry] = &[
         "/login/device",
         "login",
         Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "GET",
+        "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
     ),
     entry(
         "GET",
@@ -337,6 +343,24 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",
+        "/api/v1/device/invite",
+        "devices invite",
+        Tui::Gap("show a single-use link and QR code on the terminal"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/enrol",
+        "--",
+        Tui::Gap("native clients exchange the ticket directly"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/approve",
+        "devices approve",
+        Tui::Gap("approve a waiting device once with paapeos devices approve"),
+    ),
+    entry(
+        "POST",
         "/api/v1/device/code",
         "login",
         Tui::Gap("paapeos login shows the code and waits"),
@@ -357,14 +381,14 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/api/v1/sessions",
-        "sessions list",
-        Tui::Gap("a list to act on once; paapeos sessions"),
+        "devices list",
+        Tui::Gap("a list to act on once; paapeos devices"),
     ),
     entry(
         "DELETE",
         "/api/v1/sessions/{id}",
-        "sessions revoke",
-        Tui::Gap("a list to act on once; paapeos sessions"),
+        "devices revoke",
+        Tui::Gap("a list to act on once; paapeos devices"),
     ),
     entry(
         "GET",

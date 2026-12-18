@@ -303,7 +303,8 @@ pub struct ServiceEntry {
     /// Where it runs, in your own words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
-    /// When set, the service is also listed among the apps, in this category.
+    /// When set, the service is also listed among the apps, in this
+    /// category, if its `url` is a page to open (`http://` or `https://`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     /// Path asked to learn whether the service answers. Defaults to `url` itself.
@@ -609,6 +610,43 @@ impl Config {
         let table: toml::Table =
             toml::from_str(raw).map_err(|error| ConfigError::Parse(error.to_string()))?;
         Config::from_table(table)
+    }
+
+    /// The apps to list: `[[apps]]`, plus every service that asked to be
+    /// listed among them with `category` and has a page to open, an
+    /// `http://` or `https://` address. A source of files (`smb://`, a
+    /// folder) is no app: it is shown by its section, never probed as one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::config::Config;
+    ///
+    /// let config = Config::from_toml(
+    ///     "[[services]]\nid = \"wiki\"\nadapter = \"forgejo\"\nurl = \"http://192.0.2.7\"\ncategory = \"docs\"\n",
+    /// )?;
+    /// assert_eq!(config.declared_apps()[0].category, "docs");
+    ///
+    /// let share = Config::from_toml(
+    ///     "[[services]]\nid = \"family\"\nadapter = \"smb\"\nurl = \"smb://192.0.2.40/family\"\ncategory = \"files\"\n",
+    /// )?;
+    /// assert!(share.declared_apps().is_empty(), "a share is no page to open");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn declared_apps(&self) -> Vec<AppEntry> {
+        let mut apps = self.apps.clone();
+        for service in &self.services {
+            let page = service.url.as_ref().filter(|url| is_http_url(url));
+            if let (Some(category), Some(url)) = (&service.category, page) {
+                apps.push(AppEntry {
+                    name: service.display_name().to_string(),
+                    url: url.clone(),
+                    category: category.clone(),
+                });
+            }
+        }
+        apps
     }
 
     /// Reads and checks an already parsed table, from which the composition
