@@ -59,7 +59,18 @@ impl InstallSettings {
                 .strip_prefix("https://")
                 .or_else(|| releases.strip_prefix("http://"))
                 .unwrap_or_default();
-            if rest.is_empty() || rest.contains(['?', '#', ' ', '\'', '"', '`', '$', '\\']) {
+            // The address is written into the public scripts: a user name
+            // and password in it would be served to anyone. Checked first,
+            // and never echoed.
+            if rest.contains('@') {
+                return Err(
+                    "pool.install.releases must not carry a user name or password (user:password@): it is written into the public install scripts".into(),
+                );
+            }
+            if rest.is_empty()
+                || rest.contains(['?', '#', ' ', '\'', '"', '`', '$', '\\'])
+                || rest.chars().any(char::is_control)
+            {
                 return Err(format!(
                     "pool.install.releases must be an http:// or https:// address, such as https://mirror.example.org/paapeos (got {releases:?})"
                 ));
@@ -154,10 +165,19 @@ pub fn parse_sums(text: &str) -> Result<Vec<FileSum>, String> {
         let name_ok = !name.is_empty()
             && name
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))
+                // `~`: a pre-release's Debian and RPM packages
+                // (`paapeos_1.0.0~rc.1_amd64.deb`). Every name reaches a
+                // script only between single quotes.
+                .all(|c| c.is_ascii_alphanumeric() || "-_.+~".contains(c))
             && !name.starts_with('.');
         if !hex_ok || !name_ok {
             return Err(bad());
+        }
+        if sums.iter().any(|sum: &FileSum| sum.name == name) {
+            return Err(format!(
+                "SHA256SUMS line {} lists {name} a second time",
+                number + 1
+            ));
         }
         sums.push(FileSum {
             name: name.to_string(),
@@ -217,6 +237,10 @@ mod tests {
         assert!(with("releases = \"http://192.0.2.10/files\"").is_ok());
         assert!(with("releases = \"ftp://mirror.example.org\"").is_err());
         assert!(with("releases = \"https://a.example.org/'; rm -rf /\"").is_err());
+        let secret = with("releases = \"https://user:secret@mirror.example.org/x\"").unwrap_err();
+        assert!(secret.contains("user name or password") && !secret.contains("secret@"));
+        assert!(with("releases = \"https://mirror.example.org/a\\u0007b\"").is_err());
+        assert!(with("releases = \"https://mirror.example.org/a\\nb\"").is_err());
         assert!(with("repository = \"owner/name\"").is_ok());
         assert!(with("repository = \"owner\"").is_err());
         assert!(with("repository = \"owner/na me\"").is_err());
@@ -240,5 +264,28 @@ mod tests {
         assert!(parse_sums(&format!("{a}  name with space\n")).is_err());
         assert!(parse_sums(&format!("{}  one\n", "a".repeat(63))).is_err());
         assert!(parse_sums("").is_err());
+        assert!(
+            parse_sums(&format!("{a}  one.zip\n{}  one.zip\n", "b".repeat(64)))
+                .unwrap_err()
+                .contains("second time")
+        );
+    }
+
+    #[test]
+    fn a_pre_release_is_read() {
+        let lines: String = [
+            "paapeos-agent-1.0.0-rc.1-x86_64-unknown-linux-musl.tar.gz",
+            "paapeos-agent-1.0.0-rc.1-x86_64-pc-windows-msvc.zip",
+            "paapeos-agent_1.0.0~rc.1_amd64.deb",
+            "paapeos-agent-1.0.0~rc.1-1.x86_64.rpm",
+            "paapeos-agent-1.0.0-rc.1-x86_64.msi",
+        ]
+        .iter()
+        .map(|name| format!("{}  {name}\n", "c".repeat(64)))
+        .collect();
+        let sums = parse_sums(&lines).unwrap();
+        assert_eq!(sums.len(), 5);
+        assert_eq!(sums[3].name, "paapeos-agent-1.0.0~rc.1-1.x86_64.rpm");
+        assert!(valid_version("1.0.0-rc.1"));
     }
 }
