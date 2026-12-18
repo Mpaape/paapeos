@@ -7,8 +7,6 @@
 //!
 //! For one repository `owner/name`, under `/repos/owner/name`:
 //!
-//! - `GET` the repository itself: `html_url`, `description`,
-//!   `default_branch`;
 //! - `GET /milestones?state=open&sort=due_on&direction=asc`: `title`,
 //!   `html_url`, `state`, `due_on`, `number` (its own `open_issues` and
 //!   `closed_issues` count pull requests and issues closed as not planned,
@@ -31,9 +29,13 @@
 //!   (`total_count`, and each status's `state`).
 //!
 //! Without a token GitHub allows 60 requests an hour for one address, and
-//! a `304` counts: a reading is then kept for twenty minutes and only the
-//! three newest pull requests have their checks read. `ETag` is still
-//! sent, since with a token a `304` is free.
+//! a `304` counts. A reading then costs ten requests when each list fits
+//! one page (the repository itself is not asked for: its page is derived
+//! from the API's address), only the two newest pull requests have their
+//! checks read, and a reading is kept for twelve minutes per repository of
+//! the service, twenty at least: about fifty requests an hour however many
+//! repositories are named. `ETag` is still sent, since with a token a
+//! `304` is free.
 
 use super::fetch::{Auth, Fetch, Shape};
 use super::shapes;
@@ -77,7 +79,15 @@ const DONE_PAGES: usize = 2;
 /// Milestones whose done issues are counted, with and without a token.
 const COUNTED: (usize, usize) = (3, 1);
 /// Pull requests whose checks are read, with and without a token.
-const CHECKED: (usize, usize) = (10, 3);
+const CHECKED: (usize, usize) = (10, 2);
+/// The requests of one reading without a token, when each list fits one
+/// page: five lists, the current milestone's closed issues, and two kinds
+/// of checks for two pull requests.
+pub(crate) const ANONYMOUS_READING: u64 = 5 + 1 + 2 * CHECKED.1 as u64;
+/// The requests an hour the readings without a token are kept under, of
+/// the sixty GitHub allows an address: the rest is for lists longer than
+/// a page and for tries after a failure.
+const ANONYMOUS_AN_HOUR: u64 = 50;
 
 /// GitHub's API at one address.
 pub(crate) struct GitHub {
@@ -230,14 +240,10 @@ pub fn parse_pulls(items: &[Value]) -> Vec<(Pull, Option<String>)> {
         .collect()
 }
 
-/// Reads the items of `GET /branches`, without the default branch.
+/// Reads the items of `GET /branches`: their names.
 #[must_use]
-pub fn parse_branches(items: &[Value], default: Option<&str>) -> Vec<String> {
-    items
-        .iter()
-        .filter_map(|item| text(item, "name"))
-        .filter(|name| Some(name.as_str()) != default)
-        .collect()
+pub fn parse_branches(items: &[Value]) -> Vec<String> {
+    items.iter().filter_map(|item| text(item, "name")).collect()
 }
 
 /// Reads the items of `GET /releases`: the published ones.
@@ -339,6 +345,19 @@ pub fn parse_combined_status(body: &Value, provider: &str) -> ProviderResult<Che
 }
 
 impl GitHub {
+    /// The repository's page for people, from the API's address: asking
+    /// the host for it would cost a request of every reading. `None` for
+    /// an address that is neither GitHub's nor a GitHub Enterprise
+    /// Server's (`https://<host>/api/v3`).
+    pub(crate) fn page_of(&self, repository: &str) -> Option<String> {
+        if self.url == DEFAULT_URL {
+            return Some(format!("https://github.com/{repository}"));
+        }
+        let site = self.url.strip_suffix("/api/v3")?;
+        site.starts_with("https://")
+            .then(|| format!("{site}/{repository}"))
+    }
+
     async fn checks(&self, fetch: &Fetch, auth: &Auth, repository: &str, sha: &str) -> Checks {
         let ask = |path: &str, shape: Shape| {
             let url = address(
@@ -377,8 +396,18 @@ impl Host for GitHub {
         Auth::Bearer(token)
     }
 
-    fn fresh(&self, with_token: bool) -> Duration {
-        Duration::from_secs(if with_token { 2 * 60 } else { 20 * 60 })
+    fn fresh(&self, with_token: bool, repositories: usize) -> Duration {
+        if with_token {
+            return Duration::from_secs(2 * 60);
+        }
+        // Without a token every repository of the service shares sixty
+        // requests an hour, and a reading costs ANONYMOUS_READING of them
+        // when each list fits one page. The more repositories, the longer
+        // each reading is kept: about fifty requests an hour in all.
+        let minutes = (ANONYMOUS_READING * repositories as u64 * 60)
+            .div_ceil(ANONYMOUS_AN_HOUR)
+            .max(20);
+        Duration::from_secs(minutes * 60)
     }
 
     fn retry(&self, with_token: bool) -> Duration {
@@ -406,11 +435,6 @@ impl Host for GitHub {
                     item: fn(&mut Value)| async move {
             pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item).await
         };
-        let repo = async {
-            fetch
-                .get(at("", &[])?, auth, Shape::One(shapes::repository))
-                .await
-        };
         let releases = async {
             let mut url = at("/releases", &[])?;
             url.query_pairs_mut()
@@ -419,8 +443,7 @@ impl Host for GitHub {
         };
         // Joined, not raced: when one list fails the others still end, so no
         // request is left running on the host beyond its turn.
-        let (repo, milestones, issues, pulls, branches, releases) = futures::join!(
-            repo,
+        let (milestones, issues, pulls, branches, releases) = futures::join!(
             list(
                 // Only the open ones, the ones due first at the head: the
                 // page limit then cuts the far future, never the current
@@ -455,8 +478,8 @@ impl Host for GitHub {
             list(at("/branches", &[]), BRANCH_PAGES, "branch", shapes::branch),
             releases,
         );
-        let (repo, milestones, issues, pulls, branches, releases) =
-            (repo?, milestones?, issues?, pulls?, branches?, releases?);
+        let (milestones, issues, pulls, branches, releases) =
+            (milestones?, issues?, pulls?, branches?, releases?);
         let mut found = parse_issues(&issues.items);
         let mut decisions_cut = false;
         if !issues.complete {
@@ -531,14 +554,12 @@ impl Host for GitHub {
                 ..milestone
             })
             .collect();
-        let default = text(&repo.body, "default_branch");
         let releases = releases.body.as_array().ok_or_else(|| {
             ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no release list"))
         })?;
         Ok(ProjectRead {
             repository: repository.to_string(),
-            url: link(&repo.body, "html_url"),
-            description: text(&repo.body, "description").unwrap_or_default(),
+            url: self.page_of(repository),
             milestones: Listed {
                 items: milestone_items,
                 complete: milestones.complete,
@@ -553,7 +574,7 @@ impl Host for GitHub {
                 complete: pulls.complete,
             },
             branches: Listed {
-                items: parse_branches(&branches.items, default.as_deref()),
+                items: parse_branches(&branches.items),
                 complete: branches.complete,
             },
             releases: Listed::whole(parse_releases(releases)),

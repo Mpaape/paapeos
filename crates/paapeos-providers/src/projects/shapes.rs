@@ -26,11 +26,6 @@ fn keep_in(item: &mut Value, key: &str, keys: &[&str]) {
     }
 }
 
-/// The repository itself.
-pub(crate) fn repository(item: &mut Value) {
-    keep(item, &["html_url", "description", "default_branch"]);
-}
-
 /// A milestone.
 pub(crate) fn milestone(item: &mut Value) {
     keep(

@@ -170,7 +170,9 @@ async fn a_public_github_repository_is_read_with_no_token() {
     assert_eq!(source.name(), "GitHub");
     let read = source.project("example/site").await.unwrap();
 
-    assert_eq!(read.url.as_deref(), Some("https://github.com/example/site"));
+    // A server that is not GitHub's own API, nor an Enterprise Server's:
+    // no page is made up for it.
+    assert_eq!(read.url, None);
     assert!(read.read_at > 0 && read.stale.is_none());
     // The pull request the issue list carries is not an issue, and what
     // has no title is left out.
@@ -178,7 +180,7 @@ async fn a_public_github_repository_is_read_with_no_token() {
     assert_eq!(numbers, [21, 18, 17, 12]);
     assert_eq!(
         read.branches.items,
-        ["dark-mode", "chore/toolchain", "17-search-page"]
+        ["main", "dark-mode", "chore/toolchain", "17-search-page"]
     );
     // A draft release is not published.
     let tags: Vec<&str> = read.releases.items.iter().map(|r| r.tag.as_str()).collect();
@@ -226,9 +228,12 @@ async fn a_public_github_repository_is_read_with_no_token() {
     assert!(project.partial.is_empty());
 
     let log = log.lock().unwrap();
-    // Six lists, the current milestone's closed issues, and two kinds of
-    // checks for each of two pull requests.
-    assert_eq!(log.len(), 11, "{log:#?}");
+    // Five lists, the current milestone's closed issues, and two kinds of
+    // checks for each of two pull requests. The repository itself is not
+    // asked for: its page is derived from the API's address.
+    assert_eq!(log.len() as u64, github::ANONYMOUS_READING, "{log:#?}");
+    assert_eq!(log.len(), 10);
+    assert!(log.iter().all(|a| a.path != "/repos/example/site"));
     let closed = log
         .iter()
         .find(|a| a.query.contains("state=closed"))
@@ -324,8 +329,8 @@ async fn an_answer_that_did_not_change_is_not_sent_again() {
     let second = source.project("example/site").await.unwrap();
     source.idle().await;
     let log = log.lock().unwrap();
-    assert!(log.len() >= 22);
-    assert!(log[11..].iter().all(|a| a.if_none_match.is_some()));
+    assert!(log.len() >= 20);
+    assert!(log[10..].iter().all(|a| a.if_none_match.is_some()));
     assert_eq!(
         ProjectRead {
             read_at: 0,
@@ -649,7 +654,7 @@ async fn a_reading_ends_even_when_whoever_asked_stopped_waiting() {
     assert!(gave_up.is_err(), "the first asker stops waiting");
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let asked = log.lock().unwrap().len();
-    assert_eq!(asked, 11, "the reading went on to its end");
+    assert_eq!(asked, 10, "the reading went on to its end");
     // The next asker gets it at once, and the host is not asked again.
     let read = tokio::time::timeout(Duration::from_millis(50), source.project("example/site"))
         .await
@@ -723,6 +728,35 @@ async fn a_repository_that_keeps_failing_is_asked_less_and_less() {
     // each try costs requests of the sixty an hour.
     let host = github::build(reqwest::Client::new(), None, None, chosen("a/b"), None);
     assert!(host.retry_of(false) >= 10 * host.retry_of(true));
+}
+
+#[test]
+fn without_a_token_the_readings_of_a_service_fit_the_hosts_allowance() {
+    let host = github::build(reqwest::Client::new(), None, None, chosen("a/b"), None);
+    for repositories in 1..=MAX_REPOSITORIES {
+        let kept = host.fresh_of(false, repositories).as_secs();
+        let an_hour = github::ANONYMOUS_READING * repositories as u64 * 3600 / kept;
+        assert!(
+            an_hour <= 50,
+            "{repositories} repositories ask {an_hour} times an hour, of the 60 allowed"
+        );
+    }
+    // With a token the allowance is thousands: a reading is kept briefly.
+    assert_eq!(host.fresh_of(true, 20), Duration::from_secs(120));
+    // GitHub's own pages, an Enterprise Server's, and no guess otherwise.
+    let page = |url: Option<&str>| {
+        let host = github::build(reqwest::Client::new(), url, None, chosen("a/b"), None);
+        host.host().page_of("example/site")
+    };
+    assert_eq!(
+        page(None).as_deref(),
+        Some("https://github.com/example/site")
+    );
+    assert_eq!(
+        page(Some("https://git.example.org/api/v3/")).as_deref(),
+        Some("https://git.example.org/example/site")
+    );
+    assert_eq!(page(Some("http://192.0.2.7:8080")), None);
 }
 
 #[tokio::test]
@@ -806,10 +840,14 @@ async fn a_forgejo_repository_is_read_with_its_token() {
     );
     assert_eq!(source.name(), "Git");
     let read = source.project("ana/site").await.unwrap();
-    assert_eq!(read.branches.items, ["front-page"]);
+    assert_eq!(read.branches.items, ["main", "front-page"]);
+    assert_eq!(
+        read.url.as_deref(),
+        Some(format!("{url}/ana/site").as_str())
+    );
     assert_eq!(
         read.milestones.items[0].url.as_deref(),
-        Some("https://git.example.org/ana/site/milestone/11")
+        Some(format!("{url}/ana/site/milestone/11").as_str())
     );
     // One status passed and one still runs.
     assert_eq!(read.pulls.items[0].checks, Checks::Running);
@@ -835,7 +873,7 @@ async fn a_forgejo_repository_is_read_with_its_token() {
     assert_eq!(project.releases[0].name.as_deref(), Some("Winter"));
 
     let log = log.lock().unwrap();
-    assert_eq!(log.len(), 8, "{log:#?}");
+    assert_eq!(log.len(), 7, "{log:#?}");
     let closed = log
         .iter()
         .find(|a| a.query.contains("state=closed"))

@@ -127,8 +127,9 @@ pub(crate) trait Host: Send + Sync + 'static {
     /// How it sends `token`.
     fn auth(&self, token: String) -> Auth;
 
-    /// How long a reading is served again, with and without a token.
-    fn fresh(&self, with_token: bool) -> Duration;
+    /// How long a reading is served again, with and without a token, for
+    /// a service that reads `repositories` repositories of this host.
+    fn fresh(&self, with_token: bool, repositories: usize) -> Duration;
 
     /// How long a reading that failed waits for its first new try, with
     /// and without a token; each further failure doubles it ([`backoff`]).
@@ -251,6 +252,18 @@ impl<H: Host> Projects<H> {
         }
     }
 
+    /// The page for people the host gives a repository.
+    #[cfg(test)]
+    pub(crate) fn host(&self) -> &H {
+        &self.inner.host
+    }
+
+    /// How long the host keeps a reading.
+    #[cfg(test)]
+    pub(crate) fn fresh_of(&self, with_token: bool, repositories: usize) -> Duration {
+        self.inner.host.fresh(with_token, repositories)
+    }
+
     /// The host's first wait after a failure.
     #[cfg(test)]
     pub(crate) fn retry_of(&self, with_token: bool) -> Duration {
@@ -325,7 +338,9 @@ impl<H: Host> Inner<H> {
                     read: Some(read),
                     error: None,
                     until: Instant::now()
-                        + self.fresh.unwrap_or_else(|| self.host.fresh(with_token)),
+                        + self.fresh.unwrap_or_else(|| {
+                            self.host.fresh(with_token, self.chosen.repositories.len())
+                        }),
                     failures: 0,
                 }
             }

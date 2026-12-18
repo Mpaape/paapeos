@@ -243,7 +243,7 @@ names = {{ en = "Projects", es = "Proyectos", pt = "Projetos" }}
         missing.screen
     );
 
-    // Everything above was one reading of the public host: eleven
-    // requests, none of them repeated for the later screens.
-    assert_eq!(asked.load(Ordering::SeqCst), 11);
+    // Everything above was one reading of the public host: ten requests,
+    // none of them repeated for the later screens.
+    assert_eq!(asked.load(Ordering::SeqCst), 10);
 }

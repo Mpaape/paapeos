@@ -300,8 +300,6 @@ pub struct ProjectRead {
     pub repository: String,
     /// Its page on the host.
     pub url: Option<String>,
-    /// Its description. Untrusted text.
-    pub description: String,
     /// Its milestones, each with how many of its issues are done when the
     /// adapter read them; their `open` is counted by [`Project::from_read`].
     pub milestones: Listed<Milestone>,
@@ -315,7 +313,7 @@ pub struct ProjectRead {
     pub decisions_cut: bool,
     /// Its open pull requests.
     pub pulls: Listed<Pull>,
-    /// The names of its branches, without the default one.
+    /// The names of its branches.
     pub branches: Listed<String>,
     /// Its newest published releases, newest first.
     pub releases: Listed<Release>,
@@ -409,8 +407,6 @@ pub struct Project {
     pub repository: String,
     /// Its page on the host.
     pub url: Option<String>,
-    /// Its description. Untrusted text.
-    pub description: String,
     /// Its milestones: open ones first, the current one at the top, then
     /// closed ones, newest version first.
     pub roadmap: Vec<Milestone>,
@@ -523,7 +519,6 @@ impl Project {
         Project {
             repository: read.repository,
             url: read.url,
-            description: read.description,
             roadmap,
             tasks,
             pulls: read.pulls.items,

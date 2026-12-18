@@ -6,8 +6,6 @@
 //!
 //! For one repository `owner/name`, under `/api/v1/repos/owner/name`:
 //!
-//! - `GET` the repository itself: `html_url`, `description`,
-//!   `default_branch`;
 //! - `GET /milestones?state=open`: `id`, `title`, `state`, `due_on` (its
 //!   own `open_issues` and `closed_issues` count pull requests and are not
 //!   used);
@@ -37,7 +35,7 @@ use super::github::{
     parse_branches, parse_combined_status, parse_issues, parse_pulls, parse_releases,
 };
 use super::shapes;
-use super::{address, link, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
+use super::{address, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
 use async_trait::async_trait;
 use futures::future::join_all;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -150,7 +148,7 @@ impl Host for Forgejo {
         Auth::Token(token)
     }
 
-    fn fresh(&self, _with_token: bool) -> Duration {
+    fn fresh(&self, _with_token: bool, _repositories: usize) -> Duration {
         Duration::from_secs(2 * 60)
     }
 
@@ -182,11 +180,6 @@ impl Host for Forgejo {
                     item: fn(&mut Value)| async move {
             pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item).await
         };
-        let repo = async {
-            fetch
-                .get(at("", &[])?, auth, Shape::One(shapes::repository))
-                .await
-        };
         let releases = async {
             fetch
                 .get(
@@ -199,8 +192,7 @@ impl Host for Forgejo {
         let open_issues = [("state", "open"), ("type", "issues")];
         // Joined, not raced: when one list fails the others still end, so no
         // request is left running on the host beyond its turn.
-        let (repo, milestones, issues, pulls, branches, releases) = futures::join!(
-            repo,
+        let (milestones, issues, pulls, branches, releases) = futures::join!(
             list(
                 at("/milestones", &[("state", "open")]),
                 MILESTONE_PAGES,
@@ -222,8 +214,8 @@ impl Host for Forgejo {
             list(at("/branches", &[]), BRANCH_PAGES, "branch", shapes::branch),
             releases,
         );
-        let (repo, milestones, issues, pulls, branches, releases) =
-            (repo?, milestones?, issues?, pulls?, branches?, releases?);
+        let (milestones, issues, pulls, branches, releases) =
+            (milestones?, issues?, pulls?, branches?, releases?);
         let mut found = parse_issues(&issues.items);
         let mut decisions_cut = false;
         if !issues.complete {
@@ -295,8 +287,8 @@ impl Host for Forgejo {
                 ..pull
             })
             .collect();
-        let default = text(&repo.body, "default_branch");
-        let url = link(&repo.body, "html_url");
+        // The repository's page for people is at the server's own address.
+        let url = Some(format!("{}/{repository}", self.url));
         // What is done is asked for the first milestones of the roadmap:
         // one closed issue, and the list's length from its header.
         let mut milestone_items = parse_milestones(&milestones.items, url.as_deref());
@@ -343,7 +335,6 @@ impl Host for Forgejo {
         })?;
         Ok(ProjectRead {
             repository: repository.to_string(),
-            description: text(&repo.body, "description").unwrap_or_default(),
             milestones: Listed {
                 items: milestone_items,
                 complete: milestones.complete,
@@ -359,7 +350,7 @@ impl Host for Forgejo {
                 complete: pulls.complete,
             },
             branches: Listed {
-                items: parse_branches(&branches.items, default.as_deref()),
+                items: parse_branches(&branches.items),
                 complete: branches.complete,
             },
             releases: Listed::whole(parse_releases(releases)),
