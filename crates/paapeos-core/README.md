@@ -29,6 +29,10 @@ The crate has two halves with a one-way boundary between them
   texts of `locales/{en,es,pt}.toml`) and `presentation::format`. It depends
   on the domain, never the other way round.
 
+Beside the two halves, `stack` holds the one thing every program shares
+about how it runs: the stack its work gets, eight mebibytes on every
+system (Windows gives a program's first thread one).
+
 ## Example
 
 ```rust
