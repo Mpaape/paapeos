@@ -39,10 +39,13 @@ async fn script(state: &Shared, pick: fn(&Scripts) -> &Script) -> Response {
     };
     match installers.scripts().await {
         Ok(scripts) => text(StatusCode::OK, pick(&scripts).body.clone()),
-        Err(error) => text(
+        // The reason names the mirror and what its connection answered:
+        // it goes to the server's log and to the enrolment page, which
+        // only operators see, never to this public route.
+        Err(_) => text(
             StatusCode::SERVICE_UNAVAILABLE,
             format!(
-                "paapeos-install: no script for {}: {error}\n",
+                "paapeos-install: no script for {} yet: the release could not be checked; the server's log and its enrolment page say why\n",
                 installers.version()
             ),
         ),
