@@ -7,7 +7,7 @@
 //! does not know is drawn as a neutral shape, so an owner or an app can
 //! never put markup on a page.
 
-use maud::{html, Markup, PreEscaped};
+use maud::{html, Html};
 
 /// An app's icon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,7 +256,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
 }
 
 /// An app's tile.
-pub(crate) fn tile(icon: &Icon) -> Markup {
+pub(crate) fn tile(icon: &Icon) -> Html {
     match icon {
         Icon::Logo(stem) => {
             let tone = LOGOS
@@ -273,7 +273,7 @@ pub(crate) fn tile(icon: &Icon) -> Markup {
             let (canonical, inside) = glyph(name);
             html! {
                 span class={ "ic sys g-" (canonical) } {
-                    svg viewBox="0 0 24 24" aria-hidden="true" { (PreEscaped(inside)) }
+                    svg viewBox="0 0 24 24" aria-hidden="true" { (Html::from_already_escaped_const(inside)) }
                 }
             }
         }
@@ -281,7 +281,7 @@ pub(crate) fn tile(icon: &Icon) -> Markup {
 }
 
 /// A line icon of the interface (bar, menus, windows), 24 × 24.
-pub(crate) fn line(name: &str) -> Markup {
+pub(crate) fn line(name: &str) -> Html {
     let inside = match name {
         "mark" => r#"<path d="M7 4.6v15"/><circle cx="13.3" cy="10.3" r="5.7"/>"#,
         "search" => r#"<circle cx="10.5" cy="10.5" r="6.4"/><path d="m15.4 15.4 4.6 4.6"/>"#,
@@ -324,7 +324,7 @@ pub(crate) fn line(name: &str) -> Markup {
     };
     html! {
         svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" { (PreEscaped(inside)) }
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" { (Html::from_already_escaped_const(inside)) }
     }
 }
 
@@ -332,7 +332,7 @@ pub(crate) fn line(name: &str) -> Markup {
 /// is well, an amber disc with `!` for attention, a red disc with `×` when
 /// something stopped, an empty grey ring when nothing is known. Shape and
 /// colour, never colour alone.
-pub(crate) fn health(state: &str) -> Markup {
+pub(crate) fn health(state: &str) -> Html {
     let inside = match state {
         "degraded" => {
             r#"<circle class="hw" cx="12" cy="12" r="10"/><path class="hi" d="M12 6.6v6.4"/><circle class="hd" cx="12" cy="17" r="1.6"/>"#
@@ -345,7 +345,7 @@ pub(crate) fn health(state: &str) -> Markup {
             r#"<circle class="ho" cx="12" cy="12" r="8.4"/><path class="ho" d="m8.4 12.3 2.5 2.5 4.7-5"/>"#
         }
     };
-    html! { svg class="hg" viewBox="0 0 24 24" aria-hidden="true" { (PreEscaped(inside)) } }
+    html! { svg class="hg" viewBox="0 0 24 24" aria-hidden="true" { (Html::from_already_escaped_const(inside)) } }
 }
 
 #[cfg(test)]

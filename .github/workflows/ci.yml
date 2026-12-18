@@ -173,11 +173,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-    env:
-      # Windows keeps the optimised build for now: built unoptimised, paaped
-      # overflows the one-megabyte stack Windows gives the first thread.
-      BUILD_FLAG: ${{ (github.event_name != 'pull_request' || matrix.os == 'windows-latest') && '--release' || '' }}
-      BUILD_DIR: ${{ (github.event_name != 'pull_request' || matrix.os == 'windows-latest') && 'release' || 'debug' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

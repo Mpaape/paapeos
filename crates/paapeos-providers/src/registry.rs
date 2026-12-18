@@ -465,6 +465,15 @@ pub const ADAPTERS: &[Adapter] = &[
         build: wg_easy,
     },
     Adapter {
+        name: "tailscale",
+        summary: "Devices of a Tailscale tailnet, read only: who is in and online, the subnets and exit nodes each offers and whether they are approved, when each device's key ends, and the tailnet's keys",
+        capabilities: &[Capability::Access],
+        needs_url: false,
+        options: &["tailnet", "oauth_client_id"],
+        token: TokenUse::Required,
+        build: tailscale,
+    },
+    Adapter {
         name: "opnsense",
         summary: "Zones, rules, port forwards, what is open to the outside, DHCP leases and certificates of an OPNsense firewall; read only",
         capabilities: &[Capability::Firewall],
@@ -1108,6 +1117,31 @@ fn headscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn tailscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let tailnet = entry.string("tailnet").map_err(|e| e.to_string())?;
+    if let Some(tailnet) = &tailnet {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '@');
+        if tailnet.len() > 253 || !tailnet.chars().all(plain) || tailnet.chars().all(|c| c == '.') {
+            return Err(
+                "options.tailnet must be a tailnet id (\"T1234CNTRL\"), its legacy name or \"-\""
+                    .into(),
+            );
+        }
+    }
+    Ok(Plug {
+        access: Some(Arc::new(crate::network::tailscale::Tailscale::new(
+            cx.client.clone(),
+            entry.url.as_deref(),
+            tailnet,
+            crate::network::tailscale::Credential {
+                token_file: required_token(entry)?,
+                oauth_client_id: entry.string("oauth_client_id").map_err(|e| e.to_string())?,
+            },
+        ))),
+        ..Plug::default()
+    })
+}
+
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         games: Some(Arc::new(Romm::new(
@@ -1422,6 +1456,24 @@ mod tests {
         assert!(Capability::Media.many());
         assert!(Capability::Machines.many() && Capability::Cluster.many());
         assert!(!Capability::Vault.many());
+    }
+
+    #[test]
+    fn a_tailnet_needs_no_url_and_a_token_and_names_a_plain_tailnet() {
+        let raw = "[[services]]\nid = \"ts\"\nadapter = \"tailscale\"\ntoken_file = \"/run/k\"\n";
+        let (providers, _) = built(raw).expect("builds without url");
+        assert_eq!(providers.access.len(), 1);
+        assert!(providers.access[0].port.read_only());
+        let no_token = "[[services]]\nid = \"ts\"\nadapter = \"tailscale\"\n";
+        assert!(built(no_token).is_err());
+        let bad = format!("{raw}[services.options]\ntailnet = \"..\"\n");
+        assert!(built(&bad).err().unwrap().contains("options.tailnet"));
+        let slash = format!("{raw}[services.options]\ntailnet = \"a/b\"\n");
+        assert!(built(&slash).is_err());
+        let good = format!(
+            "{raw}[services.options]\ntailnet = \"T1234CNTRL\"\noauth_client_id = \"kAbC1CNTRL\"\n"
+        );
+        assert!(built(&good).is_ok());
     }
 
     #[test]

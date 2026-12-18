@@ -23,7 +23,6 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::{Json, Router};
-use maud::Markup;
 use paapeos_app::pool::Pool;
 use paapeos_app::screens::Texts;
 use paapeos_app::Service;
@@ -271,16 +270,18 @@ async fn announce_deprecation(
 /// errors. An answer that sets its own cache rule (the stylesheet, icons)
 /// keeps it; everything else is never stored.
 async fn secure_headers(request: Request, next: Next) -> Response {
+    let referrer = if request.uri().path() == "/device/enrol" {
+        "no-referrer"
+    } else {
+        "same-origin"
+    };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
     headers
         .entry(header::CONTENT_SECURITY_POLICY)
         .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));
@@ -687,7 +688,7 @@ async fn answer_own_probes(request: Request, next: Next) -> Response {
 /// An HTML page. It asks Chromium browsers for the reader's motion
 /// preference, so a reader who wants less motion gets no automatic refresh;
 /// the security headers are added to every answer by `secure_headers`.
-pub(crate) fn page(markup: Markup) -> Response {
+pub(crate) fn page(markup: maud::Html) -> Response {
     (
         [
             (header::CACHE_CONTROL, "no-store"),
@@ -854,6 +855,8 @@ mod tests {
             let expected = match (route.access, route.kind) {
                 // Single sign-on is not configured here, and says so.
                 _ if route.path == "/login/sso/callback" => StatusCode::NOT_FOUND,
+                // No ticket accompanies a catalog probe.
+                _ if route.path == "/device/enrol" => StatusCode::GONE,
                 // No internal authority is configured here: nothing to download.
                 _ if route.path.starts_with("/trust/") || route.path == "/api/v1/trust" => {
                     StatusCode::NOT_FOUND

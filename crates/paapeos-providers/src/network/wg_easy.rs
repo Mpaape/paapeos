@@ -129,6 +129,8 @@ pub fn parse_clients(body: &Value, now: u64) -> ProviderResult<Vec<Peer>> {
                     .get("enabled")
                     .and_then(Value::as_bool)
                     .unwrap_or(true),
+                key_expiry: None,
+                routes: None,
             })
         })
         .collect())

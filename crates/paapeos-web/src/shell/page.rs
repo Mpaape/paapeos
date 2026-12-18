@@ -7,7 +7,7 @@
 use super::home::{Home, Item, Open};
 use super::icons::{self, line, tile};
 use crate::routes::page_path;
-use maud::{html, Markup, PreEscaped, DOCTYPE};
+use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::Attention;
 use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::{I18n, Lang};
@@ -106,7 +106,7 @@ fn health_word(health: Option<Health>) -> &'static str {
 
 /// The mark of an app or a group that needs a person: `!` or `×`, shape
 /// and colour together; nothing when all is well.
-fn badge(mark: Option<Health>) -> Markup {
+fn badge(mark: Option<Health>) -> Html {
     match mark {
         Some(Health::Down) => html! { i class="bdg down" aria-hidden="true" { "×" } },
         Some(Health::Degraded) => html! { i class="bdg" aria-hidden="true" { "!" } },
@@ -123,7 +123,7 @@ fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 }
 
 /// One app as a link: a square tile and its name.
-fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Markup {
+fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     let label = format!(
@@ -147,13 +147,13 @@ fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Markup {
 }
 
 /// A group's one icon: its subject, never a fan of its apps.
-fn pile(icon: &str) -> Markup {
+fn pile(icon: &str) -> Html {
     html! { span class="pile" { (tile(&icons::Icon::Glyph(icon.to_string()))) } }
 }
 
 /// The page.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn render(input: &PageInput<'_>) -> Markup {
+pub(crate) fn render(input: &PageInput<'_>) -> Html {
     let tx = Tx {
         i18n: input.i18n,
         lang: input.lang,
@@ -476,7 +476,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                     template id="action-icons" {
                         @for name in ACTION_ICONS { i data-l=(name) { (line(name)) } }
                     }
-                    script type="application/json" id="shell-data" { (PreEscaped(data)) }
+                    script type="application/json" id="shell-data" { (Html::from_already_escaped(data)) }
                 }
             }
         }
@@ -500,7 +500,7 @@ fn section_name(
 /// data shows in) and by where it runs, the services as icons or a list,
 /// and one sheet per service with only what the registry knows.
 #[allow(clippy::too_many_lines)]
-fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
+fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let lang = input.lang;
     let mut functions: Vec<(&str, &str, &str)> = Vec::new();
     for section in input
@@ -641,7 +641,7 @@ const ACTION_ICONS: [&str; 9] = [
 
 /// A theme's thumbnail: its wallpaper, a glass window with text and an
 /// accent, a dock; coloured by the `th-<id>` class of the theme stylesheet.
-fn mini(id: &str) -> Markup {
+fn mini(id: &str) -> Html {
     html! {
         span class={ "mini th-" (id) } aria-hidden="true" {
             i class="mw" {} i class="mg" { b {} b {} em {} } i class="md" { b {} b {} b {} }
@@ -649,7 +649,7 @@ fn mini(id: &str) -> Markup {
     }
 }
 
-fn theme_button(id: &str, name: &str, extra: Option<&str>) -> Markup {
+fn theme_button(id: &str, name: &str, extra: Option<&str>) -> Html {
     html! {
         button class="tm" data-theme=(id) aria-pressed="false" {
             span class="mq" { (mini(id)) @if let Some(night) = extra { (mini(night)) } }
@@ -661,7 +661,7 @@ fn theme_button(id: &str, name: &str, extra: Option<&str>) -> Markup {
 /// Settings: Appearance, the home screen and dock, About, and the theme
 /// editor. Every choice is sent to the server, which checks it.
 #[allow(clippy::too_many_lines)]
-fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
+fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let built_in: Vec<(String, String)> = theme::BUILT_IN_IDS
         .iter()
         .filter_map(|id| theme::builtin(id).map(|t| ((*id).to_string(), t.name)))
