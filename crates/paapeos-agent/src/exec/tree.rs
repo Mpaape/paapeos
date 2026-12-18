@@ -111,11 +111,7 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) {
 /// so that is only measured for the processes of an attempt
 /// ([`refresh_usage`]). Killing a tree needs only this.
 pub fn refresh_parents(system: &mut System) {
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing(),
-    );
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
 }
 
 /// Reads who is whose parent, then the memory and processor use of the

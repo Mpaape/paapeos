@@ -355,4 +355,3 @@ mod tests {
         assert!(second.usage.is_empty());
     }
 }
-
