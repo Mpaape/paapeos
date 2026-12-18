@@ -114,6 +114,10 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "models" => "ml",
         "apps" => "launcher",
         "lock" | "passwords" => "vault",
+        "palette" | "art" | "paint" | "create" | "creative" => "studio",
+        "users" | "person" | "household" | "family" => "people",
+        "clock" | "time" | "log" => "history",
+        "display" | "window" | "screen" => "interface",
         other => other,
     };
     let inside = match canonical {
@@ -187,6 +191,18 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "files" => {
             r#"<path class="a" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2h7A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path class="b" d="M3 10.5h18v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>"#
         }
+        "studio" => {
+            r#"<path class="a" d="M12 3a9 9 0 0 0 0 18c1.4 0 2.1-.9 2.1-1.9 0-1.3-1-1.6-1-2.6 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle class="b" cx="7.4" cy="11.4" r="1.7"/><circle class="b" cx="10.2" cy="7.2" r="1.7"/><circle class="b" cx="15.2" cy="7.4" r="1.7"/>"#
+        }
+        "people" => {
+            r#"<circle class="a" cx="16.6" cy="8.2" r="3"/><path class="a" d="M13.4 19.6a4.4 4.4 0 0 1 8.2-2.2v2.2z"/><circle class="b" cx="9" cy="8.4" r="3.6"/><path class="b" d="M2.6 20.2a6.4 6.4 0 0 1 12.8 0z"/>"#
+        }
+        "history" => {
+            r#"<circle class="a" cx="12" cy="12" r="8.8"/><path class="k" d="M12 7.4V12l3.2 2.2"/>"#
+        }
+        "interface" => {
+            r#"<rect class="a" x="3" y="4.5" width="18" height="15" rx="3"/><path class="b" d="M6 4.5h12a3 3 0 0 1 3 3v1.6H3V7.5a3 3 0 0 1 3-3z"/><path class="k" d="M7 13h7M7 16.2h4.4"/>"#
+        }
         "launcher" => {
             r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
         }
@@ -228,6 +244,10 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "games" => "games",
         "study" => "study",
         "files" => "files",
+        "studio" => "studio",
+        "people" => "people",
+        "history" => "history",
+        "interface" => "interface",
         "launcher" => "launcher",
         "search" => "search",
         _ => "app",
@@ -294,6 +314,12 @@ pub(crate) fn line(name: &str) -> Html {
             r#"<path d="M14 5h5v5M19 5l-8 8M10 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14"/>"#
         }
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "sun" => {
+            r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/>"#
+        }
+        "sliders" => {
+            r#"<path d="M4 8h16M4 16h16"/><circle cx="15" cy="8" r="2.4" fill="currentColor"/><circle cx="9" cy="16" r="2.4" fill="currentColor"/>"#
+        }
         _ => r#"<circle cx="12" cy="12" r="3"/>"#,
     };
     html! {
@@ -357,6 +383,13 @@ mod tests {
             "study",
             "files",
             "folder",
+            "palette",
+            "studio",
+            "chat",
+            "apps",
+            "network",
+            "media",
+            "code",
         ] {
             assert_ne!(glyph(name).0, "neutral", "{name}");
         }
@@ -370,5 +403,59 @@ mod tests {
         assert!(!tile(&Icon::Glyph("\"><img src=x>".into()))
             .into_string()
             .contains("<img"));
+    }
+
+    #[test]
+    fn the_icon_names_the_documentation_uses_are_drawn() {
+        // Every `icon = "..."` the guides and examples write is a glyph of
+        // the shell, never the neutral shape.
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut seen = 0;
+        for dir in [
+            "docs/how-to",
+            "docs/tutorials",
+            "docs/reference",
+            "examples",
+        ] {
+            let mut stack = vec![std::path::PathBuf::from(root).join(dir)];
+            while let Some(path) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&path) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let file = entry.path();
+                    if file.is_dir() {
+                        stack.push(file);
+                        continue;
+                    }
+                    let Ok(text) = std::fs::read_to_string(&file) else {
+                        continue;
+                    };
+                    for line in text.lines() {
+                        let Some(name) = line
+                            .trim()
+                            .strip_prefix("icon = \"")
+                            .and_then(|rest| rest.strip_suffix('"'))
+                        else {
+                            continue;
+                        };
+                        // An app's own icon file is not a glyph name.
+                        if name.contains('.') {
+                            continue;
+                        }
+                        seen += 1;
+                        assert_ne!(glyph(name).0, "neutral", "{name} in {}", file.display());
+                    }
+                }
+            }
+        }
+        assert!(seen > 5, "the guides name icons");
+    }
+
+    #[test]
+    fn each_part_of_the_settings_has_a_glyph_of_its_own() {
+        for name in ["people", "history", "interface"] {
+            assert_eq!(glyph(name).0, name);
+        }
     }
 }
