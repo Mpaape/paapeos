@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A source of files (`smb`, `folder`) is no longer an app that does not answer: a service with `category` is listed among the apps only when its `url` is a page to open (`http://` or `https://`), so a lab with file sources no longer says "Something needs you" for them. The state of a source of files in the service map is whether its root lists, instead of "unknown" ([#67](https://github.com/Mpaape/paapeos/issues/67)).
+- The machine agent no longer reports an attempt from a session the server already said was replaced: when an attempt's lease ran out while the refusal of its heartbeat was on its way, its "fenced" report still went out after the agent knew a later session had taken over. It is forgotten now, as every attempt of a replaced session is ([#62](https://github.com/Mpaape/paapeos/issues/62)).
 
 ## [0.12.0] - 2026-12-18
 
