@@ -295,23 +295,37 @@ async fn hostile_paths_are_refused_and_never_leave_the_root() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         assert!(!String::from_utf8_lossy(&body).contains("outside the root"));
     }
-    // Names with a line break, quotes and Unicode are listed and served,
-    // and the download's name cannot break its header.
+    // Unusual names supported by the host filesystem are listed and served,
+    // and the download's name is encoded safely in its header.
     let (_, weird) = json_of(&lab, "/api/v1/files/ana-files?path=weird", ANA).await;
     assert_eq!(weird["listing"]["entries"].as_array().unwrap().len(), 3);
-    let url = format!(
-        "/api/v1/files/ana-files/content?path={}",
-        crate::routes::query_value("weird/line\nbreak.txt")
-    );
-    let (status, body, headers) = get(&lab, &url, ANA).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, b"line\nbreak.txt");
-    let disposition = headers["content-disposition"].to_str().unwrap();
+    #[cfg(windows)]
+    let encoded = ["it%27s%20&%20that%3B.txt", "%27quoted%27%20name.txt"];
+    #[cfg(not(windows))]
+    let encoded = ["line%0Abreak.txt", "%22quoted%22%20%27name%27.txt"];
+    let encoded = [
+        encoded[0],
+        encoded[1],
+        "a%C3%A7%C3%A3o%20%E6%97%A5%E6%9C%AC%20%F0%9F%8E%89.txt",
+    ];
+    for (name, encoded) in files_contract::WEIRD.into_iter().zip(encoded) {
+        let url = format!(
+            "/api/v1/files/ana-files/content?path={}",
+            crate::routes::query_value(&format!("weird/{name}"))
+        );
+        let (status, body, headers) = get(&lab, &url, ANA).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, name.as_bytes());
+        let disposition = headers["content-disposition"].to_str().unwrap();
+        assert!(!disposition.contains('\n'));
+        assert!(
+            disposition.contains(&format!("filename*=UTF-8''{encoded}")),
+            "{disposition}"
+        );
+    }
+    let disposition = paapeos_core::files::content_disposition("line\nbreak.txt", false);
     assert!(!disposition.contains('\n'));
-    assert!(
-        disposition.contains("filename*=UTF-8''line%0Abreak.txt"),
-        "{disposition}"
-    );
+    assert!(disposition.contains("filename*=UTF-8''line%0Abreak.txt"));
 }
 
 #[tokio::test]

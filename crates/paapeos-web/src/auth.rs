@@ -37,7 +37,8 @@
 
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
-    self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, Poll, Waiting,
+    self, Approver, Decision, DeviceError, DeviceLogins, DeviceRequest, NewInvitation, Poll,
+    Redeemer, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
@@ -65,6 +66,7 @@ pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
 pub(crate) const DEVICE_LOGIN_COOKIE: &str = "paapeos_device_login";
 /// The path the device-code cookie is sent to.
 pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
+
 /// What a program's credential starts with, so secret scanners and the
 /// server tell it from an API token.
 pub const DEVICE_CREDENTIAL_PREFIX: &str = "paapeos_device_";
@@ -793,7 +795,10 @@ impl Auth {
 
     /// Only a configured personal token proves the holder's identity here.
     /// A device bearer or issued key cannot stand in for that token.
-    fn token_approver(&self, bearer: &str) -> Result<Approver, DeviceLoginError> {
+    /// The person whose personal API token is `bearer`, approving or
+    /// inviting from the API; `from` is the caller's address, as the
+    /// trusted-proxy rule gives it, and names where they approved from.
+    fn token_approver(&self, bearer: &str, from: &str) -> Result<Approver, DeviceLoginError> {
         let token = self
             .token(bearer)
             .filter(|token| token.principal.role.for_people())
@@ -802,24 +807,41 @@ impl Auth {
                     "a personal API token is required".to_string(),
                 ))
             })?;
+        let from: String = from.chars().take(80).collect();
         Ok(Approver {
             session: None,
             principal: token.principal.clone(),
             origin: token.origin.clone(),
             origin_role: token.principal.role,
-            device: "API".to_string(),
+            device: if from.is_empty() {
+                "API".to_string()
+            } else {
+                format!("API ({from})")
+            },
         })
+    }
+
+    /// The request waiting with `code`, for the holder of the personal API
+    /// token `bearer` to see before approving it.
+    pub(crate) async fn lookup_with_token(
+        &self,
+        bearer: &str,
+        code: &str,
+    ) -> Result<Option<Waiting>, DeviceLoginError> {
+        let by = self.token_approver(bearer, "")?;
+        self.lookup_device(&by.principal, code).await
     }
 
     pub(crate) async fn approve_with_token(
         &self,
         bearer: &str,
+        from: &str,
         code: &str,
         role: Option<Role>,
         remember: bool,
         name: Option<&str>,
     ) -> Result<(), DeviceLoginError> {
-        let by = self.token_approver(bearer)?;
+        let by = self.token_approver(bearer, from)?;
         let role = role.unwrap_or_else(|| by.principal.role.min(Role::Viewer));
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         devices
@@ -834,46 +856,63 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)
     }
 
+    /// Makes a single-use invitation for `device`, with `role`, by the
+    /// operator whose own token is `bearer`, calling from `from`. Returns
+    /// the ticket (never kept: only its digest is), the invitation's id,
+    /// which names it in the audit log, and its lifetime in seconds.
     pub(crate) async fn invite_device(
         &self,
         bearer: &str,
+        from: &str,
         device: String,
         role: Role,
-    ) -> Result<(String, u64), DeviceLoginError> {
-        let by = self.token_approver(bearer)?;
+    ) -> Result<(String, String, u64), DeviceLoginError> {
+        let by = self.token_approver(bearer, from)?;
         if !self.remembers() {
             return Err(DeviceLoginError::Unavailable);
         }
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let ticket = random_hex::<32>().map_err(|_| DeviceLoginError::NoRandomness)?;
+        let id = random_hex::<4>().map_err(|_| DeviceLoginError::NoRandomness)?;
         let lifetime = devices
             .invite(
                 &by,
-                SecretDigest(digest(&ticket)),
-                device,
-                role,
+                NewInvitation {
+                    id: id.clone(),
+                    secret: SecretDigest(digest(&ticket)),
+                    device,
+                    role,
+                },
                 time::now_unix(),
             )
             .await
             .map_err(DeviceLoginError::Refused)?;
-        Ok((ticket, lifetime))
+        Ok((ticket, id, lifetime))
     }
 
+    /// Whether `ticket` is an invitation's shape: 64 hexadecimal digits.
+    pub(crate) fn ticket_shape(ticket: &str) -> bool {
+        ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    /// Spends the invitation `ticket` for `by` and opens its session.
+    /// [`Collected::Invalid`] for a ticket that is not an invitation's
+    /// shape; unknown, spent and expired ones are refused alike
+    /// ([`DeviceError::NotFound`]).
     pub(crate) async fn enrol_device(
         &self,
         ticket: &str,
-        kind: SessionKind,
+        by: &Redeemer,
     ) -> Result<Collected, DeviceLoginError> {
-        if ticket.len() != 64 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !Self::ticket_shape(ticket) {
             return Ok(Collected::Invalid);
         }
         let now = time::now_unix();
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
-        let mut grant = devices
-            .redeem(&SecretDigest(digest(ticket)), now)
+        let grant = devices
+            .redeem(&SecretDigest(digest(ticket)), by, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
-        grant.kind = kind;
         let (record, secret) = self
             .open_grant(grant, now)
             .await
@@ -1802,8 +1841,8 @@ mod tests {
         let file = dir.join("token");
         std::fs::write(&file, "paapeos_from-a-secret-0123456789\n").unwrap();
         let raw = format!(
-            "mode = \"token\"\n[[tokens]]\nname = \"agent\"\nrole = \"viewer\"\ntoken_file = \"{}\"\n",
-            file.display()
+            "mode = \"token\"\n[[tokens]]\nname = \"agent\"\nrole = \"viewer\"\ntoken_file = {}\n",
+            toml::Value::String(file.to_str().unwrap().to_owned())
         );
         let auth = Auth::from_settings(&settings(&raw)).unwrap();
         assert_eq!(

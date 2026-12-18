@@ -17,16 +17,19 @@ use crate::auth::{
     device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, SessionCookie, Via,
     DEVICE_LOGIN_COOKIE,
 };
-use crate::views::{self, ApproveView, DeviceProblem};
+use crate::views::{self, ApproveView, DeviceProblem, EnrolView};
 use crate::{cookie_value, page, qr, same_origin, Shared};
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::device_login::Redeemer;
 use paapeos_app::device_login::{Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Role};
-use paapeos_core::session::{DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind};
+use paapeos_core::session::{
+    DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind,
+};
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
 
@@ -202,13 +205,22 @@ pub(crate) struct Invite {
     role: Role,
 }
 
-pub(crate) async fn api_invite(
-    State(state): State<Shared>,
-    headers: HeaderMap,
-    Json(form): Json<Invite>,
-) -> Response {
+/// `POST /api/v1/device/invite`: an operator, with their own token, makes
+/// a single-use link for one device. The ticket goes in the link's
+/// fragment (`/device/enrol#<ticket>`), which a browser keeps to itself:
+/// it reaches no server, proxy log or `Referer`.
+pub(crate) async fn api_invite(State(state): State<Shared>, request: Request) -> Response {
+    let (from, _) = origin_of(&state, &request);
+    let headers = request.headers().clone();
     let Some(token) = crate::bearer_token(&headers) else {
         return StatusCode::FORBIDDEN.into_response();
+    };
+    let Ok(Json(form)) = Json::<Invite>::from_request(request, &state).await else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            DeviceRefusal::InvalidRequest,
+            "send {\"name\": ..., \"role\": ...}",
+        );
     };
     let device = device_hint(&form.name);
     if device.is_empty() || device != form.name.trim() || !form.role.for_people() {
@@ -244,9 +256,14 @@ pub(crate) async fn api_invite(
             "set server.public_url to the HTTPS address used by the device",
         );
     }
-    match state.auth.invite_device(&token, device, form.role).await {
-        Ok((ticket, lifetime)) => Json(paapeos_core::session::DeviceInvitation {
-            url: format!("{base}/device/enrol?ticket={ticket}"),
+    match state
+        .auth
+        .invite_device(&token, &from, device, form.role)
+        .await
+    {
+        Ok((ticket, id, lifetime)) => Json(paapeos_core::session::DeviceInvitation {
+            url: format!("{base}{ENROL_PATH}#{ticket}"),
+            id,
             expires_in: lifetime,
         })
         .into_response(),
@@ -254,60 +271,35 @@ pub(crate) async fn api_invite(
     }
 }
 
+/// The page an invitation's link opens.
+pub(crate) const ENROL_PATH: &str = "/device/enrol";
+
+/// What redeems an invitation: its ticket, in the body only.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Redemption {
+    #[serde(default)]
     ticket: String,
 }
 
-pub(crate) async fn api_enrol(
-    State(state): State<Shared>,
-    body: Result<Json<Redemption>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    let Ok(Json(form)) = body else {
+/// Who is redeeming, for the audit log: what will hold the session, the
+/// rough name of the device and its address (the trusted-proxy rule).
+fn redeemer(state: &Shared, request: &Request, kind: SessionKind) -> Redeemer {
+    Redeemer {
+        kind,
+        device: device_label(user_agent(request.headers())),
+        from: origin_of(state, request).0,
+    }
+}
+
+/// `POST /api/v1/device/enrol`: a program redeems an invitation for a
+/// credential of its own.
+pub(crate) async fn api_enrol(State(state): State<Shared>, request: Request) -> Response {
+    let by = redeemer(&state, &request, SessionKind::Device);
+    let Ok(Json(form)) = Json::<Redemption>::from_request(request, &state).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    redeem(&state, &form.ticket, SessionKind::Device).await
-}
-
-pub(crate) async fn enrol(
-    State(state): State<Shared>,
-    Extension(caller): Extension<Caller>,
-    request: Request,
-) -> Response {
-    // A link preview or embedded resource must not spend an invitation.
-    let headers = request.headers();
-    if request.method() != axum::http::Method::GET
-        || ["purpose", "sec-purpose", "x-purpose", "x-moz"]
-            .iter()
-            .any(|key| headers.contains_key(*key))
-        || headers
-            .get("sec-fetch-dest")
-            .is_some_and(|dest| dest != "document")
-        || headers
-            .get("sec-fetch-mode")
-            .is_some_and(|mode| mode != "navigate")
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if caller.principal.is_some() {
-        return (StatusCode::CONFLICT, "Sign out before using an invitation.").into_response();
-    }
-    let Some(ticket) = request
-        .uri()
-        .query()
-        .and_then(|query| query.strip_prefix("ticket="))
-    else {
-        return StatusCode::GONE.into_response();
-    };
-    redeem(&state, ticket, SessionKind::Browser).await
-}
-
-async fn redeem(state: &Shared, ticket: &str, kind: SessionKind) -> Response {
-    match state.auth.enrol_device(ticket, kind).await {
-        Ok(Collected::Cookie(cookie)) => {
-            with_cookie(Redirect::to("/").into_response(), &cookie.header())
-        }
+    match state.auth.enrol_device(&form.ticket, &by).await {
         Ok(Collected::Credential(credential)) => Json(credential).into_response(),
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => refusal(
             StatusCode::GONE,
@@ -315,6 +307,75 @@ async fn redeem(state: &Shared, ticket: &str, kind: SessionKind) -> Response {
             "invitation invalid or expired",
         ),
         Err(error) => refusal_of(&error),
+    }
+}
+
+/// `GET /device/enrol`: the page an invitation's link opens. The server
+/// never sees the ticket here: it is in the link's fragment. The page is
+/// the same for every invitation, so it spends nothing and tells nothing,
+/// and a link preview, a mail scanner or a browser's prefetch that fetches
+/// it leaves the invitation for the person. Its script copies the fragment
+/// into the form and takes it off the address; the button posts it.
+pub(crate) async fn enrol(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    if caller.principal.is_some() {
+        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
+    }
+    enrol_page(&cx, StatusCode::OK, &EnrolView::Offer)
+}
+
+fn enrol_page(cx: &views::Ctx<'_>, status: StatusCode, view: &EnrolView) -> Response {
+    (status, page(views::device_enrol(cx, view))).into_response()
+}
+
+/// Whether a browser's request comes from a page of this site: its
+/// `Origin`, when it sends one, names this host, and its
+/// `Sec-Fetch-Site`, when it sends one, says `same-origin`.
+fn from_this_site(headers: &HeaderMap) -> bool {
+    same_origin(headers)
+        && headers
+            .get("sec-fetch-site")
+            .and_then(|value| value.to_str().ok())
+            .is_none_or(|site| site == "same-origin")
+}
+
+/// `POST /device/enrol`: the button of that page, from this site, with the
+/// ticket in its body. It spends the invitation and signs this browser
+/// in. An unknown, spent or expired ticket gets the same answer.
+pub(crate) async fn enrol_redeem(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    if !from_this_site(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    let cx = state.ctx(&headers, &caller, None);
+    if caller.principal.is_some() {
+        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
+    }
+    let by = redeemer(&state, &request, SessionKind::Browser);
+    let ticket = match Form::<Redemption>::from_request(request, &state).await {
+        Ok(Form(form)) => form.ticket,
+        Err(_) => String::new(),
+    };
+    match state.auth.enrol_device(ticket.trim(), &by).await {
+        Ok(Collected::Cookie(cookie)) => {
+            with_cookie(Redirect::to("/").into_response(), &cookie.header())
+        }
+        Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
+            enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone)
+        }
+        Err(_) => enrol_page(
+            &cx,
+            StatusCode::SERVICE_UNAVAILABLE,
+            &EnrolView::Unavailable,
+        ),
     }
 }
 
@@ -328,18 +389,21 @@ pub(crate) struct Approval {
     name: Option<String>,
 }
 
-pub(crate) async fn api_approve(
-    State(state): State<Shared>,
-    headers: HeaderMap,
-    Json(form): Json<Approval>,
-) -> Response {
-    let Some(token) = crate::bearer_token(&headers) else {
+/// `POST /api/v1/device/approve`: a person approves a waiting device with
+/// their personal token; where they approved from is their address.
+pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -> Response {
+    let (from, _) = origin_of(&state, &request);
+    let Some(token) = crate::bearer_token(request.headers()) else {
         return StatusCode::FORBIDDEN.into_response();
+    };
+    let Ok(Json(form)) = Json::<Approval>::from_request(request, &state).await else {
+        return StatusCode::BAD_REQUEST.into_response();
     };
     match state
         .auth
         .approve_with_token(
             &token,
+            &from,
             &form.code,
             form.role,
             form.remember,
@@ -348,6 +412,46 @@ pub(crate) async fn api_approve(
         .await
     {
         Ok(()) => Json(serde_json::json!({"approved":true})).into_response(),
+        Err(error) => refusal_of(&error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Lookup {
+    code: String,
+}
+
+/// `POST /api/v1/device/lookup`: what waits with a user code (what asks,
+/// from where and when), for a person with their personal token to see
+/// before approving it, as the page `/device` shows it. The code travels
+/// in the body; a lookup counts against the same limit as on the page.
+pub(crate) async fn api_lookup(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    body: Result<Json<Lookup>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(token) = crate::bearer_token(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Ok(Json(form)) = body else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match state.auth.lookup_with_token(&token, &form.code).await {
+        Ok(Some(waiting)) => Json(DeviceAsking {
+            user_code: waiting.user_code,
+            kind: waiting.kind,
+            device: waiting.device,
+            from: waiting.from,
+            requested_at: time::rfc3339(waiting.requested_at),
+            expires_at: time::rfc3339(waiting.expires_at),
+        })
+        .into_response(),
+        Ok(None) => refusal(
+            StatusCode::NOT_FOUND,
+            DeviceRefusal::InvalidGrant,
+            "no matching device request",
+        ),
         Err(error) => refusal_of(&error),
     }
 }

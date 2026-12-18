@@ -82,9 +82,15 @@ fn client(
 ) -> Result<Client, String> {
     // Checked here so a broken CA file is found by `paaped --check`.
     roots(http, ca_file)?;
+    // Let the connection give up a little before the whole request does,
+    // so a connection that never opens is reported as unreachable (nothing
+    // went) instead of a request that timed out after it was sent. Some
+    // systems take seconds to refuse a closed port, longer than a short
+    // per-channel timeout.
+    let connect = timeout.saturating_sub(Duration::from_millis(100));
     let mut builder = Client::builder()
         .timeout(timeout)
-        .connect_timeout(timeout)
+        .connect_timeout(connect)
         .redirect(redirect::Policy::none())
         .no_proxy()
         .dns_resolver(Arc::new(GuardedResolver(rules)))

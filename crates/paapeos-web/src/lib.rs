@@ -855,8 +855,6 @@ mod tests {
             let expected = match (route.access, route.kind) {
                 // Single sign-on is not configured here, and says so.
                 _ if route.path == "/login/sso/callback" => StatusCode::NOT_FOUND,
-                // No ticket accompanies a catalog probe.
-                _ if route.path == "/device/enrol" => StatusCode::GONE,
                 // No internal authority is configured here: nothing to download.
                 _ if route.path.starts_with("/trust/") || route.path == "/api/v1/trust" => {
                     StatusCode::NOT_FOUND

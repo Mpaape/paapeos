@@ -290,6 +290,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("open the invitation on the new device"),
     ),
     entry(
+        "POST",
+        "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
         "GET",
         "/device",
         "--",
@@ -363,6 +369,12 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/device/approve",
         "devices approve",
         Tui::Gap("approve a waiting device once with paapeos devices approve"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/lookup",
+        "devices approve",
+        Tui::Gap("paapeos devices approve shows what asks before approving"),
     ),
     entry(
         "POST",

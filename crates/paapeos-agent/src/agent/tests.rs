@@ -386,6 +386,7 @@ impl Running {
         self.dir.0.join(name)
     }
 
+    #[cfg(unix)]
     fn work_dir_is_empty(&self) -> bool {
         std::fs::read_dir(self.dir.0.join("agent").join("work"))
             .map(|mut entries| entries.next().is_none())
@@ -829,6 +830,7 @@ async fn a_tampered_bundle_is_refused_before_the_attempt_starts() {
 }
 
 /// The attempts the last heartbeat the server saw named.
+#[cfg(unix)]
 fn last_held(fake: &Script) -> Option<Vec<AttemptRef>> {
     fake.events()
         .into_iter()

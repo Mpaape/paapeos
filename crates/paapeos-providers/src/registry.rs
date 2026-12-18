@@ -1442,6 +1442,11 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    const FOLDER_ROOT: &str = "C:/srv";
+    #[cfg(not(windows))]
+    const FOLDER_ROOT: &str = "/srv";
+
     fn built(raw: &str) -> Result<(Providers, Vec<ServiceInfo>), String> {
         let config = paapeos_core::config::Config::from_toml(raw).expect("valid file");
         build(&config.services, &HttpSettings::default())
@@ -1638,7 +1643,9 @@ mod tests {
                 raw = raw.replace("http://x", "smb://x/share");
                 raw.push_str("[services.options]\nuser = \"u\"\nperson = \"someone\"\n");
             } else if adapter.name == "folder" {
-                raw.push_str("[services.options]\npath = \"/srv\"\nperson = \"someone\"\n");
+                raw.push_str(&format!(
+                    "[services.options]\npath = \"{FOLDER_ROOT}\"\nperson = \"someone\"\n"
+                ));
             } else if adapter.options.contains(&"person") {
                 raw.push_str("[services.options]\nperson = \"someone\"\n");
             }
@@ -1664,7 +1671,7 @@ mod tests {
     fn a_source_of_files_is_one_persons_or_shared_never_both_never_neither() {
         let folder = |options: &str| {
             built(&format!(
-                "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"/srv/files\"\n{options}\n"
+                "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"{FOLDER_ROOT}/files\"\n{options}\n"
             ))
         };
         let (providers, services) = folder("person = \"ana\"").unwrap();
@@ -1685,7 +1692,7 @@ mod tests {
         }
         for id in ["search", "ui"] {
             let taken = format!(
-                "[[services]]\nid = \"{id}\"\nadapter = \"folder\"\n[services.options]\npath = \"/srv\"\nperson = \"ana\"\n"
+                "[[services]]\nid = \"{id}\"\nadapter = \"folder\"\n[services.options]\npath = \"{FOLDER_ROOT}\"\nperson = \"ana\"\n"
             );
             assert!(built(&taken).err().unwrap().contains("route"), "{id}");
         }
