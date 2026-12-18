@@ -5,22 +5,23 @@
 
 use super::Texts;
 use crate::actions::catalog::{
-    PEOPLE_END_SESSION, PEOPLE_REVOKE, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK,
-    SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_SERVICE,
+    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
+    SETTINGS_RESTORE, SETTINGS_SERVICE,
 };
-use crate::people::WaysIn;
 use paapeos_core::config::ServiceEntry;
-use paapeos_core::credentials::CredentialRecord;
-use paapeos_core::model::{time, Health, Module, Role};
+use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::i18n::{Lang, TextKey};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
 use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
-use paapeos_core::session::SessionRecord;
 use paapeos_core::settings::{credential_files, view, Origin, Overlay, SettingsPart, Version};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+
+mod people;
+
+pub use people::{people, person, People};
 
 /// What every settings screen is built from.
 pub struct Basis<'a> {
@@ -835,149 +836,6 @@ pub fn certificates(
     )
 }
 
-/// Who signs in and how: the ways in the file gives, the sessions and the
-/// credentials, each ended or revoked from here.
-#[must_use]
-pub fn people(
-    tx: &Texts<'_>,
-    basis: &Basis<'_>,
-    ways: &WaysIn,
-    sessions: &[SessionRecord],
-    credentials: &[CredentialRecord],
-) -> Screen {
-    let mut blocks = Vec::new();
-    let may = tx.caller.is_some_and(|caller| caller.role.may_act());
-    let role = |role: Role| tx.t(&format!("settings.role.{}", role.slug()));
-    let mut ways_rows: Vec<Vec<Cell>> = ways
-        .tokens
-        .iter()
-        .map(|token| {
-            vec![
-                Cell::text(token.name.clone()),
-                Cell::text(role(token.role)),
-                Cell::text(tx.t("settings.from_file_token")),
-            ]
-        })
-        .collect();
-    if let Some(provider) = &ways.provider {
-        ways_rows.push(vec![
-            Cell::text(provider.clone()),
-            Cell::text(tx.t("settings.role_from_groups")),
-            Cell::text(tx.t("settings.from_provider")),
-        ]);
-    }
-    blocks.push(Block::Table {
-        title: tx.t("settings.ways_in"),
-        note: Some(tx.t("settings.ways_in_note")),
-        columns: vec![
-            Column::text(tx.t("settings.name")),
-            Column::text(tx.t("settings.role")),
-            Column::text(tx.t("settings.from")),
-        ],
-        rows: ways_rows,
-    });
-    let mut columns = vec![
-        Column::text(tx.t("settings.who")),
-        Column::text(tx.t("settings.role")),
-        Column::text(tx.t("settings.from")),
-        Column::text(tx.t("settings.device")),
-        Column::text(tx.t("settings.last_used")),
-    ];
-    if may {
-        columns.push(Column::text(String::new()));
-    }
-    if sessions.is_empty() {
-        blocks.push(tx.empty(tx.t("settings.sessions")));
-    } else {
-        blocks.push(Block::Table {
-            title: tx.t("settings.sessions"),
-            note: None,
-            columns,
-            rows: sessions
-                .iter()
-                .map(|session| {
-                    let device = if session.remember {
-                        format!("{} · {}", session.device, tx.t("settings.remembered"))
-                    } else {
-                        session.device.clone()
-                    };
-                    // Where the role comes from: the proof the session was
-                    // opened with, as authentication names it.
-                    let from = if session.approved_from.is_some() {
-                        tx.t("settings.from_device")
-                    } else if session.origin.starts_with("oidc:") {
-                        tx.t("settings.from_provider")
-                    } else if session.origin.starts_with("token:") {
-                        tx.t("settings.from_file_token")
-                    } else {
-                        tx.t("settings.from_credential")
-                    };
-                    let mut row = vec![
-                        Cell::text(session.principal.name.clone()),
-                        Cell::text(role(session.principal.role)),
-                        Cell::text(from),
-                        Cell::text(device),
-                        Cell::text(time::rfc3339(session.last_used_at)),
-                    ];
-                    if may {
-                        row.push(button(
-                            tx.t("settings.end_session"),
-                            asking(
-                                tx,
-                                "settings.ask_end_session",
-                                &session.principal.name,
-                                Command::call(PEOPLE_END_SESSION, json!({ "id": session.id })),
-                            ),
-                        ));
-                    }
-                    row
-                })
-                .collect(),
-        });
-    }
-    if may {
-        if credentials.is_empty() {
-            blocks.push(tx.empty(tx.t("settings.credentials")));
-        } else {
-            blocks.push(Block::Table {
-                title: tx.t("settings.credentials"),
-                note: Some(tx.t("settings.credentials_note")),
-                columns: vec![
-                    Column::text(tx.t("settings.name")),
-                    Column::text(tx.t("settings.kind")),
-                    Column::text(tx.t("settings.role")),
-                    Column::text(tx.t("settings.issued_by")),
-                    Column::text(tx.t("settings.ends")),
-                    Column::text(String::new()),
-                ],
-                rows: credentials
-                    .iter()
-                    .map(|credential| {
-                        vec![
-                            Cell::text(credential.name.clone()),
-                            Cell::text(credential.kind.slug()),
-                            Cell::text(role(credential.role)),
-                            Cell::text(credential.owner.clone()),
-                            Cell::optional(credential.expires_at.map(time::rfc3339).as_deref()),
-                            button(
-                                tx.t("settings.revoke"),
-                                asking(
-                                    tx,
-                                    "settings.ask_revoke",
-                                    &credential.name,
-                                    Command::call(PEOPLE_REVOKE, json!({ "id": credential.id })),
-                                ),
-                            ),
-                        ]
-                    })
-                    .collect(),
-            });
-        }
-    }
-    let _ = basis;
-    screen(tx, Module::Overview, Some(SettingsPart::People), blocks)
-}
-
 /// One section as the Interface part lists it.
 pub struct SectionRow {
     /// Its id.
@@ -1217,7 +1075,7 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::model::Principal;
+    use paapeos_core::model::{Principal, Role};
     use paapeos_core::presentation::i18n::I18n;
     use paapeos_core::service::TokenUse;
 

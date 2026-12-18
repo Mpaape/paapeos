@@ -57,24 +57,7 @@ impl Service {
                 screens::network(tx, &basis, &self.network, &self.network_services()),
             ),
             SettingsPart::Certificates => (200, self.certificates_place(tx, &basis).await),
-            SettingsPart::People => {
-                let (ways, sessions, credentials) = match (self.people(), tx.caller) {
-                    (Some(people), Some(caller)) => (
-                        people.ways_in(),
-                        people.sessions(caller).await.unwrap_or_default(),
-                        if caller.role.may_act() {
-                            people.credentials(caller).await.unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        },
-                    ),
-                    _ => Default::default(),
-                };
-                (
-                    200,
-                    screens::people(tx, &basis, &ways, &sessions, &credentials),
-                )
-            }
+            SettingsPart::People => self.people_place(tx, &basis, item).await,
             SettingsPart::Interface => {
                 let server = merged.get("server").and_then(toml::Value::as_table);
                 let lang = server
@@ -102,6 +85,48 @@ impl Service {
             },
             _ => (404, screens::refused(tx, "settings.not_here")),
         }
+    }
+
+    async fn people_place(
+        &self,
+        tx: &Texts<'_>,
+        basis: &Basis<'_>,
+        item: Option<&str>,
+    ) -> (Status, Screen) {
+        let roster = paapeos_core::roster::Roster::from_table(basis.merged).unwrap_or_default();
+        let (ways, sessions, credentials) = match (self.people(), tx.caller) {
+            (Some(people), Some(caller)) => (
+                people.ways_in(),
+                people.sessions(caller).await.unwrap_or_default(),
+                if caller.role.may_act() {
+                    people.credentials(caller).await.unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
+            ),
+            _ => Default::default(),
+        };
+        let data = screens::People {
+            roster: &roster,
+            provider: ways.provider.as_deref(),
+            sessions: &sessions,
+            credentials: &credentials,
+        };
+        let Some(name) = item else {
+            return (200, screens::people(tx, basis, &data));
+        };
+        let Some(person) = roster.get(name) else {
+            return (404, screens::refused(tx, "settings.not_here"));
+        };
+        let services: Vec<ServiceEntry> = basis
+            .merged
+            .get("services")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.clone().try_into().ok())
+            .collect();
+        (200, screens::person(tx, basis, &data, person, &services))
     }
 
     async fn services_place(
