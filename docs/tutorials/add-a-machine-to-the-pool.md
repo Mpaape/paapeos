@@ -85,7 +85,7 @@ paapeos pool enroll --note "my laptop"
 
 On the new machine, with paapeos-agent installed, run:
 
-    paapeos-agent join --url https://paapeos.example.org --token paapeos_enrol_... && paapeos-agent run
+    PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_... paapeos-agent join --url https://paapeos.example.org && paapeos-agent run
 ```
 
 The token (the `paapeos_enrol_...` part) lets one machine join, once,

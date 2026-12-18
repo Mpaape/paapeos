@@ -133,8 +133,7 @@ impl Agent {
     async fn join(url: &str, printed: &str, name: &str) -> Agent {
         let token = printed
             .split_whitespace()
-            .skip_while(|word| *word != "--token")
-            .nth(1)
+            .find_map(|word| word.strip_prefix("PAAPEOS_ENROLMENT_TOKEN="))
             .expect("the join command carries the token")
             .to_string();
         let anonymous = Client::new(ClientConfig::new(url).unwrap()).unwrap();
@@ -260,9 +259,8 @@ async fn an_operator_enrolls_a_machine_and_a_task_runs_on_it() {
     .await
     .unwrap();
     assert!(
-        printed.contains(&format!(
-            "paapeos-agent join --url {url} --token paapeos_enrol_"
-        )),
+        printed.contains(&format!("PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_"))
+            && printed.contains(&format!("paapeos-agent join --url {url} &&")),
         "{printed}"
     );
     assert!(printed.contains("&& paapeos-agent run"), "{printed}");

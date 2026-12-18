@@ -331,7 +331,7 @@ The machine pool: machines of any architecture and system that joined to run tas
 - `paapeos pool enroll [--ttl DURATION] [--note TEXT] [--server URL] [--machine ID]`: creates a single-use enrolment token (with `--machine`, one that only enrols that machine again: it lost its credential, or a cluster node gets an agent), valid for `--ttl` (`30m`, `2h`; the server's `[pool] enrolment_ttl_seconds` otherwise, one hour by default), and prints the one line to paste on the new machine:
 
   ```sh
-  paapeos-agent join --url https://paapeos.example.org --token paapeos_enrol_... && paapeos-agent run
+  PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_... paapeos-agent join --url https://paapeos.example.org && paapeos-agent run
   ```
 
   The address is the one this command uses, or `--server` when the machine reaches the server at another (`--server http://192.0.2.10:8080`). It warns when that address is plain HTTP, and when this command trusts an extra CA (`--ca-cert`), which the machine needs too (`paapeos-agent join --ca <file>`). The token is shown once and never logged; the agent trades it for a credential of the machine's own. `--json`: `{"token", "expires_at", "join"}`.
