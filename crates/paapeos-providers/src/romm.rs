@@ -174,4 +174,26 @@ mod tests {
         assert!(parse_roms(&json!([])).is_err());
         assert!(parse_platforms(&json!({"detail": "no"})).is_err());
     }
+
+    #[tokio::test]
+    async fn failures_are_typed() {
+        let routes = || {
+            vec![
+                (
+                    "GET /api/platforms",
+                    crate::fake::Reply::json(
+                        r#"[{"id": 1, "slug": "gba", "display_name": "Game Boy Advance", "rom_count": 3}]"#,
+                    ),
+                ),
+                (
+                    "GET /api/roms",
+                    crate::fake::Reply::json(r#"{"items": [], "total": 3}"#),
+                ),
+            ]
+        };
+        crate::fake::check_failures(routes, 1, MAX_BODY, |client, url, token| async move {
+            Romm::new(client, &url, None, token).library().await
+        })
+        .await;
+    }
 }
