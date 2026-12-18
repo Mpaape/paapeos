@@ -63,14 +63,23 @@ fn a_job_that_can_sign_builds_nothing() {
             continue;
         }
         signing += 1;
-        for forbidden in ["cargo ", "setup-rust", "rust-cache", "actions/cache", "rustup "] {
+        for forbidden in [
+            "cargo ",
+            "setup-rust",
+            "rust-cache",
+            "actions/cache",
+            "rustup ",
+        ] {
             assert!(
                 !body.contains(forbidden),
                 "the job {id} may get a signing token and runs {forbidden:?}"
             );
         }
     }
-    assert!(signing >= 1, "no job signs: the test reads the workflow wrong");
+    assert!(
+        signing >= 1,
+        "no job signs: the test reads the workflow wrong"
+    );
 }
 
 #[test]

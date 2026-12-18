@@ -267,6 +267,22 @@ mod tests {
     }
 
     #[test]
+    fn a_pre_release_with_its_packages_is_written() {
+        // The sums the release workflow writes for v1.0.0-rc.1: the Debian
+        // and RPM packages carry `~` (1.0.0~rc.1 sorts before 1.0.0).
+        let mut text = sums("1.0.0-rc.1");
+        for package in [
+            "paapeos-agent_1.0.0~rc.1_amd64.deb",
+            "paapeos-agent-1.0.0~rc.1-1.x86_64.rpm",
+        ] {
+            text.push_str(&format!("{}  {package}\n", "cd".repeat(32)));
+        }
+        let release = Release::new("1.0.0-rc.1", "owner/paapeos", &text).unwrap();
+        assert!(winget(&release).is_ok());
+        assert!(homebrew(&release).is_ok());
+    }
+
+    #[test]
     fn the_winget_manifest_names_the_msi_and_its_sum() {
         let release = Release::new("1.2.3", "owner/paapeos", &sums("1.2.3")).unwrap();
         let files = winget(&release).unwrap();
