@@ -596,7 +596,11 @@ impl Settings {
                         at: time::rfc3339(time::now_unix()),
                         actor: actor.name.clone(),
                         action: CHANGE_ACTION.into(),
-                        target: "people".into(),
+                        target: changed
+                            .iter()
+                            .map(|change| change.key.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
                         outcome: AuditOutcome::Refused(error.to_string()),
                         operation: None,
                         via: None,

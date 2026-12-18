@@ -89,7 +89,7 @@ pub struct Issue {
     /// only a person may grant what is their own (`reads`), never a
     /// program issuing for another.
     pub by_person: bool,
-    /// The issuer's generation in the roster, when they are one of its
+    /// The issuer's access generation in the roster, when they are one of its
     /// people (ADR 44).
     pub owner_generation: Option<u64>,
 }

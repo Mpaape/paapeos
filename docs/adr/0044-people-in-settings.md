@@ -109,7 +109,8 @@ follows its host. Removing a person also takes their name out of every
 service's `person` and `readers` in the same version, so a name freed and
 taken again later never inherits somebody's inbox. An account that named
 nobody else leaves with them: it would otherwise belong to nobody, which its
-adapter refuses. Going back in the history brings it back.
+adapter refuses. History can restore explicit account links; a link declared in the file for
+a former identity needs to be linked to the current person explicitly.
 
 **6. Every change is an action of the catalog.** `people_add`,
 `people_set` (display name, role, sections), `people_remove` and
@@ -146,7 +147,10 @@ the same blocks; `paapeos people ...` sends the same actions.
   hash, a mode or a provider. It cannot add a way in by itself: a person
   added here gets in only through a device an operator lets in.
 - Removing a person or changing their role ends their sessions immediately.
-  Removal revokes their program credentials and grants. Roster generations
+  Removal and role changes revoke their program credentials and grants. The
+  access generation advances on every role change, including restoration,
+  so an interruption after persisting settings cannot revive an old credential.
+  The person keeps their identity generation through a role change. Roster generations
   prevent a reused name or a restored historical version from inheriting
   the former person's sessions.
 - Going back to an older version may bring a removed person back to the

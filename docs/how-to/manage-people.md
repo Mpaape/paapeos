@@ -85,7 +85,7 @@ the mix, and the screen says so.
 ## Change or remove someone
 
 - **Rename** changes the display name only: `paapeos people rename ana "Ana Souza"`.
-- **Role**: `paapeos people role ana viewer`. Their devices sign in again.
+- **Role**: `paapeos people role ana viewer`. Their devices sign in again, and their program credentials and grants end.
 - **Remove**: their devices end, a token of the file with their name is
   refused, and they leave every section and account (an account that named
   only them leaves with them). **Settings → History** brings them back, but

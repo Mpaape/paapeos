@@ -173,10 +173,9 @@ pub struct CredentialRecord {
     /// never, or not known (ADR 44).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<u64>,
-    /// The generation of the person who issued it, when they were one of
-    /// the roster ([`crate::roster::Person::generation`]): someone added
-    /// later under the same name does not inherit it, nor what it was
-    /// granted of their own things.
+    /// The issuer's access generation when they are in the roster
+    /// ([`crate::roster::Person::access_generation`]). Role changes and a
+    /// recycled identity invalidate the credential and its personal grants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_generation: Option<u64>,
 }

@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const PERSON_ORIGIN: &str = "person:";
 
 /// The origin of a session let in for the person `name`, of the
-/// `generation` the roster gives them ([`Person::generation`]): a person
+/// `generation` of their access in the roster ([`Person::access_generation`]): a person
 /// added again under the same name is another generation, and inherits
 /// none of the devices of the one before.
 ///
@@ -128,8 +128,7 @@ pub struct Person {
     /// The sections whose readers name them, by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sees: Vec<String>,
-    /// Which person of this name it is ([`PersonEntry::generation`]): what
-    /// their devices and credentials are bound to besides the name.
+    /// Which person of this name it is ([`PersonEntry::generation`]).
     #[serde(default)]
     pub generation: u64,
     /// Changes whenever the role changes, invalidating issued authentication.
