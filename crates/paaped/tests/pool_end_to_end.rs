@@ -438,10 +438,18 @@ async fn a1_a_partition_leaves_a_never_task_uncertain_for_an_operator() {
     .await;
     assert_eq!(lab.task(id).await.task.state, TaskState::AttemptUncertain);
 
+    // The operator leaves the recovered machine drained while deciding
+    // what to do with its uncertain attempt. The other machine has been
+    // polling throughout the partition and can take the explicit retry.
+    lab.operator
+        .drain_machine(cut_off.machine(), true)
+        .await
+        .unwrap();
     // An operator decides to run it again, knowing it may run twice.
     lab.operator.retry_task(id).await.unwrap();
     let done = lab.until_state(id, TaskState::Succeeded, SOON).await;
     assert_eq!(done.attempts.len(), 2);
+    assert_eq!(done.attempts[1].machine, reachable.machine());
     assert_eq!(starts(&mark), 2, "{:?}", marks(&mark));
     cut_off.stop().await.unwrap();
     reachable.stop().await.unwrap();
