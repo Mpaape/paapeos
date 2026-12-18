@@ -67,7 +67,8 @@ The premises bound how paapeOS may show it:
      request shown as passing.
    - What **waits for the owner** is an open issue carrying the decision
      label, `needs-decision` unless the service's `options.decision_label`
-     says otherwise, compared without regard to case. A label is something
+     says otherwise, compared without regard to case, in any alphabet. A
+     label is something
      every host has, anyone working on the project can set, and it is
      visible where the work is discussed. When the list of open issues is
      cut by the page limit, the adapter asks for the labelled ones on
@@ -90,13 +91,19 @@ The premises bound how paapeOS may show it:
      are read for the most recently updated pull requests up to a fixed
      number, the rest are `unknown`. A whole reading of one repository has
      a deadline. An answer is read up to 4 MiB; a page longer than that is
-     asked for again in smaller pages, so one long page never makes a
-     project unreadable. A host is sent at most four requests at a time,
-     over every repository of the service.
+     asked for again in smaller pages, and a part that still does not fit
+     (a list at its smallest page, the releases, a commit's checks) is
+     left out and said, so nothing long makes a project unreadable. A host
+     is sent at most four requests at a time, over every repository of
+     every service that asks it: the turns, and the count of repositories
+     read without a token, are kept per scheme, host and port.
    - *Cached.* A reading is kept in memory and served again for a few
-     minutes. Once it is due it is still served, and read again in a task
-     behind it: only the first reading of a repository is waited for, and
-     a reading goes on when whoever asked stopped waiting. Every answer is
+     minutes. Once it is due it is still served, marked as an older
+     reading, and read again in a task behind it: only the first reading
+     of a repository is waited for, and a reading goes on when whoever
+     asked stopped waiting. Nothing reads projects on a clock, so a due
+     reading may be days old; the screens say when it was read and never
+     show it as what the host says now. Every answer is
      cut down to the fields that are read, and those with an `ETag` are
      kept, up to a fixed number of bytes, and asked again with
      `If-None-Match`. Nothing is written to disk.
@@ -111,10 +118,11 @@ The premises bound how paapeOS may show it:
      when each list fits one page (the repository itself is not asked
      for; checks are read for two pull requests; what is done is counted
      for the current milestone only), the first wait after a failure is
-     ten minutes, and a reading is kept twelve minutes per repository of
-     the service, twenty at least: about fifty requests an hour however
-     many repositories are named. Long lists cost more; the limit then
-     pauses the host as above.
+     ten minutes, and a reading is kept twelve minutes per repository read
+     from that host without a token, over every service, twenty at least:
+     about fifty requests an hour however many repositories are named. A
+     list too long for one answer is made smaller once only. Long lists
+     cost more; the limit then pauses the host as above.
 6. **One screen, disclosed in steps.** The first screen is one sentence
    ("2 things are waiting for you"), what waits for the owner, and one
    line per project ("0.12: 3 of 8 done, 1 waiting for you"). What was

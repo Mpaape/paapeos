@@ -138,8 +138,10 @@ project for the rest.
   the limits, checks that could not be asked, a milestone whose done
   issues were not counted. It is never shown as done.
 - **"At least", "read in part", "as read at"** mean a list was longer than
-  paapeOS reads, or the host could not be asked and you are looking at an
-  earlier reading. The first screen is then never shown as all good.
+  paapeOS reads, or you are looking at an earlier reading: the host could
+  not be asked, or the reading was due and is being read again while you
+  look (open the screen again for the new one). The first screen is then
+  never shown as all good.
 
 ## When something is wrong
 

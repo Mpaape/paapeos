@@ -92,13 +92,18 @@ never used: they count pull requests too. A milestone whose done issues
 were not read (`done` is `null`), or a project whose open issues were cut
 (`open` is `null`), has no progress.
 
-**Waiting for the owner.** An open issue with the decision label.
+**Waiting for the owner.** An open issue with the decision label, compared
+without the blanks around it and without regard to case, in any alphabet
+(`DECISÃO` is `decisão`).
 
 **Partial and stale.** `partial` lists which of `milestones`, `issues`,
-`pulls`, `branches` were cut by a page limit, and `decisions` when even
-the issues with the decision label were not all read. `stale` is set, with
-the reason, when the answer is an older reading because the host could not
-be asked; `read_at` is when it was read, in seconds since 1970. On the
+`pulls`, `branches`, `releases` were cut by a page limit or left out for
+being too long, and `decisions` when even the issues with the decision
+label were not all read. `stale` is set, with the reason, when the answer
+is an older reading: the host could not be asked, or the reading is due
+and is being read again behind. `read_at` is when it was read, in seconds
+since 1970. Nothing reads projects on a clock, so the first visit after a
+long while shows an older reading, marked, and the next one the new. On the
 screens, a count that a cut list may make short is "at least", a line says
 "read in part" and "as read at" with the time, and the state is never
 "all good".
@@ -115,9 +120,9 @@ screens, a count that a cut list may make short is "at least", a line says
 | Branches | 3 pages (300) | 6 pages (300) |
 | Pull requests whose checks are read | 10 with a token, 2 without, most recently updated first | 10 |
 | Issues with the decision label, when the open issues were cut | 3 pages (300) | 3 pages (150) for each way the repository writes the label |
-| A reading is kept for | 2 minutes with a token; without, 12 minutes for each repository of the service, 20 at least | 2 minutes |
+| A reading is kept for | 2 minutes with a token; without, 12 minutes for each repository read from that host without a token over every service, 20 at least | 2 minutes |
 | First wait after a failed reading | 1 minute with a token, 10 without | 1 minute |
-| Requests to the host at the same time | 4 | 4 |
+| Requests to the host at the same time, over every service of that scheme, host and port | 4 | 4 |
 | One whole reading | 45 seconds | 45 seconds |
 | One answer | 4 MiB | 4 MiB |
 
@@ -132,14 +137,18 @@ refused in the configuration.
 - **Waiting.** Only the first reading of a repository is waited for, at
   most `[http] timeout_seconds`; it goes on in a task of its own and is
   kept, so the next visit shows it. After that a reading that is due is
-  served as it is and read again behind.
+  served, marked as an older reading with when it was read, and read
+  again behind.
 - **Without a token on GitHub.** A reading costs ten requests when each
   list fits one page, of the sixty an hour GitHub allows an address, and an
   unchanged answer counts too. Keeping a reading twelve minutes for each
   repository of the service keeps all of them at about fifty an hour.
 - **A page too long.** An answer is read up to 4 MiB. A page of a list
   longer than that is asked for again from the start of the list in pages
-  a quarter of the size, down to five items.
+  a quarter of the size, down to five items (once only on GitHub without a
+  token). What still does not fit is left out, as are releases too long at
+  five items, and the project is `partial` for that list; checks too long
+  are `unknown`.
 - **`ETag`.** Every answer is cut down to the fields that are read. Those
   that carry an `ETag` are kept in memory, at most 4 MiB in all and 512 KiB
   each, the oldest leaving first, and asked again with `If-None-Match`; a
