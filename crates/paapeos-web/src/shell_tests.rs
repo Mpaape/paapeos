@@ -34,6 +34,25 @@ pub(crate) fn shell_lab_full(
     sections: paapeos_core::sections::SectionCatalog,
     services: Vec<paapeos_core::service::ServiceInfo>,
 ) -> Router {
+    shell_lab_on(
+        on,
+        open,
+        sections,
+        services,
+        Arc::new(MemoryStore::default()),
+        |service| service,
+    )
+}
+
+/// A lab on `store`, with more given to its service by `more`.
+pub(crate) fn shell_lab_on(
+    on: bool,
+    open: bool,
+    sections: paapeos_core::sections::SectionCatalog,
+    services: Vec<paapeos_core::service::ServiceInfo>,
+    store: Arc<MemoryStore>,
+    more: impl FnOnce(Service) -> Service,
+) -> Router {
     let raw = if open {
         "mode = \"open\"\n".to_string()
     } else {
@@ -48,13 +67,12 @@ pub(crate) fn shell_lab_full(
         )
     };
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
-    let store = Arc::new(MemoryStore::default());
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_shell(Arc::new(Shell::new(store.clone())))
         .with_services(services);
     router(AppState {
-        service: Arc::new(service),
+        service: Arc::new(more(service)),
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings {
@@ -323,6 +341,87 @@ async fn nobody_keeps_preferences_in_open_mode_but_sees_the_default_theme() {
     let css = call(&lab, "GET", "/shell/theme.css", &[], "").await;
     assert_eq!(css.status, StatusCode::OK);
     assert!(css.body.contains("@media (prefers-color-scheme: dark)"));
+}
+
+/// A lab whose people have a notification centre.
+async fn shell_lab_with_centre() -> Router {
+    use paapeos_app::events::{Bus, Notifier};
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(paapeos_core::ports::ManualClock::new(1_000_000));
+    let bus = Arc::new(Bus::new(store.clone(), clock, 1000, 8).await.unwrap());
+    let notifier = Arc::new(Notifier::new(bus, store.clone(), Some(store.clone())));
+    shell_lab_on(
+        true,
+        false,
+        paapeos_core::sections::SectionCatalog::default(),
+        Vec::new(),
+        store,
+        |service| service.with_notifier(notifier),
+    )
+}
+
+#[tokio::test]
+async fn the_bell_and_the_servers_settings_are_drawn_only_for_who_has_them() {
+    // Open mode: nobody signed in has a notification centre nor may read
+    // the server's settings, so neither is drawn, and nothing the page
+    // asks for answers 401 or 403.
+    let open = shell_lab(true, true);
+    let page = call(&open, "GET", "/shell", &[], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("id=\"b-bell\""));
+    assert!(!page.body.contains("data-place="));
+    assert!(page.body.contains("\"centre\":false"));
+    // Signed in, without events: no centre either.
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(!page.body.contains("id=\"b-bell\""));
+    // Signed in, with events: the bell is there for whoever may read
+    // the notifications, and its route answers.
+    let lab = shell_lab_with_centre().await;
+    for token in [OPERATOR, VIEWER] {
+        let auth = bearer(token);
+        let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+        assert!(page.body.contains("id=\"b-bell\""), "{token}");
+        assert!(page.body.contains("\"centre\":true"));
+        for path in [
+            "/api/v1/notifications?unread=true&limit=1",
+            "/api/v1/overview",
+            "/api/v1/events?limit=20",
+        ] {
+            let answer = call(&lab, "GET", path, &[("authorization", &auth)], "").await;
+            assert_eq!(
+                answer.status,
+                StatusCode::OK,
+                "{token} {path}: {}",
+                answer.body
+            );
+        }
+    }
+    // A member reads neither the notifications nor the lab's health and
+    // events: their shell draws no bell and asks only whether the server
+    // answers, which it may.
+    let auth = bearer(MEMBER);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(!page.body.contains("id=\"b-bell\""));
+    assert!(page.body.contains("\"lab\":false"));
+    for path in [
+        "/api/v1/notifications",
+        "/api/v1/overview",
+        "/api/v1/events",
+    ] {
+        let answer = call(&lab, "GET", path, &[("authorization", &auth)], "").await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let whoami = call(
+        &lab,
+        "GET",
+        "/api/v1/whoami",
+        &[("authorization", &auth)],
+        "",
+    )
+    .await;
+    assert_eq!(whoami.status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -641,4 +740,34 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
     )
     .await;
     assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
+}
+
+#[tokio::test]
+async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
+    let lab = shell_lab(true, false);
+    let signed = call(
+        &lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &format!("token={OPERATOR}&next=%2F"),
+    )
+    .await;
+    let cookie = signed
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(auth::SESSION_COOKIE))
+        .and_then(|v| v.split(';').next())
+        .unwrap()
+        .to_string();
+    let page = call(&lab, "GET", "/shell", &[("cookie", &cookie)], "").await;
+    let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
+    let settings = &settings[..settings.find("</template>").unwrap()];
+    assert!(settings.contains("action=\"/logout\""));
+    // Without a browser session there is nothing to sign out of.
+    let auth = bearer(OPERATOR);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert!(!page.body.contains("action=\"/logout\""));
 }
