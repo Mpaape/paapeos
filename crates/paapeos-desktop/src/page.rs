@@ -1,0 +1,241 @@
+//! The program's own pages, before the shell opens: the server's address
+//! on the first run, the code to approve, and what went wrong. They are
+//! drawn here, in the person's language, and talk back to the program only
+//! through [`Message`].
+//!
+//! Everything the server sent (the code, the address, a reason) is written
+//! as text, never as markup, and the QR code the server drew is shown as an
+//! image, so its markup never enters the page.
+
+use paapeos_core::presentation::i18n::{I18n, Lang};
+use serde::Deserialize;
+
+/// A page of the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    /// Which server, on the first run or after "change the server".
+    Address {
+        /// What is in the field.
+        value: String,
+        /// Why the last address was refused, if it was.
+        problem: Option<String>,
+    },
+    /// Reaching the server.
+    Connecting {
+        /// The server's address.
+        url: String,
+    },
+    /// Waiting for a person to approve the code.
+    SignIn {
+        /// The code.
+        user_code: String,
+        /// Where to approve it.
+        verification_uri: String,
+        /// The QR code of the approval link, as the server drew it (SVG).
+        qr_svg: Option<String>,
+        /// Seconds until the code expires.
+        expires_in: u64,
+    },
+    /// Signed in.
+    Kept {
+        /// The vault could not keep the credential: it lasts this run only.
+        run_only: bool,
+    },
+    /// Something went wrong.
+    Problem {
+        /// What, in a sentence.
+        message: String,
+    },
+}
+
+/// What a page of the program sends back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Message {
+    /// The address typed on the address page.
+    Address(String),
+    /// Try again.
+    Retry,
+    /// Show the address page.
+    ChangeAddress,
+    /// Go on to the shell.
+    Continue,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Wire {
+    Address { value: String },
+    Retry,
+    ChangeAddress,
+    Continue,
+}
+
+/// The message a page sent, or `None` for anything else.
+#[must_use]
+pub fn read_message(text: &str) -> Option<Message> {
+    Some(match serde_json::from_str::<Wire>(text).ok()? {
+        Wire::Address { value } => Message::Address(value),
+        Wire::Retry => Message::Retry,
+        Wire::ChangeAddress => Message::ChangeAddress,
+        Wire::Continue => Message::Continue,
+    })
+}
+
+/// The page for `screen`, in `lang`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::i18n::{I18n, Lang};
+/// use paapeos_desktop::page::{render, Screen};
+///
+/// let i18n = I18n::load()?;
+/// let html = render(&Screen::Kept { run_only: false }, &i18n, Lang::En);
+/// assert!(html.contains("Signed in"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let body =
+        match screen {
+            Screen::Address { value, problem } => format!(
+                "<h1>{}</h1><p>{}</p>\
+             <form id=\"address\"><label for=\"url\">{}</label>\
+             <input id=\"url\" name=\"url\" type=\"url\" inputmode=\"url\" autocomplete=\"url\" \
+             required autofocus value=\"{}\">{}\
+             <button type=\"submit\">{}</button></form>",
+                t("desktop.address.title"),
+                t("desktop.address.lead"),
+                t("desktop.address.label"),
+                escape(value),
+                problem
+                    .as_deref()
+                    .map(|problem| format!(
+                        "<p class=\"problem\" role=\"alert\">{}</p>",
+                        escape(problem)
+                    ))
+                    .unwrap_or_default(),
+                t("desktop.address.open"),
+            ),
+            Screen::Connecting { url } => format!(
+                "<p class=\"quiet\">{}</p>",
+                escape(&i18n.t(lang, "desktop.connecting").replace("{url}", url))
+            ),
+            Screen::SignIn {
+                user_code,
+                verification_uri,
+                qr_svg,
+                expires_in,
+            } => {
+                format!(
+            "<h1>{}</h1><p>{}</p>{}<p class=\"code\">{}</p><p>{}</p><p class=\"quiet\">{}</p>",
+            t("desktop.signin.title"),
+            escape(&i18n.t(lang, "desktop.signin.lead").replace("{uri}", verification_uri)),
+            qr_svg
+                .as_deref()
+                .map(|svg| format!(
+                    "<img class=\"qr\" alt=\"\" src=\"data:image/svg+xml;base64,{}\">",
+                    base64(svg.as_bytes())
+                ))
+                .unwrap_or_default(),
+            escape(user_code),
+            t("desktop.signin.check"),
+            escape(
+                &i18n
+                    .t(lang, "desktop.signin.waiting")
+                    .replace("{minutes}", &expires_in.div_ceil(60).to_string())
+            ),
+        )
+            }
+            Screen::Kept { run_only } => format!(
+                "<h1>{}</h1>{}<button data-send=\"continue\">{}</button>",
+                t("desktop.kept.title"),
+                if *run_only {
+                    format!("<p>{}</p>", t("desktop.kept.run_only"))
+                } else {
+                    String::new()
+                },
+                t("desktop.continue"),
+            ),
+            Screen::Problem { message } => format!(
+                "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
+             <button data-send=\"retry\">{}</button> \
+             <button class=\"plain\" data-send=\"change_address\">{}</button>",
+                t("desktop.problem.title"),
+                escape(message),
+                t("desktop.problem.retry"),
+                t("desktop.problem.address"),
+            ),
+        };
+    format!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>paapeOS</title><style>{STYLE}</style></head>\
+         <body><main>{body}</main><script>{SCRIPT}</script></body></html>",
+        lang.code()
+    )
+}
+
+const STYLE: &str = "\
+:root{color-scheme:light dark;--bg:#f6f7f9;--fg:#16181d;--muted:#5b6270;--accent:#0e7490;--bad:#b42318}\
+@media (prefers-color-scheme:dark){:root{--bg:#111318;--fg:#e8eaee;--muted:#a3a9b5;--accent:#2dd4bf;--bad:#f97066}}\
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}\
+main{max-width:34rem;margin:0 auto;padding:12vh 1.5rem 2rem;text-align:center}\
+h1{font-size:1.5rem;margin:0 0 .75rem}p{margin:.5rem 0}.quiet{color:var(--muted)}\
+.problem{color:var(--bad)}.code{font:600 2.25rem/1.2 ui-monospace,monospace;letter-spacing:.12em;margin:1rem 0}\
+.qr{width:12rem;height:12rem;background:#fff;padding:.5rem;border-radius:.5rem;margin:1rem auto 0;display:block}\
+form{display:flex;flex-direction:column;gap:.5rem;text-align:left;margin-top:1.5rem}\
+input{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\
+button{font:inherit;padding:.6rem 1.25rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer;margin-top:1rem}\
+button.plain{background:transparent;color:var(--accent)}";
+
+const SCRIPT: &str = "\
+(function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
+var f=document.getElementById('address');if(f){f.addEventListener('submit',function(e){e.preventDefault();\
+send({kind:'address',value:document.getElementById('url').value});});}\
+document.querySelectorAll('[data-send]').forEach(function(b){b.addEventListener('click',function(){\
+send({kind:b.getAttribute('data-send')});});});})();";
+
+/// `text` with the characters HTML gives a meaning escaped.
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Standard base64 with padding (RFC 4648 §4).
+#[must_use]
+pub fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> shift) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

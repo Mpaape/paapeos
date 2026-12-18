@@ -1,0 +1,141 @@
+use super::*;
+
+fn i18n() -> I18n {
+    I18n::load().unwrap()
+}
+
+fn sign_in(code: &str, uri: &str, qr: Option<&str>) -> Screen {
+    Screen::SignIn {
+        user_code: code.into(),
+        verification_uri: uri.into(),
+        qr_svg: qr.map(Into::into),
+        expires_in: 600,
+    }
+}
+
+#[test]
+fn the_code_and_the_qr_code_are_shown() {
+    let html = render(
+        &sign_in(
+            "BCDF-GHJK",
+            "https://paapeos.homelab.example/device",
+            Some("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+        ),
+        &i18n(),
+        Lang::En,
+    );
+    assert!(html.contains(">BCDF-GHJK<"), "{html}");
+    assert!(
+        html.contains("https://paapeos.homelab.example/device"),
+        "{html}"
+    );
+    assert!(
+        html.contains("src=\"data:image/svg+xml;base64,PHN2Zy"),
+        "{html}"
+    );
+    assert!(html.contains("10 min"), "{html}");
+}
+
+#[test]
+fn what_the_server_sent_is_text_never_markup() {
+    let html = render(
+        &sign_in(
+            "<script>x()</script>",
+            "https://evil.example/\"><script>y()</script>",
+            Some("<svg onload=\"z()\"><script>z()</script></svg>"),
+        ),
+        &i18n(),
+        Lang::En,
+    );
+    assert!(!html.contains("x()</script>"), "{html}");
+    assert!(!html.contains("<script>y()"), "{html}");
+    // The QR code is an image: its markup never enters the page.
+    assert!(!html.contains("onload"), "{html}");
+    let problem = render(
+        &Screen::Problem {
+            message: "<img src=x onerror=alert(1)>".into(),
+        },
+        &i18n(),
+        Lang::Pt,
+    );
+    assert!(
+        problem.contains("&lt;img src=x onerror=alert(1)&gt;"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn every_screen_is_translated() {
+    let screens = [
+        Screen::Address {
+            value: "paapeos.homelab.example".into(),
+            problem: Some("no host".into()),
+        },
+        Screen::Connecting {
+            url: "https://paapeos.homelab.example/".into(),
+        },
+        sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None),
+        Screen::Kept { run_only: true },
+        Screen::Problem {
+            message: "down".into(),
+        },
+    ];
+    for lang in Lang::ALL {
+        for screen in &screens {
+            let html = render(screen, &i18n(), lang);
+            for key in [
+                "desktop.address",
+                "desktop.signin",
+                "desktop.kept",
+                "desktop.problem",
+                "desktop.connecting",
+                "desktop.continue",
+            ] {
+                assert!(!html.contains(key), "{lang:?}: {key} in {html}");
+            }
+            assert!(
+                html.contains(&format!("lang=\"{}\"", lang.code())),
+                "{html}"
+            );
+        }
+    }
+    let pt = render(&screens[0], &i18n(), Lang::Pt);
+    assert!(pt.contains("Endereço do servidor"), "{pt}");
+    assert!(pt.contains("value=\"paapeos.homelab.example\""), "{pt}");
+}
+
+#[test]
+fn only_the_messages_the_pages_send_are_read() {
+    assert_eq!(
+        read_message(r#"{"kind":"address","value":"paapeos.homelab.example"}"#),
+        Some(Message::Address("paapeos.homelab.example".into()))
+    );
+    assert_eq!(read_message(r#"{"kind":"retry"}"#), Some(Message::Retry));
+    assert_eq!(
+        read_message(r#"{"kind":"change_address"}"#),
+        Some(Message::ChangeAddress)
+    );
+    assert_eq!(
+        read_message(r#"{"kind":"continue"}"#),
+        Some(Message::Continue)
+    );
+    for odd in [
+        "",
+        "x",
+        r#"{"kind":"run","value":"rm"}"#,
+        r#"{"kind":"address"}"#,
+        "[1]",
+    ] {
+        assert_eq!(read_message(odd), None, "{odd}");
+    }
+}
+
+#[test]
+fn base64_is_the_standard_one() {
+    assert_eq!(base64(b""), "");
+    assert_eq!(base64(b"f"), "Zg==");
+    assert_eq!(base64(b"fo"), "Zm8=");
+    assert_eq!(base64(b"foo"), "Zm9v");
+    assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
+}
