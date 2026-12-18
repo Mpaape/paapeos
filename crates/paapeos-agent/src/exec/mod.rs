@@ -442,13 +442,13 @@ pub async fn supervise(
                     logs::note(&log, "it did not stop within the grace period: killed");
                 }
             }
-            tree::kill(pid);
+            tree::kill(pid).await;
         }
         let _ = child.start_kill();
         let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     } else if let Some(pid) = pid {
         // What it left behind in its group does not outlive the attempt.
-        tree::kill(pid);
+        tree::kill(pid).await;
     }
     if let Some(stop) = &prepared.stop {
         run_quietly(&stop.cleanup, Duration::from_secs(30)).await;

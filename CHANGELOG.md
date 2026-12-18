@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pool agents send heartbeats independently of machine load sampling and resume asking for work and reporting finished attempts as soon as the server answers again. This prevents a slow sample or reconnect backoff from expiring healthy leases or unfetched reservations. On Windows the agent also terminates an attempt's process tree without blocking the asynchronous runtime ([#90](https://github.com/Mpaape/paapeos/issues/90)).
 - **The visual shell, checked screen by screen** at a desktop's and a phone's size, in light and dark ([issue 73](https://github.com/Mpaape/paapeos/issues/73), [the list of defects](docs/design/audit/shell-2026-12.md)):
   - A window no longer opens with a hard box drawn around its first sentence.
   - On a phone an app shows its back button from its first view; before, only the system's back gesture left it.

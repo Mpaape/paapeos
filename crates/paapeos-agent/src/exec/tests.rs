@@ -431,16 +431,7 @@ mod unix {
 
     /// Whether `pid` is gone (or a zombie nobody reaped yet).
     fn gone(pid: u32) -> bool {
-        let mut system = sysinfo::System::new();
-        tree::refresh(&mut system);
-        system
-            .process(sysinfo::Pid::from_u32(pid))
-            .is_none_or(|process| {
-                matches!(
-                    process.status(),
-                    sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
-                )
-            })
+        !tree::alive(pid)
     }
 
     async fn eventually_gone(pid: u32) -> bool {
