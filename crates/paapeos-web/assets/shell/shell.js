@@ -382,16 +382,18 @@
     await load();
     if (unread) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); }
   }
-  function bellDot() { $('#b-bell .dot').hidden = !unread; }
+  function bellDot() { const d = $('#b-bell .dot'); if (d) d.hidden = !unread; }
 
   /* ---------- staying current: health and notifications; "no data since HH:MM" when the server is silent ---------- */
   let lastOk = Date.now(), quiet = false;
   async function poll() {
     const [n, o] = await Promise.all([
-      api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null),
-      api('GET', '/api/v1/overview').catch(() => null),
+      DATA.centre ? api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null) : null,
+      // A member does not read the lab's health: whether the server
+      // answers is all their shell asks.
+      api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(() => null),
     ]);
-    const alive = (n && n.status < 500) || (o && o.ok);
+    const alive = (n && n.status < 500) || (o && (DATA.lab ? o.ok : o.status < 500));
     if (!alive) {
       if (!quiet) { quiet = true; os.dataset.health = 'unknown'; }
       const off = $('#offline');
@@ -403,7 +405,7 @@
     lastOk = Date.now();
     if (quiet) { quiet = false; $('#offline').hidden = true; }
     if (n && n.ok && n.body) { unread = n.body.unread || 0; bellDot(); }
-    if (o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
+    if (DATA.lab && o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
   }
   function healthIcon(state) {
     if (os.dataset.health === state && !quiet) return;
@@ -430,8 +432,7 @@
       if (fresh) poll();
     }
   }
-  setInterval(events, 10000);
-  events();
+  if (DATA.lab) { setInterval(events, 10000); events(); }
 
   /* ---------- pages and dots (phone) ---------- */
   const pages = $('#pages');
@@ -480,7 +481,7 @@
   $('#b-search').addEventListener('click', e => openSearch(e.currentTarget));
   $('#b-brand').addEventListener('click', e => openMenu(e.currentTarget));
   $('#b-health').addEventListener('click', e => openHealth(e.currentTarget));
-  $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
+  if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
     if (e.key === 'Escape') { if (LY) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
@@ -503,7 +504,7 @@
   }
   swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
   swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
-  swipe($('#bar'), { down: () => openBell($('#b-bell')) });
+  if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) });
   /* a sheet goes away when pulled down by its grip */
   $('#layers').addEventListener('touchstart', e => {
     const grab = e.target.closest('.grab');

@@ -35,6 +35,17 @@ pub(crate) struct PageInput<'a> {
     pub csrf: Option<&'a str>,
     /// Whether the person's preferences are kept.
     pub kept: bool,
+    /// Whether the person has a notification centre: a viewer or an
+    /// operator signed in, and events on. Without one the bell is not drawn
+    /// and nothing asks for notifications.
+    pub centre: bool,
+    /// Whether the person reads the lab's health and events (ADR 22): a
+    /// member does not, and their shell asks for neither.
+    pub lab: bool,
+    /// Whether the person may read the server's settings (ADR 30): a
+    /// viewer or an operator who signed in, on a server that has them.
+    /// Without it Settings holds only the shell's own parts.
+    pub server_settings: bool,
     /// Whether the machine pool is on (its forms are places to search).
     pub pool: bool,
     /// Whether the outbox is a place to search: communications are on and
@@ -272,6 +283,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
         "texts": texts,
         "actions": actions,
         "kept": input.kept,
+        "centre": input.centre,
+        "lab": input.lab,
         "hidden": home.hidden.iter().map(|i| home.items[*i].key.as_str()).collect::<Vec<_>>(),
         "prefs": input.prefs,
     });
@@ -326,7 +339,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
                         button id="b-done" class="bt" hidden { i { (line("check")) } span { (tx.t("shell.done")) } }
                         button class="bb" id="b-search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /" { (line("search")) }
                         button class="bb" id="b-health" aria-label=(health_label) aria-haspopup="dialog" { (icons::health(health)) }
-                        button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
+                        @if input.centre {
+                            button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
+                        }
                         time id="clock" {}
                     }
                     div id="offline" role="status" hidden {}
@@ -655,7 +670,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                     button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph("overview".into()))) span { (tx.t("shell.about")) } }
                     // The settings of the server (ADR 30): each part a place
                     // the server draws, opened in this window.
-                    @for part in paapeos_core::settings::SettingsPart::ALL {
+                    @for part in paapeos_core::settings::SettingsPart::ALL.iter().filter(|_| input.server_settings) {
                         button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
                     }
                 }
