@@ -30,6 +30,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+# The browser test of the shell keeps its screenshots, sent as base64.
+base64 = "0.23"
 # The end-to-end tests of the pool: the real agent's library, the client
 # the operator's tools use, and input bundles (a tar archive and its digest).
 futures.workspace = true

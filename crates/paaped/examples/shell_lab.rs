@@ -15,8 +15,10 @@
 //! or the program `PAAPED` names), and prints `SHELL_URL=...`,
 //! `LOGIN_URL=...` and `TOKEN=...` once the server answers. The operator's
 //! token is kept in `<dir>/token`, so a lab started again in the same
-//! directory keeps its sign-in and its state. It runs until it is stopped;
-//! the server stops with it.
+//! directory keeps its sign-in and its state. It runs until it is stopped
+//! (Ctrl-C, `SIGTERM`, or with `--until-stdin-closes` the end of its
+//! input); the server stops with it. The browser test of the shell
+//! (`tests/shell_browser.rs`) starts it.
 //!
 //! Each product answers under a path of its own (`/prometheus`, `/sonarr`,
 //! ...), and its service's `url` ends with that path: every adapter keeps
@@ -1711,8 +1713,26 @@ async fn seed_study(client: &Client) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Waits for `signal` to stop the lab: Ctrl-C, or `SIGTERM` on Unix.
-async fn stopped() {
+/// Waits for what stops the lab: Ctrl-C, `SIGTERM` on Unix, or, with
+/// `--until-stdin-closes`, the end of its standard input (a test that
+/// started it closes it, and the server stops with the lab on every system).
+async fn stopped(until_stdin_closes: bool) {
+    if until_stdin_closes {
+        let closed = tokio::task::spawn_blocking(|| {
+            let mut sink = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink);
+        });
+        tokio::select! {
+            () = signalled() => {}
+            _ = closed => {}
+        }
+        return;
+    }
+    signalled().await;
+}
+
+/// Ctrl-C, or `SIGTERM` on Unix.
+async fn signalled() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
@@ -1732,7 +1752,8 @@ async fn main() -> anyhow::Result<()> {
     let dir = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .ok_or_else(|| anyhow::anyhow!("usage: shell_lab <directory>"))?;
+        .ok_or_else(|| anyhow::anyhow!("usage: shell_lab <directory> [--until-stdin-closes]"))?;
+    let until_stdin_closes = std::env::args().any(|arg| arg == "--until-stdin-closes");
     std::fs::create_dir_all(&dir)?;
     let dir = dir.canonicalize()?;
 
@@ -1813,7 +1834,7 @@ async fn main() -> anyhow::Result<()> {
     println!("LOGIN_URL={url}/login");
     println!("TOKEN={token}");
 
-    let stop = stopped();
+    let stop = stopped(until_stdin_closes);
     tokio::pin!(stop);
     loop {
         tokio::select! {
