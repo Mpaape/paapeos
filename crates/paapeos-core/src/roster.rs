@@ -1,5 +1,5 @@
 //! The people of the house, as the configuration and Settings give them
-//! (ADR 43).
+//! (ADR 44).
 //!
 //! A person is a name, a role and an optional display name. The roster is
 //! read from a configuration table (the file alone, or the file with the

@@ -1,4 +1,4 @@
-//! What `paapeos people` does (ADR 43): the people of the house, read
+//! What `paapeos people` does (ADR 44): the people of the house, read
 //! from the Settings → People screen, and changed through the action
 //! catalog on top of the version just read. Every rule is the server's.
 
@@ -119,7 +119,7 @@ pub(crate) async fn run(
 }
 
 /// Lets the device that shows `code` in for `name`, with the caller's own
-/// token as proof (ADR 43), after showing what asks unless `yes`.
+/// token as proof (ADR 44), after showing what asks unless `yes`.
 async fn invite(
     client: &Client,
     name: &str,

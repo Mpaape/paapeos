@@ -387,7 +387,7 @@ pub(crate) struct Approval {
     #[serde(default)]
     remember: bool,
     name: Option<String>,
-    /// A person of the roster to let the device in for (ADR 43): it then
+    /// A person of the roster to let the device in for (ADR 44): it then
     /// signs in as them, with their role, and `role` and `name` are not
     /// read.
     person: Option<String>,
@@ -415,7 +415,26 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
                     tell_the_person(&state, &admitted).await;
                     Ok(())
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    let actor = state.auth.verify(&token).or(state
+                        .auth
+                        .verify_credential(&token, time::now_unix())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|(principal, _, _)| principal));
+                    state
+                        .auth
+                        .admit_refused(
+                            actor
+                                .as_ref()
+                                .map_or("unknown", |principal| principal.name.as_str()),
+                            person,
+                            &error,
+                        )
+                        .await;
+                    Err(error)
+                }
             }
         }
         _ => {
@@ -720,7 +739,7 @@ pub(crate) async fn start(
 pub(crate) struct CodeQuery {
     #[serde(default)]
     code: Option<String>,
-    /// Let the device in for this person (ADR 43); operators only.
+    /// Let the device in for this person (ADR 44); operators only.
     #[serde(default, rename = "for")]
     person: Option<String>,
 }
@@ -746,7 +765,7 @@ pub(crate) struct DecideForm {
     #[serde(default)]
     name: String,
     /// The person the device is let in for, when it is not the approver
-    /// (ADR 43): the device gets their role.
+    /// (ADR 44): the device gets their role.
     #[serde(default)]
     person: String,
 }
@@ -881,6 +900,14 @@ pub(crate) async fn decide(
             },
         )
         .await;
+    if let Err(error) = &decided {
+        if !form.person.trim().is_empty() {
+            state
+                .auth
+                .admit_refused(&principal.name, &form.person, error)
+                .await;
+        }
+    }
     if let Ok(Some(admitted)) = &decided {
         tell_the_person(&state, admitted).await;
     }
@@ -921,6 +948,39 @@ pub(crate) async fn decide(
     };
     let cx = state.ctx(&headers, &caller, None);
     (status, page(views::device_approve(&cx, &view))).into_response()
+}
+
+/// Tells a person, in their notification centre, that a device was let in
+/// as them (ADR 44): what it is, who let it in, from where and when, and
+/// where to end it. Nothing is sent when communications are not on; the
+/// audit log has it all the same.
+async fn tell_the_person(state: &Shared, admitted: &Admitted) {
+    use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
+    let Some(comms) = state.service.comms() else {
+        return;
+    };
+    let lang = state.server.default_lang;
+    let fill = |key: &str| {
+        state
+            .i18n
+            .t(lang, key)
+            .replace("{by}", &admitted.by)
+            .replace("{device}", &admitted.device)
+            .replace("{from}", &admitted.from)
+            .replace("{when}", &time::rfc3339(time::now_unix()))
+    };
+    let message = Message {
+        kind: MessageKind::Transactional,
+        priority: Priority::High,
+        recipient: Recipient::User(admitted.person.clone()),
+        subject: fill("device.admitted_subject").chars().take(150).collect(),
+        text: fill("device.admitted_text").chars().take(4000).collect(),
+        html: None,
+        dedup_key: None,
+    };
+    if let Err(error) = comms.publish("devices", message).await {
+        eprintln!("paapeos-web: a person could not be told of a device let in as them: {error}");
+    }
 }
 
 #[cfg(test)]
@@ -982,38 +1042,5 @@ mod tests {
             complete,
             "https://paapeos.example.org/device?code=BCDF-GHJK"
         );
-    }
-}
-
-/// Tells a person, in their notification centre, that a device was let in
-/// as them (ADR 43): what it is, who let it in, from where and when, and
-/// where to end it. Nothing is sent when communications are not on; the
-/// audit log has it all the same.
-async fn tell_the_person(state: &Shared, admitted: &Admitted) {
-    use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
-    let Some(comms) = state.service.comms() else {
-        return;
-    };
-    let lang = state.server.default_lang;
-    let fill = |key: &str| {
-        state
-            .i18n
-            .t(lang, key)
-            .replace("{by}", &admitted.by)
-            .replace("{device}", &admitted.device)
-            .replace("{from}", &admitted.from)
-            .replace("{when}", &time::rfc3339(time::now_unix()))
-    };
-    let message = Message {
-        kind: MessageKind::Transactional,
-        priority: Priority::High,
-        recipient: Recipient::User(admitted.person.clone()),
-        subject: fill("device.admitted_subject").chars().take(150).collect(),
-        text: fill("device.admitted_text").chars().take(4000).collect(),
-        html: None,
-        dedup_key: None,
-    };
-    if let Err(error) = comms.publish("devices", message).await {
-        eprintln!("paapeos-web: a person could not be told of a device let in as them: {error}");
     }
 }

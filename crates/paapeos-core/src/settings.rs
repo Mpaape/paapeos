@@ -278,12 +278,12 @@ pub struct Overlay {
     /// `interface.sections.<id>`, field by field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sections: BTreeMap<String, SectionLayout>,
-    /// `people.<name>`: people added, changed or removed (ADR 43).
+    /// `people.<name>`: people added, changed or removed (ADR 44).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub people: BTreeMap<String, PersonChange>,
 }
 
-/// What the overlay says about one person (ADR 43). Never a token, a hash
+/// What the overlay says about one person (ADR 44). Never a token, a hash
 /// or anything else that lets someone in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -580,7 +580,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
     Ok(merged)
 }
 
-/// Lays one person's change over `merged` (ADR 43): their entry in
+/// Lays one person's change over `merged` (ADR 44): their entry in
 /// `[people]`, the sections whose readers name them, and, when they are
 /// removed, every service's `person` and `readers`.
 fn merge_person(merged: &mut toml::Table, name: &str, change: &PersonChange) -> Result<(), String> {

@@ -1,4 +1,4 @@
-//! People set from Settings, end to end (ADR 43): the real `paaped`
+//! People set from Settings, end to end (ADR 44): the real `paaped`
 //! binary, changed only through the action catalog and the device sign-in
 //! over HTTP; the configuration file is never edited.
 //!
@@ -212,7 +212,7 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         assert!(files.contains("ana-files"), "{files}");
         // The operator's own token does not list her folder. Whoever lets a
         // device in for her holds it, and for that moment acts as her: the
-        // defence is their proof, telling her and the audit log (ADR 43),
+        // defence is their proof, telling her and the audit log (ADR 44),
         // not that it cannot be done.
         let (_, theirs) = get_as(&lab, "api/v1/files", support::OPERATOR_TOKEN).await;
         assert!(!theirs.contains("ana-files"), "{theirs}");

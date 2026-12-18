@@ -2201,7 +2201,7 @@
 "settings.code" = "Código"
 "settings.person_edit_note" = "O nome nunca muda; o nome exibido sim. Um papel novo tira os dispositivos da pessoa."
 "settings.role_hint" = "Membro: o que é mostrado à casa. Leitor: lê todos os módulos. Operador: lê e age."
-"settings.ask_remove_person" = "Remover {name}? Os dispositivos saem e as contas são desligadas; Ajustes → Histórico traz de volta."
+"settings.ask_remove_person" = "Remover {name}? Seus dispositivos, credenciais de programas e concessões são encerrados, e suas contas são desvinculadas."
 "settings.remove_person_note" = "O último operador nunca é removido, nem você enquanto não houver outro operador."
 "settings.sees" = "O que vê"
 "settings.sees_by_role" = "O papel decide o que a pessoa vê: nenhuma seção nomeia seus leitores."

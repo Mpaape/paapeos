@@ -49,7 +49,7 @@ pub trait Prepared: Send {
     /// What the screen should say about it: what needs a restart.
     fn notes(&self) -> Vec<String>;
     /// Puts it in place of the running one, and ends at once what no
-    /// longer has a place in it (the devices of a person removed, ADR 43).
+    /// longer has a place in it (the devices of a person removed, ADR 44).
     async fn swap(self: Box<Self>);
 }
 
@@ -186,7 +186,7 @@ pub enum Edit {
         /// That version.
         version: u64,
     },
-    /// Add a person, or change one (ADR 43): absent fields keep theirs.
+    /// Add a person, or change one (ADR 44): absent fields keep theirs.
     Person {
         /// Their name: what everything records them as. It never changes.
         name: String,
@@ -377,7 +377,7 @@ pub fn service_in(table: &toml::Table, id: &str) -> Option<ServiceEntry> {
 
 /// Refuses a change of the roster that would leave the house with no
 /// operator, or one by which `actor`, an operator, takes themselves out or
-/// gives up their role while no other operator remains (ADR 43).
+/// gives up their role while no other operator remains (ADR 44).
 ///
 /// # Errors
 ///
@@ -491,7 +491,11 @@ impl Settings {
     #[must_use]
     pub fn merged(&self) -> toml::Table {
         if self.ignored().is_some() || !self.policy.enabled {
-            return self.file.clone();
+            let people_only = Overlay {
+                people: self.current().overlay.people,
+                ..Default::default()
+            };
+            return merge(&self.file, &people_only).unwrap_or_else(|_| self.file.clone());
         }
         merge(&self.file, &self.current().overlay).unwrap_or_else(|_| self.file.clone())
     }
@@ -875,7 +879,7 @@ impl Settings {
                 if new {
                     // A name taken out before and given again starts anew,
                     // as another generation: the devices and credentials of
-                    // the one before are not theirs (ADR 43).
+                    // the one before are not theirs (ADR 44).
                     *change = paapeos_core::settings::PersonChange {
                         generation: Some(version),
                         ..Default::default()
@@ -989,7 +993,7 @@ impl Settings {
     /// person who is in the roster now keeps the generation they have, and
     /// one who comes back gets a new one, `version`. Going back never
     /// brings a generation of before, with its devices and credentials,
-    /// back to life (ADR 43).
+    /// back to life (ADR 44).
     fn keep_generations(
         &self,
         next: &mut Overlay,

@@ -170,7 +170,7 @@ pub struct CredentialRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<Own>,
     /// When it was last used, in unix seconds, to the minute; `None` when
-    /// never, or not known (ADR 43).
+    /// never, or not known (ADR 44).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<u64>,
     /// The generation of the person who issued it, when they were one of
@@ -247,7 +247,7 @@ pub struct CredentialInfo {
     #[serde(default)]
     pub reads: Vec<Own>,
     /// When it was last used, as an RFC 3339 timestamp in UTC, to the
-    /// minute; absent when never (ADR 43).
+    /// minute; absent when never (ADR 44).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<String>,
 }

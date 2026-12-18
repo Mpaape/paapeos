@@ -41,7 +41,7 @@ pub struct Settings {
     /// `[settings]`: what may be changed from paapeOS itself (ADR 30).
     pub policy: paapeos_core::settings::Policy,
     /// The people: the holders of `[[auth.tokens]]` and `[people]`
-    /// (ADR 43).
+    /// (ADR 44).
     pub people: paapeos_core::roster::Roster,
 }
 

@@ -765,7 +765,7 @@ Only in this file: nothing changed from paapeOS can change it.
 
 ## `[people]`
 
-The people of the house ([ADR 43](../adr/0043-people-in-settings.md)).
+The people of the house ([ADR 44](../adr/0044-people-in-settings.md)).
 Every holder of an `[[auth.tokens]]` entry is a person; `[people.<name>]`
 declares one with no token, or gives a token's holder a display name or
 another role. People are usually added and changed from Settings → People
@@ -799,7 +799,7 @@ the `[state]` store, never in this file, and wins over it:
 | `network.resolvers`, `network.names` | The whole list. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
-| `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` ([ADR 43](../adr/0043-people-in-settings.md)). A change that would leave no operator is refused. |
+| `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
 
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,

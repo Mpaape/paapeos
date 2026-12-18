@@ -41,7 +41,7 @@ pub const REQUEST_ACTION: &str = "device.request";
 pub const APPROVE_ACTION: &str = "device.approve";
 /// The audit name of a person denying a device.
 pub const DENY_ACTION: &str = "device.deny";
-/// What the audit log calls letting a device in for a person (ADR 43).
+/// What the audit log calls letting a device in for a person (ADR 44).
 pub const ADMIT_ACTION: &str = "device.admit";
 /// The audit name of a request that expired before it was collected.
 pub const EXPIRE_ACTION: &str = "device.expire";
@@ -244,7 +244,7 @@ pub enum Decision {
     Deny,
 }
 
-/// A device let in for a person (ADR 43): what the person is told.
+/// A device let in for a person (ADR 44): what the person is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admitted {
     /// Whom it signs in as.
@@ -919,7 +919,7 @@ impl DeviceLogins {
     }
 
     /// Lets in the device waiting with `code` for `person`, of the roster's
-    /// `generation`, with the person's role, for `by`, an operator (ADR 43).
+    /// `generation`, with the person's role, for `by`, an operator (ADR 44).
     /// The grant's origin is the person's place in the roster
     /// ([`paapeos_core::roster::person_origin`]), not `by`'s credential:
     /// the device lasts while the person is in the roster with that role,
@@ -1159,6 +1159,20 @@ impl DeviceLogins {
             }
         }
         requests.retain(|pending| now < pending.expires_at.saturating_add(REQUEST_TTL));
+    }
+
+    /// Records a refused admission without recording its secret or code.
+    pub async fn admit_refused(&self, actor: &str, person: &str, reason: &str, now: u64) {
+        let _ = self
+            .audit
+            .record(event(
+                actor,
+                ADMIT_ACTION,
+                person.to_string(),
+                AuditOutcome::Refused(reason.to_string()),
+                now,
+            ))
+            .await;
     }
 
     async fn record(&self, event: AuditEvent, failure: &str) -> Result<(), DeviceError> {

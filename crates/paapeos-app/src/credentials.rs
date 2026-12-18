@@ -90,7 +90,7 @@ pub struct Issue {
     /// program issuing for another.
     pub by_person: bool,
     /// The issuer's generation in the roster, when they are one of its
-    /// people (ADR 43).
+    /// people (ADR 44).
     pub owner_generation: Option<u64>,
 }
 
@@ -131,7 +131,7 @@ impl Credentials {
     }
 
     /// As [`Credentials::verify`], and refused unless `owned` says the
-    /// credential still belongs to its issuer (ADR 43): not once they left
+    /// credential still belongs to its issuer (ADR 44): not once they left
     /// the roster, nor when the person of that name is now another one.
     ///
     /// # Errors
@@ -423,7 +423,7 @@ impl Credentials {
     }
 
     /// Revokes every credential the person `owner` issued, because they
-    /// left the roster or changed (ADR 43), as `by` with `reason`. Returns
+    /// left the roster or changed (ADR 44), as `by` with `reason`. Returns
     /// how many were revoked.
     ///
     /// # Errors

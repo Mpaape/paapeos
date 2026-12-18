@@ -191,7 +191,7 @@ something is no action of the catalog.
 | `settings_restore` | Go back to an earlier version | `to`, `version`. |
 | `people_end_session` | End a session | `id`, as `GET /api/v1/sessions` lists it. Operators. |
 | `people_revoke_credential` | Revoke a credential | `id`. Never the last way an operator has in. Operators. |
-| `people_add` | Add a person | `name`, `role` (`operator`, `viewer`, `member`), `display`, `version`. They hold no token: a device is let in for them from `/device?for=<name>` or `paapeos people invite`, with the approver's own proof (ADR 43); no tool does it. |
+| `people_add` | Add a person | `name`, `role` (`operator`, `viewer`, `member`), `display`, `version`. They hold no token: a device is let in for them from `/device?for=<name>` or `paapeos people invite`, with the approver's own proof (ADR 44); no tool does it. |
 | `people_set` | Change a person | `name`, `display`, `role`, `sees` (the sections, among those that name their readers, they read), `version`. Never leaves the server with no operator. |
 | `people_remove` | Remove a person | `name`, `version`. Their devices end, their token of the file is refused, and they leave every section and account. Never the last operator, nor yourself without another operator. |
 | `people_link` | Link a person to an account | `name`, `service`, `as` (`owner` sets `options.person`, `reader` adds to `options.readers`), `linked` (false unlinks), `version`. |

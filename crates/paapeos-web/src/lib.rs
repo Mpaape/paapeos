@@ -331,7 +331,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         if device {
             session = state.auth.resume_credential(&token, arrived).await;
             // A program a person approved from another device; or, let in
-            // for a person (ADR 43), that person's own device.
+            // for a person (ADR 44), that person's own device.
             kind = if session.as_ref().is_some_and(|session| session.for_person) {
                 Some(ActorKind::Person)
             } else {

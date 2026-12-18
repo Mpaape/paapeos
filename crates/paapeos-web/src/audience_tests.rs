@@ -59,7 +59,7 @@ const FOR_MEMBERS: [(&str, &str); 72] = [
     ("GET", "/api/v1/sections/{id}/screen"),
     ("GET", "/api/v1/apps/installed/{id}/screens/{widget}"),
     ("GET", "/api/v1/apps/search"),
-    // A person's own notifications (ADR 43): where a member is told of a
+    // A person's own notifications (ADR 44): where a member is told of a
     // device let in as them.
     ("GET", "/api/v1/notifications"),
     ("POST", "/api/v1/notifications/read"),

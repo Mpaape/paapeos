@@ -1487,7 +1487,7 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act)
         // Each person reads only their own: a member is told there
-        // of a device let in as them (ADR 43).
+        // of a device let in as them (ADR 44).
         .for_members(),
         route(
             "POST",
@@ -1498,7 +1498,7 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act)
         // Each person reads only their own: a member is told there
-        // of a device let in as them (ADR 43).
+        // of a device let in as them (ADR 44).
         .for_members(),
         route(
             "GET",

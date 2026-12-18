@@ -366,6 +366,14 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
     assert!(!service_ids(&lab.operator)
         .await
         .contains(&"metrics".to_string()));
+    let v = version(&lab.operator).await;
+    call(
+        &lab.operator,
+        "people_remove",
+        json!({ "name": "viewer", "version": v }),
+    )
+    .await
+    .unwrap();
     // The file drops the service the overlay disables: the overlay no
     // longer fits, and the server starts on the file alone.
     let config = lab.dir.path().join("config.toml");
@@ -373,6 +381,10 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
     let start = text.find("[[services]]\nid = \"metrics\"").unwrap();
     std::fs::write(&config, &text[..start]).unwrap();
     lab.restart().await;
+    assert!(
+        lab.viewer.get_json("api/v1/whoami").await.is_err(),
+        "a broken overlay cannot restore a removed token"
+    );
     let settings = lab.operator.get_json("api/v1/settings").await.unwrap();
     assert_eq!(settings["applied"], false, "{settings}");
     assert!(

@@ -2201,7 +2201,7 @@
 "settings.code" = "Código"
 "settings.person_edit_note" = "Su nombre nunca cambia; el nombre visible sí. Un rol nuevo cierra la sesión de sus dispositivos."
 "settings.role_hint" = "Miembro: lo que se muestra al hogar. Lector: lee todos los módulos. Operador: lee y actúa."
-"settings.ask_remove_person" = "¿Quitar a {name}? Sus dispositivos salen y sus cuentas se desvinculan; Ajustes → Historial la trae de vuelta."
+"settings.ask_remove_person" = "¿Quitar a {name}? Se cierran sus dispositivos, credenciales de programas y concesiones, y se desvinculan sus cuentas."
 "settings.remove_person_note" = "Nunca se quita al último operador, ni a ti mientras no haya otro operador."
 "settings.sees" = "Lo que ve"
 "settings.sees_by_role" = "Su rol decide lo que ve: ninguna sección nombra a sus lectores."

@@ -395,7 +395,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SettingsCommand>,
     },
-    /// The people of the house (ADR 43): add, rename, set the role,
+    /// The people of the house (ADR 44): add, rename, set the role,
     /// choose what they see, let their devices in, link their accounts,
     /// remove; and the programs. Alone, the list.
     People {
@@ -1358,7 +1358,7 @@ pub enum SettingsCommand {
     },
 }
 
-/// What `paapeos people` does (ADR 43). Every change reads the current
+/// What `paapeos people` does (ADR 44). Every change reads the current
 /// version of the settings first, so a change made meanwhile is refused;
 /// each one is audited and undone from `paapeos settings restore`.
 #[derive(Debug, Clone, Subcommand)]

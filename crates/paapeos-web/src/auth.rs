@@ -355,7 +355,7 @@ pub(crate) struct Resumed {
     /// Whether the device is remembered: its cookie then outlives the
     /// browser.
     pub(crate) remember: bool,
-    /// Whether it was let in for a person (ADR 43): a program holding it
+    /// Whether it was let in for a person (ADR 44): a program holding it
     /// is that person's own device, not a program acting for them.
     pub(crate) for_person: bool,
     /// The digest of the secret the request presented.
@@ -487,7 +487,7 @@ pub(crate) enum OpenError {
 }
 
 /// A person who left the roster, or whose role or generation changed
-/// (ADR 43): what they held is ended.
+/// (ADR 44): what they held is ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Departed {
     /// Their name.
@@ -519,7 +519,7 @@ pub struct Auth {
     /// The credentials of programs kept in the internal database (ADR 22).
     credentials: Option<Arc<Credentials>>,
     /// The people of the house, as the merged configuration gives them now
-    /// (ADR 43): shared by every clone, replaced whenever settings apply.
+    /// (ADR 44): shared by every clone, replaced whenever settings apply.
     roster: Arc<RwLock<Roster>>,
 }
 
@@ -709,7 +709,7 @@ impl Auth {
         self
     }
 
-    /// Replaces the people of the house (ADR 43): what the configuration
+    /// Replaces the people of the house (ADR 44): what the configuration
     /// with the settings changed here gives now. Every clone sees it at
     /// once; a session whose person left or changed role ends at its next
     /// request.
@@ -742,7 +742,7 @@ impl Auth {
         departed
     }
 
-    /// Ends at once everything `departed` held (ADR 43): their sessions,
+    /// Ends at once everything `departed` held (ADR 44): their sessions,
     /// the devices let in for them and the programs they approved, and the
     /// credentials of programs they issued, with what those were granted
     /// of their own things. Each is recorded in the audit log as done by
@@ -778,7 +778,7 @@ impl Auth {
 
     /// Whether the credential `record` still belongs to its issuer: not
     /// when they were removed from the roster, nor when the person of
-    /// that name now is another one (ADR 43).
+    /// that name now is another one (ADR 44).
     fn still_owned(&self, record: &CredentialRecord) -> bool {
         let Ok(roster) = self.roster.read() else {
             return false;
@@ -939,6 +939,13 @@ impl Auth {
         self.token(token).and_then(|token| self.holder_of(token))
     }
 
+    fn token_origin(&self, token: &Token) -> String {
+        match self.roster().generation(&token.principal.name).unwrap_or(0) {
+            0 => token.origin.clone(),
+            generation => format!("{}#{generation}", token.origin),
+        }
+    }
+
     /// Only a configured personal token proves the holder's identity here.
     /// A device bearer or issued key cannot stand in for that token.
     /// The person whose personal API token is `bearer`, approving or
@@ -953,12 +960,17 @@ impl Auth {
                     "a personal API token is required".to_string(),
                 ))
             })?;
+        let holder = self.holder_of(token).ok_or_else(|| {
+            DeviceLoginError::Refused(DeviceError::NotAllowed(
+                "this person can no longer sign in".to_string(),
+            ))
+        })?;
         let from: String = from.chars().take(80).collect();
         Ok(Approver {
             session: None,
-            principal: token.principal.clone(),
-            origin: token.origin.clone(),
-            origin_role: token.principal.role,
+            principal: holder.clone(),
+            origin: self.token_origin(token),
+            origin_role: holder.role,
             device: if from.is_empty() {
                 "API".to_string()
             } else {
@@ -1135,7 +1147,7 @@ impl Auth {
                         id,
                         secret,
                         holder.clone(),
-                        token.origin.clone(),
+                        self.token_origin(token),
                         device_label(user_agent),
                         remember,
                     )
@@ -1279,7 +1291,7 @@ impl Auth {
                 )),
             };
         }
-        // A device let in for a person (ADR 43): it lives while that person
+        // A device let in for a person (ADR 44): it lives while that person
         // is in the roster with the same role.
         if record.origin.starts_with(PERSON_ORIGIN) {
             let Some((person, generation)) = paapeos_core::roster::person_of_origin(&record.origin)
@@ -1326,7 +1338,7 @@ impl Auth {
                 "the token \"{name}\" is no longer in the configuration: its sessions are ended"
             ));
         };
-        if token.origin != record.origin {
+        if self.token_origin(token) != record.origin {
             return Err(format!(
                 "the token \"{name}\" was replaced in the configuration: the sessions opened with the old one are ended"
             ));
@@ -1431,7 +1443,7 @@ impl Auth {
     }
 
     /// Whether `name` is the name of a configured API token or of a person
-    /// of the roster (ADR 43): a person signed in with the provider, and a
+    /// of the roster (ADR 44): a person signed in with the provider, and a
     /// program's credential, may not take it.
     #[must_use]
     pub fn is_token_name(&self, name: &str) -> bool {
@@ -1616,7 +1628,7 @@ impl Auth {
             .await
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
-        // Let in for someone else (ADR 43): the device gets that person's
+        // Let in for someone else (ADR 44): the device gets that person's
         // role, so the confirmation below is asked for that role.
         let person = match (person.map(str::trim).filter(|p| !p.is_empty()), decision) {
             (Some(name), Decision::Approve { remember, .. }) => {
@@ -1653,7 +1665,7 @@ impl Auth {
             // browser itself rather than one it approved.
             let confirmed = self
                 .token(confirm)
-                .is_some_and(|token| token.origin == record.origin)
+                .is_some_and(|token| self.token_origin(token) == record.origin)
                 || (record.kind == SessionKind::Browser
                     && record.approved_from.is_none()
                     && self
@@ -1661,7 +1673,7 @@ impl Auth {
                         .as_ref()
                         .is_some_and(|sso| sso.fresh(&record.origin, now)));
             // Letting a device in as someone else asks for it whatever
-            // their role (ADR 43): whoever approves holds that device.
+            // their role (ADR 44): whoever approves holds that device.
             if (role.may_act() || person.is_some()) && !confirmed {
                 // Counted as a lookup, so the token cannot be guessed here.
                 devices
@@ -1707,9 +1719,17 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)
     }
 
+    pub(crate) async fn admit_refused(&self, actor: &str, person: &str, error: &DeviceLoginError) {
+        if let Some(devices) = &self.devices {
+            devices
+                .admit_refused(actor, person, &error.to_string(), time::now_unix())
+                .await;
+        }
+    }
+
     /// Lets in the device waiting with `code` for the person `name`, for
     /// the operator whose personal API token is `bearer`, calling from
-    /// `from` (ADR 43): the terminal's `paapeos people invite`. The token
+    /// `from` (ADR 44): the terminal's `paapeos people invite`. The token
     /// itself is the approver's proof; a session's cookie, a program's
     /// credential or an agent's never is, so neither lets a device in as
     /// someone else.
@@ -1781,7 +1801,7 @@ impl Auth {
             Poll::Invalid => return Ok(Collected::Invalid),
             Poll::Approved(grant) => grant,
         };
-        // Not `open_grant`: a device let in for a person (ADR 43) keeps the
+        // Not `open_grant`: a device let in for a person (ADR 44) keeps the
         // person's own name, and what a code approves is already named.
         let opened = self
             .open(

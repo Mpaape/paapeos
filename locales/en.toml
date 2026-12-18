@@ -2201,7 +2201,7 @@
 "settings.code" = "Code"
 "settings.person_edit_note" = "Their name never changes; the display name does. A new role signs their devices out."
 "settings.role_hint" = "Member: what is shown to the household. Viewer: reads every module. Operator: reads and acts."
-"settings.ask_remove_person" = "Remove {name}? Their devices are signed out and their accounts unlinked; Settings → History brings them back."
+"settings.ask_remove_person" = "Remove {name}? Their devices, program credentials and grants end, and their accounts are unlinked."
 "settings.remove_person_note" = "The last operator is never removed, and you are not removed while no other operator exists."
 "settings.sees" = "What they see"
 "settings.sees_by_role" = "Their role decides what they see: no section names its readers."

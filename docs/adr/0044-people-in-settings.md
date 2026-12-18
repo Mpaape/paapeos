@@ -1,6 +1,6 @@
-# 43. People, their sign-in and their devices, set from Settings
+# 44. People, their sign-in and their devices, set from Settings
 
-Date: 2026-12-18. Status: proposed. Amends [ADR 30](0030-settings.md) (the
+Date: 2026-12-18. Status: accepted. Amends [ADR 30](0030-settings.md) (the
 overlay gains the people) and [ADR 12](0012-remembered-devices.md) (a device
 may be let in for another person).
 
@@ -70,25 +70,21 @@ same records `/sessions` lists, ended through the same use case
 (`people_end_session`). Letting a device in for a person is "invite a
 device":
 
-- *today*, the new device shows a short code (ADR 12); an operator enters it
-  with the person chosen (`people_invite_device`, or `/device?for=<name>`).
-  The grant is for the person, with the person's role, and its origin is the
-  person's place in the roster (`person:<name>`), not the operator's
-  credential: the device lasts as long as the person is in the roster with
-  that role, not as long as the operator's session. The rule of ADR 12 that
-  a cookie alone grants no role that may act holds: the catalog action lets
-  a device in for a member or a viewer, and a device of an operator is let in
-  from `/device`, where the operator types their token again or has just
-  signed in with the provider.
+- The new device shows a short code (ADR 12). An operator admits it from
+  `/device?for=<name>` with their own token typed again or recent provider
+  authentication, or from the terminal using their personal API token.
+  A program credential or a session cookie alone cannot admit anyone.
+  The grant carries the person's name, roster generation and role. It
+  survives the admitting operator's sign-out. The admitting operator holds
+  the device and can act as the person briefly; their proof, notice to the
+  person and the audit record are the safeguards. The person can end the
+  device from their own list, which names the admitting operator.
+
 - a device let in for a person is that person's own: a browser or a
   program, it acts as them by their name and reads their own things
   (ADR 31) as their token would, unlike a program approved from another
   device, which acts as `<approver>/<program>` and reads none.
-- *next*, the same place ("invite a device", `people_invite_device`)
-  makes a single-use invitation (ADR 40) for the person instead of taking a
-  code; the person, the role and the origin stay as here, so the screens, the
-  command line and the roster need no change. It waits until the invitation
-  itself is hardened, and is not part of this record's first change.
+
 
 Letting a device in (`device.admit`, apart from the invitation's
 `device.invite`) and ending one are recorded in the audit log, and are
@@ -119,8 +115,7 @@ adapter refuses. Going back in the history brings it back.
 `people_link` are settings actions (ADR 30): operators only (an agent only
 when `[settings] agents` names it), with a dry run, audited as
 `settings.change` with each `people.<name>` key, its old and its new value,
-and undone from Settings → History. `people_invite_device`,
-`people_end_session` and `people_revoke_credential` act on authentication,
+and undone from Settings → History. `people_end_session` and `people_revoke_credential` act on authentication,
 operators only, audited, and are not undone. Issuing a program's credential
 stays outside the catalog (ADR 23), because its answer is a secret: Settings
 links to the Programs page and the command line calls
@@ -128,9 +123,9 @@ links to the Programs page and the command line calls
 
 **7. Nobody locks the house out.** A save that changes the roster (any
 `people.*` key, or going back to a version) is refused when, after it, no
-person is an operator and no group of the identity provider makes one; and
+person is an operator with a file token or a live device and no group of the identity provider makes one; and
 an operator may not remove themselves, or take away their own role of
-operator, unless another operator remains. This holds for undoing too: a
+operator, unless another operator with a way in remains. This holds for undoing too: a
 version from before the only operator was added cannot be restored over
 them. Revoking the last operator credential stays refused as ADR 30 says.
 
@@ -149,9 +144,10 @@ the same blocks; `paapeos people ...` sends the same actions.
   hold stays narrow: a name, a role, sections and links; never a token, a
   hash, a mode or a provider. It cannot add a way in by itself: a person
   added here gets in only through a device an operator lets in.
-- Removing a person ends their sessions at their next request, and their
-  file token is refused until the change is undone or the token leaves the
-  file.
+- Removing a person or changing their role ends their sessions immediately.
+  Removal revokes their program credentials and grants. Roster generations
+  prevent a reused name or a restored historical version from inheriting
+  the former person's sessions.
 - Going back to an older version may bring a removed person back to the
   roster, but not their devices: those were ended.
 - People who sign in with the provider are not added to the roster: their
@@ -160,9 +156,7 @@ the same blocks; `paapeos people ...` sends the same actions.
   provider under that name, or a program's credential issued with it, is
   refused, as for a token's name, so nobody reads another person's things
   by sharing a name (ADR 31).
-- A device let in by code for an operator still needs the operator's token
-  typed again; until the invitation of ADR 40 is offered for a person, the
-  command line lets in devices of members and viewers only.
+- Every admission for another person requires the admitting operator's personal proof.
 
 ## Alternatives
 
@@ -187,6 +181,5 @@ the same blocks; `paapeos people ...` sends the same actions.
 These were chosen as the recommended default while building this record:
 renaming changes the display name only; removing a person also unlinks
 their accounts; devices and programs are not part of the settings' history;
-the catalog's invitation lets in members and viewers, `/device?for=` lets in
-operators; people of the provider are not copied into the roster; a token of
+admission for every role requires the operator's proof; people of the provider are not copied into the roster; a token of
 the file named after a removed person is refused, not deleted.

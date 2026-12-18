@@ -305,11 +305,22 @@ async fn serve(
         },
         _ => Err(String::new()),
     };
-    let (effective, ignored) = match effective {
+    let (mut effective, ignored) = match effective {
         Ok(settings) => (settings, None),
         Err(error) if error.is_empty() => (file_settings.clone(), ignored),
         Err(error) => (file_settings.clone(), Some(error)),
     };
+    // A failed service or appearance overlay must never restore access.
+    if ignored.is_some() && !loaded.overlay.people.is_empty() {
+        let people_only = paapeos_core::settings::Overlay {
+            people: loaded.overlay.people.clone(),
+            ..Default::default()
+        };
+        let merged =
+            paapeos_core::settings::merge(&file, &people_only).map_err(anyhow::Error::msg)?;
+        effective.people =
+            paapeos_core::roster::Roster::from_table(&merged).map_err(anyhow::Error::msg)?;
+    }
     let mut auth = auth
         .with_sessions(
             stores.sessions.clone(),
@@ -318,7 +329,7 @@ async fn serve(
         )
         .with_credentials(stores.state.clone(), stores.audit.clone());
     // The people of the house: the file's, with the settings changed here
-    // over them (ADR 43). Replaced at every save that applies.
+    // over them (ADR 44). Replaced at every save that applies.
     let departed = auth.set_roster(effective.people.clone());
     // What a person removed or changed while the server was down held is
     // ended now, not only refused.

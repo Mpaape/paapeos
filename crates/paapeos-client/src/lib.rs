@@ -802,7 +802,7 @@ impl Client {
     }
 
     /// Lets a pending device in for `person`, a person of the roster, with
-    /// the caller's personal token as their proof (ADR 43): the device signs
+    /// the caller's personal token as their proof (ADR 44): the device signs
     /// in as that person, with their role.
     ///
     /// # Errors

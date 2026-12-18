@@ -1,4 +1,4 @@
-//! Settings → People (ADR 43): one line per person and per program first;
+//! Settings → People (ADR 44): one line per person and per program first;
 //! a person opened shows what they see, their devices, their accounts and
 //! the forms that change them. Every button and form is an action of the
 //! catalog; nothing here shows a token.
@@ -108,6 +108,46 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
                 .replace("{provider}", provider),
             detail: None,
             code: None,
+        });
+    }
+    let provider_sessions: Vec<_> = data
+        .sessions
+        .iter()
+        .filter(|session| session.origin.starts_with("oidc:"))
+        .collect();
+    if !provider_sessions.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("settings.from_provider"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("settings.name")),
+                Column::text(tx.t("settings.device")),
+                Column::text(tx.t("settings.role")),
+                Column::text(String::new()),
+            ],
+            rows: provider_sessions
+                .iter()
+                .map(|session| {
+                    vec![
+                        Cell::text(session.principal.name.clone()),
+                        Cell::text(session.device.clone()),
+                        Cell::text(role_text(tx, session.principal.role)),
+                        if tx.caller.is_some_and(|c| c.role.may_act()) {
+                            button(
+                                tx.t("settings.end_session"),
+                                asking(
+                                    tx,
+                                    "settings.ask_end_session",
+                                    &session.principal.name,
+                                    Command::call(PEOPLE_END_SESSION, json!({"id": session.id})),
+                                ),
+                            )
+                        } else {
+                            Cell::Empty
+                        },
+                    ]
+                })
+                .collect(),
         });
     }
     if may_change(tx, basis) {
@@ -251,7 +291,7 @@ pub fn person(
                 } else {
                     session.device.clone()
                 };
-                // Who let it in, when someone did (ADR 43).
+                // Who let it in, when someone did (ADR 44).
                 if let Some(from) = session.approved_from.as_deref().filter(|f| !f.is_empty()) {
                     device.push_str(" · ");
                     device.push_str(&tx.t("sessions.approved_from").replace("{device}", from));
@@ -280,7 +320,7 @@ pub fn person(
     });
     if tx.caller.is_some_and(|c| c.role.may_act()) {
         // Letting a device in for someone asks for the approver's own proof
-        // again (ADR 43), which only the approval page asks for: a copy of
+        // again (ADR 44), which only the approval page asks for: a copy of
         // a session's cookie alone never lets a device in as someone else.
         blocks.push(Block::Notice {
             title: tx.t("settings.invite"),

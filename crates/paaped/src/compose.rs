@@ -170,7 +170,7 @@ impl Prepared for Ready {
 
     async fn swap(self: Box<Self>) {
         // The people first: a request served by the new state already
-        // finds who they are now (ADR 43); then what those who left or
+        // finds who they are now (ADR 44); then what those who left or
         // changed held is ended, not only refused.
         let departed = self.runtime.auth.set_roster(self.people);
         self.runtime.serve(self.state);

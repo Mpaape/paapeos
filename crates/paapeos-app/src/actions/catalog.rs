@@ -99,7 +99,7 @@ pub const SETTINGS_RESTORE: &str = "settings_restore";
 pub const PEOPLE_END_SESSION: &str = "people_end_session";
 /// Revoke a program's credential.
 pub const PEOPLE_REVOKE: &str = "people_revoke_credential";
-/// Add a person (ADR 43).
+/// Add a person (ADR 44).
 pub const PEOPLE_ADD: &str = "people_add";
 /// Change a person: display name, role, sections.
 pub const PEOPLE_SET: &str = "people_set";
@@ -108,7 +108,7 @@ pub const PEOPLE_REMOVE: &str = "people_remove";
 /// Link a person to an account of a service, or unlink them.
 pub const PEOPLE_LINK: &str = "people_link";
 /// The people actions that are changes of settings: checked, dry-run,
-/// audited and undone as every other (ADR 43).
+/// audited and undone as every other (ADR 44).
 pub const PEOPLE_SETTINGS: [&str; 4] = [PEOPLE_ADD, PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK];
 
 /// Whether `id` is an action of settings (ADR 30, 43).
@@ -387,7 +387,7 @@ fn settings() -> Vec<ActionSpec> {
             dry_run: true,
             confirm: Some("Remove {name}? Their devices are signed out and their accounts unlinked; Settings → History brings them back."),
             params: vec![person(), version()],
-            ..Native::operator(PEOPLE_REMOVE, "Remove a person", "Take a person out: their token of the file is refused, their devices end, and they leave every section and account. The last operator is never removed.")
+            ..Native::operator(PEOPLE_REMOVE, "Remove a person", "Take a person out: their token of the file is refused, their devices, program credentials and grants end, and they leave every section and account. The last operator is never removed.")
         }
         .spec(),
         Native {

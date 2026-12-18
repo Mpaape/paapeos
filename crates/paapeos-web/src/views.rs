@@ -836,7 +836,7 @@ pub(crate) enum ApproveView<'a> {
     Enter {
         /// What to fill the field with.
         code: &'a str,
-        /// The person the device will be let in for (ADR 43), when not
+        /// The person the device will be let in for (ADR 44), when not
         /// the approver.
         person: Option<&'a str>,
     },
@@ -855,7 +855,7 @@ pub(crate) enum ApproveView<'a> {
         /// Who decides, with the role their session acts with.
         approver: Principal,
         /// The person the device is let in for, with their role, when it
-        /// is not the approver (ADR 43).
+        /// is not the approver (ADR 44).
         person: Option<Principal>,
         /// Whether the caller can send the form: a browser session.
         may_decide: bool,

@@ -281,7 +281,7 @@ paapeos settings restore 3
 ### `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|programs]`
 
 The people of the house, their devices and accounts, and the programs
-([ADR 43](../adr/0043-people-in-settings.md),
+([ADR 44](../adr/0044-people-in-settings.md),
 [how to](../how-to/manage-people.md)). Reading needs a viewer's token; every
 change an operator's. A change of a person is a change of settings: it
 reads the current version first, is audited as `settings.change`, and is

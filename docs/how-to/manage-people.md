@@ -3,7 +3,7 @@
 Add the people of the house, choose what each one sees, let their phone in,
 link them to their own folders and inbox, and remove them, all from
 **Settings → People**, without editing `config.toml` and without handing
-anyone a token ([ADR 43](../adr/0043-people-in-settings.md)).
+anyone a token ([ADR 44](../adr/0044-people-in-settings.md)).
 
 You need an operator's session or token, and `[state] path` set (devices are
 remembered there). Every change below, but letting a device in and signing
