@@ -261,21 +261,35 @@ async fn invite(router: &Router) -> String {
     uri.path_and_query().unwrap().to_string()
 }
 
+/// Opens the invitation at `path` as `agent` does, following its redirect:
+/// the cookie that holds the ticket, and the page.
+async fn open_invitation(router: &Router, path: &str, agent: &str) -> (String, Answer) {
+    let opened = call(router, "GET", path, &[("user-agent", agent)], "").await;
+    assert_eq!(opened.status, StatusCode::SEE_OTHER, "{}", opened.body);
+    assert_eq!(opened.location(), "/device/enrol");
+    let (cookie, _) = opened.cookie(auth::INVITE_COOKIE).unwrap();
+    let shown = call(
+        router,
+        "GET",
+        opened.location(),
+        &[("user-agent", agent), ("cookie", &cookie)],
+        "",
+    )
+    .await;
+    (cookie, shown)
+}
+
 /// Opens the invitation at `path` in a browser and presses its button:
 /// the answer to the button.
 async fn redeem_in_browser(router: &Router, path: &str, agent: &str) -> Answer {
-    let shown = call(router, "GET", path, &[("user-agent", agent)], "").await;
+    let (cookie, shown) = open_invitation(router, path, agent).await;
     assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
-    let ticket = path
-        .split_once("ticket=")
-        .map(|(_, t)| t)
-        .unwrap_or_default();
     call(
         router,
         "POST",
         "/device/enrol",
-        &[("user-agent", agent), FORM],
-        &format!("ticket={ticket}"),
+        &[("user-agent", agent), ("cookie", &cookie), FORM],
+        "",
     )
     .await
 }
@@ -288,31 +302,32 @@ async fn opening_an_invitation_only_shows_a_button() {
     // A fetch with none of the headers of a browser's prefetch: a chat's
     // link preview, a mail scanner, curl. It is shown a page and spends
     // nothing; nor does a second one, nor a HEAD.
-    for (method, agent) in [("GET", "curl/8.5.0"), ("HEAD", PHONE), ("GET", PHONE)] {
-        let shown = call(&router, method, &path, &[("user-agent", agent)], "").await;
-        assert_eq!(shown.status, StatusCode::OK, "{method} {agent}");
+    for agent in ["curl/8.5.0", PHONE] {
+        let (cookie, shown) = open_invitation(&router, &path, agent).await;
+        assert_eq!(shown.status, StatusCode::OK, "{agent}");
         assert!(shown.cookie(auth::SESSION_COOKIE).is_none());
-        if method == "GET" {
-            assert!(shown.body.contains("action=\"/device/enrol\""));
-            assert!(shown.body.contains("Pocket"));
-        }
+        assert!(shown.body.contains("action=\"/device/enrol\""));
+        assert!(shown.body.contains("Pocket"));
+        let head = call(&router, "HEAD", "/device/enrol", &[("cookie", &cookie)], "").await;
+        assert_eq!(head.status, StatusCode::OK);
     }
     assert!(!actions(store.as_ref())
         .await
         .iter()
         .any(|action| action.starts_with("device.enrol")));
     // The button, from another site, is refused.
-    let ticket = path.split_once("ticket=").unwrap().1;
+    let (cookie, _) = open_invitation(&router, &path, PHONE).await;
     let foreign = call(
         &router,
         "POST",
         "/device/enrol",
         &[
             FORM,
+            ("cookie", &cookie),
             ("host", "paapeos.example.org"),
             ("origin", "https://elsewhere.example.org"),
         ],
-        &format!("ticket={ticket}"),
+        "",
     )
     .await;
     assert_eq!(foreign.status, StatusCode::FORBIDDEN);
@@ -321,6 +336,62 @@ async fn opening_an_invitation_only_shows_a_button() {
     let pressed = redeem_in_browser(&router, &path, PHONE).await;
     assert_eq!(pressed.status, StatusCode::SEE_OTHER);
     assert!(pressed.cookie(auth::SESSION_COOKIE).is_some());
+}
+
+#[tokio::test]
+async fn the_ticket_leaves_the_address_at_once() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let path = invite(&router).await;
+    let ticket = path.split_once("ticket=").unwrap().1.to_string();
+    // The link is answered with a redirect to the page without the
+    // ticket, which waits in a cookie only that page is sent.
+    let opened = call(&router, "GET", &path, &[("user-agent", PHONE)], "").await;
+    assert_eq!(opened.status, StatusCode::SEE_OTHER);
+    assert_eq!(opened.location(), "/device/enrol");
+    assert!(!opened.body.contains(&ticket));
+    let (cookie, set) = opened.cookie(auth::INVITE_COOKIE).unwrap();
+    assert_eq!(cookie, format!("{}={ticket}", auth::INVITE_COOKIE));
+    for part in [
+        "Path=/device/enrol",
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Max-Age=600",
+    ] {
+        assert!(set.contains(part), "{set}");
+    }
+    assert!(opened.cookie(auth::SESSION_COOKIE).is_none());
+    // Neither the page nor its button names the ticket anywhere.
+    let shown = call(&router, "GET", "/device/enrol", &[("cookie", &cookie)], "").await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(!shown.body.contains(&ticket));
+    let pressed = call(
+        &router,
+        "POST",
+        "/device/enrol",
+        &[("cookie", &cookie), FORM],
+        "",
+    )
+    .await;
+    assert_eq!(pressed.status, StatusCode::SEE_OTHER);
+    assert_eq!(pressed.location(), "/");
+    assert!(pressed.cookie(auth::SESSION_COOKIE).is_some());
+    let (cleared, set) = pressed.cookie(auth::INVITE_COOKIE).unwrap();
+    assert_eq!(cleared, format!("{}=", auth::INVITE_COOKIE));
+    assert!(set.contains("Max-Age=0"));
+    for answer in [&opened, &shown, &pressed] {
+        for (_, value) in answer.headers.iter() {
+            let value = value.to_str().unwrap_or_default();
+            assert!(
+                !value.contains(&ticket) || value.starts_with(auth::INVITE_COOKIE),
+                "{value}"
+            );
+        }
+    }
+    // Without the cookie, the page has nothing to offer.
+    let bare = call(&router, "GET", "/device/enrol", &[], "").await;
+    assert_eq!(bare.status, StatusCode::GONE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -346,7 +417,7 @@ async fn device_invite_is_private_used_once_and_remembered_after_restart() {
         assert_eq!(first.headers["referrer-policy"], "no-referrer");
         let (cookie, set) = first.cookie(auth::SESSION_COOKIE).unwrap();
         assert!(max_age(&set) > DAY && set.contains("HttpOnly"));
-        let again = call(&router, "GET", &path, &[], "").await;
+        let (_, again) = open_invitation(&router, &path, PHONE).await;
         assert_eq!(again.status, StatusCode::GONE);
         assert!(!again.body.contains(ticket));
         let events = store.recent(50).await.unwrap();
@@ -378,7 +449,7 @@ async fn device_invite_is_private_used_once_and_remembered_after_restart() {
     assert_eq!(mine["device"], "Pocket");
     assert_eq!(mine["current"], true);
     assert_eq!(
-        call(&router, "GET", &path, &[], "").await.status,
+        open_invitation(&router, &path, PHONE).await.1.status,
         StatusCode::GONE
     );
 }
@@ -459,15 +530,10 @@ async fn device_invite_requires_the_operator_token_and_persistent_sessions() {
         true
     );
     assert_eq!(
-        call(
-            &router,
-            "GET",
-            &format!("/device/enrol?ticket={ticket}"),
-            &[],
-            ""
-        )
-        .await
-        .status,
+        open_invitation(&router, &format!("/device/enrol?ticket={ticket}"), PHONE)
+            .await
+            .1
+            .status,
         StatusCode::GONE
     );
 }

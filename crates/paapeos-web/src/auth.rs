@@ -65,6 +65,14 @@ pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
 pub(crate) const DEVICE_LOGIN_COOKIE: &str = "paapeos_device_login";
 /// The path the device-code cookie is sent to.
 pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
+
+/// The cookie that holds an invitation's ticket between opening its link
+/// and pressing the button, so the ticket leaves the address at once.
+pub(crate) const INVITE_COOKIE: &str = "paapeos_invite";
+
+/// The page an invitation's link opens, and the only path its cookie is
+/// sent to.
+pub(crate) const INVITE_PATH: &str = "/device/enrol";
 /// What a program's credential starts with, so secret scanners and the
 /// server tell it from an API token.
 pub const DEVICE_CREDENTIAL_PREFIX: &str = "paapeos_device_";
@@ -383,6 +391,21 @@ impl SessionCookie {
         format!(
             "{DEVICE_LOGIN_COOKIE}={value}; Path={DEVICE_LOGIN_PATH}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
         )
+    }
+
+    /// The `Set-Cookie` header value that keeps an invitation's ticket for
+    /// `max_age` seconds. `SameSite=Lax`: the link is opened from another
+    /// application, and the page it redirects to must still read it, while
+    /// a form on another site cannot press the button with it.
+    pub(crate) fn invitation(ticket: &str, max_age: u64) -> String {
+        format!(
+            "{INVITE_COOKIE}={ticket}; Path={INVITE_PATH}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
+        )
+    }
+
+    /// The `Set-Cookie` header value that removes the invitation's cookie.
+    pub(crate) fn clear_invitation() -> String {
+        format!("{INVITE_COOKIE}=; Path={INVITE_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
     }
 
     /// The `Set-Cookie` header value that removes the device-code cookie.

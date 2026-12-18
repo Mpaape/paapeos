@@ -792,8 +792,6 @@ pub(crate) enum EnrolView<'a> {
     Offer {
         /// What it grants.
         invited: &'a paapeos_app::device_login::Invited,
-        /// The ticket, sent back by the button's form.
-        ticket: &'a str,
     },
     /// The invitation is unknown, spent or expired.
     Gone,
@@ -809,7 +807,7 @@ pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Markup {
     let body = html! {
         h1 { (title) }
         @match view {
-            EnrolView::Offer { invited, ticket } => {
+            EnrolView::Offer { invited } => {
                 p class="lead" { (cx.t("device.enrol_lead")) }
                 dl class="approve-facts" {
                     dt { (cx.t("device.what")) }
@@ -822,7 +820,6 @@ pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Markup {
                     dd { (format::timestamp(&time::rfc3339(invited.expires_at))) }
                 }
                 form method="post" action="/device/enrol" class="login" {
-                    input type="hidden" name="ticket" value=(ticket);
                     button type="submit" class="button primary wide" { (icon("devices")) span { (cx.t("device.enrol_button")) } }
                 }
             },

@@ -25,7 +25,9 @@ use or when the server restarts. If a preview opens it, revoke the
 unexpected session before issuing a new link.
 
 Set `[state] path` and use the HTTPS address the new device can reach.
-Set `[server] public_url` explicitly behind a proxy. Exclude
+Set `[server] public_url` explicitly behind a proxy. The ticket is in
+the address only for the first request: the server keeps it in a cookie
+and moves the browser to `/device/enrol` without it. Exclude
 `/device/enrol` from access logs or omit query strings on every proxy.
 The server records `device.invite` and `device.enrol` without the link.
 See [ADR 40](../adr/0040-device-enrolment.md).

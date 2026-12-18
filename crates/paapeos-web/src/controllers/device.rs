@@ -273,19 +273,16 @@ pub(crate) async fn api_enrol(
 #[derive(Deserialize)]
 pub(crate) struct TicketQuery {
     #[serde(default)]
-    ticket: String,
+    ticket: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct TicketForm {
-    #[serde(default)]
-    ticket: String,
-}
-
-/// `GET /device/enrol`: the page an invitation's link opens. It shows what
-/// the invitation grants and a button; it spends nothing, so a link
-/// preview, a mail scanner or a browser's prefetch that fetches it leaves
-/// the invitation for the person.
+/// `GET /device/enrol`: the page an invitation's link opens. With the
+/// ticket in its address, it keeps the ticket in a cookie for this path
+/// only and sends the browser to the same page without it, so the ticket
+/// stays out of the history and of the `Referer`. Without, it shows what
+/// the invitation in the cookie grants and a button. It spends nothing, so
+/// a link preview, a mail scanner or a browser's prefetch that fetches it
+/// leaves the invitation for the person.
 pub(crate) async fn enrol(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -294,76 +291,71 @@ pub(crate) async fn enrol(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return (
-            StatusCode::CONFLICT,
-            page(views::device_enrol(&cx, &EnrolView::SignedIn)),
-        )
-            .into_response();
+        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
     }
-    offer(&state, &cx, &query.ticket).await
-}
-
-/// The page that offers the invitation `ticket`, or says it is spent.
-async fn offer(state: &Shared, cx: &views::Ctx<'_>, ticket: &str) -> Response {
+    if let Some(ticket) = query.ticket {
+        if !crate::auth::Auth::ticket_shape(&ticket) {
+            return enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone);
+        }
+        let cookie = SessionCookie::invitation(&ticket, paapeos_app::device_login::REQUEST_TTL);
+        return with_cookie(
+            Redirect::to(crate::auth::INVITE_PATH).into_response(),
+            &cookie,
+        );
+    }
+    let ticket = cookie_value(&headers, crate::auth::INVITE_COOKIE).unwrap_or_default();
     match state.auth.peek_invitation(ticket).await {
         Ok(Some(invited)) => page(views::device_enrol(
-            cx,
-            &EnrolView::Offer {
-                invited: &invited,
-                ticket,
-            },
+            &cx,
+            &EnrolView::Offer { invited: &invited },
         )),
-        Ok(None) => (
-            StatusCode::GONE,
-            page(views::device_enrol(cx, &EnrolView::Gone)),
-        )
-            .into_response(),
-        Err(_) => (
+        Ok(None) => with_cookie(
+            enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone),
+            &SessionCookie::clear_invitation(),
+        ),
+        Err(_) => enrol_page(
+            &cx,
             StatusCode::SERVICE_UNAVAILABLE,
-            page(views::device_enrol(cx, &EnrolView::Unavailable)),
-        )
-            .into_response(),
+            &EnrolView::Unavailable,
+        ),
     }
+}
+
+fn enrol_page(cx: &views::Ctx<'_>, status: StatusCode, view: &EnrolView) -> Response {
+    (status, page(views::device_enrol(cx, view))).into_response()
 }
 
 /// `POST /device/enrol`: the button of that page, from this site. It
-/// spends the invitation and signs this browser in.
+/// spends the invitation in the cookie and signs this browser in.
 pub(crate) async fn enrol_redeem(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
-    Form(form): Form<TicketForm>,
 ) -> Response {
     if !same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return (
-            StatusCode::CONFLICT,
-            page(views::device_enrol(&cx, &EnrolView::SignedIn)),
-        )
-            .into_response();
+        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
     }
-    match state
-        .auth
-        .enrol_device(&form.ticket, SessionKind::Browser)
-        .await
-    {
+    let ticket = cookie_value(&headers, crate::auth::INVITE_COOKIE).unwrap_or_default();
+    let response = match state.auth.enrol_device(ticket, SessionKind::Browser).await {
         Ok(Collected::Cookie(cookie)) => {
             with_cookie(Redirect::to("/").into_response(), &cookie.header())
         }
-        Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => (
-            StatusCode::GONE,
-            page(views::device_enrol(&cx, &EnrolView::Gone)),
-        )
-            .into_response(),
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            page(views::device_enrol(&cx, &EnrolView::Unavailable)),
-        )
-            .into_response(),
-    }
+        Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
+            enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone)
+        }
+        Err(_) => {
+            return enrol_page(
+                &cx,
+                StatusCode::SERVICE_UNAVAILABLE,
+                &EnrolView::Unavailable,
+            )
+        }
+    };
+    with_cookie(response, &SessionCookie::clear_invitation())
 }
 
 async fn redeem(state: &Shared, ticket: &str) -> Response {

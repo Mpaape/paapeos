@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Opening a device invitation's link no longer signs anyone in. `GET /device/enrol` only shows what the invitation grants and a button; the button (`POST /device/enrol`, same site only) spends it. A chat's link preview, a mail scanner or a browser's prefetch that fetches the link leaves the invitation for the person.
+- The invitation's ticket leaves the address at once: `GET /device/enrol?ticket=…` keeps it in an `HttpOnly` cookie sent only to `/device/enrol` and redirects there, so it is not kept in the browser's history nor sent in a `Referer`, and the page and its button never write it.
 
 ## [0.12.0] - 2026-12-18
 

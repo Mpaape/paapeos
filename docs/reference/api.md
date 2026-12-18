@@ -869,9 +869,11 @@ Revokes one session the caller may see, and the sessions it approved: that devic
 A personal operator token and persistent sessions are required to issue
 a link. Send JSON `{"name":"Pocket","role":"viewer"}` to the first route.
 The returned `url` is secret and valid once for `expires_in` seconds.
-Opening it with `GET /device/enrol` only shows what it grants and a
-button, and spends nothing; the button, `POST /device/enrol` from the same
-site, spends it, sets a remembered browser cookie and redirects to `/`. A native client can instead exchange the ticket via
+Opening it, `GET /device/enrol?ticket=…`, keeps the ticket in the
+`HttpOnly` cookie `paapeos_invite` (path `/device/enrol`) and redirects to
+`/device/enrol`, which shows what it grants and a button and spends
+nothing; the button, `POST /device/enrol` from the same site, spends it,
+sets a remembered browser cookie and redirects to `/`. A native client can instead exchange the ticket via
 the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
 Spent, unknown and expired tickets return 410.
 
