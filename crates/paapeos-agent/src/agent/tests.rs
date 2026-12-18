@@ -405,6 +405,17 @@ impl Running {
         }
     }
 
+    /// The scheduler only gives a machine work after it has sent a
+    /// heartbeat. Wait for that event before a short lease can begin.
+    async fn online(&self) {
+        self.until(10, "the first heartbeat", |fake| {
+            fake.events()
+                .iter()
+                .any(|event| matches!(event, Event::Heartbeat { .. }))
+        })
+        .await;
+    }
+
     fn marker(&self, name: &str) -> PathBuf {
         self.dir.0.join(name)
     }
@@ -671,6 +682,7 @@ async fn a_conflict_on_the_start_or_the_report_is_asked_again() {
 async fn a_partitioned_agent_kills_its_attempt_when_the_lease_runs_out() {
     let fake = Script::short_lease();
     let running = Running::start(fake.clone()).await;
+    running.online().await;
     let marker = running.marker("tree");
     fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
     let pids = tree_pids(&marker).await;
@@ -723,6 +735,7 @@ fn emptied_after_report(fake: &Script) -> bool {
 async fn the_output_of_a_fenced_attempt_is_sent_when_the_server_is_back() {
     let fake = Script::short_lease();
     let running = Running::start(fake.clone()).await;
+    running.online().await;
     let marker = running.marker("tree");
     fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
     let pids = tree_pids(&marker).await;
@@ -874,6 +887,7 @@ async fn preparing_an_attempt_lasts_while_the_heartbeats_keep_it() {
     std::fs::write(&git, "#!/bin/sh\nexec sleep 60\n").unwrap();
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
     let running = Running::start_with_git(fake.clone(), Some(git)).await;
+    running.online().await;
     let mut task = dispatch(shell("true", Vec::new()));
     task.inputs = vec![Input::Git {
         url: "https://example.org/source.git".into(),
@@ -986,7 +1000,14 @@ async fn an_old_incarnation_kills_what_it_held_and_opens_a_new_session() {
             fake.events().contains(&Event::Session(2))
         })
         .await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    running
+        .until(15, "the new session's heartbeat", |fake| {
+            fake.events().contains(&Event::Heartbeat {
+                incarnation: 2,
+                held: Vec::new(),
+            })
+        })
+        .await;
     assert!(fake.reports().is_empty(), "reported from an old session");
     running.stop().await.unwrap();
 }
@@ -999,6 +1020,7 @@ async fn an_old_incarnation_kills_what_it_held_and_opens_a_new_session() {
 async fn what_ended_as_the_session_was_replaced_is_not_reported_from_it() {
     let fake = Script::short_lease();
     let running = Running::start(fake.clone()).await;
+    running.online().await;
     let marker = running.marker("tree");
     fake.work.lock().unwrap().push_back(dispatch(tree(&marker)));
     let pids = tree_pids(&marker).await;
