@@ -380,6 +380,76 @@ impl Host for PanicsOnce {
     }
 }
 
+/// A host whose readings fail or work as a script says, then work.
+struct Scripted(Vec<bool>, std::sync::atomic::AtomicUsize);
+
+#[async_trait]
+impl Host for Scripted {
+    fn provider(&self) -> &'static str {
+        "test host"
+    }
+    fn auth(&self, token: String) -> Auth {
+        Auth::Bearer(token)
+    }
+    fn fresh(&self, _: bool, _: usize) -> Duration {
+        Duration::ZERO
+    }
+    fn retry(&self, _: bool) -> Duration {
+        Duration::from_millis(200)
+    }
+    async fn read(
+        &self,
+        _: &Fetch,
+        _: &Auth,
+        repository: &str,
+        _: &str,
+    ) -> ProviderResult<ProjectRead> {
+        let reading = self.1.fetch_add(1, Ordering::SeqCst);
+        if self.0.get(reading).copied().unwrap_or(true) {
+            Ok(ProjectRead {
+                repository: repository.to_string(),
+                ..ProjectRead::default()
+            })
+        } else {
+            Err(ProviderError::Unreachable("test host: HTTP 502".into()))
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reading_that_works_starts_the_wait_over() {
+    // Two failures, a reading that works, then a failure again.
+    let source = Projects::new(
+        Scripted(
+            vec![false, false, true, false],
+            std::sync::atomic::AtomicUsize::new(0),
+        ),
+        Fetch::new(reqwest::Client::new(), "test host", Vec::new()),
+        "Test".into(),
+        chosen("a/b"),
+        None,
+    );
+    let readings = || source.host().1.load(Ordering::SeqCst);
+    let pause = |millis| tokio::time::sleep(Duration::from_millis(millis));
+    assert!(source.project("a/b").await.is_err());
+    pause(250).await; // past the first wait, 200 ms
+    assert!(source.project("a/b").await.is_err());
+    assert_eq!(readings(), 2);
+    pause(450).await; // past the second wait, 400 ms
+    assert!(source.project("a/b").await.unwrap().stale.is_none());
+    assert_eq!(readings(), 3);
+    // Due at once: served, and read again behind; that reading fails. It
+    // is the first failure again, so the wait is the first one, not the
+    // third (800 ms).
+    source.project("a/b").await.unwrap();
+    source.idle().await;
+    assert_eq!(readings(), 4);
+    pause(250).await;
+    source.project("a/b").await.unwrap();
+    source.idle().await;
+    assert_eq!(readings(), 5, "tried again after the first wait");
+}
+
 #[tokio::test]
 async fn a_reading_behind_that_goes_wrong_does_not_stop_the_next_ones() {
     let source = Projects::new(
