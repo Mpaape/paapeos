@@ -9,8 +9,27 @@ rust-version.workspace = true
 publish.workspace = true
 readme = "README.md"
 
-[lints]
-workspace = true
+# The workspace's lints, with one change: `unsafe_code` is denied instead of
+# forbidden, because Android finds the entry point by its unmangled name
+# (`android_main`), and only that function is allowed it. Keep the rest in
+# step with `[workspace.lints]` in the root `Cargo.toml`.
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_html_tags = "deny"
+invalid_codeblock_attributes = "deny"
+missing_crate_level_docs = "deny"
+unescaped_backticks = "warn"
+
+[lints.clippy]
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+doc_markdown = "warn"
 
 [lib]
 # The shared library Android loads, and a plain library so the client's rules

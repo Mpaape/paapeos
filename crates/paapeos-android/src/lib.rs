@@ -7,8 +7,13 @@ mod app;
 
 /// The entry point Android calls when it loads the shared library, on a
 /// dedicated activity thread.
+///
+/// `NativeActivity` looks the function up by this exact name, so it is the
+/// one item of the crate that may use an unsafe attribute; nothing else in it
+/// is unsafe.
 #[cfg(target_os = "android")]
-#[no_mangle]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 fn android_main(android_app: android_activity::AndroidApp) {
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
