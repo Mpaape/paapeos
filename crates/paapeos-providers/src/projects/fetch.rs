@@ -18,6 +18,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// Most requests one host is sent at the same time, over every
+/// repository of the service. The rest wait their turn.
+pub(crate) const AT_ONCE: usize = 4;
 /// The largest answer read.
 pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
 /// The most bytes of answers kept, as JSON text, after cutting each down.
@@ -140,6 +143,8 @@ pub(crate) struct Fetch {
     headers: Vec<(&'static str, &'static str)>,
     cache: Mutex<Kept>,
     paused: Mutex<Option<Instant>>,
+    /// The turns of [`AT_ONCE`].
+    turns: tokio::sync::Semaphore,
 }
 
 /// How long a rate limit's headers say to wait, with `now` in seconds
@@ -176,6 +181,7 @@ impl Fetch {
             headers,
             cache: Mutex::default(),
             paused: Mutex::default(),
+            turns: tokio::sync::Semaphore::new(AT_ONCE),
         }
     }
 
@@ -233,6 +239,14 @@ impl Fetch {
 
     async fn fetch(&self, url: Url, auth: &Auth, shape: Shape) -> Result<Page, Trouble> {
         let failed = Trouble::Failed;
+        // One turn from the request to the end of its answer. Whoever
+        // waited is told of a limit the host set meanwhile.
+        let _turn = self.turns.acquire().await.map_err(|_| {
+            failed(ProviderError::Unreachable(format!(
+                "{}: no longer asking",
+                self.provider
+            )))
+        })?;
         if let Some(left) = self.paused() {
             return Err(failed(self.limited(left)));
         }

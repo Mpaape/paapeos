@@ -530,6 +530,66 @@ async fn a_page_too_long_is_asked_for_again_in_smaller_pages() {
 }
 
 #[tokio::test]
+async fn a_host_is_asked_a_few_things_at_a_time() {
+    let (inner, _) = serve(github_reply).await;
+    let now = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counting, peak) = (now.clone(), most.clone());
+    // A front door that counts how many requests are inside at once.
+    let app = Router::new().fallback(move |uri: Uri| {
+        let (now, most, inner) = (counting.clone(), peak.clone(), inner.clone());
+        async move {
+            let inside = now.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(inside, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            // Every repository answers as the one of the fixtures.
+            let path = uri
+                .to_string()
+                .replace("/example/a", "/example/site")
+                .replace("/example/b", "/example/site");
+            let body = reqwest::get(format!("{inner}{path}"))
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            now.fetch_sub(1, Ordering::SeqCst);
+            Response::builder()
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // Three repositories of one host, all asked for at once.
+    let repositories = vec![
+        "example/site".to_string(),
+        "example/a".to_string(),
+        "example/b".to_string(),
+    ];
+    let source = Arc::new(github::build(
+        reqwest::Client::new(),
+        Some(&format!("http://{address}")),
+        None,
+        Chosen::new(repositories.clone(), None).unwrap(),
+        None,
+    ));
+    let reads = repositories.iter().map(|repository| {
+        let source = source.clone();
+        async move { source.project(repository).await }
+    });
+    let reads = futures::future::join_all(reads).await;
+    assert!(reads.iter().all(Result::is_ok), "{reads:?}");
+    let most = most.load(Ordering::SeqCst);
+    assert!(
+        (1..=fetch::AT_ONCE).contains(&most),
+        "{most} requests were inside the host at once"
+    );
+}
+
+#[tokio::test]
 async fn checks_that_cannot_be_read_are_not_known() {
     let (url, _) = serve(|asked| {
         if asked.path.ends_with("/check-runs") {

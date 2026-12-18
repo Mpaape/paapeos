@@ -193,7 +193,9 @@ impl Host for Forgejo {
                 .await
         };
         let open_issues = [("state", "open"), ("type", "issues")];
-        let (repo, milestones, issues, pulls, branches, releases) = futures::try_join!(
+        // Joined, not raced: when one list fails the others still end, so no
+        // request is left running on the host beyond its turn.
+        let (repo, milestones, issues, pulls, branches, releases) = futures::join!(
             repo,
             list(
                 at("/milestones", &[("state", "open")]),
@@ -215,7 +217,9 @@ impl Host for Forgejo {
             ),
             list(at("/branches", &[]), BRANCH_PAGES, "branch", shapes::branch),
             releases,
-        )?;
+        );
+        let (repo, milestones, issues, pulls, branches, releases) =
+            (repo?, milestones?, issues?, pulls?, branches?, releases?);
         let mut found = parse_issues(&issues.items);
         let mut decisions_cut = false;
         if !issues.complete {

@@ -412,7 +412,9 @@ impl Host for GitHub {
                 .append_pair("per_page", &(RELEASES * 2).to_string());
             fetch.get(url, auth, Shape::Each(shapes::release)).await
         };
-        let (repo, milestones, issues, pulls, branches, releases) = futures::try_join!(
+        // Joined, not raced: when one list fails the others still end, so no
+        // request is left running on the host beyond its turn.
+        let (repo, milestones, issues, pulls, branches, releases) = futures::join!(
             repo,
             list(
                 // Only the open ones, the ones due first at the head: the
@@ -447,7 +449,9 @@ impl Host for GitHub {
             ),
             list(at("/branches", &[]), BRANCH_PAGES, "branch", shapes::branch),
             releases,
-        )?;
+        );
+        let (repo, milestones, issues, pulls, branches, releases) =
+            (repo?, milestones?, issues?, pulls?, branches?, releases?);
         let mut found = parse_issues(&issues.items);
         let mut decisions_cut = false;
         if !issues.complete {
