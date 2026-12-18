@@ -28,6 +28,7 @@ pub mod service;
 pub mod session;
 pub mod settings;
 pub mod shell;
+pub mod stack;
 pub mod strict;
 pub mod studio;
 pub mod study;

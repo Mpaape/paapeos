@@ -85,7 +85,7 @@ impl Runtime {
         let sections = SectionCatalog::new(config.sections.clone())
             .map_err(|error| format!("[[sections]]: {error}"))?
             .laid_out(&config.interface);
-        let mut service = Service::new(providers, crate::declared_apps(config), self.limit)
+        let mut service = Service::new(providers, config.declared_apps(), self.limit)
             .with_agents(config.agents.clone())
             .with_network(config.network.clone())
             .with_services(services)

@@ -14,7 +14,7 @@ use paapeos_app::pool::{Pool, RunnerOptions};
 use paapeos_app::sso::Sso;
 use paapeos_app::ActionLimit;
 use paapeos_core::comms::CommsSettings;
-use paapeos_core::config::{AppEntry, Config};
+use paapeos_core::config::Config;
 use paapeos_core::model::{time, Role};
 use paapeos_core::ports::{Channel, SystemClock};
 use paapeos_core::sections::SectionCatalog;
@@ -166,6 +166,13 @@ fn token_command(action: TokenAction) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The same stack on every system: Windows gives the first thread one
+    // mebibyte, Linux and macOS eight (issue 61).
+    paapeos_core::stack::on_program_stack(program)?
+}
+
+/// What the program does, on a thread with the program's stack.
+fn program() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Install { config, dry_run }) => {
@@ -850,21 +857,6 @@ async fn run_on_the_cluster(pool: Arc<Pool>) {
             Err(error) => tracing::warn!(%error, "the cluster runner's pass failed"),
         }
     }
-}
-
-/// The `[[apps]]` list, plus every service that asked to be listed as an app.
-fn declared_apps(config: &Config) -> Vec<AppEntry> {
-    let mut apps = config.apps.clone();
-    for service in &config.services {
-        if let (Some(category), Some(url)) = (&service.category, &service.url) {
-            apps.push(AppEntry {
-                name: service.display_name().to_string(),
-                url: url.clone(),
-                category: category.clone(),
-            });
-        }
-    }
-    apps
 }
 
 /// Stops accepting connections on Ctrl-C or SIGTERM, so rolling updates are clean.
