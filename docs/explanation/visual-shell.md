@@ -146,7 +146,6 @@ The shell draws only what the person signed in may see (ADR 22): sections
 and installed apps outside their audience are not drawn, and the
 registry, the web apps, Services and the lab's health are for viewers and
 operators. A member of the household sees their sections, keeps their own
-
 arrangement and theme, and sees the health of their own apps; their shell
 asks for neither the lab's health nor its events, only whether the server
 answers. The server's settings are listed in Settings only to a viewer or
