@@ -516,6 +516,10 @@ const SMALLEST_PAGE: usize = 5;
 /// A page longer than an answer may be is not the end of the project: the
 /// list is asked for again from its start in pages a quarter of the size,
 /// down to [`SMALLEST_PAGE`] items, still up to the same number of items.
+/// When `thrifty` (every request counts against a small allowance), it is
+/// made smaller once only, and read for `max_pages` pages of the smaller
+/// size. What still does not fit is left out: the list comes back cut,
+/// with what was read before it, and the project says it was read in part.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn pages(
     fetch: &Fetch,
@@ -526,28 +530,35 @@ pub(crate) async fn pages(
     max_pages: usize,
     what: &str,
     item: fn(&mut Value),
+    thrifty: bool,
 ) -> ProviderResult<Listed<Value>> {
     let most = paging.size * max_pages;
     let mut size = paging.size;
+    let smallest = if thrifty {
+        (paging.size / 4).max(SMALLEST_PAGE)
+    } else {
+        SMALLEST_PAGE
+    };
     'list: loop {
         let mut items: Vec<Value> = Vec::new();
-        for page in 1..=most.div_ceil(size) {
+        let pages = if thrifty {
+            max_pages
+        } else {
+            most.div_ceil(size)
+        };
+        for page in 1..=pages {
             let mut url = url.clone();
             url.query_pairs_mut()
                 .append_pair(paging.size_key, &size.to_string())
                 .append_pair("page", &page.to_string());
             let answer: Page = match fetch.try_get(url, auth, Shape::Each(item)).await {
                 Ok(answer) => answer,
-                Err(Trouble::TooLong) if size > SMALLEST_PAGE => {
-                    size = (size / 4).max(SMALLEST_PAGE);
+                Err(Trouble::TooLong) if size > smallest => {
+                    size = (size / 4).max(smallest);
                     continue 'list;
                 }
-                Err(Trouble::TooLong) => {
-                    return Err(ProviderError::Invalid(format!(
-                    "{provider}: {SMALLEST_PAGE} items of the {what} list are longer than {} bytes",
-                    fetch::MAX_BODY
-                )))
-                }
+                // Not even the smallest page fits: this part is left out.
+                Err(Trouble::TooLong) => return Ok(Listed::cut(items)),
                 Err(Trouble::Failed(error)) => return Err(error),
             };
             let listed = answer.body.as_array().ok_or_else(|| {
@@ -570,6 +581,39 @@ pub(crate) async fn pages(
         }
         return Ok(Listed::cut(items));
     }
+}
+
+/// Reads the newest `size` items of a list, one page: `None` when even
+/// [`SMALLEST_PAGE`] of them are longer than an answer may be, which
+/// leaves that part of the project out instead of the whole of it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn newest(
+    fetch: &Fetch,
+    auth: &Auth,
+    provider: &str,
+    url: &Url,
+    size_key: &str,
+    size: usize,
+    what: &str,
+    item: fn(&mut Value),
+) -> ProviderResult<Option<Vec<Value>>> {
+    for size in [size, SMALLEST_PAGE.min(size)] {
+        let mut url = url.clone();
+        url.query_pairs_mut()
+            .append_pair(size_key, &size.to_string());
+        match fetch.try_get(url, auth, Shape::Each(item)).await {
+            Ok(answer) => {
+                return answer.body.as_array().cloned().map(Some).ok_or_else(|| {
+                    ProviderError::Invalid(format!(
+                        "{provider}: unexpected response, no {what} list"
+                    ))
+                })
+            }
+            Err(Trouble::TooLong) => {}
+            Err(Trouble::Failed(error)) => return Err(error),
+        }
+    }
+    Ok(None)
 }
 
 /// `base` followed by `path` (which starts with `/`), as an address.

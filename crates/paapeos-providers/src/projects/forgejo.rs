@@ -35,10 +35,12 @@ use super::github::{
     parse_branches, parse_combined_status, parse_issues, parse_pulls, parse_releases,
 };
 use super::shapes;
-use super::{address, anonymous, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
+use super::{
+    address, anonymous, newest, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES,
+};
 use async_trait::async_trait;
 use futures::future::join_all;
-use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::ports::ProviderResult;
 use paapeos_core::projects::{
     Checks, ItemState, Listed, Milestone, ProjectRead, ProjectSource, Pull,
 };
@@ -184,16 +186,20 @@ impl Host for Forgejo {
                     max: usize,
                     what: &'static str,
                     item: fn(&mut Value)| async move {
-            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item).await
+            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item, false).await
         };
         let releases = async {
-            fetch
-                .get(
-                    at("/releases", &[("limit", "10")])?,
-                    auth,
-                    Shape::Each(shapes::release),
-                )
-                .await
+            newest(
+                fetch,
+                auth,
+                PROVIDER,
+                &at("/releases", &[])?,
+                "limit",
+                10,
+                "release",
+                shapes::release,
+            )
+            .await
         };
         let open_issues = [("state", "open"), ("type", "issues")];
         // Joined, not raced: when one list fails the others still end, so no
@@ -336,9 +342,6 @@ impl Host for Forgejo {
                 ..milestone
             })
             .collect();
-        let releases = releases.body.as_array().ok_or_else(|| {
-            ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no release list"))
-        })?;
         Ok(ProjectRead {
             repository: repository.to_string(),
             milestones: Listed {
@@ -359,7 +362,11 @@ impl Host for Forgejo {
                 items: parse_branches(&branches.items),
                 complete: branches.complete,
             },
-            releases: Listed::whole(parse_releases(releases)),
+            // Releases too long to read are left out, and said.
+            releases: match &releases {
+                Some(releases) => Listed::whole(parse_releases(releases)),
+                None => Listed::cut(Vec::new()),
+            },
             read_at: 0,
             stale: None,
         })

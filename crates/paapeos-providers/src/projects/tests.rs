@@ -827,6 +827,63 @@ async fn a_host_is_asked_a_few_things_at_a_time() {
 }
 
 #[tokio::test]
+async fn a_part_too_long_is_left_out_and_said_not_the_whole_project() {
+    let long = || format!(r#"[{{"x": "{}"}}]"#, "x".repeat(5 * 1024 * 1024));
+    // Releases with notes too long to read, at any page size, and check
+    // runs too long: the rest of the project is still read.
+    let (url, log) = serve(move |asked| {
+        if asked.path.ends_with("/releases") {
+            return Reply::json(long());
+        }
+        if asked.path.ends_with("/check-runs") {
+            return Reply::json(format!(
+                r#"{{"total_count": 1, "check_runs": [], "x": "{}"}}"#,
+                "x".repeat(5 * 1024 * 1024)
+            ));
+        }
+        github_reply(asked)
+    })
+    .await;
+    let read = github_at(&url, None).project("example/site").await.unwrap();
+    assert_eq!(read.issues.items.len(), 4);
+    assert!(read.releases.items.is_empty() && !read.releases.complete);
+    assert_eq!(read.pulls.items[0].checks, Checks::Unknown);
+    let project = Project::from_read(read, DECISION_LABEL);
+    assert_eq!(project.partial, ["releases"]);
+    let releases = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| a.path.ends_with("/releases"))
+        .count();
+    assert_eq!(releases, 2, "asked once more, smaller, and no more");
+
+    // Without a token, issues too long are asked for again smaller once,
+    // not down to the smallest page: every request is one of sixty an
+    // hour. What does not fit is left out, and said.
+    let (url, log) = serve(move |asked| {
+        if asked.path.ends_with("/issues") && asked.query.contains("state=open") {
+            return Reply::json(long());
+        }
+        github_reply(asked)
+    })
+    .await;
+    let read = github_at(&url, None).project("example/site").await.unwrap();
+    assert!(read.issues.items.is_empty() && !read.issues.complete);
+    assert_eq!(read.pulls.items.len(), 2);
+    let asked: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| a.path.ends_with("/issues") && a.query.contains("state=open"))
+        .map(|a| a.query.clone())
+        .collect();
+    // The list twice (100, then 25), and the labelled ones the same way.
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    assert!(log.lock().unwrap().len() <= 16);
+}
+
+#[tokio::test]
 async fn checks_that_cannot_be_read_are_not_known() {
     let (url, _) = serve(|asked| {
         if asked.path.ends_with("/check-runs") {

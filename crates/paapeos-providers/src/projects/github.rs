@@ -40,7 +40,7 @@
 use super::fetch::{Auth, Fetch, Shape};
 use super::shapes;
 use super::{
-    address, anonymous, is_commit, link, pages, text, Chosen, Host, Paging, Projects,
+    address, anonymous, is_commit, link, newest, pages, text, Chosen, Host, Paging, Projects,
     DECISION_PAGES,
 };
 use async_trait::async_trait;
@@ -435,13 +435,25 @@ impl Host for GitHub {
                     max: usize,
                     what: &'static str,
                     item: fn(&mut Value)| async move {
-            pages(fetch, auth, PROVIDER, &url?, PAGING, max, what, item).await
+            // Without a token every request is one of sixty an hour.
+            let thrifty = matches!(auth, Auth::Anonymous);
+            pages(
+                fetch, auth, PROVIDER, &url?, PAGING, max, what, item, thrifty,
+            )
+            .await
         };
         let releases = async {
-            let mut url = at("/releases", &[])?;
-            url.query_pairs_mut()
-                .append_pair("per_page", &(RELEASES * 2).to_string());
-            fetch.get(url, auth, Shape::Each(shapes::release)).await
+            newest(
+                fetch,
+                auth,
+                PROVIDER,
+                &at("/releases", &[])?,
+                "per_page",
+                RELEASES * 2,
+                "release",
+                shapes::release,
+            )
+            .await
         };
         // Joined, not raced: when one list fails the others still end, so no
         // request is left running on the host beyond its turn.
@@ -556,9 +568,6 @@ impl Host for GitHub {
                 ..milestone
             })
             .collect();
-        let releases = releases.body.as_array().ok_or_else(|| {
-            ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no release list"))
-        })?;
         Ok(ProjectRead {
             repository: repository.to_string(),
             url: self.page_of(repository),
@@ -579,7 +588,11 @@ impl Host for GitHub {
                 items: parse_branches(&branches.items),
                 complete: branches.complete,
             },
-            releases: Listed::whole(parse_releases(releases)),
+            // Releases too long to read are left out, and said.
+            releases: match &releases {
+                Some(releases) => Listed::whole(parse_releases(releases)),
+                None => Listed::cut(Vec::new()),
+            },
             read_at: 0,
             stale: None,
         })
