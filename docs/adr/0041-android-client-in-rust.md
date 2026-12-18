@@ -2,6 +2,11 @@
 
 Date: 2026-12-18. Status: proposed.
 
+> Under review. The application's issue now asks for the visual shell opened
+> in the system's web view, the same interface as on the desktop, instead of
+> the screens redrawn with egui. Until that is decided, this record describes
+> only the skeleton in `crates/paapeos-android` and its CI build.
+
 ## Context
 
 The roadmap asks for native clients for Android, desktop and Android TV on

@@ -7,8 +7,9 @@ screens the server sends as blocks, and holds no rule of its own.
 
 This slice is the skeleton: a window drawn with egui/eframe that `cargo apk`
 packages as a debug APK. Signing in by device approval, keeping the credential
-in the Android key store, and drawing the navigation and a module's screen are
-the slices that follow.
+in the Android key store, showing the visual shell and opening a service are
+not done yet; whether the shell is opened in the system's web view instead of
+being redrawn with egui is under review (see the ADR).
 
 - `client` holds the client's rules, shared by every front end of the crate,
   and their tests. It compiles on every target.
