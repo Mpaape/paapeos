@@ -373,6 +373,15 @@ lease_margin_seconds = 30        # after a lease ran out, before another attempt
 offline_after_seconds = 120
 poll_seconds = 25                # the longest an agent's request for work is held open
 
+# The one-line installers (ADR 43): /install and /install.ps1, and the line
+# on the enrolment page. The first request reads the release's SHA256SUMS and
+# checks its signature; the scripts install only what it lists.
+[pool.install]
+enabled = true
+# releases = "https://mirror.example.org/paapeos"   # a mirror: <releases>/v<version>/<file>
+# repository = "owner/paapeos"     # whose release workflow must have signed
+# version = "0.12.0"               # the agent to install; this server's own by default
+
 # What may run: every task names a profile, and gets only what it allows.
 [pool.profiles.builds]
 commands = ["cargo", "make"]

@@ -380,10 +380,20 @@ pub(crate) async fn run_command(
                 }
             };
             match pool.create_enrolment(principal, request).await {
-                Ok(created) => Ran::Screen(
-                    StatusCode::OK,
-                    screens::enrolment(tx, &created, server.as_deref()),
-                ),
+                Ok(created) => {
+                    let scripts = match pool.installers() {
+                        Some(installers) => Some(installers.scripts().await),
+                        None => None,
+                    };
+                    let install = scripts.as_ref().map(|answer| match answer {
+                        Ok(scripts) => Ok(&**scripts),
+                        Err(error) => Err(error.to_string()),
+                    });
+                    Ran::Screen(
+                        StatusCode::OK,
+                        screens::enrolment(tx, &created, server.as_deref(), install),
+                    )
+                }
                 Err(error) => {
                     let state = FormState {
                         values,

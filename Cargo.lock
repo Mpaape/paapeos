@@ -2040,6 +2040,8 @@ dependencies = [
  "cap-std",
  "flate2",
  "futures",
+ "p256",
+ "p384",
  "paapeos-core",
  "rcgen",
  "reqwest",
@@ -2056,6 +2058,14 @@ dependencies = [
  "url",
  "webpki-roots",
  "x509-parser",
+]
+
+[[package]]
+name = "paapeos-release"
+version = "0.12.0"
+dependencies = [
+ "clap",
+ "paapeos-core",
 ]
 
 [[package]]

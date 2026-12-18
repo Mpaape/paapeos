@@ -20,6 +20,44 @@ const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
 const FORM: &str = "application/x-www-form-urlencoded";
 
+/// The version whose release cannot be read.
+const UNCHECKED: &str = "9.9.9";
+
+/// A release taken as checked, as the providers' adapter answers once the
+/// signature holds.
+struct Signed;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::pool::Releases for Signed {
+    async fn checked(
+        &self,
+        version: &str,
+    ) -> Result<paapeos_core::pool::CheckedRelease, paapeos_core::pool::ReleaseError> {
+        if version == UNCHECKED {
+            // What a mirror behind a password, on an internal host, answers.
+            return Err(paapeos_core::pool::ReleaseError::Unreachable(
+                "https://user:secret@files.internal.example/v9.9.9/SHA256SUMS: connection refused"
+                    .into(),
+            ));
+        }
+        Ok(paapeos_core::pool::CheckedRelease {
+            version: version.into(),
+            source: "https://mirror.example.org/paapeos".into(),
+            signer: "https://example.org/workflow".into(),
+            sums: vec![
+                paapeos_core::pool::FileSum {
+                    name: format!("paapeos-agent-{version}-x86_64-unknown-linux-musl.tar.gz"),
+                    sha256: "a".repeat(64),
+                },
+                paapeos_core::pool::FileSum {
+                    name: format!("paapeos-agent-{version}-x86_64-pc-windows-msvc.zip"),
+                    sha256: "c".repeat(64),
+                },
+            ],
+        })
+    }
+}
+
 struct Lab {
     router: Router,
     pool: Option<Arc<Pool>>,
@@ -28,6 +66,11 @@ struct Lab {
 /// A server in token mode, with the pool on (a `build` profile that may run
 /// `make`) or off.
 fn lab(pool_on: bool) -> Lab {
+    lab_with(pool_on, "1.2.3")
+}
+
+/// As [`lab`], installing `version`.
+fn lab_with(pool_on: bool, version: &str) -> Lab {
     let raw = format!(
         "mode = \"token\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -52,7 +95,11 @@ fn lab(pool_on: bool) -> Lab {
             },
         );
         let clock = Arc::new(ManualClock::new(1_000_000));
-        Arc::new(Pool::new(store.clone(), store.clone(), clock, settings))
+        let installers = paapeos_app::pool::install::Installers::new(Arc::new(Signed), version);
+        Arc::new(
+            Pool::new(store.clone(), store.clone(), clock, settings)
+                .with_installers(Arc::new(installers)),
+        )
     });
     if let Some(pool) = &pool {
         service = service.with_pool(pool.clone());
@@ -360,7 +407,10 @@ async fn an_operator_creates_an_enrolment_token_and_gets_the_command_to_copy() {
         )
         .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.body);
-    let start = "paapeos-agent join --url https://lab.example.org:8080 --token ";
+    assert!(created
+        .body
+        .contains(" paapeos-agent join --url https://lab.example.org:8080<"));
+    let start = "PAAPEOS_ENROLMENT_TOKEN=";
     let at = created.body.find(start).expect("the command") + start.len();
     let token: String = created.body[at..]
         .chars()
@@ -405,8 +455,115 @@ async fn a_host_that_is_not_a_plain_address_is_never_put_in_the_command() {
     assert_eq!(created.status, StatusCode::OK, "{}", created.body);
     assert!(created
         .body
-        .contains("paapeos-agent join --url SERVER_URL --token "));
+        .contains("paapeos-agent join --url SERVER_URL<"));
     assert!(!created.body.contains("reboot"));
+}
+
+#[tokio::test]
+async fn the_install_scripts_are_served_and_the_page_gives_their_lines() {
+    let lab = lab(true);
+    let get = |path: &'static str| {
+        let router = lab.router.clone();
+        async move {
+            let response = router
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let kind = response.headers()[header::CONTENT_TYPE].clone();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, kind, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    // Public: a machine fetches them before it has any credential.
+    let (status, kind, unix) = get("/install").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kind, "text/plain; charset=utf-8");
+    assert!(unix.starts_with("#!/bin/sh\n"));
+    assert!(unix.contains("release_version='1.2.3'"));
+    assert!(unix.contains(&"a".repeat(64)));
+    let (status, _, windows) = get("/install.ps1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(windows.contains("$ReleaseVersion = '1.2.3'"));
+    assert!(windows.contains(&"c".repeat(64)));
+
+    let operator = Browser::sign_in(&lab, OPERATOR).await;
+    let created = operator
+        .send_with(
+            &lab,
+            ENROL,
+            &[("ttl", "3600")],
+            &[("host", "lab.example.org"), ("x-forwarded-proto", "https")],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let sha = |text: &str| -> String {
+        use sha2::Digest;
+        sha2::Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    // Each line names the checksum of the script the server serves.
+    assert!(created.body.contains(&sha(&unix)));
+    assert!(created.body.contains(&sha(&windows)));
+    assert!(created.body.contains("https://lab.example.org/install"));
+    assert!(created.body.contains("https://lab.example.org/install.ps1"));
+    assert!(created.body.contains("sha256sum -c"));
+    assert!(created.body.contains("shasum -a 256 -c"));
+    // The lines are text in the page, escaped: copied, they are the lines.
+    assert!(created.body.contains("f=$(mktemp) &amp;&amp; curl"));
+    assert!(created.body.contains("-o &quot;$f&quot;"));
+    assert!(!created.body.contains(" && ") && !created.body.contains("-o \"$f\""));
+
+    // With the pool off, nothing is served.
+    let off = lab_off_router();
+    let response = off
+        .oneshot(Request::get("/install").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_release_that_cannot_be_checked_is_said_plainly_and_privately() {
+    let lab = lab_with(true, UNCHECKED);
+    for path in ["/install", "/install.ps1"] {
+        let response = lab
+            .router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("no script for 9.9.9"), "{body}");
+        // Public: neither the mirror, nor its password, nor what it said.
+        assert!(!body.contains("internal.example"), "{body}");
+        assert!(!body.contains("secret"), "{body}");
+        assert!(!body.contains("refused"), "{body}");
+    }
+    // The operator's page says why.
+    let operator = Browser::sign_in(&lab, OPERATOR).await;
+    let created = operator
+        .send_with(
+            &lab,
+            ENROL,
+            &[("ttl", "3600")],
+            &[("host", "lab.example.org")],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    assert!(created.body.contains("connection refused"));
+}
+
+fn lab_off_router() -> Router {
+    lab(false).router
 }
 
 #[tokio::test]

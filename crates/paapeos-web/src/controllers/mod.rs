@@ -12,6 +12,7 @@ pub(crate) mod device;
 pub(crate) mod files;
 pub(crate) mod games;
 pub(crate) mod home;
+pub(crate) mod install;
 pub(crate) mod mcp;
 pub(crate) mod messages;
 pub(crate) mod network;

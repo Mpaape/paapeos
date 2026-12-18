@@ -859,6 +859,8 @@ mod tests {
                 _ if route.path.starts_with("/trust/") || route.path == "/api/v1/trust" => {
                     StatusCode::NOT_FOUND
                 }
+                // No pool here: no install script.
+                _ if route.path.starts_with("/install") => StatusCode::NOT_FOUND,
                 // The visual shell is off by default: all of it answers 404.
                 _ if route.path.starts_with("/shell")
                     || route.path.starts_with("/api/v1/shell") =>

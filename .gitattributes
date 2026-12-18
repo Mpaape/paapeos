@@ -1,2 +1,8 @@
 # Two branches that each add a changelog entry are both kept, instead of conflicting.
 CHANGELOG.md merge=union
+# The install scripts are served byte for byte, and their SHA-256 is in the
+# line people paste: the same bytes whatever system the server was built on.
+deploy/install/install.sh text eol=lf
+deploy/install/install.ps1 text eol=lf
+# A signed file is checked byte for byte.
+crates/paapeos-providers/src/releases/fixtures/* -text

@@ -56,14 +56,25 @@ the CI checks, then:
   same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`;
 - packs the same Linux binaries as Debian packages, `paapeos`,
   `paapeos-server` and `paapeos-agent` (`packaging/debian/build.sh`), and
-  installs them on Debian and Ubuntu before publishing;
+  installs them on Debian and Ubuntu before publishing; packs them again as
+  RPM packages (`packaging/rpm/build.sh`) and installs those on Fedora and
+  Rocky Linux;
+- builds the agent's MSI with the WiX Toolset 3.14
+  (`packaging/windows/paapeos-agent.wxs`), installs it on Windows and removes
+  it again;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;
 - copies the pushed image into `paapeos-image-X.Y.Z-amd64.tar` and
   `-arm64.tar` for offline installs;
-- writes `SHA256SUMS` over every file and signs it
-  (`SHA256SUMS.sigstore.json`);
+- writes the winget manifest of the MSI (`paapeOS.Agent*.yaml`) and the
+  Homebrew formulas (`paapeos.rb`, `paapeos-agent.rb`) with `paapeos-release`,
+  from the sums of the files they name, in a job of its own with read
+  access only, no signing token and no cache;
+- writes `SHA256SUMS` over every file and signs it in Rekor v1
+  (`SHA256SUMS.sigstore.json`), in a job that only downloads, sums, signs
+  and uploads: no cargo and no cache where the signing token can be asked
+  for (`crates/paapeos-release/tests/workflow.rs` holds that rule);
 - publishes the GitHub release with those files and `config.example.toml`,
   and the notes from the version's `CHANGELOG.md` section with the image
   digest.
@@ -75,3 +86,10 @@ the image is pushed, `id-token: write` only where something is signed,
 
 6. **Check the release**: follow [Verify a release](verify-a-release.md)
    once, for the image and for `SHA256SUMS`.
+
+7. **Package managers, if you keep them**: the release's
+   `paapeOS.Agent.yaml`, `paapeOS.Agent.installer.yaml` and
+   `paapeOS.Agent.locale.en-US.yaml` go to a pull request on
+   `microsoft/winget-pkgs` under `manifests/p/paapeOS/Agent/X.Y.Z/`;
+   `paapeos.rb` and `paapeos-agent.rb` go to the `Formula/` directory of a
+   tap. The workflow writes them and never publishes them.
