@@ -224,7 +224,7 @@ without that, no script is served and the page says why.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Whether the scripts are served and the enrolment page shows the lines (with `[pool] enabled`). |
-| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. `http://` is allowed for a mirror; the signature is checked either way. |
+| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. `http://` is allowed for a mirror; the signature is checked either way. No `user:password@`: the address is written into the public scripts. |
 | `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
 | `version` | string | this server's | The version of the agent the scripts install. |
 

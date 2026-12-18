@@ -47,15 +47,28 @@ ends at the release workflow's signature:
    script for a version, the server downloads `SHA256SUMS` and
    `SHA256SUMS.sigstore.json` from the release source (by default the
    project's releases; a mirror when configured) and verifies the bundle in
-   Rust: the leaf certificate chains to Sigstore's Fulcio root, carries the
-   identity of the release workflow for that tag
-   (`https://github.com/<repository>/.github/workflows/release.yml@refs/tags/vX.Y.Z`)
-   and the issuer `https://token.actions.githubusercontent.com`; its key
-   signs `SHA256SUMS`; the Rekor log's signed entry timestamp covers the
-   same digest, signature and certificate, and its time falls within the
-   certificate's ten minutes. The trust root (Fulcio's certificates, Rekor's
-   key) is compiled in; nothing is fetched to decide whom to trust. If any
-   check fails, the server serves no script and says why.
+   Rust: the leaf certificate chains to Sigstore's Fulcio root; it is a
+   code-signing certificate (extended key usage `codeSigning`, not an
+   authority, no extension twice); it carries the identity of the release
+   workflow for that tag
+   (`https://github.com/<repository>/.github/workflows/release.yml@refs/tags/vX.Y.Z`),
+   the issuer `https://token.actions.githubusercontent.com`, and Fulcio's
+   statements that the run built `https://github.com/<repository>`
+   (`1.3.6.1.4.1.57264.1.12`) at `refs/tags/vX.Y.Z` (`.1.14`) because the
+   tag was pushed (`.1.20`), each required; its key signs `SHA256SUMS`; the
+   Rekor log's signed entry timestamp covers the same digest, signature and
+   certificate, and its time falls within the validity of the certificate
+   (ten minutes), of Fulcio's intermediate and of its root. Only a bundle
+   of format v0.3 with one certificate and a signature over the file is
+   read: a chain of the older formats, a DSSE envelope or a Rekor v2 entry
+   is refused, never guessed at. `SHA256SUMS` and its bundle are read up to
+   1 MiB and refused past it, and a file listed twice is refused. The trust
+   root (Fulcio's certificates, Rekor's key) is compiled in; nothing is
+   fetched to decide whom to trust. If any check fails, the server serves
+   no script; the public `/install` says only that the release could not
+   be checked, and the reason (which may name a mirror's internal address)
+   goes to the server's log and to the enrolment page, which only
+   operators see.
 2. **The script carries the checked sums.** The server writes into the
    script the version, where to download from and the checksum of each
    archive it may fetch, taken from the verified `SHA256SUMS`. The script is
@@ -64,8 +77,16 @@ ends at the release workflow's signature:
    the script's own SHA-256. The line downloads the script to a file of its
    own (`mktemp`, never a fixed name), checks that sum with the system's own
    tool (`sha256sum`, `shasum -a 256`, `Get-FileHash`) and only then runs it.
+   On Windows that file is in a directory of its own under `Program Files`,
+   where only administrators and the system may write: in an elevated
+   PowerShell `%TEMP%` is still the signed-in user's, and a program of
+   theirs, at medium integrity, could replace the script between the check
+   and the run there.
 4. **The script checks the archive.** It picks the archive by system and
-   architecture, downloads it into a private temporary directory, compares
+   architecture, downloads it into a private directory (on Windows, under
+   `Program Files`, closed to all but Administrators and SYSTEM with
+   inheritance cut before anything is put in it, so that the agent unpacked
+   from the checked archive is the one that runs), compares
    its SHA-256 with the one it carries, unpacks it and runs the agent from
    there: `paapeos-agent install`, which copies itself into place and sets
    up the service, or `paapeos-agent uninstall --purge`, which removes the
@@ -75,6 +96,24 @@ So a change to the script in transit fails at step 3, a changed archive at
 step 4, and a release not signed by the workflow never gets a script at
 all. Someone who controls the server can of course serve anything; that is
 the same trust the operator already gives it.
+
+What remains between the check and the run: on Linux and macOS the line
+saves the script as the user who pastes it, in a file only they can write,
+and the script asks `sudo` for itself; a program running as that user could
+replace the file first, but such a program can already wait for that user's
+next `sudo`, so no new boundary is crossed. On Windows the elevated session
+itself is the one the person opened; nothing the line writes is writable
+from outside it.
+
+The workflow keeps signing apart from building: the job that holds
+`id-token: write` and signs `SHA256SUMS` only downloads the files, sums
+them, signs (in Rekor v1, `--use-signing-config=false`, whose signed entry
+timestamp the server reads) and uploads. The winget manifest and the
+Homebrew formulas are written by a Rust tool in another job, with read
+access only, no token and no cache, so a build script, a procedural macro
+or a poisoned cache never sees a token that could get a certificate in the
+workflow's name. A test of `paapeos-release` reads the workflow and holds
+that rule.
 
 ### What the line never does
 
@@ -86,14 +125,19 @@ the same trust the operator already gives it.
   pool's enrolment token: valid once, for one machine, an hour by default
   (`[pool] enrolment_ttl_seconds`), created by an operator for this line. A
   permanent token is never put in a line. The shell's history may keep the
-  line; the token in it is spent within seconds.
+  line, and with it the token: once the machine joined it is spent, but a
+  line pasted and never run keeps a token that is valid until it expires.
 - **No asking.** No prompt, no choice: the script finds the system and the
   architecture, and refuses plainly (changing nothing) when it does not
   know them, when it is not root or administrator and cannot become one
   with `sudo`, or when a check fails.
 - **No downgrade of transport.** Downloads use HTTPS, from the release
   source the server wrote in; the script refuses to download over plain
-  HTTP unless the server was configured with such a mirror.
+  HTTP unless the server was configured with such a mirror. curl is told so
+  for every redirect too; BusyBox's wget cannot be, and what it fetches
+  still has to match the checksum before anything runs.
+- **No credential in the scripts.** A mirror address with `user:password@`
+  is refused in the configuration: the scripts are public.
 - **Nothing left behind.** Temporary files are removed on every exit; the
   uninstall line leaves no service, binary, directory (with its log) or
   account of the agent; what the system's own journal recorded stays there.
