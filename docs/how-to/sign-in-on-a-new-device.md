@@ -1,5 +1,33 @@
 # How to sign in on a new device
 
+## First device
+
+On a trusted terminal configured with your personal operator token, run
+
+```sh
+paapeos devices invite --role viewer --name "Pocket"
+```
+
+Scan the QR code with the new device or open the printed link in its
+browser. It signs in immediately and stays signed in after a restart.
+Check the label under **Devices** or with `paapeos devices list`.
+Use `--role member` for household access. Use `--role operator` only
+when you intend to give the device control.
+
+The link and QR code contain the same secret. Anyone who opens it can
+take that session. Show it privately, avoid chat previews and keep
+terminal output out of logs. It expires after ten minutes, on first
+use or when the server restarts. If a preview opens it, revoke the
+unexpected session before issuing a new link.
+
+Set `[state] path` and use the HTTPS address the new device can reach.
+Set `[server] public_url` explicitly behind a proxy. Exclude
+`/device/enrol` from access logs or omit query strings on every proxy.
+The server records `device.invite` and `device.enrol` without the link.
+See [ADR 40](../adr/0040-device-enrolment.md).
+
+## Approve a short code
+
 A new browser, a television or a terminal can sign in to paapeOS without
 anyone typing or pasting a token: the new device shows a short code, and
 you approve it from a phone or computer where you are already signed in.

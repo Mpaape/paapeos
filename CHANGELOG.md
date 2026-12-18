@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Single-use device invitations** with `paapeos devices invite --role viewer --name Pocket`. Scan the QR code or open the private link to sign in and remember the device. [First device](docs/how-to/sign-in-on-a-new-device.md#first-device) · [ADR 40](docs/adr/0040-device-enrolment.md).
 - **Device approval** from the terminal with `paapeos devices approve <code>`. Use `devices list` and `devices revoke` to manage access. `sessions` remains an alias.
 - **Automatic topology** from pool agents, configured providers, DNS, DHCP, apps and storage. Filter by physical, logical, compute, applications or storage and inspect each connection's source. Updated agents report interface addresses and network prefixes.
 - **Lab topology** under Infrastructure. Explore devices and their neighbours, download a standalone SVG or use `paapeos topology`, MCP and the JSON API. [Declare links](docs/reference/configuration.md#topologylinks) between inventory devices to show ports and labels.
