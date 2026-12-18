@@ -8,6 +8,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+// WebView2's COM interface, for what `wry` does not pass on (ADR 42).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod gesture;
 mod icon;
 mod outside;
 

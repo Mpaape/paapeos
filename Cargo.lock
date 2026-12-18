@@ -3367,6 +3367,7 @@ dependencies = [
  "dirs",
  "http",
  "keyring",
+ "keyring-core",
  "mslnk",
  "paapeos-app",
  "paapeos-cli",
@@ -3379,10 +3380,13 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
+ "sha2",
  "tao",
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "webview2-com",
+ "windows",
  "wry",
 ]
 

@@ -223,66 +223,273 @@ fn other_schemes_are_refused_and_mail_goes_to_the_system() {
     );
 }
 
-#[test]
-fn a_service_window_stays_on_its_origin_and_sends_the_rest_out() {
-    let (server, local, declared) = lab();
-    let grafana = declared
+fn grafana_of(declared: &Declared) -> DeclaredApp {
+    declared
         .find(&url("https://grafana.homelab.example/"))
         .unwrap()
-        .clone();
-    assert_eq!(
-        decide_in_app(
-            &grafana,
-            "https://grafana.homelab.example/login",
-            &server,
-            &local,
-            &declared
-        ),
-        None
-    );
+        .clone()
+}
+
+const CLICK: Ask = Ask::Navigation(Gesture::Person);
+const SCRIPT: Ask = Ask::Navigation(Gesture::Page);
+
+#[test]
+fn a_service_window_stays_on_its_origin_and_sends_out_what_a_person_asks() {
+    let (server, local, declared) = lab();
+    let grafana = grafana_of(&declared);
+    let step =
+        |address: &str, ask: Ask| in_service(&grafana, address, ask, &server, &local, &declared);
+    for ask in [CLICK, SCRIPT, Ask::Navigation(Gesture::Unknown)] {
+        assert_eq!(
+            step("https://grafana.homelab.example/login", ask),
+            Step::Stay
+        );
+    }
     assert!(matches!(
-        decide_in_app(
-            &grafana,
-            "https://example.org/docs",
-            &server,
-            &local,
-            &declared
-        ),
-        Some(Destination::Browser(_))
+        step("https://example.org/docs", CLICK),
+        Step::Open(Destination::Browser(_))
     ));
     assert!(matches!(
-        decide_in_app(
-            &grafana,
-            "https://paapeos.homelab.example/shell",
-            &server,
-            &local,
-            &declared
-        ),
-        Some(Destination::Browser(_))
+        step("https://paapeos.homelab.example/shell", CLICK),
+        Step::Open(Destination::Browser(_))
     ));
     assert_eq!(
-        decide_in_app(
-            &grafana,
-            "paapeos://localhost/api/v1/whoami",
+        step("paapeos://localhost/api/v1/whoami", CLICK),
+        Step::Open(Destination::Refused)
+    );
+    assert_eq!(
+        step("http://paapeos.localhost/api/v1/whoami", CLICK),
+        Step::Open(Destination::Browser(url(
+            "http://paapeos.localhost/api/v1/whoami"
+        ))),
+        "on Linux and macOS the Windows form is just another address"
+    );
+    match step("https://homelab.example/git/x", CLICK) {
+        Step::Open(destination) => assert_eq!(
+            opens_in_window(&destination).map(|(name, _)| name),
+            Some("Forgejo")
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_service_page_never_sends_the_person_anywhere_on_its_own() {
+    let (server, local, declared) = lab();
+    let grafana = grafana_of(&declared);
+    let step =
+        |address: &str, ask: Ask| in_service(&grafana, address, ask, &server, &local, &declared);
+    // `location.href`, a meta refresh, a redirect, a frame of a third
+    // party on Linux and macOS: cancelled, never handed to the browser.
+    for ask in [SCRIPT, Ask::Navigation(Gesture::Unknown)] {
+        for away in [
+            "https://paapeos.homelab.example/api/v1/sessions/x/revoke",
+            "https://example.org/phishing",
+            "https://homelab.example/git/x",
+            "mailto:someone@example.org?attach=/etc/passwd",
+            "https://www.youtube.com/embed/x",
+        ] {
+            assert_eq!(step(away, ask), Step::Cancel, "{away} {ask:?}");
+        }
+    }
+    // A window the page opens without a gesture (WebView2 says so) neither.
+    let popup = Ask::NewWindow(Gesture::Page);
+    assert_eq!(step("https://example.org/", popup), Step::Cancel);
+    assert_eq!(
+        step("https://grafana.homelab.example/x", popup),
+        Step::Cancel
+    );
+    // One a person opens goes where a link would, and on its own origin it
+    // is another window of the same service.
+    for person in [Gesture::Person, Gesture::Unknown] {
+        let ask = Ask::NewWindow(person);
+        assert!(matches!(
+            step("https://example.org/", ask),
+            Step::Open(Destination::Browser(_))
+        ));
+        match step("https://grafana.homelab.example/d/1", ask) {
+            Step::Open(Destination::App { app, address }) => {
+                assert_eq!(app.name, "Grafana");
+                assert_eq!(address.as_str(), "https://grafana.homelab.example/d/1");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(step("about:blank", ask), Step::Open(Destination::Refused));
+    }
+}
+
+#[test]
+fn a_service_windows_own_frames_work_in_place() {
+    let (server, local, declared) = lab();
+    let grafana = grafana_of(&declared);
+    let step = |address: &str| in_service(&grafana, address, SCRIPT, &server, &local, &declared);
+    for own in [
+        "about:blank",
+        "about:srcdoc",
+        "blob:https://grafana.homelab.example/0d6f3c9e-8c7a-4a0e-9b1e-1f2a3b4c5d6e",
+    ] {
+        assert_eq!(step(own), Step::Stay, "{own}");
+    }
+    for foreign in [
+        "blob:https://example.org/0d6f3c9e-8c7a-4a0e-9b1e-1f2a3b4c5d6e",
+        "blob:null/0d6f3c9e",
+        "about:config",
+        "data:text/html,<script>1</script>",
+        "javascript:alert(1)",
+    ] {
+        assert_eq!(step(foreign), Step::Cancel, "{foreign}");
+    }
+}
+
+#[test]
+fn mail_carries_only_its_subject_and_body() {
+    let (server, local, declared) = lab();
+    let Destination::Browser(mail) = decide(
+        "mailto:someone@example.org?subject=Hi%20there&attach=C:%5Cx&cc=a@example.org&Body=Line&bcc=b@example.org",
+        &server,
+        &local,
+        &declared,
+    ) else {
+        panic!("mail goes to the system");
+    };
+    assert_eq!(
+        mail.as_str(),
+        "mailto:someone@example.org?subject=Hi%20there&Body=Line"
+    );
+    let Destination::Browser(bare) = decide(
+        "mailto:someone@example.org?attach=/etc/passwd",
+        &server,
+        &local,
+        &declared,
+    ) else {
+        panic!("mail goes to the system");
+    };
+    assert_eq!(bare.as_str(), "mailto:someone@example.org");
+}
+
+#[test]
+fn the_windows_local_origin_is_the_shells_too() {
+    let server = url("https://paapeos.homelab.example/");
+    let local = url("http://paapeos.localhost/");
+    let (_, _, declared) = lab();
+    assert_eq!(
+        decide(
+            "http://paapeos.localhost/sessions?x=1",
             &server,
             &local,
             &declared
         ),
-        Some(Destination::Refused)
+        Destination::Shell("/sessions?x=1".into())
     );
     assert_eq!(
-        opens_in_window(
-            &decide_in_app(
-                &grafana,
-                "https://homelab.example/git/x",
-                &server,
-                &local,
-                &declared
-            )
-            .unwrap()
-        )
-        .map(|(name, _)| name),
-        Some("Forgejo")
+        decide(
+            "HTTP://PAAPEOS.LOCALHOST:80/shell",
+            &server,
+            &local,
+            &declared
+        ),
+        Destination::Shell("/shell".into())
+    );
+    // Another host under the same name is not the program's origin.
+    for other in [
+        "http://paapeos.localhost.example.org/shell",
+        "http://paapeos.localhost:8080/shell",
+        "https://paapeos.localhost/shell",
+        "http://evil.paapeos.localhost/shell",
+    ] {
+        assert!(
+            matches!(
+                decide(other, &server, &local, &declared),
+                Destination::Browser(_)
+            ),
+            "{other}"
+        );
+    }
+    let grafana = grafana_of(&declared);
+    assert_eq!(
+        in_service(
+            &grafana,
+            "http://paapeos.localhost/api/v1/whoami",
+            CLICK,
+            &server,
+            &local,
+            &declared
+        ),
+        Step::Open(Destination::Refused),
+        "a service never reaches the shell's origin"
+    );
+}
+
+#[test]
+fn hosts_are_compared_as_the_engine_reads_them() {
+    let server = url("https://paapeos.homelab.example/");
+    let local = url("paapeos://localhost/");
+    let declared = Declared::from_lists(
+        &server,
+        &[
+            service("box", "Box", "web", Some("http://192.0.2.10:8080/")),
+            service("books", "Books", "web", Some("https://bücher.example/")),
+        ],
+        &[],
+    );
+    // The same address written otherwise is the same service.
+    for same in [
+        "http://3221225994:8080/x",
+        "http://0xC0.0.2.10:8080/x",
+        "http://0300.0.2.012:8080/x",
+        "http://192.0.2.10.:8080/x",
+    ] {
+        assert_eq!(
+            opens_in_window(&decide(same, &server, &local, &declared)).map(|(n, _)| n),
+            Some("Box"),
+            "{same}"
+        );
+    }
+    assert_eq!(
+        opens_in_window(&decide(
+            "https://xn--bcher-kva.example/shelf",
+            &server,
+            &local,
+            &declared
+        ))
+        .map(|(n, _)| n),
+        Some("Books")
+    );
+    // A look-alike is another host: the browser, never the service's window.
+    for other in [
+        "https://bucher.example/",
+        "https://bu\u{0441}her.example/",
+        "https://xn--bcher-kva.example.org/",
+        "http://192.0.2.100:8080/x",
+        "http://192.0.2.10:8081/x",
+    ] {
+        assert!(
+            matches!(
+                decide(other, &server, &local, &declared),
+                Destination::Browser(_)
+            ),
+            "{other}"
+        );
+    }
+    // The server's own host, written otherwise, is still the shell.
+    assert_eq!(
+        decide(
+            "https://PAAPEOS.homelab.example./x",
+            &server,
+            &local,
+            &declared
+        ),
+        Destination::Browser(url("https://paapeos.homelab.example./x")),
+        "a trailing dot is another host for the engine's origin, so not the shell"
+    );
+    assert_eq!(
+        decide(
+            "https://PAAPEOS.HomeLab.example/x",
+            &server,
+            &local,
+            &declared
+        ),
+        Destination::Shell("/x".into())
     );
 }
 
@@ -302,16 +509,15 @@ fn logos_are_looked_for_under_safe_names() {
 #[test]
 fn a_service_window_refuses_an_address_it_cannot_read() {
     let (server, local, declared) = lab();
-    let grafana = declared
-        .find(&url("https://grafana.homelab.example/"))
-        .unwrap()
-        .clone();
+    let grafana = grafana_of(&declared);
     for odd in ["", "not an address", "https://", "http://[::1"] {
-        assert_eq!(
-            decide_in_app(&grafana, odd, &server, &local, &declared),
-            Some(Destination::Refused),
-            "{odd:?}"
-        );
+        for ask in [CLICK, SCRIPT, Ask::NewWindow(Gesture::Person)] {
+            assert_eq!(
+                in_service(&grafana, odd, ask, &server, &local, &declared),
+                Step::Cancel,
+                "{odd:?}"
+            );
+        }
     }
 }
 

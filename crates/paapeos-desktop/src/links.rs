@@ -180,7 +180,7 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
     }
     match url.scheme() {
         "http" | "https" => {}
-        "mailto" => return Destination::Browser(url),
+        "mailto" => return Destination::Browser(plain_mail(url)),
         _ => return Destination::Refused,
     }
     if !url.username().is_empty() || url.password().is_some() {
@@ -195,30 +195,132 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
     }
 }
 
-/// Where a service's window may go: it stays on its own origin; anything
-/// else is decided as a link of the shell is, except that the shell's own
-/// pages open in the browser, never inside a service's window, and an
-/// address that cannot be read is refused.
+/// How the engine asked to show an address in a service's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The window itself would go there (a link, `location`, a meta
+    /// refresh, a redirect; on Linux and macOS a frame inside it too).
+    Navigation(Gesture),
+    /// The page asked for a new window (`target=_blank`, `window.open`).
+    NewWindow(Gesture),
+}
+
+/// Whether a person's gesture started a request, as far as the engine says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// A click or a key: `WebView2` says so (`IsUserInitiated`).
+    Person,
+    /// The page's own script, a timer or a refresh: `WebView2` says so.
+    Page,
+    /// The engine does not say (`WebKitGTK` and `WKWebView` through `wry`).
+    Unknown,
+}
+
+impl Gesture {
+    /// Whether the request may leave the window: only a person's, or, for a
+    /// new window where the engine does not say, one the engine let through
+    /// (`WebKit` opens a new window only on a gesture by default).
+    fn may_leave(self, ask_new_window: bool) -> bool {
+        match self {
+            Gesture::Person => true,
+            Gesture::Page => false,
+            Gesture::Unknown => ask_new_window,
+        }
+    }
+}
+
+/// What a service's window does with an address it is asked to show.
+// A step is decided and used at once, never kept: its size does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Show it here, in the service's window.
+    Stay,
+    /// Neither show it nor open it anywhere.
+    Cancel,
+    /// Not here: open it there.
+    Open(Destination),
+}
+
+/// What a service's window does with `address`: it stays on its own origin
+/// (and on the blank, `srcdoc` and same-origin `blob:` documents its frames
+/// use); anything else is cancelled unless a person asked for it, and then
+/// opens as a link of the shell would, except that the shell's own pages
+/// open in the browser, never inside a service's window, and the local
+/// origin is refused. A page never sends the person anywhere on its own:
+/// no browser tab, no window, no mail program opens without a gesture.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_desktop::links::{in_service, Ask, Declared, Gesture, Step};
+/// use paapeos_client::Url;
+///
+/// let server = Url::parse("https://paapeos.homelab.example/")?;
+/// let local = Url::parse("paapeos://localhost/")?;
+/// let declared = Declared::default();
+/// let app = paapeos_desktop::links::DeclaredApp {
+///     name: "Grafana".into(),
+///     url: Url::parse("https://grafana.homelab.example/")?,
+///     logo_names: Vec::new(),
+/// };
+/// let away = "https://example.org/";
+/// let page = Ask::Navigation(Gesture::Page);
+/// assert_eq!(in_service(&app, away, page, &server, &local, &declared), Step::Cancel);
+/// let click = Ask::Navigation(Gesture::Person);
+/// assert!(matches!(in_service(&app, away, click, &server, &local, &declared), Step::Open(_)));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[must_use]
-pub fn decide_in_app(
+pub fn in_service(
     app: &DeclaredApp,
     address: &str,
+    ask: Ask,
     server: &Url,
     local: &Url,
     declared: &Declared,
-) -> Option<Destination> {
+) -> Step {
     let Ok(url) = Url::parse(address.trim()) else {
         // What cannot be read cannot be checked: it goes nowhere.
-        return Some(Destination::Refused);
+        return Step::Cancel;
     };
-    if app.same_origin(&url) {
-        return None;
+    let (gesture, new_window) = match ask {
+        Ask::Navigation(gesture) => (gesture, false),
+        Ask::NewWindow(gesture) => (gesture, true),
+    };
+    if !new_window && frame_document(app, &url) {
+        return Step::Stay;
     }
-    Some(match decide(address, server, local, declared) {
+    if !gesture.may_leave(new_window) {
+        return Step::Cancel;
+    }
+    if app.same_origin(&url) {
+        // A window the service opens on its own origin is another window
+        // of the same service.
+        return if new_window {
+            Step::Open(Destination::App {
+                app: app.clone(),
+                address: url,
+            })
+        } else {
+            Step::Stay
+        };
+    }
+    Step::Open(match decide(address, server, local, declared) {
         Destination::Shell(_) if same_origin(&url, local) => Destination::Refused,
         Destination::Shell(_) => Destination::Browser(url),
         other => other,
     })
+}
+
+/// Whether `url` is a document a service's window shows in place: its own
+/// origin, a blank or `srcdoc` frame, or a `blob:` of its own origin.
+fn frame_document(app: &DeclaredApp, url: &Url) -> bool {
+    match url.scheme() {
+        "about" => matches!(url.path(), "blank" | "srcdoc"),
+        "blob" => Url::parse(url.path()).is_ok_and(|inner| app.same_origin(&inner)),
+        _ => app.same_origin(url),
+    }
 }
 
 /// How many windows and browser tabs may open in a while: a page, the
@@ -268,6 +370,24 @@ pub fn shown(url: &Url) -> String {
     } else {
         format!("a {}: address", url.scheme())
     }
+}
+
+/// A `mailto:` address with only its recipient, `subject` and `body`: a
+/// page must not make the mail program attach a file (`attach=`) or copy
+/// someone in.
+fn plain_mail(mut url: Url) -> Url {
+    let kept: Vec<&str> = url
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| {
+            let name = pair.split('=').next().unwrap_or_default();
+            name.eq_ignore_ascii_case("subject") || name.eq_ignore_ascii_case("body")
+        })
+        .collect();
+    let query = kept.join("&");
+    url.set_query((!query.is_empty()).then_some(query.as_str()));
+    url
 }
 
 fn acceptable(text: &str) -> Option<Url> {

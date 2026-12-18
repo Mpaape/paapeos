@@ -7,13 +7,17 @@ use crate::{icon, outside};
 use paapeos_client::{Client, Url};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
-use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Destination, Pace};
+use paapeos_desktop::links::{
+    decide, in_service, Ask, Declared, DeclaredApp, Destination, Pace, Step,
+};
 use paapeos_desktop::page::{message_from, render, Message, Screen, OWN_PAGE};
 use paapeos_desktop::place::{Area, Placement};
+use paapeos_desktop::profile;
 use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
 use paapeos_desktop::signin::{self, Credential, SignInError, Start};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -21,7 +25,9 @@ use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Fullscreen, Window, WindowBuilder, WindowId};
-use wry::{http, NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
+use wry::{
+    http, NewWindowResponse, PageLoadEvent, PermissionResponse, WebContext, WebView, WebViewBuilder,
+};
 
 /// How long the shell's requests may take: longer than the command's, a
 /// page waits for its slowest service.
@@ -50,8 +56,10 @@ enum UserEvent {
     Message(Message),
     /// Load this path of the shell in the main window.
     Load(String),
-    /// Somewhere a link should go.
+    /// Somewhere a link of the shell should go.
     Go(Destination),
+    /// Somewhere a service's window sends a person who asked.
+    FromService(Destination),
     /// A service's logo, found for its window.
     Logo(WindowId, Vec<u8>),
 }
@@ -119,6 +127,10 @@ struct App {
     window: Window,
     webview: WebView,
     _context: WebContext,
+    /// Where the web views keep their data, if anywhere.
+    profiles: Option<PathBuf>,
+    /// The shell's folder now: one per server (`profile::shell_dir`).
+    shell_profile: Option<PathBuf>,
     /// The services' windows' own context: the local scheme is never
     /// registered on it, so no service page can reach the forwarder.
     services: WebContext,
@@ -127,8 +139,11 @@ struct App {
     normal: Placement,
     connecting: Arc<AtomicBool>,
     checking: Arc<AtomicBool>,
-    /// Windows and browser tabs open at a bounded pace, whatever a page asks.
+    /// Windows and browser tabs open at a bounded pace, whatever a page
+    /// asks: the shell's links on one count, the services' on another, so
+    /// a service cannot use up the shell's.
     pace: Pace,
+    service_pace: Pace,
 }
 
 /// Opens paapeOS. Returns only when it cannot start; the window's loop
@@ -199,8 +214,23 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         .build(&event_loop)
         .map_err(|error| format!("cannot open a window: {error}"))?;
 
-    let mut context =
-        WebContext::new(dirs::data_dir().map(|dir| dir.join("paapeos-desktop").join("shell")));
+    let profiles = settings.profiles();
+    let shell_profile = profiles.as_deref().map(|root| {
+        match settings
+            .url
+            .as_deref()
+            .and_then(|url| settings.client_config(url).ok())
+        {
+            Some(config) => profile::shell_dir(root, config.base()),
+            None => profile::first_run_dir(root),
+        }
+    });
+    let services_profile = profiles.as_deref().map(profile::services_dir);
+    for dir in [&shell_profile, &services_profile].into_iter().flatten() {
+        profile::prepare(dir)
+            .map_err(|error| format!("cannot prepare {}: {error}", dir.display()))?;
+    }
+    let mut context = WebContext::new(shell_profile.clone());
     let webview = main_webview(&window, &mut context, &shared, runtime.handle().clone())
         .map_err(|error| format!("cannot start the system's webview: {error}"))?;
 
@@ -215,9 +245,9 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         window,
         webview,
         _context: context,
-        services: WebContext::new(
-            dirs::data_dir().map(|dir| dir.join("paapeos-desktop").join("services")),
-        ),
+        profiles,
+        shell_profile,
+        services: WebContext::new(services_profile),
         apps: HashMap::new(),
         waiting: None,
         normal: Placement {
@@ -231,6 +261,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         connecting: Arc::new(AtomicBool::new(false)),
         checking: Arc::new(AtomicBool::new(false)),
         pace: Pace::new(OPENINGS, Duration::from_secs(10)),
+        service_pace: Pace::new(OPENINGS, Duration::from_secs(10)),
     };
     match app.url.clone() {
         Some(url) => app.connect(url),
@@ -282,10 +313,19 @@ fn main_webview(
     let builder = WebViewBuilder::new_with_web_context(context)
         .with_id(SHELL_WEBVIEW)
         .with_asynchronous_custom_protocol(SCHEME.into(), move |webview, request, responder| {
+            let address = request.uri().to_string();
             let incoming = Incoming::from_http(request);
-            // Only the shell's own web view, and only from the local
-            // origin: anything else would act with the device's credential.
-            if admit(webview, &incoming.headers, &local_origin()).is_err() {
+            // Only the shell's own web view, only to and from the local
+            // origin, and a write only with its Origin: anything else
+            // would act with the device's credential.
+            let admitted = admit(
+                webview,
+                &incoming.method,
+                &address,
+                &incoming.headers,
+                &local_origin(),
+            );
+            if admitted.is_err() {
                 responder.respond(respond(&Answer {
                     status: 403,
                     headers: Vec::new(),
@@ -361,8 +401,16 @@ fn main_webview(
                 messages.send(UserEvent::Message(message));
             }
         })
+        .with_permission_handler(refuse_permission)
         .with_devtools(cfg!(debug_assertions));
     build(builder, window)
+}
+
+/// No page, the shell's or a service's, gets the camera, the microphone,
+/// the place, notifications, the clipboard or any other permission: the
+/// program asks nobody and grants nothing.
+fn refuse_permission(_: wry::PermissionKind) -> PermissionResponse {
+    PermissionResponse::Deny
 }
 
 #[cfg(any(
@@ -422,7 +470,6 @@ impl App {
         if self.connecting.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.show(Screen::Connecting { url: url.clone() });
         let config = match self.settings.client_config(&url) {
             Ok(config) => config,
             Err(error) => {
@@ -432,6 +479,11 @@ impl App {
                 });
             }
         };
+        if let Err(message) = self.use_shell_profile(config.base()) {
+            self.connecting.store(false, Ordering::SeqCst);
+            return self.show(Screen::Problem { message });
+        }
+        self.show(Screen::Connecting { url: url.clone() });
         let ca = match &self.settings.ca_cert {
             Some(path) => std::fs::read(path).ok(),
             None => None,
@@ -535,7 +587,8 @@ impl App {
                     eprintln!("paapeos-desktop: cannot open a page of the shell: {error}");
                 }
             }
-            UserEvent::Go(destination) => self.go(destination, target),
+            UserEvent::Go(destination) => self.go(destination, false, target),
+            UserEvent::FromService(destination) => self.go(destination, true, target),
             UserEvent::Logo(id, svg) => {
                 if let (Some(app), Some(logo)) = (self.apps.get(&id), icon::from_svg(&svg)) {
                     app.window.set_window_icon(Some(logo));
@@ -645,21 +698,70 @@ impl App {
         });
     }
 
-    fn go(&mut self, destination: Destination, target: &EventLoopWindowTarget<UserEvent>) {
+    fn go(
+        &mut self,
+        destination: Destination,
+        from_service: bool,
+        target: &EventLoopWindowTarget<UserEvent>,
+    ) {
         match destination {
             Destination::Shell(path) => self.on_event(UserEvent::Load(path), target),
             Destination::App { app, address } => {
-                if self.pace.allow(std::time::Instant::now()) {
+                if self.may_open(from_service) {
                     self.open_app(&app, &address, target);
                 }
             }
             Destination::Browser(url) => {
-                if self.pace.allow(std::time::Instant::now()) {
+                if self.may_open(from_service) {
                     outside::open(&url);
                 }
             }
             Destination::Refused => {}
         }
+    }
+
+    /// Whether one more window or tab may open now, on the shell's count or
+    /// the services'.
+    fn may_open(&mut self, from_service: bool) -> bool {
+        let pace = if from_service {
+            &mut self.service_pace
+        } else {
+            &mut self.pace
+        };
+        pace.allow(std::time::Instant::now())
+    }
+
+    /// The shell's web view on `server`'s own folder: when it was on
+    /// another server's (or on none), that one's data is cleared and the
+    /// web view is made again on this one's, so nothing a page left on the
+    /// local origin (a service worker, storage) carries from one server to
+    /// another.
+    fn use_shell_profile(&mut self, server: &Url) -> Result<(), String> {
+        let Some(root) = self.profiles.clone() else {
+            return Ok(());
+        };
+        let wanted = profile::shell_dir(&root, server);
+        if self.shell_profile.as_ref() == Some(&wanted) {
+            return Ok(());
+        }
+        profile::prepare(&wanted)
+            .map_err(|error| format!("cannot prepare {}: {error}", wanted.display()))?;
+        if let Err(error) = self.webview.clear_all_browsing_data() {
+            eprintln!("paapeos-desktop: cannot clear the last server's data: {error}");
+        }
+        let mut context = WebContext::new(Some(wanted.clone()));
+        let webview = main_webview(
+            &self.window,
+            &mut context,
+            &self.shared,
+            self.runtime.handle().clone(),
+        )
+        .map_err(|error| format!("cannot start the system's webview: {error}"))?;
+        // The old web view goes first, then its context.
+        self.webview = webview;
+        self._context = context;
+        self.shell_profile = Some(wanted);
+        Ok(())
     }
 
     /// A window of its own for a declared service.
@@ -684,45 +786,36 @@ impl App {
                 return;
             }
         };
-        let navigation = self.shared.clone();
-        let popups = self.shared.clone();
-        let this = app.clone();
-        let other = app.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut self.services)
-            .with_url(address.as_str())
-            .with_navigation_handler(move |url| {
-                let (Some(server), local) = (navigation.server(), local_origin()) else {
-                    return false;
-                };
-                match decide_in_app(&this, &url, &server, &local, &navigation.declared()) {
-                    None => true,
-                    Some(destination) => {
-                        navigation.send(UserEvent::Go(destination));
-                        false
-                    }
-                }
-            })
-            .with_new_window_req_handler(move |url, _| {
-                if let Some(server) = popups.server() {
-                    let local = local_origin();
-                    let declared = popups.declared();
-                    let destination = match decide_in_app(&other, &url, &server, &local, &declared)
-                    {
-                        // A window the service opens on its own origin is
-                        // another window of the same service.
-                        None => Url::parse(&url).ok().map(|address| Destination::App {
-                            app: other.clone(),
-                            address,
-                        }),
-                        Some(destination) => Some(destination),
-                    };
-                    if let Some(destination) = destination {
-                        popups.send(UserEvent::Go(destination));
-                    }
-                }
-                NewWindowResponse::Deny
-            })
+            .with_permission_handler(refuse_permission)
             .with_devtools(cfg!(debug_assertions));
+        // Where the engine says who started a navigation (WebView2), the
+        // program asks it itself; elsewhere through `wry`, which does not say.
+        #[cfg(not(windows))]
+        let builder = {
+            let navigation = self.shared.clone();
+            let popups = self.shared.clone();
+            let this = app.clone();
+            let other = app.clone();
+            builder
+                .with_navigation_handler(move |url| {
+                    service_step(
+                        &navigation,
+                        &this,
+                        &url,
+                        Ask::Navigation(paapeos_desktop::links::Gesture::Unknown),
+                    )
+                })
+                .with_new_window_req_handler(move |url, _| {
+                    service_step(
+                        &popups,
+                        &other,
+                        &url,
+                        Ask::NewWindow(paapeos_desktop::links::Gesture::Unknown),
+                    );
+                    NewWindowResponse::Deny
+                })
+        };
         let webview = match build(builder, &window) {
             Ok(webview) => webview,
             Err(error) => {
@@ -730,6 +823,22 @@ impl App {
                 return;
             }
         };
+        #[cfg(windows)]
+        {
+            let shared = self.shared.clone();
+            let this = app.clone();
+            let watched = crate::gesture::watch(&webview, move |url, ask| {
+                service_step(&shared, &this, &url, ask)
+            });
+            if let Err(error) = watched {
+                eprintln!("paapeos-desktop: cannot guard {}: {error}", app.name);
+                return;
+            }
+        }
+        if let Err(error) = webview.load_url(address.as_str()) {
+            eprintln!("paapeos-desktop: cannot open {}: {error}", app.name);
+            return;
+        }
         let id = window.id();
         self.apps.insert(
             id,
@@ -798,6 +907,29 @@ impl App {
                 "paapeos-desktop: cannot remember the window in {}: {error}",
                 path.display()
             );
+        }
+    }
+}
+
+/// What a service's window does with `address`, asked as `ask`: whether it
+/// may show it, after sending where it opens instead, if anywhere.
+fn service_step(shared: &Shared, app: &DeclaredApp, address: &str, ask: Ask) -> bool {
+    let Some(server) = shared.server() else {
+        return false;
+    };
+    match in_service(
+        app,
+        address,
+        ask,
+        &server,
+        &local_origin(),
+        &shared.declared(),
+    ) {
+        Step::Stay => true,
+        Step::Cancel => false,
+        Step::Open(destination) => {
+            shared.send(UserEvent::FromService(destination));
+            false
         }
     }
 }
