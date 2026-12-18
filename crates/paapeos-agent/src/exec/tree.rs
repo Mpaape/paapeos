@@ -46,7 +46,7 @@ pub fn kill(pid: u32) {
         // Twice: a process may start a child while the first pass runs.
         for _ in 0..2 {
             let mut system = System::new();
-            refresh(&mut system);
+            refresh_parents(&mut system);
             let mut tree = descendants(&system, pid);
             tree.push(pid);
             for member in tree {
@@ -68,14 +68,61 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) {
     }
 }
 
-/// Reads the table of processes: who is whose parent, memory and
-/// processor use.
-pub fn refresh(system: &mut System) {
+/// Reads the table of processes: who is whose parent, and nothing more.
+///
+/// Cheap on every system, however busy: what it costs to measure the
+/// processor time of a process grows with how busy the machine is (on a
+/// loaded Windows machine, measuring every process took tens of seconds),
+/// so that is only measured for the processes of an attempt
+/// ([`refresh_usage`]). Killing a tree needs only this.
+pub fn refresh_parents(system: &mut System) {
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_memory().with_cpu(),
+        ProcessRefreshKind::nothing(),
     );
+}
+
+/// Reads who is whose parent, then the memory and processor use of the
+/// trees of `roots` only. Processor use is measured between two readings
+/// of the same `system`.
+pub fn refresh_usage(system: &mut System, roots: &[u32]) {
+    refresh_parents(system);
+    let members: Vec<Pid> = roots
+        .iter()
+        .flat_map(|&root| {
+            let mut tree = descendants(system, root);
+            tree.push(root);
+            tree
+        })
+        .map(Pid::from_u32)
+        .collect();
+    if !members.is_empty() {
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&members),
+            true,
+            ProcessRefreshKind::nothing().with_memory().with_cpu(),
+        );
+    }
+}
+
+/// Whether the process `pid` is still there (a zombie nobody reaped yet
+/// counts as gone). Reads that one process only.
+#[must_use]
+pub fn alive(pid: u32) -> bool {
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(pid).is_some_and(|process| {
+        !matches!(
+            process.status(),
+            sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
+        )
+    })
 }
 
 /// Every process below `root` in `system`'s table (not `root` itself).

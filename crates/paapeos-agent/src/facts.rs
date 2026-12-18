@@ -238,7 +238,8 @@ impl Sampler {
         let usage = if running.is_empty() {
             Vec::new()
         } else {
-            tree::refresh(&mut self.system);
+            let roots: Vec<u32> = running.iter().map(|&(_, pid)| pid).collect();
+            tree::refresh_usage(&mut self.system, &roots);
             running
                 .iter()
                 .map(|&(attempt, pid)| {
@@ -354,3 +355,4 @@ mod tests {
         assert!(second.usage.is_empty());
     }
 }
+

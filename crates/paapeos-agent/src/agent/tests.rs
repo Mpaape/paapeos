@@ -545,17 +545,7 @@ fn started(fake: &Script) -> AttemptRef {
 }
 
 fn alive(pid: &str) -> bool {
-    let pid: u32 = pid.parse().unwrap();
-    let mut system = sysinfo::System::new();
-    crate::exec::tree::refresh(&mut system);
-    system
-        .process(sysinfo::Pid::from_u32(pid))
-        .is_some_and(|process| {
-            !matches!(
-                process.status(),
-                sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
-            )
-        })
+    crate::exec::tree::alive(pid.parse().unwrap())
 }
 
 async fn eventually_dead(pid: &str) {
