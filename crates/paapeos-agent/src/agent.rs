@@ -288,7 +288,8 @@ struct Session {
     sample: watch::Sender<Option<Sample>>,
     contact: Mutex<Contact>,
     /// Counts the times the server answered a heartbeat again after it had
-    /// stopped answering: what waits to be sent goes at once.
+    /// stopped answering: what waits to be sent goes at once, and the agent
+    /// asks for work at once.
     answers_again: watch::Sender<u64>,
 }
 
@@ -628,7 +629,10 @@ impl Session {
 
     async fn poll(self: Arc<Self>) {
         let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
+        let mut answers_again = self.answers_again.subscribe();
         loop {
+            // What comes after this, the wait after a failure waits for.
+            answers_again.borrow_and_update();
             let Ok(permit) = self.slots.clone().acquire_owned().await else {
                 return;
             };
@@ -659,7 +663,14 @@ impl Session {
                         backoff.wait()
                     };
                     tracing::debug!(%error, ?wait, "asking for work failed");
-                    tokio::time::sleep(wait).await;
+                    // Or until a heartbeat finds the server answering again:
+                    // a machine back from a partition is online for the
+                    // scheduler, and work reserved for it must be fetched
+                    // before the reservation lapses.
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        _ = answers_again.changed() => {}
+                    }
                 }
             }
         }
