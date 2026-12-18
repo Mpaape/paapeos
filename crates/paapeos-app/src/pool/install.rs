@@ -378,6 +378,9 @@ mod tests {
             let begin = template.find(BEGIN).unwrap();
             assert!(template.find(END).unwrap() > begin);
             assert_eq!(template.matches(BEGIN).count(), 1);
+            // Checked out with Windows line ends, the block would not be
+            // found and the script would be served unfilled (.gitattributes).
+            assert!(!template.contains('\r'), "a template has a carriage return");
         }
     }
 
