@@ -352,7 +352,14 @@ async fn mcp(lab: &Lab, token: &str, method: &str, params: Value) -> (u16, Strin
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_never_lets_a_device_in_as_someone_else() {
-    let lab = Lab::start("people-programs").await;
+    let lab = Lab::start_with(
+        "people-programs",
+        LabOptions {
+            extra: "[settings]\nagents = [\"helper\"]\n".into(),
+            ..LabOptions::default()
+        },
+    )
+    .await;
     let v = version(&lab).await;
     let (status, added) = act(
         &lab,
@@ -361,7 +368,7 @@ async fn a_program_never_lets_a_device_in_as_someone_else() {
     )
     .await;
     assert_eq!(status, 200, "{added}");
-    // An agent with the role of an operator, named by nobody's settings.
+    // An operator agent explicitly named in the allowed settings agents.
     let (status, issued) = call(
         &lab,
         reqwest::Method::POST,
