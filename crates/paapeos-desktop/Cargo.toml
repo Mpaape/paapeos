@@ -25,7 +25,9 @@ path = "src/main.rs"
 required-features = ["window"]
 
 [dependencies]
-dirs.workspace = true
+clap.workspace = true
+# The configuration file of the `paapeos` command, read and written as it does.
+paapeos-cli.workspace = true
 keyring = "4"
 paapeos-client.workspace = true
 paapeos-core.workspace = true
