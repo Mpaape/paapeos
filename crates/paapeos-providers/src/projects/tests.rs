@@ -424,7 +424,13 @@ async fn a_reading_that_works_starts_the_wait_over() {
             vec![false, false, true, false],
             std::sync::atomic::AtomicUsize::new(0),
         ),
-        Fetch::new(reqwest::Client::new(), "test host", Vec::new()),
+        Fetch::new(
+            reqwest::Client::new(),
+            "test host",
+            Vec::new(),
+            "http://192.0.2.1",
+            0,
+        ),
         "Test".into(),
         chosen("a/b"),
         None,
@@ -451,10 +457,89 @@ async fn a_reading_that_works_starts_the_wait_over() {
 }
 
 #[tokio::test]
+async fn two_services_of_one_host_share_its_turns_and_its_allowance() {
+    let (inner, _) = serve(github_reply).await;
+    let now = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counting, peak) = (now.clone(), most.clone());
+    let app = Router::new().fallback(move |uri: Uri| {
+        let (now, most, inner) = (counting.clone(), peak.clone(), inner.clone());
+        async move {
+            let inside = now.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(inside, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let path = uri
+                .to_string()
+                .replace("/example/a", "/example/site")
+                .replace("/example/b", "/example/site");
+            let body = reqwest::get(format!("{inner}{path}"))
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            now.fetch_sub(1, Ordering::SeqCst);
+            Response::builder()
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // Two services, as two [[services]] entries of the same host: one
+    // written with a path and in capitals, which is the same host.
+    let build = |url: String, repositories: &[&str]| {
+        Arc::new(github::build(
+            reqwest::Client::new(),
+            Some(&url),
+            None,
+            Chosen::new(repositories.iter().map(|r| r.to_string()).collect(), None).unwrap(),
+            None,
+        ))
+    };
+    let one = build(format!("http://{address}"), &["example/site", "example/a"]);
+    let two = build(format!("HTTP://{address}/"), &["example/b"]);
+
+    // Without a token the allowance is the address's, not each service's:
+    // both keep a reading as long as three repositories need.
+    let three = one.fresh_of(false, 3);
+    assert!(three > one.fresh_of(false, 1));
+    assert_eq!(one.fresh_now(false), three);
+    assert_eq!(two.fresh_now(false), three);
+
+    let reads = [
+        (one.clone(), "example/site"),
+        (one.clone(), "example/a"),
+        (two.clone(), "example/b"),
+    ]
+    .map(|(source, repository)| async move { source.project(repository).await });
+    let reads = futures::future::join_all(reads).await;
+    assert!(reads.iter().all(Result::is_ok), "{reads:?}");
+    let most = most.load(Ordering::SeqCst);
+    assert!(
+        (1..=fetch::AT_ONCE).contains(&most),
+        "{most} requests were inside the host at once"
+    );
+
+    // A service that goes away gives its share back.
+    drop(reads);
+    drop(two);
+    assert_eq!(one.fresh_now(false), one.fresh_of(false, 2));
+}
+
+#[tokio::test]
 async fn a_reading_behind_that_goes_wrong_does_not_stop_the_next_ones() {
     let source = Projects::new(
         PanicsOnce(std::sync::atomic::AtomicUsize::new(0)),
-        Fetch::new(reqwest::Client::new(), "test host", Vec::new()),
+        Fetch::new(
+            reqwest::Client::new(),
+            "test host",
+            Vec::new(),
+            "http://192.0.2.1",
+            0,
+        ),
         "Test".into(),
         chosen("a/b"),
         None,

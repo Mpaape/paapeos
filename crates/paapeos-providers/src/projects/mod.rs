@@ -118,6 +118,16 @@ impl Chosen {
     }
 }
 
+/// How many repositories a service reads without a token: all of them, or
+/// none when it has one.
+pub(crate) fn anonymous(chosen: &Chosen, token_file: Option<&PathBuf>) -> usize {
+    if token_file.is_some() {
+        0
+    } else {
+        chosen.repositories.len()
+    }
+}
+
 /// One code host's API, as the shared part needs it.
 #[async_trait]
 pub(crate) trait Host: Send + Sync + 'static {
@@ -273,6 +283,12 @@ impl<H: Host> Projects<H> {
         &self.inner.host
     }
 
+    /// How long a reading of this service is kept now.
+    #[cfg(test)]
+    pub(crate) fn fresh_now(&self, with_token: bool) -> Duration {
+        self.inner.fresh_for(with_token)
+    }
+
     /// How long the host keeps a reading.
     #[cfg(test)]
     pub(crate) fn fresh_of(&self, with_token: bool, repositories: usize) -> Duration {
@@ -287,6 +303,20 @@ impl<H: Host> Projects<H> {
 }
 
 impl<H: Host> Inner<H> {
+    /// How long a reading is kept.
+    fn fresh_for(&self, with_token: bool) -> Duration {
+        // Without a token the host's allowance is one for every service
+        // that asks it: all their repositories count.
+        let repositories = if with_token {
+            self.chosen.repositories.len()
+        } else {
+            self.fetch
+                .anonymous_on_host()
+                .max(self.chosen.repositories.len())
+        };
+        self.host.fresh(with_token, repositories)
+    }
+
     /// What is kept of `repository`, while it may still be served.
     fn served(&self, repository: &str) -> Option<ProviderResult<ProjectRead>> {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -353,9 +383,7 @@ impl<H: Host> Inner<H> {
                     read: Some(read),
                     error: None,
                     until: Instant::now()
-                        + self.fresh.unwrap_or_else(|| {
-                            self.host.fresh(with_token, self.chosen.repositories.len())
-                        }),
+                        + self.fresh.unwrap_or_else(|| self.fresh_for(with_token)),
                     failures: 0,
                 }
             }

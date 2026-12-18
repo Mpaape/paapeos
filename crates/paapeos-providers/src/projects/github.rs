@@ -40,7 +40,8 @@
 use super::fetch::{Auth, Fetch, Shape};
 use super::shapes;
 use super::{
-    address, is_commit, link, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES,
+    address, anonymous, is_commit, link, pages, text, Chosen, Host, Paging, Projects,
+    DECISION_PAGES,
 };
 use async_trait::async_trait;
 use futures::future::join_all;
@@ -113,6 +114,7 @@ pub(crate) fn build(
     chosen: Chosen,
     token_file: Option<PathBuf>,
 ) -> Projects<GitHub> {
+    let url = crate::http::base(url.unwrap_or(DEFAULT_URL));
     let fetch = Fetch::new(
         client,
         PROVIDER,
@@ -120,11 +122,11 @@ pub(crate) fn build(
             ("accept", "application/vnd.github+json"),
             ("x-github-api-version", "2022-11-28"),
         ],
+        &url,
+        anonymous(&chosen, token_file.as_ref()),
     );
     Projects::new(
-        GitHub {
-            url: crate::http::base(url.unwrap_or(DEFAULT_URL)),
-        },
+        GitHub { url },
         fetch,
         name.unwrap_or("GitHub").to_string(),
         chosen,

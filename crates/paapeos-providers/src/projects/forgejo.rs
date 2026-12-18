@@ -35,7 +35,7 @@ use super::github::{
     parse_branches, parse_combined_status, parse_issues, parse_pulls, parse_releases,
 };
 use super::shapes;
-use super::{address, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
+use super::{address, anonymous, pages, text, Chosen, Host, Paging, Projects, DECISION_PAGES};
 use async_trait::async_trait;
 use futures::future::join_all;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -93,11 +93,17 @@ pub(crate) fn build(
     chosen: Chosen,
     token_file: Option<PathBuf>,
 ) -> Projects<Forgejo> {
+    let url = crate::http::base(url);
+    let fetch = Fetch::new(
+        client,
+        PROVIDER,
+        Vec::new(),
+        &url,
+        anonymous(&chosen, token_file.as_ref()),
+    );
     Projects::new(
-        Forgejo {
-            url: crate::http::base(url),
-        },
-        Fetch::new(client, PROVIDER, Vec::new()),
+        Forgejo { url },
+        fetch,
         name.unwrap_or("Forgejo").to_string(),
         chosen,
         token_file,

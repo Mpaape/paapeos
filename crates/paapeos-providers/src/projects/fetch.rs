@@ -15,11 +15,12 @@ use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, ETAG, IF_NO
 use reqwest::{Client, StatusCode, Url};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// Most requests one host is sent at the same time, over every
-/// repository of the service. The rest wait their turn.
+/// repository of every service that asks it. The rest wait their turn.
 pub(crate) const AT_ONCE: usize = 4;
 /// The largest answer read.
 pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -135,7 +136,53 @@ impl Kept {
     }
 }
 
-/// The asker of one host.
+/// What every service that asks the same host shares: a host limits and
+/// counts by who asks, not by which `[[services]]` entry asked.
+pub(crate) struct HostShare {
+    /// The turns of [`AT_ONCE`].
+    turns: tokio::sync::Semaphore,
+    /// How many repositories are read from this host without a token, over
+    /// every service: they share one allowance.
+    anonymous: AtomicUsize,
+}
+
+/// The shares of the hosts in use, by scheme, host and port.
+static HOSTS: OnceLock<Mutex<HashMap<String, Weak<HostShare>>>> = OnceLock::new();
+
+/// The share of the host of `base`: the same for every address of the same
+/// scheme, host and port, whatever its path or its capitals. An address
+/// that cannot be read gets a share of its own.
+fn share_of(base: &str) -> Arc<HostShare> {
+    let new = || {
+        Arc::new(HostShare {
+            turns: tokio::sync::Semaphore::new(AT_ONCE),
+            anonymous: AtomicUsize::new(0),
+        })
+    };
+    let Some(key) = Url::parse(base).ok().and_then(|url| {
+        Some(format!(
+            "{}://{}:{}",
+            url.scheme(),
+            url.host_str()?.to_ascii_lowercase(),
+            url.port_or_known_default()?
+        ))
+    }) else {
+        return new();
+    };
+    let mut hosts = HOSTS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    hosts.retain(|_, share| share.strong_count() > 0);
+    if let Some(share) = hosts.get(&key).and_then(Weak::upgrade) {
+        return share;
+    }
+    let share = new();
+    hosts.insert(key, Arc::downgrade(&share));
+    share
+}
+
+/// The asker of one service's host.
 pub(crate) struct Fetch {
     client: Client,
     provider: &'static str,
@@ -143,8 +190,19 @@ pub(crate) struct Fetch {
     headers: Vec<(&'static str, &'static str)>,
     cache: Mutex<Kept>,
     paused: Mutex<Option<Instant>>,
-    /// The turns of [`AT_ONCE`].
-    turns: tokio::sync::Semaphore,
+    /// What is shared with the other services of the same host.
+    host: Arc<HostShare>,
+    /// The repositories this service reads without a token, counted in
+    /// the host's share until it is dropped.
+    claimed: usize,
+}
+
+impl Drop for Fetch {
+    fn drop(&mut self) {
+        self.host
+            .anonymous
+            .fetch_sub(self.claimed, Ordering::SeqCst);
+    }
 }
 
 /// How long a rate limit's headers say to wait, with `now` in seconds
@@ -170,19 +228,32 @@ pub fn pause_of(headers: &HeaderMap, now: u64) -> Option<Duration> {
 }
 
 impl Fetch {
+    /// The asker of the host at `base`, for a service that reads
+    /// `anonymous` repositories of it without a token.
     pub(crate) fn new(
         client: Client,
         provider: &'static str,
         headers: Vec<(&'static str, &'static str)>,
+        base: &str,
+        anonymous: usize,
     ) -> Fetch {
+        let host = share_of(base);
+        host.anonymous.fetch_add(anonymous, Ordering::SeqCst);
         Fetch {
             client,
             provider,
             headers,
             cache: Mutex::default(),
             paused: Mutex::default(),
-            turns: tokio::sync::Semaphore::new(AT_ONCE),
+            host,
+            claimed: anonymous,
         }
+    }
+
+    /// How many repositories are read from this host without a token, over
+    /// every service that asks it.
+    pub(crate) fn anonymous_on_host(&self) -> usize {
+        self.host.anonymous.load(Ordering::SeqCst)
     }
 
     /// How long this host is still not asked, when it limited the rate.
@@ -241,7 +312,7 @@ impl Fetch {
         let failed = Trouble::Failed;
         // One turn from the request to the end of its answer. Whoever
         // waited is told of a limit the host set meanwhile.
-        let _turn = self.turns.acquire().await.map_err(|_| {
+        let _turn = self.host.turns.acquire().await.map_err(|_| {
             failed(ProviderError::Unreachable(format!(
                 "{}: no longer asking",
                 self.provider
