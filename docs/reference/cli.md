@@ -256,6 +256,37 @@ paapeos settings restore 3
   files_dir`.
 - `remove` and `restore` ask first; `--yes` skips it.
 
+### `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|programs]`
+
+The people of the house, their devices and accounts, and the programs
+([ADR 43](../adr/0043-people-in-settings.md),
+[how to](../how-to/manage-people.md)). Reading needs a viewer's token; every
+change an operator's. A change of a person is a change of settings: it
+reads the current version first, is audited as `settings.change`, and is
+undone with `paapeos settings restore`. No token is shown, but once, by
+`programs new`.
+
+```sh
+paapeos people                                     # name, role, devices, origin; the programs
+paapeos people show ana                            # what ana sees, her devices, her accounts
+paapeos people add ana --role member --display "Ana" --test
+paapeos people add ana --role member --display "Ana"
+paapeos people invite ana BCDF-GHJK                # the code ana's new device shows
+paapeos people sees ana games files                # exactly these sections (of those that name their readers)
+paapeos people link ana photos-ana --as owner      # theirs alone; --as reader shares it; --unlink
+paapeos people rename ana "Ana Souza"
+paapeos people role ana viewer                     # her devices sign in again
+paapeos people sign-out 0123456789abcdef0123456789abcdef
+paapeos people remove ana                          # asks first; --yes skips it
+paapeos people programs                            # list; programs new NAME, programs revoke ID
+```
+
+- `invite` lets in a member's or a viewer's device. An operator's device is
+  let in from `/device?for=NAME` in a browser, where your own token (or a
+  fresh sign-in with the provider) is asked again.
+- `remove` and `role` are refused when they would leave the server without
+  an operator, or take away your own role while no other operator exists.
+
 ### `paapeos actions [list|run|operation]`
 
 The [action catalog](api.md#action-catalog) of the server: every action it

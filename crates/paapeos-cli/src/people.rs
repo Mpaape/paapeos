@@ -1,0 +1,150 @@
+//! What `paapeos people` does (ADR 43): the people of the house, read
+//! from the Settings → People screen, and changed through the action
+//! catalog on top of the version just read. Every rule is the server's.
+
+use crate::actions::{call, RunOptions};
+use crate::args::PeopleCommand;
+use crate::commands::Ctx;
+use crate::render;
+use crate::CliError;
+use paapeos_client::Client;
+use paapeos_core::presentation::ui::Target;
+use paapeos_core::settings::SettingsPart;
+use serde_json::{json, Map, Value};
+
+/// Runs `paapeos people`.
+///
+/// # Errors
+///
+/// Any [`CliError`].
+pub(crate) async fn run(
+    client: &Client,
+    command: Option<&PeopleCommand>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let command = command.unwrap_or(&PeopleCommand::List);
+    let plain = RunOptions {
+        dry_run: false,
+        key: None,
+        yes: false,
+        wait: false,
+    };
+    // Changes of settings carry the version; acts on devices do not.
+    let (id, arguments, options, versioned) = match command {
+        PeopleCommand::List => return open(client, None, ctx).await,
+        PeopleCommand::Show { name } => return open(client, Some(name), ctx).await,
+        PeopleCommand::Programs { command } => {
+            let command = command.clone().unwrap_or(crate::args::AgentsCommand::List);
+            return crate::commands::agents(client, &command, ctx).await;
+        }
+        PeopleCommand::Add {
+            name,
+            role,
+            display,
+            test,
+        } => {
+            let mut fields = object(json!({ "name": name, "role": role.slug() }));
+            if let Some(display) = display {
+                fields.insert("display".into(), json!(display));
+            }
+            (
+                "people_add",
+                fields,
+                RunOptions {
+                    dry_run: *test,
+                    ..plain
+                },
+                true,
+            )
+        }
+        PeopleCommand::Rename { name, display } => (
+            "people_set",
+            object(json!({ "name": name, "display": display })),
+            plain,
+            true,
+        ),
+        PeopleCommand::Role { name, role } => (
+            "people_set",
+            object(json!({ "name": name, "role": role.slug() })),
+            plain,
+            true,
+        ),
+        PeopleCommand::Sees { name, sections } => (
+            "people_set",
+            object(json!({ "name": name, "sees": sections })),
+            plain,
+            true,
+        ),
+        PeopleCommand::Remove { name, yes } => (
+            "people_remove",
+            object(json!({ "name": name })),
+            RunOptions { yes: *yes, ..plain },
+            true,
+        ),
+        PeopleCommand::Link {
+            name,
+            service,
+            how,
+            unlink,
+        } => {
+            if how != "owner" && how != "reader" {
+                return Err(CliError::Usage("--as takes owner or reader".into()));
+            }
+            (
+                "people_link",
+                object(json!({ "name": name, "service": service, "as": how, "linked": !unlink })),
+                plain,
+                true,
+            )
+        }
+        PeopleCommand::Invite {
+            name,
+            code,
+            remember,
+        } => (
+            "people_invite_device",
+            object(json!({ "name": name, "code": code, "remember": remember })),
+            // Letting a device in is asked once, here: the command says it.
+            RunOptions { yes: true, ..plain },
+            false,
+        ),
+        PeopleCommand::SignOut { session, yes } => (
+            "people_end_session",
+            object(json!({ "id": session })),
+            RunOptions { yes: *yes, ..plain },
+            false,
+        ),
+    };
+    let mut arguments = arguments;
+    if versioned {
+        arguments.insert("version".into(), json!(current_version(client).await?));
+    }
+    let json = Value::Object(arguments).to_string();
+    call(client, id, &[], Some(&json), &options, ctx).await
+}
+
+/// The People screen, or one person's.
+async fn open(client: &Client, name: Option<&String>, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let opened = client
+        .open(&Target::Settings {
+            part: SettingsPart::People,
+            item: name.cloned(),
+        })
+        .await?;
+    if ctx.json {
+        return ctx.json_value(&crate::apps::json_of(&opened.screen));
+    }
+    ctx.lines(&render::screen(&opened.screen))
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    }
+}
+
+async fn current_version(client: &Client) -> Result<u64, CliError> {
+    let settings = client.get_json("api/v1/settings").await?;
+    Ok(settings["version"].as_u64().unwrap_or_default())
+}

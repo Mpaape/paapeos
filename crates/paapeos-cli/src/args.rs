@@ -395,6 +395,14 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SettingsCommand>,
     },
+    /// The people of the house (ADR 43): add, rename, set the role,
+    /// choose what they see, let their devices in, link their accounts,
+    /// remove; and the programs. Alone, the list.
+    People {
+        /// What to do; nothing to list the people.
+        #[command(subcommand)]
+        command: Option<PeopleCommand>,
+    },
     /// The action catalog: every action the server offers, run one, or
     /// follow what became of it. Alone, the list.
     Actions {
@@ -1320,6 +1328,107 @@ pub enum SettingsCommand {
         /// Do not ask for confirmation.
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+}
+
+/// What `paapeos people` does (ADR 43). Every change reads the current
+/// version of the settings first, so a change made meanwhile is refused;
+/// each one is audited and undone from `paapeos settings restore`.
+#[derive(Debug, Clone, Subcommand)]
+pub enum PeopleCommand {
+    /// Everyone: name, role, devices, where they come from; and the
+    /// programs.
+    #[command(visible_alias = "ls")]
+    List,
+    /// One person: what they see, their devices, their accounts.
+    Show {
+        /// Their name.
+        name: String,
+    },
+    /// Add a person. They hold no token: invite their device next.
+    Add {
+        /// Their name, what they are known by everywhere: letters, digits,
+        /// - _ . It never changes.
+        name: String,
+        /// member, viewer or operator.
+        #[arg(long, value_parser = parse_person_role)]
+        role: CoreRole,
+        /// The name people read.
+        #[arg(long)]
+        display: Option<String>,
+        /// Check everything, change nothing.
+        #[arg(long)]
+        test: bool,
+    },
+    /// Change the name people read (their name stays).
+    Rename {
+        /// Their name.
+        name: String,
+        /// The new display name; "" forgets it.
+        display: String,
+    },
+    /// Change a person's role; their devices sign in again.
+    Role {
+        /// Their name.
+        name: String,
+        /// member, viewer or operator.
+        #[arg(value_parser = parse_person_role)]
+        role: CoreRole,
+    },
+    /// Exactly the sections, among those that name their readers, a person
+    /// reads; none to take every one away.
+    Sees {
+        /// Their name.
+        name: String,
+        /// Section ids.
+        sections: Vec<String>,
+    },
+    /// Remove a person: their devices end, their accounts are unlinked.
+    Remove {
+        /// Their name.
+        name: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Let in the device that shows CODE for a person (a member or a
+    /// viewer; an operator's device is let in from /device?for=NAME).
+    Invite {
+        /// Their name.
+        name: String,
+        /// The short code the new device shows, such as BCDF-GHJK.
+        code: String,
+        /// Keep a browser signed in across restarts.
+        #[arg(long)]
+        remember: bool,
+    },
+    /// Sign one of a person's devices out, by its session id
+    /// (`paapeos people show NAME --json` lists them).
+    SignOut {
+        /// The session's id.
+        session: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Link a person to an account of a service: theirs alone, or shared.
+    Link {
+        /// Their name.
+        name: String,
+        /// The service's id: an inbox, a photo library, a folder.
+        service: String,
+        /// owner (options.person) or reader (options.readers).
+        #[arg(long = "as", value_name = "owner|reader", default_value = "owner")]
+        how: String,
+        /// Unlink instead.
+        #[arg(long)]
+        unlink: bool,
+    },
+    /// The programs: list (alone), new, revoke.
+    Programs {
+        /// What to do; nothing to list them.
+        #[command(subcommand)]
+        command: Option<AgentsCommand>,
     },
 }
 

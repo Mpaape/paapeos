@@ -261,6 +261,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Settings { command } => {
             crate::settings::run(&client, command.as_ref(), &mut ctx).await
         }
+        Command::People { command } => {
+            crate::people::run(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Notifications { command } => {
             crate::apps::notifications(&client, command.as_ref(), &mut ctx).await
         }
@@ -1257,7 +1260,7 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
 }
 
 /// `paapeos agents new|list|revoke`: credentials of programs (ADR 22).
-async fn agents(
+pub(crate) async fn agents(
     client: &Client,
     command: &crate::args::AgentsCommand,
     ctx: &mut Ctx<'_>,
@@ -1318,6 +1321,7 @@ async fn agents(
                         Cell::text(ctx.t(&format!("kind.{}", info.kind.slug()))),
                         Cell::text(&info.owner),
                         Cell::code(info.expires_at.as_deref().unwrap_or(&never)),
+                        Cell::code(info.last_used_at.as_deref().unwrap_or(&never)),
                     ]
                 })
                 .collect();
@@ -1330,6 +1334,7 @@ async fn agents(
                     ("credentials.kind", false),
                     ("credentials.owner", false),
                     ("sessions.expires", false),
+                    ("settings.last_used", false),
                 ],
                 rows,
             );
