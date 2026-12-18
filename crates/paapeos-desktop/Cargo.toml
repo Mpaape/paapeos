@@ -26,6 +26,7 @@ required-features = ["window"]
 
 [dependencies]
 clap.workspace = true
+dirs.workspace = true
 # The configuration file of the `paapeos` command, read and written as it does.
 paapeos-cli.workspace = true
 keyring = "4"
