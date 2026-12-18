@@ -1027,3 +1027,37 @@ fn a_tailscale_device_without_the_fields_says_it_does_not_know() {
     assert_eq!(peers[0].routes, None);
     assert!(peers[0].enabled, "nothing says it cannot come in");
 }
+
+#[tokio::test]
+async fn tailscale_fails_like_every_adapter() {
+    use crate::fake::{check_failures, Reply};
+    use paapeos_core::network::AccessPath;
+    let routes = || {
+        vec![
+            (
+                "GET /tailnet/-/devices",
+                Reply::json(tailscale_devices().to_string()),
+            ),
+            (
+                "GET /tailnet/-/keys",
+                Reply::json(json!({"keys": []}).to_string()),
+            ),
+        ]
+    };
+    let read = |client, url: String, token| async move {
+        let tailnet = super::tailscale::Tailscale::new(
+            client,
+            Some(&url),
+            None,
+            super::tailscale::Credential {
+                token_file: token,
+                oauth_client_id: None,
+            },
+        );
+        let peers = tailnet.peers().await?;
+        let keys = tailnet.keys().await?;
+        Ok((peers.len(), keys.len()))
+    };
+    check_failures(routes, 0, super::tailscale::DEVICES_MAX, read).await;
+    check_failures(routes, 1, super::tailscale::KEYS_MAX, read).await;
+}
