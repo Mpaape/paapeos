@@ -77,8 +77,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
-| `GET` | `/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
-| `POST` | `/sessions/revoke` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
+| `POST` | `/sessions/revoke` | `paapeos devices revoke` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials/revoke` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
@@ -87,6 +87,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
@@ -99,12 +100,15 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
+| `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
+| `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
+| `POST` | `/api/v1/device/approve` | `paapeos devices approve` | Gap | approve a waiting device once with paapeos devices approve |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
 | `GET` | `/api/v1/settings/history` | `paapeos settings history` | TUI | tab **settings**: the History part |
-| `GET` | `/api/v1/sessions` | `paapeos sessions list` | Gap | a list to act on once; paapeos sessions |
-| `DELETE` | `/api/v1/sessions/{id}` | `paapeos sessions revoke` | Gap | a list to act on once; paapeos sessions |
+| `GET` | `/api/v1/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
+| `DELETE` | `/api/v1/sessions/{id}` | `paapeos devices revoke` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/api/v1/audit` | `paapeos audit` | Gap | no screen yet; paapeos audit |
 | `GET` | `/api/v1/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/api/v1/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
