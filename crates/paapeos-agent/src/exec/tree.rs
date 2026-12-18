@@ -38,21 +38,56 @@ pub fn terminate(pid: u32) {
 }
 
 /// Kills the tree of `pid` at once. Harmless when it is gone already.
-pub fn kill(pid: u32) {
+///
+/// On Windows each pass reads who is whose parent and ends the whole tree
+/// with one `taskkill`, awaited without holding up the agent: one program
+/// started per pass, not one per process, since starting a program takes
+/// about a second on a busy machine.
+pub async fn kill(pid: u32) {
     #[cfg(unix)]
     signal_group(pid, nix::sys::signal::Signal::SIGKILL);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
         // Twice: a process may start a child while the first pass runs.
         for _ in 0..2 {
-            let mut system = System::new();
-            refresh_parents(&mut system);
-            let mut tree = descendants(&system, pid);
-            tree.push(pid);
-            for member in tree {
-                if let Some(process) = system.process(Pid::from_u32(member)) {
-                    process.kill();
+            let tree = tokio::task::spawn_blocking(move || {
+                let mut system = System::new();
+                refresh_parents(&mut system);
+                let mut tree = descendants(&system, pid);
+                if system.process(Pid::from_u32(pid)).is_some() {
+                    tree.push(pid);
                 }
+                tree
+            })
+            .await
+            .unwrap_or_default();
+            if tree.is_empty() {
+                break;
+            }
+            let mut taskkill = tokio::process::Command::new("taskkill");
+            taskkill.arg("/F");
+            for member in &tree {
+                taskkill.arg("/PID").arg(member.to_string());
+            }
+            // CREATE_NO_WINDOW: no console pops up.
+            taskkill
+                .creation_flags(0x0800_0000)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // Some may have ended meanwhile: what is left is checked again.
+            let _ = taskkill.status().await;
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let mut system = System::new();
+        refresh_parents(&mut system);
+        let mut tree = descendants(&system, pid);
+        tree.push(pid);
+        for member in tree {
+            if let Some(process) = system.process(Pid::from_u32(member)) {
+                process.kill();
             }
         }
     }
