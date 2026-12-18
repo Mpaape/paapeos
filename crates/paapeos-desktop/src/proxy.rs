@@ -18,6 +18,48 @@ use std::time::Duration;
 /// program answer requests itself.
 pub const SCHEME: &str = "paapeos";
 
+/// The id of the shell's web view: the only one whose requests the
+/// program forwards.
+pub const SHELL_WEBVIEW: &str = "shell";
+
+/// Why a request to the local origin was not forwarded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// It came from another web view than the shell's (a service's window).
+    NotTheShell,
+    /// Its `Origin` or `Referer` is not the local origin.
+    ForeignOrigin,
+}
+
+/// Whether a request to the local origin may be forwarded with the
+/// device's credential: only from the shell's own web view, and only when
+/// neither its `Origin` nor its `Referer`, when present, names another
+/// origin than the local one.
+///
+/// # Errors
+///
+/// The [`Refusal`]; the program answers it with `403`.
+pub fn admit(webview: &str, headers: &[(String, String)], local: &Url) -> Result<(), Refusal> {
+    if webview != SHELL_WEBVIEW {
+        return Err(Refusal::NotTheShell);
+    }
+    for (name, value) in headers {
+        let name = name.to_ascii_lowercase();
+        if name != "origin" && name != "referer" {
+            continue;
+        }
+        let same = Url::parse(value.trim()).is_ok_and(|url| {
+            url.scheme() == local.scheme()
+                && url.host_str() == local.host_str()
+                && url.port_or_known_default() == local.port_or_known_default()
+        });
+        if !same {
+            return Err(Refusal::ForeignOrigin);
+        }
+    }
+    Ok(())
+}
+
 /// The headers of a page's request that are forwarded to the server.
 const FORWARDED: [&str; 3] = ["accept", "content-type", "accept-language"];
 

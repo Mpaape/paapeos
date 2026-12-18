@@ -10,7 +10,7 @@ use paapeos_desktop::config::{typed_address, Options, Settings};
 use paapeos_desktop::links::{decide, decide_in_app, Declared, DeclaredApp, Destination};
 use paapeos_desktop::page::{read_message, render, Message, Screen};
 use paapeos_desktop::place::{Area, Placement};
-use paapeos_desktop::proxy::{local_origin, Answer, Incoming, Proxy, SCHEME};
+use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
 use paapeos_desktop::signin::{self, SignInError, Start};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
@@ -108,7 +108,10 @@ struct App {
     lang: Lang,
     window: Window,
     webview: WebView,
-    context: WebContext,
+    _context: WebContext,
+    /// The services' windows' own context: the local scheme is never
+    /// registered on it, so no service page can reach the forwarder.
+    services: WebContext,
     apps: HashMap<WindowId, AppWindow>,
     waiting: Option<String>,
     normal: Placement,
@@ -182,7 +185,8 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         .build(&event_loop)
         .map_err(|error| format!("cannot open a window: {error}"))?;
 
-    let mut context = WebContext::new(dirs::data_dir().map(|dir| dir.join("paapeos-desktop")));
+    let mut context =
+        WebContext::new(dirs::data_dir().map(|dir| dir.join("paapeos-desktop").join("shell")));
     let webview = main_webview(&window, &mut context, &shared, runtime.handle().clone())
         .map_err(|error| format!("cannot start the system's webview: {error}"))?;
 
@@ -196,7 +200,10 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         lang,
         window,
         webview,
-        context,
+        _context: context,
+        services: WebContext::new(
+            dirs::data_dir().map(|dir| dir.join("paapeos-desktop").join("services")),
+        ),
         apps: HashMap::new(),
         waiting: None,
         normal: Placement {
@@ -256,7 +263,20 @@ fn main_webview(
     let new_window = shared.clone();
     let messages = shared.clone();
     let builder = WebViewBuilder::new_with_web_context(context)
-        .with_asynchronous_custom_protocol(SCHEME.into(), move |_, request, responder| {
+        .with_id(SHELL_WEBVIEW)
+        .with_asynchronous_custom_protocol(SCHEME.into(), move |webview, request, responder| {
+            let incoming = incoming(request);
+            // Only the shell's own web view, and only from the local
+            // origin: anything else would act with the device's credential.
+            if admit(webview, &incoming.headers, &local_origin()).is_err() {
+                responder.respond(respond(&Answer {
+                    status: 403,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                    revoked: false,
+                }));
+                return;
+            }
             let Some(proxy) = protocol.proxy() else {
                 responder.respond(respond(&Answer {
                     status: 503,
@@ -266,7 +286,6 @@ fn main_webview(
                 }));
                 return;
             };
-            let incoming = incoming(request);
             let shared = protocol.clone();
             runtime.spawn(async move {
                 let answer = proxy.forward(incoming).await;
@@ -634,7 +653,7 @@ impl App {
         let popups = self.shared.clone();
         let this = app.clone();
         let other = app.clone();
-        let builder = WebViewBuilder::new_with_web_context(&mut self.context)
+        let builder = WebViewBuilder::new_with_web_context(&mut self.services)
             .with_url(address.as_str())
             .with_navigation_handler(move |url| {
                 let (Some(server), local) = (navigation.server(), local_origin()) else {

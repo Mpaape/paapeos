@@ -105,3 +105,50 @@ fn cookies_never_reach_the_webview_and_redirects_stay_local() {
         pairs(&[("location", "https://id.example.org/authorize?x=1")])
     );
 }
+
+#[test]
+fn only_the_shells_own_web_view_reaches_the_server() {
+    let local = url("paapeos://localhost/");
+    let page = pairs(&[("Accept", "*/*")]);
+    assert_eq!(admit(SHELL_WEBVIEW, &page, &local), Ok(()));
+    // A service's window, or any other web view, is refused whatever it sends.
+    for other in ["", "service-1", "Shell", "shell "] {
+        assert_eq!(
+            admit(other, &page, &local),
+            Err(Refusal::NotTheShell),
+            "{other:?}"
+        );
+    }
+}
+
+#[test]
+fn a_request_from_another_origin_is_refused() {
+    let local = url("paapeos://localhost/");
+    for fine in [
+        pairs(&[("Origin", "paapeos://localhost")]),
+        pairs(&[("Referer", "paapeos://localhost/shell?x=1")]),
+        pairs(&[
+            ("Origin", "paapeos://localhost"),
+            ("Referer", "paapeos://localhost/shell"),
+        ]),
+    ] {
+        assert_eq!(admit(SHELL_WEBVIEW, &fine, &local), Ok(()), "{fine:?}");
+    }
+    for foreign in [
+        pairs(&[("Origin", "https://grafana.homelab.example")]),
+        pairs(&[("Origin", "null")]),
+        pairs(&[("Referer", "https://grafana.homelab.example/d/x")]),
+        pairs(&[
+            ("Origin", "paapeos://localhost"),
+            ("Referer", "https://evil.example/"),
+        ]),
+        pairs(&[("Origin", "paapeos://localhost.evil.example")]),
+        pairs(&[("Referer", "not an address")]),
+    ] {
+        assert_eq!(
+            admit(SHELL_WEBVIEW, &foreign, &local),
+            Err(Refusal::ForeignOrigin),
+            "{foreign:?}"
+        );
+    }
+}
