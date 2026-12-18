@@ -1,5 +1,6 @@
 // paapeOS: the only script a page loads; every page works the same without
-// it. It does two small things:
+// it, but for the page of a device invitation, which needs it to read the
+// link. It does three small things:
 //
 // 1. Installs the service worker, so the interface can be installed as an
 //    app and shows a page of its own when the server cannot be reached
@@ -8,6 +9,11 @@
 //    that joins a machine to the pool. They are hidden in the markup and
 //    shown here only when the browser can write to the clipboard; without
 //    them the text is still there to select (docs/adr/0011-copy-buttons.md).
+// 3. On the page a device invitation opens (/device/enrol), copies the
+//    ticket from the link's fragment, which no server ever sees, into the
+//    form, takes it off the address and enables the button
+//    (docs/adr/0040-device-enrolment.md). Nothing is sent until the button
+//    is pressed.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -88,4 +94,25 @@ if ("serviceWorker" in navigator) {
       }
     );
   });
+})();
+
+(function () {
+  var form = document.querySelector("form[data-enrol]");
+  if (!form) {
+    return;
+  }
+  var ticket = window.location.hash.replace(/^#/, "");
+  if (window.history && window.history.replaceState) {
+    // Off the address and the history entry, whatever the fragment held.
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(ticket)) {
+    return;
+  }
+  form.querySelector("input[name=ticket]").value = ticket;
+  form.querySelector("button[type=submit]").disabled = false;
+  var missing = document.querySelector("[data-enrol-missing]");
+  if (missing) {
+    missing.hidden = true;
+  }
 })();

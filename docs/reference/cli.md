@@ -178,16 +178,22 @@ Who the server thinks you are: the token's name and role, and the access mode. `
 
 ### `paapeos devices invite --role <role> --name <device>`
 
-Print a private one-time link and QR code for a remembered device.
+Print a private one-time link (`https://…/device/enrol#<ticket>`) and a
+QR code of it for a remembered device, with the invitation's id, which
+names it in the audit log. Opening the link shows a page with a button;
+only the button spends it.
 Requires the operator's personal API token and persistent sessions.
 Choose member, viewer or operator and a label of up to 40 characters.
-`--json` prints the secret `url` and `expires_in` (600 seconds).
+`--json` prints the secret `url`, the `id` and `expires_in` (600 seconds).
 See [first device](../how-to/sign-in-on-a-new-device.md#first-device).
 
-### `paapeos devices approve <code> [--role <role>] [--remember] [--name <program>]`
+### `paapeos devices approve <code> [--role <role>] [--remember] [--name <program>] [--yes]`
 
 Approve the code shown on a device you recognise. Use your personal
-API token. The role defaults to viewer or your own role if lower.
+API token. It first shows what asks (a browser or a program, its rough
+name, the address it came from and when) and asks before approving;
+`--yes` approves without looking, for programs, and off a terminal the
+command refuses without it. The role defaults to viewer or your own role if lower.
 Use `--remember` to keep a browser signed in and `--name` to name a program.
 
 ### `paapeos devices list`

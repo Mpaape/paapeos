@@ -40,8 +40,8 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
-    DeviceAuthorization, DeviceCredential, DeviceInvitation, DeviceRefusal, DeviceRefusalBody,
-    SessionList,
+    DeviceAsking, DeviceAuthorization, DeviceCredential, DeviceInvitation, DeviceRefusal,
+    DeviceRefusalBody, SessionList,
 };
 use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
@@ -768,6 +768,19 @@ impl Client {
     pub async fn enrol_device(&self, ticket: &str) -> Result<DeviceCredential, ClientError> {
         let body = json!({"ticket":ticket});
         self.send_json(Method::POST, "api/v1/device/enrol", Some(&body))
+            .await
+    }
+
+    /// What waits with the short code `code` (what asks, from where and
+    /// when), to show before approving it, with the caller's personal token.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] when nothing waits with that code, and any
+    /// other [`ClientError`].
+    pub async fn lookup_device(&self, code: &str) -> Result<DeviceAsking, ClientError> {
+        let body = json!({"code":code});
+        self.send_json(Method::POST, "api/v1/device/lookup", Some(&body))
             .await
     }
 

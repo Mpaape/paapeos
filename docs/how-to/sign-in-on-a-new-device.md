@@ -8,22 +8,33 @@ On a trusted terminal configured with your personal operator token, run
 paapeos devices invite --role viewer --name "Pocket"
 ```
 
-Scan the QR code with the new device or open the printed link in its
-browser. It signs in immediately and stays signed in after a restart.
+The terminal prints the invitation's id, a link such as
+`https://paapeos.homelab.example/device/enrol#3f9c…` and a QR code of the
+same link. Scan the QR code with the new device or open the link in its
+browser. The page asks before anything happens, and signs in only when
+you press **Sign this device in** on it; it then stays signed in after a
+restart. Opening the link alone spends nothing and shows nothing about
+the invitation, so a chat's link preview or a mail scanner that fetches
+it neither takes the invitation nor learns what it grants. The page
+needs JavaScript to read the link: without it, the button stays off.
 Check the label under **Devices** or with `paapeos devices list`.
 Use `--role member` for household access. Use `--role operator` only
 when you intend to give the device control.
 
-The link and QR code contain the same secret. Anyone who opens it can
-take that session. Show it privately, avoid chat previews and keep
-terminal output out of logs. It expires after ten minutes, on first
-use or when the server restarts. If a preview opens it, revoke the
-unexpected session before issuing a new link.
+The link and QR code contain the same secret, after the `#`. Anyone who
+opens it and presses the button can take that session. Show it privately
+and keep terminal output out of logs. It expires after ten minutes, on
+first use or when the server restarts. If someone else used it, revoke
+the unexpected session before issuing a new link.
 
 Set `[state] path` and use the HTTPS address the new device can reach.
-Set `[server] public_url` explicitly behind a proxy. Exclude
-`/device/enrol` from access logs or omit query strings on every proxy.
-The server records `device.invite` and `device.enrol` without the link.
+Set `[server] public_url` explicitly behind a proxy. The secret is in the
+link's fragment, which a browser never sends: it reaches no server,
+proxy log or `Referer`. The server records `device.invite` and
+`device.enrol` with the invitation's id, and for `device.enrol` what
+redeemed it (browser or program), its rough name and its address, never
+the link. The session belongs to your token: it ends when that token
+leaves the configuration or is replaced.
 See [ADR 40](../adr/0040-device-enrolment.md).
 
 ## Approve a short code
@@ -38,6 +49,10 @@ threats it answers are in [ADR 12](../adr/0012-remembered-devices.md).
 You can also approve from a terminal configured with your own API token.
 Check the code on the device you intend to sign in, then run
 `paapeos devices approve BCDF-GHJK --role viewer --remember` with its code.
+It shows what asks (a browser or a program, its rough name, the address
+it came from and when) and asks before approving; approve only if you
+started that sign-in yourself. A program that approves passes `--yes`,
+and off a terminal the command refuses without it.
 Only a personal operator token can grant `--role operator` from the terminal.
 
 With `[state]
