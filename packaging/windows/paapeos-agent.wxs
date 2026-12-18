@@ -5,7 +5,8 @@
   keeps the agent) and on the system's PATH. Joining the pool and the service
   stay with `paapeos-agent install`, run from there; removing the package
   first runs `paapeos-agent uninstall -\-purge`, so nothing is left. Built by
-  build.sh with wixl (msitools) from the release's binaries. ADR 43.
+  the release workflow with the WiX Toolset 3.14 (candle and light, on
+  Windows) from the release's binaries. ADR 43.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="paapeOS agent" Language="1033" Version="$(var.Version)"
