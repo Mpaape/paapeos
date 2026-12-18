@@ -2,7 +2,7 @@
 
 The outbound adapters of paapeOS: each module talks to one real service
 (Prometheus, Alertmanager, Gatus, Kubernetes, Vaultwarden, Forgejo, Plex,
-Sonarr, Radarr, qBittorrent, Seerr, OpenAI-compatible model servers, Hugging
+Sonarr, Radarr, qBittorrent, Seerr, Prowlarr, Bazarr, OpenAI-compatible model servers, Hugging
 Face hubs, Hangar, DNS resolvers, AdGuard Home, Pi-hole, Headscale, wg-easy, Tailscale,
 OPNsense, local folders, SMB 3 shares) and implements one or more ports of
 `paapeos-core`.

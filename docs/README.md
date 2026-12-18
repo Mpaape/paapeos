@@ -53,7 +53,7 @@ crate documentation.
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows
 - [Make the terminal yours](how-to/make-the-terminal-yours.md): themes, prompt, keys and short names for bash and zsh
 - [Install paapeOS on a phone as an app](how-to/install-as-app.md)
-- [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent
+- [Install on Debian and Ubuntu](how-to/install-on-debian.md) with packages: the command, the server, the agent; [every other system](reference/install.md)
 - [Run as a service](how-to/run-with-systemd.md): systemd, OpenRC, launchd or a Windows service, with `paaped install`
 - [Install without a registry](how-to/install-offline.md)
 - [Update paapeOS](how-to/update.md)
@@ -63,6 +63,7 @@ crate documentation.
 ## Reference: look it up
 
 - [Configuration](reference/configuration.md): every key, its type and default
+- [Installing on each system](reference/install.md): the one line of the enrolment page, the packages and archives; what each installs and how to remove it
 - [HTTP API](reference/api.md): every route, generated from the route catalog and checked by a test
 - [MCP](reference/mcp.md): every tool for AI agents
 - [Command line](reference/cli.md): every command, option, variable and exit code

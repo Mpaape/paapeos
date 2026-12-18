@@ -1,0 +1,109 @@
+# Installing paapeOS on each system
+
+Every way of installing paapeOS, one table per program: what to run, what it
+installs, how to remove it. They all install the same binaries from the same
+release; none has a feature the others lack. Why these forms, and what the
+one line checks: [ADR 43](../adr/0043-installers.md).
+
+## The agent: a machine joins the pool
+
+The usual way is **the line of the enrolment page**: an operator creates an
+enrolment token on `/pool/enrol` (or `paapeos pool enroll`), and the page
+shows, under the token, the line for Linux, macOS and Windows, already
+filled in with the server's address, the token and the checksum of the
+script. Paste it on the machine. The token is valid once, for one machine,
+an hour by default; it goes in the environment, never in an argument.
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Linux, any distribution with systemd or OpenRC (`x86_64`, `aarch64`) | the Linux line of the enrolment page, in a terminal, as a user who may use `sudo` | `/usr/local/bin/paapeos-agent`; the account `paapeos-agent`; `/var/lib/paapeos-agent` (mode 700); `paapeos-agent.service` or `/etc/init.d/paapeos-agent`, enabled and started; the machine joined | the same line with `--uninstall` in place of the token and `--url` (below) |
+| macOS (Intel, Apple silicon) | the macOS line of the enrolment page, in Terminal, as an administrator | `/usr/local/bin/paapeos-agent`; the hidden account `_paapeos-agent`; `/Library/Application Support/paapeos-agent`; `/Library/LaunchDaemons/paapeos-agent.plist`, loaded; the machine joined | the same line with `--uninstall` |
+| Windows (`x64`; on Arm the `x64` agent runs through emulation) | the Windows line of the enrolment page, in a PowerShell opened **as administrator** | `C:\Program Files\paapeOS\paapeos-agent.exe`; the service `paapeos-agent`, run as `NT SERVICE\paapeos-agent`; `C:\ProgramData\paapeos-agent`; the machine joined | the same line with `-Uninstall` |
+| Windows, with the MSI | `msiexec /i paapeos-agent-<version>-x86_64.msi`, then, as administrator, `paapeos-agent install --url <server>` with `PAAPEOS_ENROLMENT_TOKEN` set | `paapeos-agent.exe` and `paapeos.exe` in `C:\Program Files\paapeOS`, on the system's `PATH`; the service once `install` ran | *Apps and features*, or `msiexec /x paapeos-agent-<version>-x86_64.msi`: it runs `paapeos-agent uninstall --purge` first |
+| Windows, with winget | the release's `paapeOS.Agent*.yaml`, once submitted to winget-pkgs: `winget install paapeOS.Agent`; then `paapeos-agent install` as with the MSI | the MSI | `winget uninstall paapeOS.Agent` |
+| Debian, Ubuntu | `apt install ./paapeos-agent_<version>_<arch>.deb` ([how-to](../how-to/install-on-debian.md#a-machine-of-the-pool)) | `/usr/bin/paapeos-agent`, the account, its directory, `paapeos-agent.service` (not started until the machine joined) | `apt purge paapeos-agent` |
+| Fedora, RHEL and their families (Rocky, Alma) | `dnf install ./paapeos-agent-<version>-1.<arch>.rpm`, then join as for Debian | as for Debian | `dnf remove paapeos-agent` (the directory goes too; the account stays) |
+| macOS or Linux, with Homebrew | the release's `paapeos-agent.rb` in a tap: `brew install <tap>/paapeos-agent`, then `sudo paapeos-agent install --url <server>` | the agent in Homebrew's prefix; the service once `install` ran | `sudo paapeos-agent uninstall --purge`, then `brew uninstall paapeos-agent` |
+| Any, by hand | the archive of the release, checked ([verify a release](../how-to/verify-a-release.md)), then `paapeos-agent install` ([enrol a machine](../how-to/enroll-a-machine.md)) | as the lines | `paapeos-agent uninstall --purge` |
+
+### The lines
+
+As the enrolment page writes them, for a server at
+`https://paapeos.example.org`; `<sha256>` is the checksum of the script the
+server serves, `<token>` the enrolment token.
+
+Linux (macOS: `shasum -a 256 -c` in place of `sha256sum -c`):
+
+```sh
+f=$(mktemp) && curl --proto '=https' -fsSL -o "$f" 'https://paapeos.example.org/install' && echo '<sha256>  '"$f" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='<token>' sh "$f" --url 'https://paapeos.example.org'; rm -f "$f"
+```
+
+Windows PowerShell, as administrator:
+
+```powershell
+& { $ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $d = Join-Path $env:ProgramFiles ('paapeOS-install-' + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; try { $f = Join-Path $d 'install.ps1'; Invoke-WebRequest -UseBasicParsing -Uri 'https://paapeos.example.org/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne '<sha256>') { throw 'paapeos-install: the script does not match its checksum' }; $env:PAAPEOS_ENROLMENT_TOKEN = '<token>'; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Url 'https://paapeos.example.org' } finally { Remove-Item Env:\PAAPEOS_ENROLMENT_TOKEN -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue } }
+```
+
+The Windows line saves, checks and runs the script in a directory of its
+own under `C:\Program Files`, where only administrators and the system may
+write, and removes it and the token from the session whatever happens; the
+script unpacks the agent in such a directory too, closed to all but
+Administrators and SYSTEM. A program of the signed-in user, which can write
+in `%TEMP%` even when PowerShell is elevated, cannot change either between
+the check and the run.
+
+To **remove** the agent, run the same line without the token: on Linux and
+macOS end it with `sh "$f" --uninstall; rm -f "$f"`, on Windows put
+`powershell -NoProfile -ExecutionPolicy Bypass -File $f -Uninstall` in place
+of the token and the `powershell` call that follows it.
+It takes away the service, the binary, the agent's directory (with its
+credential and its log) and its account. The machine stays in the pool's
+list until an operator removes it (`paapeos pool remove <id>`).
+
+### What the scripts take
+
+| Script | Arguments | Environment |
+|---|---|---|
+| `/install` (`sh`) | `--url <server>`; `--uninstall`; `--dry-run` (prints the plan, changes nothing, needs no root); anything else goes to `paapeos-agent install` (`--label zone=attic`, `--name`, `--gpu`, ...) | `PAAPEOS_ENROLMENT_TOKEN`, kept through `sudo` |
+| `/install.ps1` (PowerShell) | `-Url <server>`; `-Uninstall`; `-DryRun`; anything else goes to `paapeos-agent install` | `PAAPEOS_ENROLMENT_TOKEN` |
+
+Each refuses, changing nothing, when it does not know the system or the
+processor, when it cannot become root or is not administrator, when the
+archive is not the one the release signed, or when the copy names no release
+(a script is only valid as a server serves it). Exit codes are those of
+`paapeos-agent`; `1` is the script's own refusal.
+
+### What the server needs
+
+The pool on (`[pool] enabled = true`) and `[pool.install]` left on (the
+default); see [configuration](configuration.md#poolinstall). The first time a
+script is asked for, the server reads the release's `SHA256SUMS` and
+`SHA256SUMS.sigstore.json` and checks the signature; until that works,
+`/install` answers `503` with the reason and the enrolment page says why
+there is no line. Without internet access, point `releases` at a mirror of
+the release files (`<releases>/v<version>/...`).
+
+## The server and the command
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Debian, Ubuntu | `apt install ./paapeos-server_<version>_<arch>.deb ./paapeos_<version>_<arch>.deb` | `paaped` as `paapeos.service`, `/etc/paapeos/config.toml`; the `paapeos` command, its manual pages and completions | `apt purge paapeos-server paapeos` |
+| Fedora, RHEL and their families | `dnf install ./paapeos-server-<version>-1.<arch>.rpm ./paapeos-<version>-1.<arch>.rpm` | as for Debian | `dnf remove paapeos-server paapeos` (an edited configuration is kept as `config.toml.rpmsave`) |
+| Any Linux, macOS, Windows | the static binary (`paaped-<arch>`, or the archive of `paapeos`), then `sudo paaped install` | `paaped` as a service of the system ([run with systemd](../how-to/run-with-systemd.md)) | `sudo paaped uninstall --purge` |
+| A container | `ghcr.io/<owner>/paapeos:<version>` ([Compose](../tutorials/first-deploy-compose.md), [Kubernetes](../tutorials/first-deploy-kubernetes.md)) | the image | remove the deployment |
+| macOS or Linux, with Homebrew | the release's `paapeos.rb` in a tap: `brew install <tap>/paapeos` | the command, its manual pages and completions | `brew uninstall paapeos` |
+
+## Not yet
+
+Planned separately (ADR 43), and not done by this release:
+
+- an APT or DNF repository, so upgrades come with the system's own;
+- an agent that upgrades itself when the server is upgraded;
+- a signed macOS package (`.pkg`);
+- an MSI of the desktop application (there is none yet; only the agent has
+  one);
+- the install scripts as files of a release: only a paapeOS server serves
+  them, filled in from a release it checked;
+- a published Homebrew tap and a winget entry: the release carries the
+  files, and submitting them is the maintainers' choice;
+- packages for Android and televisions.

@@ -869,6 +869,67 @@ pub struct Requests {
     pub pending: u64,
 }
 
+/// An indexer that failed or that Prowlarr disabled after failures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexerFailure {
+    /// Its name in Prowlarr.
+    pub name: String,
+    /// Until when Prowlarr disabled it, RFC 3339, when it did.
+    pub disabled_until: Option<String>,
+    /// When it failed last, RFC 3339.
+    pub last_failure: Option<String>,
+}
+
+/// What an indexer manager says about its indexers: how many there are, which
+/// ones are failing, and the health issues it reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Indexers {
+    /// Enabled indexers.
+    pub enabled: u64,
+    /// Indexers configured in all.
+    pub total: u64,
+    /// Indexers that failed or that were disabled after failing.
+    pub failing: Vec<IndexerFailure>,
+    /// Warnings and errors the manager reports, as sentences.
+    pub issues: Vec<String>,
+}
+
+/// One episode or film a subtitle manager has not found subtitles for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedSubtitle {
+    /// The series or film.
+    pub title: String,
+    /// The episode (`1x2 — Title`) when it is an episode.
+    pub detail: Option<String>,
+    /// The languages missing subtitles, by name.
+    pub languages: Vec<String>,
+}
+
+/// A health issue reported by a subtitle manager.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtitleIssue {
+    /// What is affected.
+    pub object: Option<String>,
+    /// What is wrong.
+    pub issue: Option<String>,
+}
+
+/// What a subtitle manager says: which subtitles are missing, the first
+/// wanted items, the providers with problems and its health.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subtitles {
+    /// Episodes missing subtitles, in all.
+    pub episodes: u64,
+    /// Films missing subtitles, in all.
+    pub movies: u64,
+    /// Providers with problems, such as those throttled, in all.
+    pub provider_issues: u64,
+    /// The first wanted items: episodes first, then films.
+    pub wanted: Vec<WantedSubtitle>,
+    /// Health issues the manager reports.
+    pub health: Vec<SubtitleIssue>,
+}
+
 /// A long-running AI agent: an assistant, a coding agent, a memory server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {

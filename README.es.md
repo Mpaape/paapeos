@@ -19,7 +19,7 @@ paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertman
 |---|---|---|
 | Resumen | Salud general y lo que necesita atención | todos los de abajo |
 | Aplicaciones | Cada app web y si responde | archivo de configuración, Ingress de Kubernetes |
-| Medios | Bibliotecas, lo que se reproduce, descargas, lo que falta, solicitudes pendientes | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr |
+| Medios | Bibliotecas, lo que se reproduce, descargas, lo que falta, solicitudes pendientes, indexadores, subtítulos que faltan | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Código | Repositorios | Forgejo, Gitea |
 | Agentes | Tus agentes de IA y la carga que ejecuta cada uno | archivo de configuración, Kubernetes |
 | Infraestructura | Máquinas, nodos del clúster, cargas de trabajo (DaemonSets incluidos), tareas programadas y ejecuciones fallidas | Prometheus (node_exporter), Kubernetes |

@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "seriesTitle": "Example Show",
+      "episode_number": "1x2",
+      "episodeTitle": "The Second",
+      "missing_subtitles": [
+        { "name": "Portuguese", "code2": "pt", "code3": "por", "forced": false, "hi": false },
+        { "name": "English", "code2": "en", "code3": "eng", "forced": false, "hi": false }
+      ],
+      "sonarrSeriesId": 1,
+      "sonarrEpisodeId": 11,
+      "sceneName": "Example.Show.S01E02.1080p",
+      "tags": [],
+      "seriesType": "standard"
+    }
+  ],
+  "total": 4
+}

@@ -93,7 +93,7 @@ pub const TOOLS: [Tool; 31] = [
     tool(
         "media",
         "Media",
-        "Media libraries with their size and what is playing.",
+        "Media libraries, playback, downloads, missing items, requests, indexers and subtitles.",
     ),
     tool("code", "Code", "Repositories on the code host."),
     tool(

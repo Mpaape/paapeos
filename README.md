@@ -19,7 +19,7 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 |---|---|---|
 | Overview | Overall health and what needs attention | all of the below |
 | Apps | Every web app, with whether it answers | configuration file, Kubernetes Ingress |
-| Media | Libraries, what is playing, downloads, missing items, pending requests | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr |
+| Media | Libraries, what is playing, downloads, missing items, pending requests, indexers, missing subtitles | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Code | Repositories | Forgejo, Gitea |
 | Agents | Your AI agents, with the workload that runs each | configuration file, Kubernetes |
 | Infrastructure | Machines, cluster nodes, workloads (DaemonSets included), scheduled jobs and failed runs | Prometheus (node_exporter), Kubernetes |

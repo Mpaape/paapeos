@@ -17,7 +17,7 @@ paapeOS is a kernel and a registry. The kernel is the Rust code that knows what 
  your services       declared in the configuration file
 ```
 
-- **A capability** is something a service can give: `machines`, `alerts`, `checks`, `cluster`, `volumes`, `models`, `vault`, `code`, `media`, `downloads`, `wanted`, `requests`. Each one is a trait in `paapeos-core::ports`.
+- **A capability** is something a service can give: `machines`, `alerts`, `checks`, `cluster`, `volumes`, `models`, `vault`, `code`, `media`, `downloads`, `wanted`, `requests`, `indexers`, `subtitles`. Each one is a trait in `paapeos-core::ports`.
 - **An adapter** is the code that gets one or more capabilities out of one kind of service. All of them are listed in one table, `crates/paapeos-providers/src/registry.rs`, and described with their options in [the adapter reference](../reference/adapters.md).
 - **A service** is one entry in your configuration: an id, an adapter and an address.
 - **A module** is a screen. It shows capabilities, whoever provides them: the Media screen has no idea whether the libraries come from Plex or from something else.
