@@ -231,6 +231,29 @@ impl Roster {
         Ok(roster)
     }
 
+    /// The roster of tokens alone: each holder a person with the token's
+    /// role. What authentication starts from before the configuration's
+    /// roster is handed to it.
+    #[must_use]
+    pub fn of_tokens(tokens: impl IntoIterator<Item = (String, Role)>) -> Roster {
+        Roster {
+            people: tokens
+                .into_iter()
+                .map(|(name, role)| {
+                    let person = Person {
+                        name: name.clone(),
+                        display: None,
+                        role,
+                        token: true,
+                        sees: Vec::new(),
+                    };
+                    (name, person)
+                })
+                .collect(),
+            ..Roster::default()
+        }
+    }
+
     /// The person `name`, when they are in the roster.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Person> {

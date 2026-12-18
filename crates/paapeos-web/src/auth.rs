@@ -48,11 +48,12 @@ use paapeos_core::model::{time, AuditEvent, Principal, Role};
 use paapeos_core::people::{Asker, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
+use paapeos_core::roster::{Roster, PERSON_ORIGIN};
 use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 
@@ -492,6 +493,9 @@ pub struct Auth {
     sso_name: Option<String>,
     /// The credentials of programs kept in the internal database (ADR 22).
     credentials: Option<Arc<Credentials>>,
+    /// The people of the house, as the merged configuration gives them now
+    /// (ADR 43): shared by every clone, replaced whenever settings apply.
+    roster: Arc<RwLock<Roster>>,
 }
 
 impl Default for Auth {
@@ -508,6 +512,7 @@ impl Default for Auth {
             sso: None,
             sso_name: None,
             credentials: None,
+            roster: Arc::new(RwLock::new(Roster::default())),
         }
     }
 }
@@ -624,7 +629,13 @@ impl Auth {
             }
             _ => {}
         }
+        let roster = Roster::of_tokens(
+            tokens
+                .iter()
+                .map(|token| (token.principal.name.clone(), token.principal.role)),
+        );
         Ok(Auth {
+            roster: Arc::new(RwLock::new(roster)),
             mode: settings.mode,
             policy,
             tokens,
@@ -671,6 +682,39 @@ impl Auth {
     ) -> Auth {
         self.credentials = Some(Arc::new(Credentials::new(store, audit)));
         self
+    }
+
+    /// Replaces the people of the house (ADR 43): what the configuration
+    /// with the settings changed here gives now. Every clone sees it at
+    /// once; a session whose person left or changed role ends at its next
+    /// request.
+    pub fn set_roster(&self, roster: Roster) {
+        if let Ok(mut current) = self.roster.write() {
+            *current = roster;
+        }
+    }
+
+    /// The people of the house now.
+    #[must_use]
+    pub fn roster(&self) -> Roster {
+        self.roster
+            .read()
+            .map(|roster| roster.clone())
+            .unwrap_or_default()
+    }
+
+    /// Who a token of the file is now: its holder with the role the roster
+    /// gives them, or nobody when they were taken out of the roster.
+    fn holder_of(&self, token: &Token) -> Option<Principal> {
+        let roster = self.roster.read().ok()?;
+        let name = &token.principal.name;
+        if roster.removed(name) {
+            return None;
+        }
+        Some(Principal {
+            name: name.clone(),
+            role: roster.role(name).unwrap_or(token.principal.role),
+        })
     }
 
     /// Whether credentials of programs can be issued: a store was given.
@@ -788,7 +832,7 @@ impl Auth {
     /// configured hash is compared, in constant time, whatever matches.
     #[must_use]
     pub fn verify(&self, token: &str) -> Option<Principal> {
-        self.token(token).map(|token| token.principal.clone())
+        self.token(token).and_then(|token| self.holder_of(token))
     }
 
     fn token(&self, token: &str) -> Option<&Token> {
@@ -814,6 +858,9 @@ impl Auth {
         let Some(token) = self.token(token) else {
             return Ok(None);
         };
+        let Some(holder) = self.holder_of(token) else {
+            return Ok(None);
+        };
         let now = time::now_unix();
         let (record, secret) = self
             .open(
@@ -821,7 +868,7 @@ impl Auth {
                     NewSession::browser(
                         id,
                         secret,
-                        token.principal.clone(),
+                        holder.clone(),
                         token.origin.clone(),
                         device_label(user_agent),
                         remember,
@@ -831,7 +878,7 @@ impl Auth {
             )
             .await?;
         Ok(Some((
-            token.principal.clone(),
+            holder,
             SessionCookie {
                 value: format!("{}.{secret}", record.id),
                 max_age: record.expires_at.saturating_sub(now),
@@ -965,6 +1012,28 @@ impl Auth {
                 )),
             };
         }
+        // A device let in for a person (ADR 43): it lives while that person
+        // is in the roster with the same role.
+        if let Some(person) = record.origin.strip_prefix(PERSON_ORIGIN) {
+            let roster = self
+                .roster
+                .read()
+                .map_err(|_| "the roster cannot be read".to_string())?;
+            return match roster.role(person) {
+                None => Err(format!(
+                    "\"{person}\" is no longer a person of this house: their devices are ended"
+                )),
+                Some(role) if role != record.origin_role => Err(format!(
+                    "\"{person}\" is now {}, not {}: their devices are ended",
+                    role.slug(),
+                    record.origin_role.slug()
+                )),
+                Some(role) => Ok(Principal {
+                    name: record.principal.name.clone(),
+                    role: record.principal.role.min(role),
+                }),
+            };
+        }
         // A program approved from another device acts as
         // `<approver>/<program>`: it lives as long as its approver's token.
         let name = paapeos_core::credentials::holder(&record.principal.name);
@@ -982,16 +1051,21 @@ impl Auth {
                 "the token \"{name}\" was replaced in the configuration: the sessions opened with the old one are ended"
             ));
         }
-        if token.principal.role != record.origin_role {
+        let Some(holder) = self.holder_of(token) else {
+            return Err(format!(
+                "\"{name}\" is no longer a person of this house: their sessions are ended"
+            ));
+        };
+        if holder.role != record.origin_role {
             return Err(format!(
                 "the token \"{name}\" is now {}, not {}: its sessions are ended",
-                token.principal.role.slug(),
+                holder.role.slug(),
                 record.origin_role.slug()
             ));
         }
         Ok(Principal {
             name: record.principal.name.clone(),
-            role: record.principal.role.min(token.principal.role),
+            role: record.principal.role.min(holder.role),
         })
     }
 
@@ -1582,9 +1656,10 @@ impl paapeos_app::people::Directory for Auth {
             tokens: self
                 .tokens
                 .iter()
-                .map(|token| paapeos_app::people::FileToken {
-                    name: token.principal.name.clone(),
-                    role: token.principal.role,
+                .filter_map(|token| self.holder_of(token))
+                .map(|holder| paapeos_app::people::FileToken {
+                    name: holder.name,
+                    role: holder.role,
                 })
                 .collect(),
             provider: self.sso_name.clone().filter(|_| self.sso.is_some()),
@@ -1967,6 +2042,43 @@ mod tests {
             .any(|why| why.contains("no longer in the configuration")));
         assert!(refusals.iter().any(|why| why.contains("is now viewer")));
         assert!(refusals.iter().any(|why| why.contains("was replaced")));
+    }
+
+    fn roster(raw: &str) -> Roster {
+        Roster::from_table(&toml::from_str(raw).unwrap()).unwrap()
+    }
+
+    const PHONE_TOKEN: &str =
+        "[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"00\"\n";
+
+    #[tokio::test]
+    async fn the_roster_decides_a_token_s_role_and_a_removed_person_is_refused() {
+        let store = Arc::new(MemoryStore::default());
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        let (_, cookie) = auth.open_session(PHONE, "", true).await.unwrap().unwrap();
+        let now = time::now_unix();
+        assert!(auth.resume(&cookie.value, now).await.is_some());
+        // The role is changed here: the token acts with it, and the session
+        // opened with the old one ends.
+        auth.set_roster(roster(&format!(
+            "{PHONE_TOKEN}[people.phone]\nrole = \"viewer\"\n"
+        )));
+        assert_eq!(auth.verify(PHONE).unwrap().role, Role::Viewer);
+        assert!(auth.resume(&cookie.value, now).await.is_none());
+        let (holder, cookie) = auth.open_session(PHONE, "", true).await.unwrap().unwrap();
+        assert_eq!(holder.role, Role::Viewer);
+        // Removed here: the token is refused, and its sessions end.
+        auth.set_roster(roster(&format!(
+            "{PHONE_TOKEN}[people.phone]\nremoved = true\n"
+        )));
+        assert!(auth.verify(PHONE).is_none());
+        assert!(auth.open_session(PHONE, "", true).await.unwrap().is_none());
+        assert!(auth.resume(&cookie.value, now).await.is_none());
+        // Brought back from the history: the token works again; the
+        // sessions ended stay ended.
+        auth.set_roster(roster(PHONE_TOKEN));
+        assert_eq!(auth.verify(PHONE).unwrap().role, Role::Operator);
+        assert!(auth.resume(&cookie.value, now).await.is_none());
     }
 
     #[tokio::test]

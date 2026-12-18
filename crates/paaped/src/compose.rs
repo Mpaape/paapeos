@@ -159,6 +159,7 @@ struct Ready {
     runtime: Arc<Runtime>,
     state: AppState,
     notes: Vec<String>,
+    people: paapeos_core::roster::Roster,
 }
 
 impl Prepared for Ready {
@@ -167,6 +168,9 @@ impl Prepared for Ready {
     }
 
     fn swap(self: Box<Self>) {
+        // The people first: a request served by the new state already
+        // finds who they are now (ADR 43).
+        self.runtime.auth.set_roster(self.people);
         self.runtime.serve(self.state);
     }
 }
@@ -196,6 +200,7 @@ impl Apply for Applier {
         }
         Ok(Box::new(Ready {
             runtime: self.0.clone(),
+            people: settings.people.clone(),
             state,
             notes,
         }))

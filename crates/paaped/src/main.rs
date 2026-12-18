@@ -217,6 +217,7 @@ async fn serve(
         pool_kubernetes,
         uses_legacy_providers,
         policy,
+        people: _,
     } = file_settings.clone();
     if uses_legacy_providers {
         tracing::warn!("{}: {}", cli.config.display(), legacy::DEPRECATION);
@@ -309,6 +310,9 @@ async fn serve(
             stores.persistent,
         )
         .with_credentials(stores.state.clone(), stores.audit.clone());
+    // The people of the house: the file's, with the settings changed here
+    // over them (ADR 43). Replaced at every save that applies.
+    auth.set_roster(effective.people.clone());
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
         auth = auth.with_sso(Sso::new(
