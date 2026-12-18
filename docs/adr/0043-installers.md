@@ -95,7 +95,8 @@ the same trust the operator already gives it.
   source the server wrote in; the script refuses to download over plain
   HTTP unless the server was configured with such a mirror.
 - **Nothing left behind.** Temporary files are removed on every exit; the
-  uninstall line leaves no service, binary, directory, account or log.
+  uninstall line leaves no service, binary, directory (with its log) or
+  account of the agent; what the system's own journal recorded stays there.
 
 ### Left for later
 
