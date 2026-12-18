@@ -254,6 +254,10 @@ template{display:none}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
+/* On a phone a wide table scrolls sideways; a shade on the edge that hides
+   columns says there is more. */
+#os.mobile .tw{background:linear-gradient(90deg,var(--bg) 40%,transparent) left/28px 100% no-repeat local,linear-gradient(270deg,var(--bg) 40%,transparent) right/28px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.28),transparent) left/14px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.28),transparent) right/14px 100% no-repeat scroll}
+#os.mobile .tw table{font-size:13px}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:10px 10px;vertical-align:middle}
 thead th{font-size:12.5px;color:var(--ink2s);font-weight:700}
