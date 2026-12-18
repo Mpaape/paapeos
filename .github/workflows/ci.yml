@@ -25,6 +25,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Most of a job is compiling our own crates for the tests. Line tables keep
+  # file and line in a backtrace at a fraction of the cost of full debug data.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   # A pull request builds the programs unoptimised: the optimised build cost
   # five to twelve minutes on every push and proved nothing the tests had not.
   # The main branch and a release still build exactly what is published.
