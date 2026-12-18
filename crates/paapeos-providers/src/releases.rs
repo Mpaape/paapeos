@@ -98,10 +98,7 @@ impl SignedReleases {
     /// The identity that must have signed `version`.
     #[must_use]
     pub fn identity(&self, version: &str) -> String {
-        format!(
-            "https://github.com/{}/.github/workflows/release.yml@refs/tags/v{version}",
-            self.repository
-        )
+        workflow_identity(&self.repository, version)
     }
 
     async fn read(&self, url: &str) -> Result<Vec<u8>, ReleaseError> {
@@ -115,18 +112,23 @@ impl SignedReleases {
         if !response.status().is_success() {
             return Err(unreachable(format!("answered {}", response.status())));
         }
-        let bytes = response
-            .bytes()
+        // Refused by its announced length, or as soon as it passes the
+        // limit: never read whole first.
+        crate::http::capped_body(response, "the release", MAX_BYTES)
             .await
-            .map_err(|error| unreachable(error.to_string()))?;
-        if bytes.len() > MAX_BYTES {
-            return Err(unreachable("larger than a checksum file can be".into()));
-        }
-        Ok(bytes.to_vec())
+            .map_err(|error| unreachable(error.to_string()))
     }
 }
 
-/// Checks `sums` against `bundle` for `version`, signed by `identity`.
+/// The identity of `repository`'s release workflow run for the tag
+/// `v<version>`.
+fn workflow_identity(repository: &str, version: &str) -> String {
+    format!("https://github.com/{repository}/.github/workflows/release.yml@refs/tags/v{version}")
+}
+
+/// Checks `sums` against `bundle` for `version`, signed by the release
+/// workflow of `repository` (`owner/name`) when the tag `v<version>` was
+/// pushed.
 ///
 /// # Errors
 ///
@@ -134,13 +136,19 @@ impl SignedReleases {
 pub fn check(
     version: &str,
     source: &str,
-    identity: &str,
+    repository: &str,
     sums: &[u8],
     bundle: &[u8],
 ) -> Result<CheckedRelease, ReleaseError> {
+    let identity = workflow_identity(repository, version);
+    let repository_uri = format!("https://github.com/{repository}");
+    let git_ref = format!("refs/tags/v{version}");
     let expected = sigstore::Expected {
-        identity,
+        identity: &identity,
         issuer: sigstore::GITHUB_ACTIONS_ISSUER,
+        repository: &repository_uri,
+        git_ref: &git_ref,
+        trigger: "push",
     };
     let signer =
         sigstore::verify_blob(sums, bundle, &expected).map_err(ReleaseError::NotTrusted)?;
@@ -163,13 +171,7 @@ impl Releases for SignedReleases {
         let bundle = self
             .read(&format!("{base}/SHA256SUMS.sigstore.json"))
             .await?;
-        check(
-            version,
-            &self.source,
-            &self.identity(version),
-            &sums,
-            &bundle,
-        )
+        check(version, &self.source, &self.repository, &sums, &bundle)
     }
 }
 
@@ -241,5 +243,41 @@ mod tests {
             broken.checked("0.12.0").await,
             Err(ReleaseError::NotTrusted(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_body_past_the_limit_is_never_read_whole() {
+        use axum::body::Body;
+        // Announced too long: refused before reading.
+        let announced = axum::Router::new().route(
+            "/v1.0.0/SHA256SUMS",
+            get(|| async { vec![b'a'; MAX_BYTES + 1] }),
+        );
+        // Without a length and without an end: refused once past the limit,
+        // where reading it whole would never finish.
+        let endless = axum::Router::new().route(
+            "/v1.0.0/SHA256SUMS",
+            get(|| async {
+                let chunk = axum::body::Bytes::from(vec![b'a'; 64 * 1024]);
+                Body::from_stream(futures::stream::repeat_with(move || {
+                    Ok::<_, std::convert::Infallible>(chunk.clone())
+                }))
+            }),
+        );
+        for app in [announced, endless] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let releases = SignedReleases::new(Some(&format!("http://{address}")), None).unwrap();
+            let answer = tokio::time::timeout(Duration::from_secs(10), releases.checked("1.0.0"))
+                .await
+                .expect("a body past the limit was read on");
+            match answer {
+                Err(ReleaseError::Unreachable(why)) => {
+                    assert!(why.contains("longer than"), "{why}")
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 }
