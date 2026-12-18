@@ -633,6 +633,15 @@ fn parse_person_role(text: &str) -> Result<CoreRole, String> {
 /// What `paapeos devices` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum SessionsAction {
+    /// Issue a single-use link and QR code with your operator token.
+    Invite {
+        /// Member, viewer or operator.
+        #[arg(long, value_parser = parse_person_role)]
+        role: CoreRole,
+        /// Device label shown under Devices.
+        #[arg(long)]
+        name: String,
+    },
     /// Approve a waiting device using your personal API token.
     Approve {
         /// Short code shown on the waiting device.
@@ -2100,6 +2109,23 @@ mod tests {
         };
         assert_eq!(tool.as_deref(), Some("restart_workload"));
         assert_eq!(arguments.as_deref(), Some("{\"a\":1}"));
+    }
+
+    #[test]
+    fn device_invite_requires_a_human_role_and_a_name() {
+        for name in ["devices", "sessions"] {
+            assert!(Cli::try_parse_from([
+                "paapeos", name, "invite", "--name", "Pocket", "--role", "operator"
+            ])
+            .is_ok());
+            assert!(
+                Cli::try_parse_from(["paapeos", name, "invite", "--role", "operator"]).is_err()
+            );
+            assert!(Cli::try_parse_from([
+                "paapeos", name, "invite", "--name", "Pocket", "--role", "machine"
+            ])
+            .is_err());
+        }
     }
 
     #[test]

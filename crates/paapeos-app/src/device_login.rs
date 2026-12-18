@@ -424,6 +424,7 @@ impl Pending {
 /// ```
 pub struct DeviceLogins {
     audit: Arc<dyn AuditLog>,
+    invitations: Mutex<Vec<Invitation>>,
     requests: Mutex<Vec<Pending>>,
     asks: Throttle,
     ask_limit: ActionLimit,
@@ -431,13 +432,137 @@ pub struct DeviceLogins {
     lookup_limit: ActionLimit,
 }
 
+struct Invitation {
+    secret: SecretDigest,
+    expires_at: u64,
+    grant: Grant,
+}
+
+impl Invitation {
+    fn audit(&self, action: &str, outcome: AuditOutcome, now: u64) -> AuditEvent {
+        event(
+            &self.grant.principal.name,
+            action,
+            format!(
+                "device {} as {}",
+                self.grant.device,
+                self.grant.principal.role.slug()
+            ),
+            outcome,
+            now,
+        )
+    }
+}
+
 impl DeviceLogins {
+    /// Pre-authorise one device with the operator's own token. Only the
+    /// digest of the ticket is retained. Returns the lifetime in seconds.
+    ///
+    /// # Errors
+    ///
+    /// Refuses delegated credentials, invalid roles, a full queue or an
+    /// unavailable audit log.
+    pub async fn invite(
+        &self,
+        by: &Approver,
+        secret: SecretDigest,
+        device: String,
+        role: Role,
+        now: u64,
+    ) -> Result<u64, DeviceError> {
+        if by.session.is_some()
+            || by.principal.role != Role::Operator
+            || by.origin_role != Role::Operator
+        {
+            return Err(DeviceError::NotAllowed(
+                "an operator's personal API token is required".into(),
+            ));
+        }
+        if !role.for_people() || device.trim().is_empty() {
+            return Err(DeviceError::NotAllowed(
+                "choose a device name and a human role".into(),
+            ));
+        }
+        let mut invitations = self.invitations.lock().await;
+        self.expire_invitations(&mut invitations, now).await?;
+        if invitations.len() >= MAX_PENDING {
+            return Err(DeviceError::Full);
+        }
+        let invitation = Invitation {
+            secret,
+            expires_at: now.saturating_add(REQUEST_TTL),
+            grant: Grant {
+                principal: Principal {
+                    name: by.principal.name.clone(),
+                    role,
+                },
+                origin: by.origin.clone(),
+                origin_role: by.origin_role,
+                kind: SessionKind::Browser,
+                device,
+                approved_from: by.device.clone(),
+                approved_by: None,
+                remember: true,
+            },
+        };
+        self.record(
+            invitation.audit("device.invite", AuditOutcome::Succeeded, now),
+            "invitation could not be recorded",
+        )
+        .await?;
+        invitations.push(invitation);
+        Ok(REQUEST_TTL)
+    }
+
+    /// Consume once under the same lock for browser and native callers.
+    /// If opening a session subsequently fails a new invitation is needed.
+    ///
+    /// # Errors
+    ///
+    /// Unknown, spent and expired tickets are indistinguishable. A failed
+    /// audit write leaves a valid ticket unspent.
+    pub async fn redeem(&self, secret: &SecretDigest, now: u64) -> Result<Grant, DeviceError> {
+        let mut invitations = self.invitations.lock().await;
+        self.expire_invitations(&mut invitations, now).await?;
+        let index = invitations
+            .iter()
+            .position(|i| i.secret.matches(secret))
+            .ok_or(DeviceError::NotFound)?;
+        self.record(
+            invitations[index].audit("device.enrol", AuditOutcome::Succeeded, now),
+            "ticket redemption could not be recorded",
+        )
+        .await?;
+        Ok(invitations.swap_remove(index).grant)
+    }
+
+    async fn expire_invitations(
+        &self,
+        invitations: &mut Vec<Invitation>,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        while let Some(index) = invitations.iter().position(|i| now >= i.expires_at) {
+            self.record(
+                invitations[index].audit(
+                    EXPIRE_ACTION,
+                    AuditOutcome::Failed("invitation expired".into()),
+                    now,
+                ),
+                "invitation expiry could not be recorded",
+            )
+            .await?;
+            invitations.swap_remove(index);
+        }
+        Ok(())
+    }
+
     /// Requests recorded in `audit`. Each place may ask 5 times a minute,
     /// and each person look up 10 codes a minute.
     pub fn new(audit: Arc<dyn AuditLog>) -> DeviceLogins {
         DeviceLogins {
             audit,
             requests: Mutex::new(Vec::new()),
+            invitations: Mutex::new(Vec::new()),
             asks: Throttle::default(),
             ask_limit: ActionLimit {
                 burst: 5,
@@ -937,6 +1062,38 @@ mod tests {
             .rev()
             .map(|event| (event.actor, event.action, event.outcome.slug().to_string()))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn device_invite_expires_on_the_deadline_and_cannot_be_delegated() {
+        let Lab { logins, audit } = lab();
+        let mut issuer = approver(Role::Operator);
+        let grant = || "Pocket".to_string();
+        assert!(logins
+            .invite(&issuer, digest(9), grant(), Role::Viewer, 1)
+            .await
+            .is_err());
+        issuer.session = None;
+        logins
+            .invite(&issuer, digest(9), grant(), Role::Viewer, 1)
+            .await
+            .unwrap();
+        assert!(matches!(
+            logins.redeem(&digest(9), 1 + REQUEST_TTL).await,
+            Err(DeviceError::NotFound)
+        ));
+        assert!(actions(&audit)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == EXPIRE_ACTION));
+        logins
+            .invite(&issuer, digest(10), grant(), Role::Viewer, 3 + REQUEST_TTL)
+            .await
+            .unwrap();
+        assert!(logins.redeem(&digest(11), 4 + REQUEST_TTL).await.is_err());
+        let granted = logins.redeem(&digest(10), 4 + REQUEST_TTL).await.unwrap();
+        assert_eq!(granted.principal.role, Role::Viewer);
+        assert!(logins.redeem(&digest(10), 4 + REQUEST_TTL).await.is_err());
     }
 
     #[test]

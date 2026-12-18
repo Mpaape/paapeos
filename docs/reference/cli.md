@@ -176,6 +176,14 @@ One service's health samples, newest first (30 by default). The service is its i
 
 Who the server thinks you are: the token's name and role, and the access mode. `--json`: `/api/v1/whoami`.
 
+### `paapeos devices invite --role <role> --name <device>`
+
+Print a private one-time link and QR code for a remembered device.
+Requires the operator's personal API token and persistent sessions.
+Choose member, viewer or operator and a label of up to 40 characters.
+`--json` prints the secret `url` and `expires_in` (600 seconds).
+See [first device](../how-to/sign-in-on-a-new-device.md#first-device).
+
 ### `paapeos devices approve <code> [--role <role>] [--remember] [--name <program>]`
 
 Approve the code shown on a device you recognise. Use your personal

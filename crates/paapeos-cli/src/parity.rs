@@ -280,6 +280,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
+        "GET",
         "/device",
         "--",
         Tui::Gap("a person approves in a browser, never a program"),
@@ -335,6 +341,18 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
     ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
+    entry(
+        "POST",
+        "/api/v1/device/invite",
+        "devices invite",
+        Tui::Gap("show a single-use link and QR code on the terminal"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/enrol",
+        "--",
+        Tui::Gap("native clients exchange the ticket directly"),
+    ),
     entry(
         "POST",
         "/api/v1/device/approve",

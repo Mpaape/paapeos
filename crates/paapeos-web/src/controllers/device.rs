@@ -197,6 +197,129 @@ fn refusal_of(error: &DeviceLoginError) -> Response {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct Invite {
+    name: String,
+    role: Role,
+}
+
+pub(crate) async fn api_invite(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Json(form): Json<Invite>,
+) -> Response {
+    let Some(token) = crate::bearer_token(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let device = device_hint(&form.name);
+    if device.is_empty() || device != form.name.trim() || !form.role.for_people() {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            DeviceRefusal::InvalidRequest,
+            "choose a plain device name of up to 40 characters and a human role",
+        );
+    }
+    if !state.auth.remembers() {
+        return refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            DeviceRefusal::TemporarilyUnavailable,
+            "remembered devices require a configured state path",
+        );
+    }
+    let base = base_url(&state, &headers);
+    let Ok(uri) = base.parse::<axum::http::Uri>() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if uri.scheme_str() != Some("https")
+        && !uri.host().is_some_and(|host| {
+            host == "localhost"
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+    {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            DeviceRefusal::InvalidRequest,
+            "set server.public_url to the HTTPS address used by the device",
+        );
+    }
+    match state.auth.invite_device(&token, device, form.role).await {
+        Ok((ticket, lifetime)) => Json(paapeos_core::session::DeviceInvitation {
+            url: format!("{base}/device/enrol?ticket={ticket}"),
+            expires_in: lifetime,
+        })
+        .into_response(),
+        Err(error) => refusal_of(&error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Redemption {
+    ticket: String,
+}
+
+pub(crate) async fn api_enrol(
+    State(state): State<Shared>,
+    body: Result<Json<Redemption>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(form)) = body else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    redeem(&state, &form.ticket, SessionKind::Device).await
+}
+
+pub(crate) async fn enrol(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
+    // A link preview or embedded resource must not spend an invitation.
+    let headers = request.headers();
+    if request.method() != axum::http::Method::GET
+        || ["purpose", "sec-purpose", "x-purpose", "x-moz"]
+            .iter()
+            .any(|key| headers.contains_key(*key))
+        || headers
+            .get("sec-fetch-dest")
+            .is_some_and(|dest| dest != "document")
+        || headers
+            .get("sec-fetch-mode")
+            .is_some_and(|mode| mode != "navigate")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if caller.principal.is_some() {
+        return (StatusCode::CONFLICT, "Sign out before using an invitation.").into_response();
+    }
+    let Some(ticket) = request
+        .uri()
+        .query()
+        .and_then(|query| query.strip_prefix("ticket="))
+    else {
+        return StatusCode::GONE.into_response();
+    };
+    redeem(&state, ticket, SessionKind::Browser).await
+}
+
+async fn redeem(state: &Shared, ticket: &str, kind: SessionKind) -> Response {
+    match state.auth.enrol_device(ticket, kind).await {
+        Ok(Collected::Cookie(cookie)) => {
+            with_cookie(Redirect::to("/").into_response(), &cookie.header())
+        }
+        Ok(Collected::Credential(credential)) => Json(credential).into_response(),
+        Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => refusal(
+            StatusCode::GONE,
+            DeviceRefusal::InvalidGrant,
+            "invitation invalid or expired",
+        ),
+        Err(error) => refusal_of(&error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Approval {
     code: String,
     role: Option<Role>,

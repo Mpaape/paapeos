@@ -87,6 +87,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
@@ -99,6 +100,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
+| `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
+| `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
 | `POST` | `/api/v1/device/approve` | `paapeos devices approve` | Gap | approve a waiting device once with paapeos devices approve |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |

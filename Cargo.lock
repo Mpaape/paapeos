@@ -1950,6 +1950,7 @@ dependencies = [
  "paapeos-providers",
  "paapeos-store",
  "paapeos-web",
+ "qrcodegen",
  "ratatui",
  "ratatui-bubbletea-theme",
  "reqwest",

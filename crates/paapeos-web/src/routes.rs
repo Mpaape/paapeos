@@ -920,6 +920,14 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "GET",
+            "/device/enrol",
+            Page,
+            "Redeem a single-use invitation for a remembered browser session",
+            || get(device::enrol),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/device",
             Page,
             "Approve a device (code): shows what asks to sign in; changes nothing",
@@ -1010,6 +1018,22 @@ fn core_catalog() -> Vec<Route> {
             || get(api::api_whoami),
         )
         .for_members(),
+        route(
+            "POST",
+            "/api/v1/device/invite",
+            Api,
+            "Create a single-use device invitation with a personal operator token",
+            || post(device::api_invite),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/device/enrol",
+            Api,
+            "Redeem a single-use invitation for a native device credential",
+            || post(device::api_enrol),
+        )
+        .with(Access::Public),
         route(
             "POST",
             "/api/v1/device/approve",

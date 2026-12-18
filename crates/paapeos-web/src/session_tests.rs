@@ -243,6 +243,179 @@ async fn device_api_approval_requires_personal_proof_and_obeys_the_role_ceiling(
         .contains(code["user_code"].as_str().unwrap()));
 }
 
+const INVITE: &str = "/api/v1/device/invite";
+const ENROL: &str = "/api/v1/device/enrol";
+
+async fn invite(router: &Router) -> String {
+    let result = device_post(
+        router,
+        INVITE,
+        OPERATOR,
+        serde_json::json!({"name":"Pocket","role":"viewer"}),
+    )
+    .await;
+    assert_eq!(result.status, StatusCode::OK, "{}", result.body);
+    assert_eq!(result.headers["cache-control"], "no-store");
+    assert_eq!(result.json()["expires_in"], 600);
+    let uri: axum::http::Uri = result.json()["url"].as_str().unwrap().parse().unwrap();
+    uri.path_and_query().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_invite_is_private_used_once_and_remembered_after_restart() {
+    let file = StateFile::new("invite");
+    let (cookie, path) = {
+        let store = Arc::new(RedbStore::open(&file.0).unwrap());
+        let router = server(&store, true, &both_tokens());
+        let path = invite(&router).await;
+        let (existing, _) = sign_in(&router, OPERATOR, TV, false).await;
+        assert_eq!(
+            call(&router, "GET", &path, &[("cookie", &existing)], "")
+                .await
+                .status,
+            StatusCode::CONFLICT
+        );
+        let ticket = path.strip_prefix("/device/enrol?ticket=").unwrap();
+        assert_eq!(ticket.len(), 64);
+        for (method, headers) in [("HEAD", vec![]), ("GET", vec![("sec-purpose", "prefetch")])] {
+            assert!(call(&router, method, &path, &headers, "")
+                .await
+                .cookie(auth::SESSION_COOKIE)
+                .is_none());
+        }
+        let first = call(&router, "GET", &path, &[("user-agent", PHONE)], "").await;
+        assert_eq!(first.status, StatusCode::SEE_OTHER);
+        assert_eq!(first.location(), "/");
+        assert_eq!(first.headers["cache-control"], "no-store");
+        assert_eq!(first.headers["referrer-policy"], "no-referrer");
+        let (cookie, set) = first.cookie(auth::SESSION_COOKIE).unwrap();
+        assert!(max_age(&set) > DAY && set.contains("HttpOnly"));
+        let again = call(&router, "GET", &path, &[], "").await;
+        assert_eq!(again.status, StatusCode::GONE);
+        assert!(!again.body.contains(ticket));
+        let events = store.recent(50).await.unwrap();
+        assert!(!serde_json::to_string(&events).unwrap().contains(ticket));
+        for action in ["device.invite", "device.enrol"] {
+            assert!(events.iter().any(|event| event.action == action));
+        }
+        (cookie, path)
+    };
+    let store = Arc::new(RedbStore::open(&file.0).unwrap());
+    let router = server(&store, true, &both_tokens());
+    let me = whoami(&router, ("cookie", &cookie)).await;
+    assert_eq!(me.json()["role"], "viewer");
+    let list = call(
+        &router,
+        "GET",
+        "/api/v1/sessions",
+        &[("cookie", &cookie)],
+        "",
+    )
+    .await;
+    let data = list.json();
+    let mine = data["sessions"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["current"] == true)
+        .unwrap();
+    assert_eq!(mine["device"], "Pocket");
+    assert_eq!(mine["current"], true);
+    assert_eq!(
+        call(&router, "GET", &path, &[], "").await.status,
+        StatusCode::GONE
+    );
+}
+
+#[tokio::test]
+async fn device_invite_requires_the_operator_token_and_persistent_sessions() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let request = serde_json::json!({"role":"operator","name":"Pocket"});
+    let (cookie, _) = sign_in(&router, OPERATOR, PHONE, true).await;
+    let delegated =
+        approve_a_program(&router, &cookie, "operator", &format!("&token={OPERATOR}")).await;
+    for token in [VIEWER, delegated.strip_prefix("Bearer ").unwrap()] {
+        assert_eq!(
+            device_post(&router, INVITE, token, request.clone())
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            INVITE,
+            &[("cookie", &cookie), ("content-type", "application/json")],
+            &request.to_string()
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    for bad in [
+        serde_json::json!({"role":"machine","name":"Pocket"}),
+        serde_json::json!({"role":"viewer","name":"  "}),
+    ] {
+        assert!(device_post(&router, INVITE, OPERATOR, bad)
+            .await
+            .status
+            .is_client_error());
+    }
+    let ephemeral = server(&store, false, &both_tokens());
+    assert_eq!(
+        device_post(&ephemeral, INVITE, OPERATOR, request.clone())
+            .await
+            .status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let result = device_post(&router, INVITE, OPERATOR, request).await;
+    assert_eq!(result.status, StatusCode::OK);
+    let ticket = result.json()["url"]
+        .as_str()
+        .unwrap()
+        .split_once("?ticket=")
+        .unwrap()
+        .1
+        .to_string();
+    let body = serde_json::json!({"ticket":ticket}).to_string();
+    let headers = [("content-type", "application/json")];
+    let redeem = || call(&router, "POST", ENROL, &headers, &body);
+    let (one, two) = tokio::join!(redeem(), redeem());
+    let (ok, used) = if one.status.is_success() {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(used.status, StatusCode::GONE);
+    assert_eq!(ok.status, StatusCode::OK);
+    let result = ok.json();
+    assert_eq!(result["role"], "operator");
+    assert!(result["name"]
+        .as_str()
+        .unwrap()
+        .starts_with("phone/program-"));
+    let bearer = format!("Bearer {}", result["access_token"].as_str().unwrap());
+    assert_eq!(
+        whoami(&router, ("authorization", &bearer)).await.json()["signed_in"],
+        true
+    );
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            &format!("/device/enrol?ticket={ticket}"),
+            &[],
+            ""
+        )
+        .await
+        .status,
+        StatusCode::GONE
+    );
+}
+
 async fn actions(store: &dyn AuditLog) -> Vec<String> {
     store
         .recent(200)
