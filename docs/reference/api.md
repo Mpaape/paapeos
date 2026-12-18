@@ -75,6 +75,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media` | page | read | Media libraries and what is playing |
 | `GET` | `/code` | page | read | Repositories on the code host |
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
+| `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
@@ -164,6 +165,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
+| `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |
+| `GET` | `/api/v1/ui/infra/topology` | api | read | Topology as translated tables |
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
 | `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
@@ -402,6 +405,28 @@ Module routes (`/api/v1/<module>`) answer the module's aggregate as
 of data in it is a [section](#sections). `/api/v1/ui/{module}` takes the
 module's slug: `overview`, `apps`, `media`, `code`, `agents`, `infra`,
 `storage`, `network`, `monitoring`, `ml`, `vault` or `services`.
+
+## Infrastructure topology
+
+`GET /api/v1/infra/topology` returns a snapshot of the
+[configured sources and manual connections](configuration.md#topologylinks).
+
+- `devices` includes the opaque key `name`, display text `caption`,
+  `kind`, `address`, `role`, `runs`, `health`, `layers` and `sources`.
+- `links` includes `from` and `to` device keys, `from_port`, `to_port`,
+  `label`, `layer` and the reporting `source` when present.
+  Explicit manual connections omit `source`.
+- `sources` includes provider outcomes and errors from collection.
+  A failed provider can leave the graph incomplete.
+
+`GET /api/v1/ui/infra/topology` returns the corresponding translated screen.
+Both endpoints and the page accept `?view=physical`, `logical`, `compute`,
+`applications` or `storage`. Omit the parameter for all layers.
+They follow the same access rules as Infra.
+
+The page `/infra/topology` accepts `?node=<encoded name>` to focus on a
+device and its neighbours. An unknown name returns 404. Set `svg=true`
+to download that view as SVG. An empty map returns 204 for the download.
 
 ## Authentication
 

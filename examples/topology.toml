@@ -1,0 +1,63 @@
+# A local-only example. Run paaped -c examples/topology.toml and open
+# http://127.0.0.1:18739/infra/topology
+[server]
+listen = "127.0.0.1:18739"
+shell = true
+refresh_seconds = 0
+default_lang = "pt"
+
+[[inventory]]
+name = "gateway"
+address = "192.0.2.1"
+role = "Router"
+runs = ["DNS", "VPN"]
+
+[[inventory]]
+name = "core"
+address = "192.0.2.2"
+role = "Switch"
+
+[[inventory]]
+name = "compute-01"
+address = "192.0.2.11"
+role = "Server"
+runs = ["VMs", "Containers"]
+
+[[inventory]]
+name = "storage-01"
+address = "192.0.2.12"
+role = "NAS"
+runs = ["SMB", "Backups"]
+
+[[inventory]]
+name = "wifi"
+address = "192.0.2.13"
+role = "AP"
+
+[[topology.links]]
+from = "gateway"
+from_port = "LAN"
+to = "core"
+to_port = "1"
+label = "10 GbE"
+
+[[topology.links]]
+from = "core"
+from_port = "2"
+to = "compute-01"
+to_port = "eth0"
+label = "VLAN 20"
+
+[[topology.links]]
+from = "core"
+from_port = "3"
+to = "storage-01"
+to_port = "eth0"
+label = "10 GbE"
+
+[[topology.links]]
+from = "core"
+from_port = "4"
+to = "wifi"
+to_port = "PoE"
+label = "VLAN 30"

@@ -18,6 +18,7 @@ use paapeos_core::model::{
     time, App, ClusterNode, Workload, WorkloadKind, WorkloadRef, WorkloadVerb,
 };
 use paapeos_core::ports::{ClusterProvider, ProviderError, ProviderResult, WorkloadDiagnostics};
+use paapeos_core::topology::{Entity, Layer, Relation};
 use paapeos_core::workload::{
     Diagnosis, Instance, InstanceLogs, LogLimits, Phase, Reason, Termination, WorkloadEvent,
     MAX_EVENTS,
@@ -306,8 +307,115 @@ pub fn log_lines(body: &[u8]) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
 
+/// Read placement, network membership and named volumes from the list
+/// response. Never collect environment variables, bind paths or commands.
+fn relationships(host: Option<&str>, items: &[Value]) -> Vec<Relation> {
+    let mut out = Vec::new();
+    for item in items {
+        let Some(name) = text(item, "/Names/0") else {
+            continue;
+        };
+        let project = scope_of(item.get("Labels"));
+        let unit = Entity::new("unit", &project, name.trim_start_matches('/'));
+        if let Some(host) = host.filter(|h| !h.is_empty()) {
+            out.push(Relation::new(
+                Layer::Compute,
+                Entity::host(host),
+                unit.clone(),
+                "runs",
+            ));
+        }
+        if let Some(networks) = item
+            .pointer("/NetworkSettings/Networks")
+            .and_then(Value::as_object)
+        {
+            for (name, attachment) in networks {
+                let network = Entity::new("network", "", name);
+                let ip = text(attachment, "/IPAddress")
+                    .filter(|s| s.parse::<std::net::IpAddr>().is_ok());
+                out.push(Relation::new(
+                    Layer::Logical,
+                    network,
+                    unit.clone(),
+                    ip.unwrap_or_else(|| "network".into()),
+                ));
+            }
+        }
+        for mount in item
+            .get("Mounts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if mount["Type"] == "volume" {
+                if let Some(name) = text(mount, "/Name") {
+                    out.push(Relation::new(
+                        Layer::Storage,
+                        unit.clone(),
+                        Entity::new("volume", "", name),
+                        "mount",
+                    ));
+                }
+            }
+        }
+        // Only explicit Compose dependencies. A shared network alone says
+        // nothing about which container consumes another service.
+        if let Some(service) = text(item, "/Labels/com.docker.compose.service") {
+            let app = Entity::new("backend", &project, service);
+            out.push(Relation::new(
+                Layer::Applications,
+                app.clone(),
+                unit.clone(),
+                "instance",
+            ));
+            if let Some(deps) = text(item, "/Labels/com.docker.compose.depends_on") {
+                for dep in deps
+                    .split(',')
+                    .filter_map(|s| s.split(':').next())
+                    .filter(|s| container_name(s))
+                {
+                    out.push(Relation::new(
+                        Layer::Applications,
+                        app.clone(),
+                        Entity::new("backend", &project, dep),
+                        "depends",
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn diagram_only_takes_explicit_dependencies_and_named_volumes() {
+    let row = serde_json::json!({"Names":["/web"], "NetworkSettings":{"Networks":{"lan":{"IPAddress":"192.0.2.4"}}},
+        "Labels":{"com.docker.compose.project":"shop","com.docker.compose.service":"front","com.docker.compose.depends_on":"db:service_started:false"},
+        "Mounts":[{"Type":"bind","Source":"private"},{"Type":"volume","Name":"cache"}]});
+    let edges = relationships(Some("host"), &[row]);
+    assert_eq!(edges.len(), 5);
+    assert!(edges
+        .iter()
+        .any(|e| e.from.name == "front" && e.to.name == "db"));
+    assert!(edges
+        .iter()
+        .any(|e| e.to.name == "cache" && e.layer == Layer::Storage));
+    assert!(!format!("{edges:?}").contains("private"));
+}
+
 #[async_trait]
 impl ClusterProvider for Docker {
+    async fn relations(&self) -> ProviderResult<Vec<Relation>> {
+        let query = [("all", "1".to_string())];
+        let (info, containers) =
+            futures::try_join!(self.get("/info", &[]), self.get("/containers/json", &query),)?;
+        let items = containers
+            .as_array()
+            .ok_or_else(|| ProviderError::Invalid("docker: missing container list".into()))?;
+        Ok(relationships(text(&info, "/Name").as_deref(), items))
+    }
+
     async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
         let info = self.get("/info", &[]).await?;
         Ok(vec![ClusterNode {

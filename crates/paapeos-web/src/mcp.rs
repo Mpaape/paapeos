@@ -38,7 +38,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 30] = [
+pub const TOOLS: [Tool; 31] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -64,6 +64,7 @@ pub const TOOLS: [Tool; 30] = [
         "Infrastructure",
         "Machines with CPU, memory and disk; cluster nodes; workloads with ready and desired replicas.",
     ),
+    tool("topology", "Lab topology", "Infrastructure graph across physical, logical, compute, applications and storage views. Each edge has a layer. A missing source means a declared link."),
     tool(
         "storage",
         "Storage",
@@ -752,6 +753,7 @@ async fn call_tool(
         }
         "services" => serde_json::to_value(service.services().await)
             .map(|services| json!({ "services": services })),
+        "topology" => serde_json::to_value(service.topology(&state.config).await),
         "inventory" => serde_json::to_value(&state.config.inventory)
             .map(|inventory| json!({ "inventory": inventory })),
         "adapters" => {

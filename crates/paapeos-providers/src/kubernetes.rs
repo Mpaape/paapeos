@@ -30,6 +30,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub mod diagnostics;
+mod topology;
 
 const IN_CLUSTER_URL: &str = "https://kubernetes.default.svc";
 const IN_CLUSTER_TOKEN: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
@@ -168,6 +169,10 @@ pub fn continue_token(body: &Value) -> Option<String> {
 
 #[async_trait]
 impl ClusterProvider for Kubernetes {
+    async fn relations(&self) -> ProviderResult<Vec<paapeos_core::topology::Relation>> {
+        topology::read(self).await
+    }
+
     async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
         Ok(parse_nodes(&self.list("/api/v1/nodes").await?))
     }

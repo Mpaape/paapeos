@@ -35,6 +35,7 @@ comments, and a test parses it, so it always matches this page.
 | [`[[services]]`](#services) | `paapeos-core`, `paapeos-providers` | The service registry |
 | [`[[apps]]`](#apps) | `paapeos-core` | Web apps that are not discovered |
 | [`[[agents]]`](#agents) | `paapeos-core` | Long-running AI agents |
+| [`[[topology.links]]`](#topologylinks) | `paapeos-core` | Connections between inventory devices |
 | [`[[inventory]]`](#inventory) | `paapeos-core` | Machines and devices, as you describe them |
 | [`[network]`](#network) | `paapeos-core` | DNS servers to compare |
 | [`[context]`](#context) | `paapeos-core` | Notes for the context document for agents |
@@ -625,6 +626,82 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 | `runs` | list of strings | no | What runs on it. |
 | `notes` | string | no | Anything else worth knowing. |
 
+## `[[topology.links]]`
+
+Open **Infrastructure → Lab topology**. The server builds the graph on
+request from configured sources. Inventory and links are optional.
+The five views show physical connections, logical networks, compute,
+applications and storage. Select a device to see its immediate neighbours.
+Each numbered connection has a row with its source and any reported ports.
+
+| Source | What it contributes |
+|---|---|
+| Pool agent | OS, architecture, CPU count, RAM, reported GPUs, connectivity and the latest interface addresses and prefixes. Update the agent to include [interfaces](pool-api.md#post-apiv1poolheartbeat). |
+| Machine and storage providers | Machine state, disks, pools, filesystems, persistent volumes and claims. |
+| Docker | Engine host, containers, network membership, named volume mounts and Compose services and dependencies when labelled. Requires read access to `/info` and `/containers/json`. |
+| Kubernetes | Nodes, workloads, pod placement, volume claims and ingress backends. Allow listing pods, services, ingresses and ReplicaSets. Without ReplicaSet permission the immediate controller is shown. Service selectors match labels in the same namespace. |
+| Network providers | Unexpired DHCP leases, local DNS address records and results of the configured DNS comparison. The map does not read DNS query history. |
+| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs. |
+| Prometheus | Interfaces, LLDP neighbours, port VLANs, active system services, virtual machines, containers and datastores when exported. See below. |
+
+The Prometheus adapter reads `node_uname_info`, `node_network_up` and
+active `node_systemd_unit_state` services. For SNMP and LLDP it reads
+`ifOperStatus`, `dot1qPvid`, `lldpRemSysName` and `lldpRemPortId`.
+For Proxmox it reads `pve_guest_info`, `pve_up` and `pve_storage_info`.
+For libvirt it reads `libvirt_domain_info_state`. These metrics require
+compatible exporters and labels. The map never opens SNMP or hypervisor
+sessions or scans address ranges. Normal configured provider reads,
+DNS checks and app health checks still run.
+
+Use unique machine names across the installation. Exact machine names,
+normalized DNS names, IP addresses and subnet prefixes are shared across
+sources. Overlapping address spaces can therefore share a vertex.
+Other resources have source and scope in their identifiers. A failed
+source leaves other observations visible. Health stays unknown without
+a measurement. If observations disagree the worst known state wins.
+Topology readers can see internal names, addresses and relationships.
+Restrict access to Infra and treat exported diagrams as internal data.
+
+### Adding manual connections
+
+To try the [example](../../examples/topology.toml), run
+`paaped -c examples/topology.toml` and visit
+`http://127.0.0.1:18739/infra/topology`. For your installation, add links
+to the file that already holds the inventory, check it with `paaped --check -c config.toml`
+and restart the server.
+
+```toml
+[[inventory]]
+name = "switch"
+
+[[inventory]]
+name = "storage"
+address = "192.0.2.20"
+role = "NAS"
+runs = ["Backups"]
+
+[[topology.links]]
+from = "switch"
+from_port = "SFP1"
+to = "storage"
+to_port = "eth0"
+label = "10 GbE · VLAN 20"
+```
+
+Only `from` and `to` are required. Both are exact, case-sensitive inventory
+names. When links are present, names must be unique and non-empty. The
+server rejects unknown endpoints, self-links and repeated links (including
+the reverse). Separate ports, labels or layers distinguish parallel connections.
+The optional `layer` defaults to `physical`. Other values are `logical`,
+`compute`, `applications` and `storage`. The server reserves `source` for
+observations. The first declared `from` in each connected group starts its
+layout. A manual link and a matching observation can coexist.
+
+The diagram and its download follow Infra read access. Anyone who can
+reach an open server can see them. Review addresses and service names
+before sharing the SVG. The graph omits inventory access instructions,
+notes and service URLs.
+
 ## `[network]`
 
 | Key | Type | Default | Meaning |
@@ -701,7 +778,7 @@ the `[state]` store, never in this file, and wins over it:
 Everything else stays in this file only: `[auth]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
 `[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
-`[network] remote_access` and `query_log`, `[[inventory]]`, `[[apps]]`,
+`[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed

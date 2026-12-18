@@ -919,6 +919,7 @@ pub(crate) mod contract {
             memory_free_bytes: machine.memory_bytes,
             disk_free_bytes: 0,
             usage: Vec::new(),
+            interfaces: Vec::new(),
         };
         let next = machine.with_sample(sample, now).unwrap().seen(now);
         store

@@ -49,6 +49,7 @@ pub mod shell;
 pub mod sso;
 pub mod studio;
 pub mod study;
+mod topology;
 pub mod updates;
 pub mod workloads;
 
@@ -157,6 +158,7 @@ impl<T: Clone> Cached<T> {
 struct Caches {
     overview: Cached<Overview>,
     infra: Cached<Infra>,
+    relations: Cached<Vec<topology::Batch>>,
     storage: Cached<Storage>,
     network: Cached<Network>,
     monitoring: Cached<Monitoring>,
@@ -171,6 +173,7 @@ impl Caches {
         Caches {
             overview: Cached::new(DATA_TTL),
             infra: Cached::new(DATA_TTL),
+            relations: Cached::new(DATA_TTL),
             storage: Cached::new(DATA_TTL),
             network: Cached::new(DATA_TTL),
             monitoring: Cached::new(DATA_TTL),

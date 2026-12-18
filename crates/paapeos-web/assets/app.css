@@ -412,6 +412,20 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   .nav-link[aria-current="page"] { outline: 2px solid CanvasText; }
 }
 
+.map-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-4) 0; }
+.map-tabs .chip[aria-current] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.topology .map-bar { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; color: var(--soft); overflow-wrap: anywhere; }
+.topology .map-lookup { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-block: var(--sp-3); }
+.topology .map-lookup select { max-width: min(100%, 36rem); }
+.topology .map-bar strong { color: var(--ink); }
+.topology .map-bar .button { margin-inline-start: auto; }
+.topology label { padding: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
+.topology input { accent-color: var(--accent); }
+.map-viewport { margin-top: var(--sp-3); overflow: auto; max-height: 75vh; border-radius: var(--r-lg); background: #0b1724; }
+.map-viewport svg { margin-inline: auto; }
+.map-viewport a:is(:hover, :focus) .housing { stroke: #5de4d2; stroke-width: 3; }
+#map-fit:checked ~ .map-viewport svg { width: 100%; height: auto; max-height: 75vh; }
+
 @media print {
   .rail, .tabbar, .topbar, .page-foot, .skip { display: none !important; }
   .shell { display: block; }

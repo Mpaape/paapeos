@@ -620,6 +620,39 @@ pub struct Usage {
     pub disk_bytes: u64,
 }
 
+/// One locally assigned interface address, without hardware identifiers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InterfaceAddress {
+    /// Operating system's interface name.
+    pub name: String,
+    /// Assigned unicast address.
+    pub address: std::net::IpAddr,
+    /// Number of network bits.
+    pub prefix: u8,
+}
+
+impl InterfaceAddress {
+    /// Bound the size of a machine's self-report.
+    pub const LIMIT: usize = 64;
+
+    /// Accept only meaningful names, addresses and masks.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.len() <= 128
+            && !self.name.chars().any(char::is_control)
+            && !self.address.is_loopback()
+            && !self.address.is_multicast()
+            && !self.address.is_unspecified()
+            && match self.address {
+                std::net::IpAddr::V4(ip) => {
+                    self.prefix <= 32 && !ip.is_link_local() && !ip.is_broadcast()
+                }
+                std::net::IpAddr::V6(ip) => self.prefix <= 128 && !ip.is_unicast_link_local(),
+            }
+    }
+}
+
 /// How busy a machine is, as it measured itself.
 ///
 /// Samples are numbered by the machine, one higher each time; the server
@@ -641,6 +674,9 @@ pub struct Sample {
     /// What each running attempt uses.
     #[serde(default)]
     pub usage: Vec<Usage>,
+    /// Optional for agents predating the infrastructure map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<InterfaceAddress>,
 }
 
 /// What a machine announces when it joins or when its agent starts: what it

@@ -30,6 +30,7 @@ pub mod shell;
 pub mod strict;
 pub mod studio;
 pub mod study;
+pub mod topology;
 pub mod updates;
 pub mod workload;
 

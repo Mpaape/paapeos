@@ -416,6 +416,13 @@ never started is abandoned, a running one becomes uncertain.
 }
 ```
 
+An updated agent can include `sample.interfaces`, an array of up to 64
+entries such as `{"name":"eth0","address":"192.0.2.10","prefix":24}`.
+The agent omits loopback, link-local, unspecified, multicast and broadcast
+addresses. Each entry carries an IPv4 or IPv6 prefix length. Older samples
+without this field yield an empty list. The lab map uses the last sample
+to connect the machine to its interfaces, addresses and subnets.
+
 `seq` goes up by one each time; a sample that is not newer than the one
 the server has is ignored (`sample_ignored`). Freshness is judged by when
 the server received it, never by the machine's clock: the server sets

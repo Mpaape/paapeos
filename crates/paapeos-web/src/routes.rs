@@ -5,7 +5,7 @@
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, mcp,
     messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
-    study, system, updates, workloads,
+    study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -535,6 +535,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Machines, cluster nodes and workloads",
             || get(pages::infra),
+        ),
+        route(
+            "GET",
+            "/infra/topology",
+            Page,
+            "Lab topology, direct neighbours and SVG download",
+            || get(topology::show),
         ),
         route(
             "GET",
@@ -1180,6 +1187,20 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Machines, cluster nodes, workloads",
             || get(api::api_infra),
+        ),
+        route(
+            "GET",
+            "/api/v1/infra/topology",
+            Api,
+            "Devices, observed health and declared connections",
+            || get(api::topology),
+        ),
+        route(
+            "GET",
+            "/api/v1/ui/infra/topology",
+            Api,
+            "Topology as translated tables",
+            || get(api::topology_screen),
         ),
         route(
             "GET",

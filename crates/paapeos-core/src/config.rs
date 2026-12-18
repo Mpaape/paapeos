@@ -68,6 +68,9 @@ pub struct Config {
     /// The machines and devices of the installation, as the owner describes them.
     #[serde(default)]
     pub inventory: Vec<HostEntry>,
+    /// Physical or logical links between inventory entries.
+    #[serde(default)]
+    pub topology: crate::topology::TopologySettings,
     /// `[network]`: the DNS servers to compare.
     #[serde(default)]
     pub network: Network,
@@ -641,6 +644,9 @@ impl Config {
         self.comms.validate().map_err(ConfigError::Invalid)?;
         self.updates.validate().map_err(ConfigError::Invalid)?;
         self.home.validate().map_err(ConfigError::Invalid)?;
+        self.topology
+            .validate(&self.inventory)
+            .map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
         self.interface
             .validate(&self.sections)

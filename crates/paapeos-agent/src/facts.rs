@@ -154,6 +154,7 @@ pub fn disk_space(disks: &Disks, path: &Path) -> (u64, u64) {
 /// than the last; the first is the time the sampler was made, in
 /// milliseconds, so a later start of the agent never sends a lower one.
 pub struct Sampler {
+    networks: sysinfo::Networks,
     system: System,
     disks: Disks,
     work_dir: PathBuf,
@@ -203,6 +204,7 @@ impl Sampler {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
         Sampler {
+            networks: sysinfo::Networks::new(),
             system,
             disks: Disks::new_with_refreshed_list(),
             work_dir,
@@ -251,6 +253,25 @@ impl Sampler {
                 .collect()
         };
         self.seq += 1;
+        use paapeos_core::pool::InterfaceAddress;
+        self.networks.refresh(true);
+        let mut interfaces: Vec<_> = self
+            .networks
+            .iter()
+            .flat_map(|(name, network)| {
+                network
+                    .ip_networks()
+                    .iter()
+                    .map(move |ip| InterfaceAddress {
+                        name: name.clone(),
+                        address: ip.addr,
+                        prefix: ip.prefix,
+                    })
+            })
+            .filter(InterfaceAddress::valid)
+            .collect();
+        interfaces.sort_by(|a, b| (&a.name, a.address).cmp(&(&b.name, b.address)));
+        interfaces.truncate(InterfaceAddress::LIMIT);
         let (cpu_free_millis, memory_free_bytes) = match self.load {
             Load::Measured => (cpu_free_millis, self.system.available_memory()),
             Load::Fixed {
@@ -259,6 +280,7 @@ impl Sampler {
             } => (cpu_free_millis, memory_free_bytes),
         };
         Sample {
+            interfaces,
             seq: self.seq,
             received_unix: 0,
             cpu_free_millis,

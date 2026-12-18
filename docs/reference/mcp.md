@@ -51,6 +51,7 @@ every read tool, and another checks that this table lists each of them.
 | `overview` | Overview | Overall health and the list of what needs attention right now. |
 | `apps` | Apps | Every web app with its URL and whether it answers. |
 | `agents` | Agents | The AI agents running in the lab, each with its workload and health. |
+| `topology` | Lab topology | All five layers, including resources, health, observed and manual connections and provider outcomes. |
 | `infra` | Infrastructure | Machines with CPU, memory and disk; cluster nodes; workloads of every source (`source`, `scope`, `name`, a neutral `kind`, ready and desired instances, the `verbs` its adapter declares), and how each source answered (`sources`). |
 | `storage` | Storage | Filesystems with free space and replicated volumes with their health. |
 | `network` | Network | Each DNS server and how it resolves every name that matters. |

@@ -41,7 +41,8 @@ rules:
     resources: [pods/log]
     verbs: [get]
   - apiGroups: [apps]
-    resources: [deployments, statefulsets, daemonsets]
+    # ReplicaSets resolve a pod's owning deployment in the topology.
+    resources: [deployments, statefulsets, daemonsets, replicasets]
     verbs: [get, list]
   - apiGroups: [batch]
     resources: [cronjobs, jobs]

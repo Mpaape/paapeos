@@ -44,7 +44,7 @@ sha2 = "0.11"
 # Capacity and live load of the machine the agent runs on (and the free space
 # of its scratch disk). 0.38 is the newest release whose minimum Rust is not
 # above `rust-version`.
-sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.38", default-features = false, features = ["system", "disk", "network"] }
 # The agent unpacks a task's input bundle (a tar archive) after checking its
 # digest. Without extended attributes.
 tar = { version = "0.4", default-features = false }

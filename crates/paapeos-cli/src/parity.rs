@@ -108,6 +108,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/media", "media", Tui::Module("media")),
     entry("GET", "/code", "code", Tui::Module("code")),
     entry("GET", "/agents", "agents", Tui::Module("agents")),
+    entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
     entry(
         "GET",
@@ -426,6 +427,8 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/media", "media", Tui::Module("media")),
     entry("GET", "/api/v1/code", "code", Tui::Module("code")),
     entry("GET", "/api/v1/agents", "agents", Tui::Module("agents")),
+    entry("GET", "/api/v1/infra/topology", "topology", Tui::Gap("paapeos topology")),
+    entry("GET", "/api/v1/ui/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/api/v1/infra", "infra", Tui::Module("infra")),
     entry("GET", "/api/v1/storage", "storage", Tui::Module("storage")),
     entry("GET", "/api/v1/network", "dns", Tui::Module("network")),

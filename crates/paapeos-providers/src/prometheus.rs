@@ -15,6 +15,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+mod topology;
+
 const NAMES: &str = "last_over_time(node_uname_info[1d])";
 const UP: &str = "up";
 const CPU: &str =
@@ -77,6 +79,10 @@ impl Prometheus {
 
 #[async_trait]
 impl MachineProvider for Prometheus {
+    async fn relations(&self) -> ProviderResult<Vec<paapeos_core::topology::Relation>> {
+        Ok(topology::build(&self.query(topology::QUERY).await?))
+    }
+
     async fn machines(&self) -> ProviderResult<Vec<Machine>> {
         let (names, up, cpu, memory, memory_total, root_avail, root_size) = futures::try_join!(
             self.query(NAMES),

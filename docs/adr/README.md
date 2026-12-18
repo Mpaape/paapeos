@@ -45,6 +45,7 @@ a new status.
 | [36](0036-files.md) | Files: each person's folders and the shared ones, read only, through a neutral port | 2026-12-17 | Proposed |
 | [37](0037-projects.md) | Projects: progress read from where the work already lives | 2026-12-17 | Proposed |
 | [38](0038-television-client-on-tizen.md) | The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television | 2026-12-17 | Proposed |
+| [39](0039-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
 
 ## Writing a new record
 
