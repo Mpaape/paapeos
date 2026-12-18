@@ -57,6 +57,11 @@ pub trait Prepared: Send {
 /// of it, as at start, without serving it yet; and try one service.
 #[async_trait]
 pub trait Apply: Send + Sync {
+    /// Whether a person has a live operator device that survives the proposed roster.
+    async fn operator_devices(&self, _roster: &Roster) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Reads and checks `merged` as `paaped --check` reads the file, and
     /// builds every adapter, channel and workflow.
     ///
@@ -382,6 +387,7 @@ pub fn keeps_an_operator(
     actor: &Principal,
     before: &toml::Table,
     after: &toml::Table,
+    devices: &[String],
 ) -> Result<(), SettingsError> {
     let after = Roster::from_table(after).map_err(SettingsError::Invalid)?;
     let was_operator = Roster::from_table(before)
@@ -389,13 +395,21 @@ pub fn keeps_an_operator(
         .and_then(|roster| roster.role(&actor.name))
         == Some(Role::Operator);
     let still_operator = after.role(&actor.name) == Some(Role::Operator);
-    if was_operator && !still_operator && !after.operator_besides(Some(&actor.name)) {
+    let can_enter = |except: Option<&str>| {
+        after.provider_operators()
+            || after.people().any(|person| {
+                person.role == Role::Operator
+                    && Some(person.name.as_str()) != except
+                    && (person.token || devices.contains(&person.name))
+            })
+    };
+    if was_operator && !still_operator && !can_enter(Some(&actor.name)) {
         return Err(SettingsError::Refused(Refusal {
             field: "name".into(),
             message: "you are the only operator: make another person an operator first".into(),
         }));
     }
-    if !after.has_operator() {
+    if !can_enter(None) {
         return Err(SettingsError::Refused(Refusal {
             field: "role".into(),
             message: "this would leave no operator: keep at least one person who is an operator"
@@ -568,7 +582,25 @@ impl Settings {
             .iter()
             .any(|change| change.key.starts_with("people."))
         {
-            keeps_an_operator(actor, &before, &after)?;
+            let roster = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+            let devices = self.apply.operator_devices(&roster).await;
+            if let Err(error) = keeps_an_operator(actor, &before, &after, &devices) {
+                let _ = self
+                    .audit
+                    .record(AuditEvent {
+                        id: String::new(),
+                        at: time::rfc3339(time::now_unix()),
+                        actor: actor.name.clone(),
+                        action: CHANGE_ACTION.into(),
+                        target: "people".into(),
+                        outcome: AuditOutcome::Refused(error.to_string()),
+                        operation: None,
+                        via: None,
+                        reason: None,
+                    })
+                    .await;
+                return Err(error);
+            }
         }
         let prepared = self
             .apply
@@ -808,6 +840,25 @@ impl Settings {
                 let known = roster.get(&name).is_some();
                 if new && known {
                     return Err(person_refusal("name", "a person already has this name"));
+                }
+                if new {
+                    let credentials = self
+                        .store
+                        .get(&format!("{}{}", crate::credentials::NAME_PREFIX, name))
+                        .await
+                        .map_err(store_error)?;
+                    let provider_names =
+                        self.store.keys("sso/names/").await.map_err(store_error)?;
+                    if credentials.is_some()
+                        || provider_names
+                            .iter()
+                            .any(|key| key.rsplit('/').next() == Some(name.as_str()))
+                    {
+                        return Err(person_refusal(
+                            "name",
+                            "this name belongs to a credential or provider login",
+                        ));
+                    }
                 }
                 if !new && !known {
                     return Err(SettingsError::NotFound(format!("no person \"{name}\"")));

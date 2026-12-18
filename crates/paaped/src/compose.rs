@@ -184,6 +184,28 @@ fn service_ids(config: &paapeos_core::config::Config) -> Vec<String> {
 
 #[async_trait]
 impl Apply for Applier {
+    async fn operator_devices(&self, roster: &paapeos_core::roster::Roster) -> Vec<String> {
+        use paapeos_app::people::Directory;
+        use paapeos_core::model::{Principal, Role};
+        let auth = &self.0.auth;
+        let current = auth.roster();
+        auth.sessions(&Principal {
+            name: String::new(),
+            role: Role::Operator,
+        })
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|session| {
+            let name = session.principal.name;
+            (session.principal.role == Role::Operator
+                && roster.role(&name) == Some(Role::Operator)
+                && current.generation(&name) == roster.generation(&name))
+            .then_some(name)
+        })
+        .collect()
+    }
+
     async fn prepare(&self, merged: &toml::Table) -> Result<Box<dyn Prepared>, String> {
         let settings = Settings::from_table(merged.clone()).map_err(|error| error.to_string())?;
         let state = self.0.assemble(&settings)?;

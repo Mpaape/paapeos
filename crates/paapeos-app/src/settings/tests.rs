@@ -550,35 +550,19 @@ async fn the_server_is_never_left_without_an_operator() {
         assert!(settings.save(&ops, 0, edit, true).await.is_err());
     }
     assert_eq!(roster(&settings).role("ops"), Some(Role::Operator));
-    // Another operator first: then it may.
+    // A newly declared operator has no way to sign in yet.
     settings
         .save(&ops, 0, add("bea", Role::Operator), false)
         .await
         .unwrap();
-    settings
+    assert!(settings
         .save(&ops, 1, Edit::RemovePerson { name: "ops".into() }, false)
         .await
-        .unwrap();
-    assert!(roster(&settings).get("ops").is_none());
-    // Someone else cannot take the last operator out either.
-    let bea = Principal {
-        name: "bea".into(),
-        role: Role::Operator,
-    };
-    let refused = settings
-        .save(&bea, 2, Edit::RemovePerson { name: "bea".into() }, false)
-        .await;
-    assert!(
-        matches!(refused, Err(SettingsError::Refused(_))),
-        "{refused:?}"
-    );
-    // Nor can going back to a version from before bea was an operator,
-    // once ops is gone: version 0 has ops, so it may; a roster with no
-    // operator at all never is.
-    settings
-        .save(&bea, 2, set_role("bea", Role::Member), false)
+        .is_err());
+    assert!(settings
+        .save(&ops, 1, set_role("ops", Role::Member), false)
         .await
-        .expect_err("the last operator stays one");
+        .is_err());
 }
 
 #[tokio::test]
@@ -669,4 +653,17 @@ async fn a_person_is_linked_to_an_account_and_unlinked() {
         .await
         .unwrap();
     assert!(service_in(&settings.merged(), "mail").is_none());
+}
+
+#[tokio::test]
+async fn a_person_cannot_take_a_reserved_name() {
+    let (settings, store) = house();
+    for key in ["credential-names/hermes", "sso/names/provider/alex"] {
+        store.put(key, b"reserved".to_vec()).await.unwrap();
+        let name = key.rsplit('/').next().unwrap();
+        assert!(settings
+            .save(&operator(), 0, add(name, Role::Member), false)
+            .await
+            .is_err());
+    }
 }

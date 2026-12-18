@@ -1501,6 +1501,12 @@ impl Auth {
             Some(sessions) => sessions
                 .list(viewer, time::now_unix())
                 .await
+                .map(|records| {
+                    records
+                        .into_iter()
+                        .filter(|record| self.still_valid(record, time::now_unix()).is_ok())
+                        .collect()
+                })
                 .map_err(|error| error.to_string()),
             None => Ok(Vec::new()),
         }

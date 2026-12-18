@@ -302,7 +302,14 @@ pub fn target_path(target: &Target) -> Option<String> {
                 .then(|| part.slug())?;
             match item {
                 None => Some(format!("/settings/{slug}")),
-                Some(item) => settings_item(item).then(|| format!("/settings/{slug}/{item}")),
+                Some(item) => {
+                    let valid = if *part == paapeos_core::settings::SettingsPart::People {
+                        paapeos_core::credentials::valid_name(item)
+                    } else {
+                        settings_item(item)
+                    };
+                    valid.then(|| format!("/settings/{slug}/{item}"))
+                }
             }
         }
         _ => None,

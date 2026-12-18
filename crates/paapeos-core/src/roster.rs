@@ -81,11 +81,12 @@ pub const DISPLAY_MAX: usize = 64;
 /// assert!(valid_display("Ana Souza"));
 /// assert!(!valid_display(""));
 /// assert!(!valid_display("a\nb"));
+/// assert!(!valid_display("a\u{202e}b"));
 /// ```
 #[must_use]
 pub fn valid_display(text: &str) -> bool {
     let count = text.trim().chars().count();
-    (1..=DISPLAY_MAX).contains(&count) && !text.chars().any(char::is_control)
+    (1..=DISPLAY_MAX).contains(&count) && !text.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}'))
 }
 
 /// `[people.<name>]`: a person the file or Settings declares.
