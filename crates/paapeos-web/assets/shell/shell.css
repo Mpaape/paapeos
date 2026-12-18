@@ -333,7 +333,14 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .lg{display:flex;align-items:center;gap:11px;min-height:44px;padding:0 8px;margin:0 -8px;border-radius:calc(12px*var(--r,1));font-weight:600}.lg .ic{--s:30px;border-radius:calc(8px*var(--r,1))}
 #os.desktop .lg:hover{background:var(--hover)}
 #os.mobile .set{flex-direction:column}
-#os.mobile .side{width:auto;padding:0}
+/* On a phone the parts of Settings and the filters of Services are a row
+   of chips above what they show, not a list that fills the first screen. */
+#os.mobile .side{width:auto;padding:2px 2px 8px;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding-left:20px;padding-right:20px}
+#os.mobile .side::-webkit-scrollbar{display:none}
+#os.mobile .side .sdh{display:none}
+#os.mobile .side .sb{flex:none;width:auto;min-height:44px;padding:0 14px 0 8px;border-radius:999px;background:var(--fill);gap:8px;white-space:nowrap}
+#os.mobile .side .sb[aria-current="true"]{background:var(--sel)}
+#os.mobile .side .sb .ic,#os.mobile .side .sbi{--s:26px;width:26px;height:26px}
 #os.mobile .pane{padding:12px 0}
 #os.mobile .sfi{display:none}
 .sheet .fit .ic{--s:64px}
