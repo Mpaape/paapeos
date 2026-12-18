@@ -265,7 +265,7 @@ fn main_webview(
     let builder = WebViewBuilder::new_with_web_context(context)
         .with_id(SHELL_WEBVIEW)
         .with_asynchronous_custom_protocol(SCHEME.into(), move |webview, request, responder| {
-            let incoming = incoming(request);
+            let incoming = Incoming::from_http(request);
             // Only the shell's own web view, and only from the local
             // origin: anything else would act with the device's credential.
             if admit(webview, &incoming.headers, &local_origin()).is_err() {
@@ -366,30 +366,6 @@ fn build(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
 )))]
 fn build(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
     builder.build(window)
-}
-
-fn incoming(request: http::Request<Vec<u8>>) -> Incoming {
-    let path = request
-        .uri()
-        .path_and_query()
-        .map_or("/", http::uri::PathAndQuery::as_str)
-        .to_string();
-    let headers = request
-        .headers()
-        .iter()
-        .filter_map(|(name, value)| {
-            value
-                .to_str()
-                .ok()
-                .map(|value| (name.as_str().to_string(), value.to_string()))
-        })
-        .collect();
-    Incoming {
-        method: request.method().as_str().to_string(),
-        path,
-        headers,
-        body: request.into_body(),
-    }
 }
 
 fn respond(answer: &Answer) -> http::Response<Vec<u8>> {

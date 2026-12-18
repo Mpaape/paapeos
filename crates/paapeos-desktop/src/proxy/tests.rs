@@ -152,3 +152,26 @@ fn a_request_from_another_origin_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_web_view_request_keeps_its_method_path_headers_and_body() {
+    let request = http::Request::builder()
+        .method("PUT")
+        .uri("paapeos://localhost/api/v1/shell/prefs?x=1")
+        .header("Content-Type", "application/json")
+        .header("Origin", "paapeos://localhost")
+        .body(br#"{"theme":"dark"}"#.to_vec())
+        .unwrap();
+    let incoming = Incoming::from_http(request);
+    assert_eq!(incoming.method, "PUT");
+    assert_eq!(incoming.path, "/api/v1/shell/prefs?x=1");
+    assert_eq!(incoming.body, br#"{"theme":"dark"}"#.to_vec());
+    assert!(incoming
+        .headers
+        .contains(&("content-type".to_string(), "application/json".to_string())));
+    let windows = http::Request::builder()
+        .uri("http://paapeos.localhost/shell")
+        .body(Vec::new())
+        .unwrap();
+    assert_eq!(Incoming::from_http(windows).path, "/shell");
+}

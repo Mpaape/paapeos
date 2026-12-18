@@ -200,6 +200,35 @@ pub struct Incoming {
     pub body: Vec<u8>,
 }
 
+impl Incoming {
+    /// The request a web view handed the program: its method, the path and
+    /// query of its address, its headers, and its body.
+    #[must_use]
+    pub fn from_http(request: http::Request<Vec<u8>>) -> Incoming {
+        let path = request
+            .uri()
+            .path_and_query()
+            .map_or("/", http::uri::PathAndQuery::as_str)
+            .to_string();
+        let headers = request
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.as_str().to_string(), value.to_string()))
+            })
+            .collect();
+        Incoming {
+            method: request.method().as_str().to_string(),
+            path,
+            headers,
+            body: request.into_body(),
+        }
+    }
+}
+
 /// The answer to give the page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
