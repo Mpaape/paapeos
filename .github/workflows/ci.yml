@@ -67,7 +67,20 @@ jobs:
         run: cargo build --locked -p paaped --examples
       - name: Test
         if: success() || failure()
-        run: cargo test --workspace --all-targets --locked
+        # The runner's Chrome walks the visual shell at a desktop's and a
+        # phone's size (crates/paaped/tests/shell_browser.rs); a console
+        # error or a request that fails fails it. Its screenshots are kept.
+        run: |
+          export PAAPEOS_SHELL_CHROMIUM="$(command -v google-chrome)"
+          export PAAPEOS_SHELL_SHOTS="$PWD/shell-screenshots"
+          test -n "$PAAPEOS_SHELL_CHROMIUM" || { echo "::error::no Chrome on the runner"; exit 1; }
+          cargo test --workspace --all-targets --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: shell-screenshots
+          path: shell-screenshots
+          if-no-files-found: ignore
       - name: Doc-tests
         if: success() || failure()
         run: cargo test --workspace --doc --locked
