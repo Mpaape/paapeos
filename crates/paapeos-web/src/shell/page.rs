@@ -191,6 +191,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Markup {
         ("show_more", "shell.show_more"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),
+        ("copy", "shell.copy"),
+        ("copied", "shell.copied"),
         ("minimize", "shell.minimize"),
         ("back", "shell.back"),
         ("open", "shell.open"),
@@ -689,7 +691,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                             span { (tx.t("shell.color")) }
                             div class="sws" role="group" aria-label=(tx.t("shell.color")) {
                                 @for (id, colour) in theme::accents() {
-                                    button class={ "swt sw-" (id) } data-accent=(colour.to_string()) aria-pressed="false" aria-label=(id) { i {} }
+                                    button class={ "swt sw-" (id) } data-accent=(colour.to_string()) aria-pressed="false" aria-label=(tx.t(&format!("shell.accent.{id}"))) { i {} }
                                 }
                                 label class="swt outra" title=(tx.t("shell.other_color")) {
                                     input type="color" data-accent-pick aria-label=(tx.t("shell.other_color"));
@@ -730,7 +732,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Markup {
                     section data-pane="about" hidden {
                         h2 class="h1" { (tx.t("shell.about")) }
                         dl class="facts" { div { dt { (tx.t("shell.version")) } dd { (input.version) } } }
-                        p class="note" { "Logos: dashboard-icons by homarr-labs, Apache License 2.0." }
+                        p class="note" { (tx.t("shell.logos")) }
                         a class="lnk" href="/" { (tx.t("shell.classic")) }
                     }
                     section data-pane="themes" hidden {

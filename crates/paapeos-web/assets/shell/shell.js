@@ -642,7 +642,7 @@
       case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
       case 'notice': {
         const copy = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
-        if (copy) { copy.setAttribute('aria-label', 'Copy'); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast('✓'))); }
+        if (copy) { copy.setAttribute('aria-label', T.copy); copy.setAttribute('title', T.copy); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast(T.copied), () => S.toast(T.failed))); }
         return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copy) : null);
       }
       case 'form': return form(b, ctx);
