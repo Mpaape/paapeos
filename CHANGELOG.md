@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The visual shell, checked screen by screen** at a desktop's and a phone's size, in light and dark ([issue 73](https://github.com/Mpaape/paapeos/issues/73), [the list of defects](docs/design/audit/shell-2026-12.md)):
+  - A window no longer opens with a hard box drawn around its first sentence.
+  - On a phone an app shows its back button from its first view; before, only the system's back gesture left it.
+  - With many groups the dock's icons shrink to stay in sight instead of being cut at both edges.
+  - Appearance shows every theme; the row no longer hides the last ones.
+  - A wide table on a phone shows, by a shade at its edge, that it scrolls.
+  - The shell asks only for what the person may read. Without a notification centre (open mode, a member, events off) the bell is not drawn and nothing asks for notifications; a member's shell no longer asks for the lab's health and events, which answered 403 and then made the bar say "No data since"; the server's settings are listed only to a viewer or an operator who signed in.
+  - Settings > About has Sign out, which a phone could not reach before.
+  - On a phone the parts of Settings and the filters of Services are a row of chips, so the screen opens on what they show.
+  - The Studio (icon `palette`) and the parts of Settings have glyphs of their own, and each action in search its own icon instead of the paapeOS mark.
+  - The copy button, the logos' credit and the names of the accent colours are translated.
+
+### Added
+
+- A browser test of the shell in CI (`crates/paaped/tests/shell_browser.rs`): Chrome walks the home screen, a group, a module's window, search, Settings and edit mode at a desktop's and a phone's size, in light and dark, and fails on a console error or a request that fails; its screenshots are kept with the run. It reads every module through the real adapters from `shell_lab`, an example of `paaped` that answers as the products do from the adapters' fixtures (`cargo run -p paaped --example shell_lab -- <dir>`), which anyone can start to look at the shell full.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added
