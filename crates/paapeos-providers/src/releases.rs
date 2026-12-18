@@ -50,6 +50,21 @@ impl SignedReleases {
     ///
     /// A sentence when the HTTP client cannot be built.
     pub fn new(source: Option<&str>, repository: Option<&str>) -> Result<SignedReleases, String> {
+        SignedReleases::trusting(source, repository, &[])
+    }
+
+    /// As [`new`](Self::new), also trusting the certificate authorities in
+    /// `extra_cas` (PEM files, `[http] extra_ca_files`): a mirror behind an
+    /// internal authority.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when a file cannot be read or the client cannot be built.
+    pub fn trusting(
+        source: Option<&str>,
+        repository: Option<&str>,
+        extra_cas: &[std::path::PathBuf],
+    ) -> Result<SignedReleases, String> {
         let repository = repository.unwrap_or(own_repository()).to_string();
         let source = source.map_or_else(
             || format!("https://github.com/{repository}/releases/download"),
@@ -58,11 +73,13 @@ impl SignedReleases {
         // Release files are often served from another host (a CDN) after
         // a redirect; nothing secret is sent, and an https source never
         // follows to http.
-        let http = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::limited(10))
             .https_only(source.starts_with("https://"))
-            .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
+        let http = crate::http::trust_extra_cas(builder, extra_cas)
+            .map_err(|error| error.to_string())?
             .build()
             .map_err(|error| format!("cannot build the HTTP client: {error}"))?;
         Ok(SignedReleases {

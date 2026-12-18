@@ -248,6 +248,83 @@ jobs:
           root "$bin/paaped" uninstall --purge
           if root test -e "$file"; then echo "::error::--purge left $config"; exit 1; fi
           if root test -e "$dir"; then echo "::error::--purge left $data"; exit 1; fi
+      - name: Join with the one line of the enrolment page, then remove it with the uninstall line
+        # ADR 43, for real: the server built here serves /install and
+        # /install.ps1 for the newest release, whose signature it checks; the
+        # line checks the script, the script checks the agent's archive and
+        # installs it as a service; the machine must come online, and the
+        # uninstall line must leave nothing behind.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bin=target/$BUILD_DIR
+          url=http://127.0.0.1:8090
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -z "$release" ]; then echo "::notice::no release of $GITHUB_REPOSITORY yet: nothing to install"; exit 0; fi
+          "$bin/paaped" token new --name ci --role operator > token.txt
+          operator=$(sed -n 3p token.txt | tr -d ' ')
+          { printf '[server]\nlisten = "127.0.0.1:8090"\n\n[auth]\nmode = "token"\n\n'
+            sed -n '/^\[\[auth.tokens\]\]/,$p' token.txt
+            printf '\n[pool]\nenabled = true\n\n[pool.install]\nrepository = "%s"\nversion = "%s"\n' "$GITHUB_REPOSITORY" "${release#v}"; } > install.toml
+          "$bin/paaped" --config install.toml > paaped.log 2>&1 &
+          server=$!
+          trap 'kill $server 2>/dev/null || true; echo "::group::server log"; cat paaped.log; echo "::endgroup::"' EXIT
+          for _ in $(seq 60); do curl -sf "$url/healthz" >/dev/null && break; sleep 1; done
+          enrol() { "$bin/paapeos" --url "$url" --token "$operator" pool enroll --note ci | grep -o 'paapeos_enrol_[A-Za-z0-9_-]*' | head -n1; }
+          online() {
+            for _ in $(seq 90); do
+              "$bin/paapeos" --url "$url" --token "$operator" pool machines | grep -q Online && return 0
+              sleep 1
+            done
+            "$bin/paapeos" --url "$url" --token "$operator" pool machines
+            return 1
+          }
+          token=$(enrol)
+          # The sums the enrolment page writes into its lines: those of the
+          # scripts this server serves (a test of the server checks that).
+          case "$RUNNER_OS" in
+            Linux|macOS)
+              sum=$(curl -fsS "$url/install" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+              check='sha256sum -c'; [ "$RUNNER_OS" = macOS ] && check='shasum -a 256 -c'
+              # As the runner's user, as a person would: the script asks sudo.
+              line="f=\$(mktemp) && curl -fsSL -o \"\$f\" '$url/install' && echo '$sum  '\"\$f\" | $check && PAAPEOS_ENROLMENT_TOKEN='$token' sh \"\$f\" --url '$url' --label zone=ci; rm -f \"\$f\""
+              uninstall="f=\$(mktemp) && curl -fsSL -o \"\$f\" '$url/install' && echo '$sum  '\"\$f\" | $check && sh \"\$f\" --uninstall; rm -f \"\$f\""
+              sh -c "$line"
+              online
+              sh -c "$uninstall"
+              if [ "$RUNNER_OS" = Linux ]; then
+                if id paapeos-agent 2>/dev/null; then echo "::error::the account paapeos-agent is left"; exit 1; fi
+              elif dscl . -read /Users/_paapeos-agent >/dev/null 2>&1; then
+                echo "::error::the account _paapeos-agent is left"; exit 1
+              fi
+              for path in /usr/local/bin/paapeos-agent /var/lib/paapeos-agent /etc/systemd/system/paapeos-agent.service \
+                          /Library/LaunchDaemons/paapeos-agent.plist "/Library/Application Support/paapeos-agent"; do
+                if sudo test -e "$path"; then echo "::error::the uninstall line left $path"; exit 1; fi
+              done
+              ;;
+            Windows)
+              sum=$(curl -fsS "$url/install.ps1" | sha256sum | cut -d' ' -f1)
+              # The line exactly as the page writes it, in Windows PowerShell.
+              cat > line.ps1 <<'PS'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $f = Join-Path $env:TEMP ('paapeos-install-' + [guid]::NewGuid() + '.ps1'); Invoke-WebRequest -UseBasicParsing -Uri 'URL/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne 'SUM') { Remove-Item $f; throw 'paapeos-install: the script does not match its checksum' }; $env:PAAPEOS_ENROLMENT_TOKEN = 'TOKEN'; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Url 'URL'; Remove-Item Env:\PAAPEOS_ENROLMENT_TOKEN; Remove-Item $f
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          PS
+              cat > uninstall.ps1 <<'PS'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $f = Join-Path $env:TEMP ('paapeos-install-' + [guid]::NewGuid() + '.ps1'); Invoke-WebRequest -UseBasicParsing -Uri 'URL/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne 'SUM') { Remove-Item $f; throw 'paapeos-install: the script does not match its checksum' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Uninstall; Remove-Item $f
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          PS
+              sed -i "s|URL|$url|g; s|SUM|$sum|g; s|TOKEN|$token|g" line.ps1 uninstall.ps1
+              powershell -NoProfile -ExecutionPolicy Bypass -File line.ps1
+              online
+              powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
+              if sc.exe query paapeos-agent; then echo "::error::the service paapeos-agent is left"; exit 1; fi
+              for path in "/c/Program Files/paapeOS/paapeos-agent.exe" "/c/ProgramData/paapeos-agent"; do
+                if [ -e "$path" ]; then echo "::error::the uninstall line left $path"; exit 1; fi
+              done
+              ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paapeos-${{ matrix.os }}

@@ -212,6 +212,22 @@ more than `heartbeat_seconds`; `offline_after_seconds` more than
 | `aging_seconds` | `600` | How long a waiting task waits before it climbs one priority class. |
 | `hold_after_seconds` | `900` | How long a task that fits nowhere waits before a machine is held for it. |
 
+### `[pool.install]`
+
+The one-line installers ([ADR 43](../adr/0043-installers.md),
+[reference](install.md)): `/install` and `/install.ps1`, and the line for
+each system on the enrolment page. The first time a script is asked for,
+the server reads `<releases>/v<version>/SHA256SUMS` and its Sigstore
+bundle, and checks that the release workflow of `repository` signed it;
+without that, no script is served and the page says why.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `true` | Whether the scripts are served and the enrolment page shows the lines (with `[pool] enabled`). |
+| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. `http://` is allowed for a mirror; the signature is checked either way. |
+| `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
+| `version` | string | this server's | The version of the agent the scripts install. |
+
 ### `[pool.profiles.<name>]`
 
 Every task names a profile and gets only what it allows. A profile without

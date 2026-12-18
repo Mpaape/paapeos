@@ -3,9 +3,9 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, mcp,
-    messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
-    study, system, topology, updates, workloads,
+    actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, install,
+    mcp, messages, network, pages, personal, pool, projects, security, session, settings_pages,
+    sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -2105,6 +2105,20 @@ fn core_catalog() -> Vec<Route> {
             System,
             "Service worker: keeps the offline page and the interface's files, never data",
             || get(system::service_worker),
+        ),
+        route(
+            "GET",
+            "/install",
+            System,
+            "The install script for Linux and macOS, filled in from a release whose signature this server checked (ADR 43)",
+            || get(install::unix),
+        ),
+        route(
+            "GET",
+            "/install.ps1",
+            System,
+            "The install script for Windows PowerShell, filled in from a release whose signature this server checked (ADR 43)",
+            || get(install::windows),
         ),
         route(
             "GET",

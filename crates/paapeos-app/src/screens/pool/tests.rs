@@ -758,7 +758,7 @@ fn a_new_token_is_shown_once_with_the_command_that_joins_a_machine() {
         expires_at: "2026-12-15T10:00:00Z".into(),
     };
     let screen = with(Lang::En, Some(&operator()), |tx| {
-        enrolment(tx, &created, Some("https://paapeos.example.org"))
+        enrolment(tx, &created, Some("https://paapeos.example.org"), None)
     });
     let [Block::Notice {
         tone: Tone::Good,
@@ -771,13 +771,13 @@ fn a_new_token_is_shown_once_with_the_command_that_joins_a_machine() {
     };
     assert_eq!(
         code,
-        "paapeos-agent join --url https://paapeos.example.org --token pe_0123456789"
+        "PAAPEOS_ENROLMENT_TOKEN=pe_0123456789 paapeos-agent join --url https://paapeos.example.org"
     );
     assert!(detail.contains("2026-12-15 10:00 UTC"));
     assert!(detail.contains("paapeos-agent run"));
 
     let screen = with(Lang::En, Some(&operator()), |tx| {
-        enrolment(tx, &created, None)
+        enrolment(tx, &created, None, None)
     });
     let [Block::Notice {
         code: Some(code),
@@ -787,8 +787,72 @@ fn a_new_token_is_shown_once_with_the_command_that_joins_a_machine() {
     else {
         panic!("one notice");
     };
-    assert!(code.contains(&format!("--url {SERVER_PLACEHOLDER} ")));
+    assert!(code.ends_with(&format!("--url {SERVER_PLACEHOLDER}")));
     assert!(detail.contains(SERVER_PLACEHOLDER));
+}
+
+#[test]
+fn a_new_token_comes_with_the_install_line_of_each_system() {
+    use crate::pool::install::Scripts;
+    use paapeos_core::pool::{CheckedRelease, FileSum};
+    let created = EnrolmentCreated {
+        token: "pe_0123456789".into(),
+        expires_at: "2026-12-15T10:00:00Z".into(),
+    };
+    let scripts = Scripts::new(CheckedRelease {
+        version: "1.2.3".into(),
+        source: "https://mirror.example.org".into(),
+        signer: "https://example.org/workflow".into(),
+        sums: vec![FileSum {
+            name: "paapeos-agent-1.2.3-x86_64-pc-windows-msvc.zip".into(),
+            sha256: "c".repeat(64),
+        }],
+    });
+    let screen = with(Lang::Pt, Some(&operator()), |tx| {
+        enrolment(
+            tx,
+            &created,
+            Some("https://paapeos.example.org"),
+            Some(Ok(&scripts)),
+        )
+    });
+    let codes: Vec<&str> = screen
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Notice {
+                code: Some(code), ..
+            } => Some(code.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(codes.len(), 4, "the join, then Linux, macOS and Windows");
+    assert!(codes[1].contains("sha256sum -c") && codes[1].contains(&scripts.unix.sha256));
+    assert!(codes[2].contains("shasum -a 256 -c"));
+    assert!(codes[3].contains(&scripts.windows.sha256));
+    for code in &codes[1..] {
+        assert!(code.contains("https://paapeos.example.org/install"));
+        assert!(code.contains("PAAPEOS_ENROLMENT_TOKEN"));
+    }
+
+    let screen = with(Lang::En, Some(&operator()), |tx| {
+        enrolment(
+            tx,
+            &created,
+            None,
+            Some(Err("the release answered 404".into())),
+        )
+    });
+    let [_, Block::Notice {
+        tone: Tone::Failed,
+        detail: Some(detail),
+        code: None,
+        ..
+    }] = &screen.blocks[..]
+    else {
+        panic!("the join, then why there is no line");
+    };
+    assert_eq!(detail, "the release answered 404");
 }
 
 // ------------------------------------------------------------------ words

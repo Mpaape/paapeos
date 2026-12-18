@@ -9,6 +9,7 @@
 //! audits, when they are sent.
 
 use super::{duration, Texts};
+use crate::pool::install::{line, Action, Scripts, System};
 use crate::pool::{Pool, PoolError, LOGS_PAGE_MAX, TASKS_PAGE_MAX};
 use paapeos_core::api::pool::{
     EnrolmentCreated, MachineList, MachineView, PoolRefusalKind, TaskDetail, TaskList, TaskLogChunk,
@@ -1576,13 +1577,24 @@ pub fn enrolment_form(tx: &Texts, default_ttl: u64, state: &FormState) -> Screen
     tx.screen(Module::Pool, vec![block])
 }
 
-/// The token just created, and the one-line command that joins a machine
-/// with it. `server` is the address machines reach this server at, when the
-/// front end knows it; otherwise the command says where to put it.
+/// The token just created: the line that installs the agent as a service
+/// on each system (ADR 43), when the installers are on, and the command
+/// that joins a machine by hand. `server` is the address machines reach
+/// this server at, when the front end knows it; otherwise the lines say
+/// where to put it. `install` is the installers' scripts, or why there are
+/// none; `None` when they are off.
 #[must_use]
-pub fn enrolment(tx: &Texts, created: &EnrolmentCreated, server: Option<&str>) -> Screen {
+pub fn enrolment(
+    tx: &Texts,
+    created: &EnrolmentCreated,
+    server: Option<&str>,
+    install: Option<Result<&Scripts, String>>,
+) -> Screen {
     let url = server.unwrap_or(SERVER_PLACEHOLDER);
-    let command = format!("paapeos-agent join --url {url} --token {}", created.token);
+    let command = format!(
+        "PAAPEOS_ENROLMENT_TOKEN={} paapeos-agent join --url {url}",
+        created.token
+    );
     let mut detail = tx.fill(
         "pool.enrolled_detail",
         &[("when", &format::timestamp(&created.expires_at))],
@@ -1593,14 +1605,46 @@ pub fn enrolment(tx: &Texts, created: &EnrolmentCreated, server: Option<&str>) -
     } else {
         "pool.enrolled_no_url"
     }));
-    let block = Block::Notice {
+    let mut blocks = vec![Block::Notice {
         title: tx.t("pool.enrolled"),
         tone: Tone::Good,
         text: tx.t("pool.enrolled_text"),
         detail: Some(detail),
         code: Some(command),
-    };
-    tx.screen(Module::Pool, vec![block])
+    }];
+    match install {
+        None => {}
+        Some(Ok(scripts)) => {
+            let token = Action::Install {
+                token: &created.token,
+            };
+            for system in System::ALL {
+                let (title, text) = match system {
+                    System::Linux => ("pool.install_linux", "pool.install_text"),
+                    System::MacOs => ("pool.install_macos", "pool.install_text"),
+                    System::Windows => ("pool.install_windows", "pool.install_text_windows"),
+                };
+                blocks.push(Block::Notice {
+                    title: tx.t(title),
+                    tone: Tone::Good,
+                    text: tx.t(text),
+                    detail: Some(tx.fill(
+                        "pool.install_detail",
+                        &[("version", scripts.release.version.as_str())],
+                    )),
+                    code: Some(line(system, url, scripts, token)),
+                });
+            }
+        }
+        Some(Err(why)) => blocks.push(Block::Notice {
+            title: tx.t("pool.install_failed"),
+            tone: Tone::Failed,
+            text: tx.t("pool.install_failed_text"),
+            detail: Some(why),
+            code: None,
+        }),
+    }
+    tx.screen(Module::Pool, blocks)
 }
 
 #[cfg(test)]
