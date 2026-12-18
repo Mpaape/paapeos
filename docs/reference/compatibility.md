@@ -52,7 +52,7 @@ route catalog carries the deprecation, `/api/v1/routes` lists it
 | Header | Value |
 |---|---|
 | `Deprecation` | `true` |
-| `Paapeos-Deprecated-Since` | the version that deprecated it, such as `0.11.0` |
+| `Paapeos-Deprecated-Since` | the version that deprecated it, such as `0.12.0` |
 | `Paapeos-Removed-In` | the first version without it, at least two minor versions later |
 | `Link` | `</api/v1/docs/compatibility>; rel="deprecation"` |
 
@@ -66,7 +66,7 @@ minor versions.
 ```json
 {
   "name": "paapeos",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "api": 1,
   "min_client": "0.10.0",
   "features": ["apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
