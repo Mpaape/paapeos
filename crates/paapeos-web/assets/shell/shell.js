@@ -45,6 +45,20 @@
   /* ---------- form factor, clock, tooltips ---------- */
   function fit() { os.classList.toggle('mobile', mqPhone.matches); os.classList.toggle('desktop', !mqPhone.matches); drawDots(); }
   mqPhone.addEventListener('change', fit);
+  /* the dock keeps every icon in sight: with many groups the icons shrink
+     (down to a size still easy to hit) instead of running off the screen */
+  function fitDock() {
+    const dock = $('#dock');
+    if (!dock) return;
+    if (phone()) { dock.style.removeProperty('--dk'); return; }
+    const items = $$('.di', dock).filter(d => getComputedStyle(d).display !== 'none');
+    const seps = $$('.dsep', dock).filter(d => getComputedStyle(d).display !== 'none').length;
+    const room = os.clientWidth - 20 - 20 - seps * 14;
+    const want = items.length * 66 - 6;
+    dock.style.setProperty('--dk', String(Math.max(0.6, Math.min(1, room / Math.max(want, 1)))));
+  }
+  new ResizeObserver(fitDock).observe(os);
+  new MutationObserver(fitDock).observe($('#dock'), { childList: true });
   const clock = $('#clock');
   const fmt = d => d.toLocaleTimeString(DATA.lang, { hour: '2-digit', minute: '2-digit' });
   function tick() { const d = new Date(); clock.textContent = fmt(d); clock.dateTime = d.toISOString(); }
