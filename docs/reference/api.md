@@ -39,7 +39,7 @@ catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
-`GET /sections/{id}`, `GET /api/v1/whoami`, `GET /api/v1/sessions`,
+`GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `GET /api/v1/sessions`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
@@ -126,6 +126,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
+| `GET` | `/device/enrol` | page | public | Redeem a single-use invitation for a remembered browser session |
 | `GET` | `/device` | page | act | Approve a device (code): shows what asks to sign in; changes nothing |
 | `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
@@ -143,6 +144,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
+| `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token |
+| `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
+| `POST` | `/api/v1/device/approve` | api | act | Approve a short code with a personal API token |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
 | `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in; never a secret |
@@ -860,6 +864,22 @@ The sessions the caller may see: every one for an operator; for a viewer, those 
 ### `DELETE /api/v1/sessions/{id}`
 
 Revokes one session the caller may see, and the sessions it approved: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
+
+### `POST /api/v1/device/invite` and `POST /api/v1/device/enrol`
+
+A personal operator token and persistent sessions are required to issue
+a link. Send JSON `{"name":"Pocket","role":"viewer"}` to the first route.
+The returned `url` is secret and valid once for `expires_in` seconds.
+Opening it with `GET /device/enrol` sets a remembered browser cookie and
+redirects to `/`. A native client can instead exchange the ticket via
+the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
+Spent, unknown and expired tickets return 410.
+
+### `POST /api/v1/device/approve`
+
+Send a personal bearer token and JSON `{"code":"BCDF-GHJK","role":"viewer"}`.
+A successful response is `{"approved":true}`. See [client sign-in](../how-to/build-a-client-app.md#3-sign-in-without-typing-a-token)
+for options. A missing, expired or already decided code returns 404.
 
 ### `POST /api/v1/device/code`
 

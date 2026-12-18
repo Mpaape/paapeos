@@ -30,6 +30,7 @@ paapeos-core.workspace = true
 paapeos-app-sdk.workspace = true
 # The reference pages, for `paapeos docs` without a server.
 paapeos-docs.workspace = true
+qrcodegen = "1.8"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 ratatui-bubbletea-theme = "0.2"
 reqwest.workspace = true

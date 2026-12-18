@@ -188,7 +188,36 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         } => agents(&client, command, &mut ctx).await,
         Command::History { service, limit } => history(&client, service, *limit, &mut ctx).await,
         Command::Whoami => whoami(&client, settings, &mut ctx).await,
-        Command::Sessions { action } => match action {
+        Command::Sessions { action } => match action.as_ref().unwrap_or(&SessionsAction::List) {
+            SessionsAction::Invite { role, name } => {
+                let invitation = client.invite_device(name, *role).await?;
+                if ctx.json {
+                    ctx.json_value(&json!(invitation))
+                } else {
+                    let heading = ctx.texts.fill(
+                        "cli.devices.invited",
+                        &[("seconds", &invitation.expires_in.to_string())],
+                    );
+                    let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
+                    ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
+                }
+            }
+            SessionsAction::Approve {
+                code,
+                role,
+                remember,
+                name,
+            } => {
+                let reply = client
+                    .approve_device(code, *role, *remember, name.as_deref())
+                    .await?;
+                if ctx.json {
+                    ctx.json_value(&reply)
+                } else {
+                    let text = ctx.t("cli.devices.approved");
+                    ctx.lines(&[Line::of(text, Role::Good)])
+                }
+            }
             SessionsAction::List => sessions(&client, &mut ctx).await,
             SessionsAction::Revoke { id } => revoke_session(&client, id, &mut ctx).await,
         },
@@ -1186,7 +1215,34 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     }
 }
 
-/// `paapeos sessions list`.
+/// Each character encodes two rows of modules, with a four-module
+/// quiet zone. Keep the background light on a dark terminal.
+fn invitation_qr(link: &str, color: bool) -> Result<String, CliError> {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    let code = QrCode::encode_text(link, QrCodeEcc::Medium)
+        .map_err(|_| CliError::NotDone("invitation too long for a QR code".into()))?;
+    let mut rows = String::new();
+    for y in (-4..code.size() + 4).step_by(2) {
+        if color {
+            rows.push_str("\x1b[97;40m");
+        }
+        for x in -4..code.size() + 4 {
+            rows.push(match (code.get_module(x, y), code.get_module(x, y + 1)) {
+                (true, true) => ' ',
+                (false, false) => '█',
+                (false, true) => '▀',
+                (true, false) => '▄',
+            });
+        }
+        if color {
+            rows.push_str("\x1b[0m");
+        }
+        rows.push('\n');
+    }
+    Ok(rows)
+}
+
+/// `paapeos devices list`.
 async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     if ctx.json {
         let value = client.get_json("api/v1/sessions").await?;
@@ -1361,7 +1417,7 @@ async fn agents(
     }
 }
 
-/// `paapeos sessions revoke <id>`.
+/// `paapeos devices revoke <id>`.
 async fn revoke_session(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     let event = client.revoke_session(id).await?;
     if ctx.json {
