@@ -191,6 +191,21 @@ struct Inner<H> {
     behind: Mutex<std::collections::HashSet<String>>,
 }
 
+/// Marks a repository as no longer read behind, when dropped.
+struct Behind<'a> {
+    set: &'a Mutex<std::collections::HashSet<String>>,
+    repository: &'a str,
+}
+
+impl Drop for Behind<'_> {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(self.repository);
+    }
+}
+
 /// A code host's projects, read through `H` and kept between readings.
 pub(crate) struct Projects<H> {
     inner: Arc<Inner<H>>,
@@ -428,12 +443,14 @@ impl<H: Host> ProjectSource for Projects<H> {
                 .insert(repository.clone());
             if started {
                 tokio::spawn(async move {
+                    // Taken out of the set however the task ends, a panic
+                    // included: otherwise the repository would never be
+                    // read again.
+                    let _done = Behind {
+                        set: &reading.behind,
+                        repository: &repository,
+                    };
                     let _ = reading.refresh(&repository).await;
-                    reading
-                        .behind
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&repository);
                 });
             }
             return Ok(last);

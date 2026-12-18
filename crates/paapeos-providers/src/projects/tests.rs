@@ -346,6 +346,65 @@ async fn an_answer_that_did_not_change_is_not_sent_again() {
     );
 }
 
+/// A host whose second reading panics.
+struct PanicsOnce(std::sync::atomic::AtomicUsize);
+
+#[async_trait]
+impl Host for PanicsOnce {
+    fn provider(&self) -> &'static str {
+        "test host"
+    }
+    fn auth(&self, token: String) -> Auth {
+        Auth::Bearer(token)
+    }
+    fn fresh(&self, _: bool, _: usize) -> Duration {
+        Duration::ZERO
+    }
+    fn retry(&self, _: bool) -> Duration {
+        Duration::ZERO
+    }
+    async fn read(
+        &self,
+        _: &Fetch,
+        _: &Auth,
+        repository: &str,
+        _: &str,
+    ) -> ProviderResult<ProjectRead> {
+        let reading = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(reading != 2, "the second reading goes wrong");
+        Ok(ProjectRead {
+            repository: repository.to_string(),
+            read_at: reading as u64,
+            ..ProjectRead::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_reading_behind_that_goes_wrong_does_not_stop_the_next_ones() {
+    let source = Projects::new(
+        PanicsOnce(std::sync::atomic::AtomicUsize::new(0)),
+        Fetch::new(reqwest::Client::new(), "test host", Vec::new()),
+        "Test".into(),
+        chosen("a/b"),
+        None,
+    );
+    let readings = || source.host().0.load(Ordering::SeqCst);
+    source.project("a/b").await.unwrap();
+    // Due: served, and read again behind; that reading panics.
+    source.project("a/b").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), source.idle())
+        .await
+        .expect("the repository is not left marked as being read");
+    assert_eq!(readings(), 2);
+    // The next visit starts a reading again, and it is kept.
+    source.project("a/b").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), source.idle())
+        .await
+        .expect("read again");
+    assert_eq!(readings(), 3);
+}
+
 #[tokio::test]
 async fn a_host_that_limits_the_rate_is_left_alone_and_the_last_reading_served() {
     let limited = Arc::new(AtomicBool::new(false));
