@@ -13,8 +13,8 @@
 
 use crate::model::{
     Agent, Alert, App, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads, Filesystem,
-    Health, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback, Pool,
-    Repository, Requests, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
+    Health, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback,
+    Pool, Repository, Requests, Subtitles, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
 };
 use crate::section::SourceOutcome;
 use crate::service::ServiceStatus;
@@ -276,7 +276,8 @@ pub struct MediaSource<T> {
     pub data: Section<T>,
 }
 
-/// The media module: servers, downloads, missing items and requests.
+/// The media module: servers, downloads, missing items, requests, indexers
+/// and subtitles.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Media {
     /// Empty when no media server is configured.
@@ -287,6 +288,12 @@ pub struct Media {
     pub wanted: Vec<MediaSource<Wanted>>,
     /// Requests waiting for approval.
     pub requests: Vec<MediaSource<Requests>>,
+    /// Indexers of indexer managers, and which ones are failing.
+    #[serde(default)]
+    pub indexers: Vec<MediaSource<Indexers>>,
+    /// Missing subtitles and health of subtitle managers.
+    #[serde(default)]
+    pub subtitles: Vec<MediaSource<Subtitles>>,
 }
 
 /// The vault module: whether the password vault answers.

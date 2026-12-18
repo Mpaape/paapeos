@@ -10,9 +10,9 @@ use crate::{
     Monitoring, Network, Overview, Storage, Vault,
 };
 use paapeos_core::model::{
-    Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, IngressRoute, Jobs,
-    LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal, Requests,
-    VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadVerb,
+    Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, Indexers, IngressRoute,
+    Jobs, LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal,
+    Requests, Subtitles, VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -450,7 +450,9 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
     let nothing = data.servers.is_empty()
         && data.downloads.is_empty()
         && data.wanted.is_empty()
-        && data.requests.is_empty();
+        && data.requests.is_empty()
+        && data.indexers.is_empty()
+        && data.subtitles.is_empty();
     if nothing {
         blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Media)));
     }
@@ -520,6 +522,12 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
     }
     for source in &data.requests {
         blocks.push(requests_block(tx, source));
+    }
+    for source in &data.indexers {
+        blocks.push(indexers_block(tx, source));
+    }
+    for source in &data.subtitles {
+        blocks.push(subtitles_block(tx, source));
     }
     tx.screen(Module::Media, blocks)
 }
@@ -689,6 +697,143 @@ fn requests_block(tx: &Texts, source: &MediaSource<Requests>) -> Block {
                             }),
                             Cell::optional(item.requested_by.as_deref()),
                             when(item.requested_at.as_ref()),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    )
+}
+
+fn indexers_block(tx: &Texts, source: &MediaSource<Indexers>) -> Block {
+    tx.section(
+        format!("{} \u{2014} {}", source.name, tx.t("media.indexers")),
+        &source.data,
+        tx.hint_for(Capability::Indexers),
+        |title, indexers| {
+            let counts = format!(
+                "{} {} {} {}",
+                indexers.enabled,
+                tx.t("media.of"),
+                indexers.total,
+                tx.t("media.indexers_enabled")
+            );
+            let issues = (!indexers.issues.is_empty()).then(|| {
+                format!(
+                    "{}: {}",
+                    tx.t("media.issues"),
+                    indexers.issues.join(" \u{2014} ")
+                )
+            });
+            if indexers.failing.is_empty() {
+                return match issues {
+                    Some(issues) => Block::Notice {
+                        title,
+                        tone: Tone::Empty,
+                        text: tx.t("media.indexers_failing"),
+                        detail: Some(format!("{counts} \u{00b7} {issues}")),
+                        code: None,
+                    },
+                    None => Block::Notice {
+                        title,
+                        tone: Tone::Good,
+                        text: tx.t("media.indexers_ok"),
+                        detail: Some(counts),
+                        code: None,
+                    },
+                };
+            }
+            let note = match issues {
+                Some(issues) => format!("{counts} \u{00b7} {issues}"),
+                None => counts,
+            };
+            Block::Table {
+                title,
+                note: Some(note),
+                columns: vec![
+                    Column::text(tx.t("media.indexer")),
+                    Column::text(tx.t("media.disabled_until")),
+                    Column::text(tx.t("media.last_failure")),
+                ],
+                rows: indexers
+                    .failing
+                    .iter()
+                    .map(|failure| {
+                        vec![
+                            Cell::text(failure.name.as_str()),
+                            when(failure.disabled_until.as_ref()),
+                            when(failure.last_failure.as_ref()),
+                        ]
+                    })
+                    .collect(),
+            }
+        },
+    )
+}
+
+fn subtitles_block(tx: &Texts, source: &MediaSource<Subtitles>) -> Block {
+    tx.section(
+        format!("{} \u{2014} {}", source.name, tx.t("media.subtitles")),
+        &source.data,
+        tx.hint_for(Capability::Subtitles),
+        |title, subtitles| {
+            let mut notes = Vec::new();
+            if subtitles.episodes > 0 {
+                notes.push(tx.count("media.episodes_missing", subtitles.episodes));
+            }
+            if subtitles.movies > 0 {
+                notes.push(tx.count("media.movies_missing", subtitles.movies));
+            }
+            if subtitles.provider_issues > 0 {
+                notes.push(tx.count("media.subtitle_providers", subtitles.provider_issues));
+            }
+            let health: Vec<String> = subtitles
+                .health
+                .iter()
+                .filter_map(|issue| match (&issue.object, &issue.issue) {
+                    (Some(object), Some(issue)) => Some(format!("{object}: {issue}")),
+                    (Some(object), None) => Some(object.clone()),
+                    (None, Some(issue)) => Some(issue.clone()),
+                    (None, None) => None,
+                })
+                .collect();
+            if !health.is_empty() {
+                notes.push(format!(
+                    "{}: {}",
+                    tx.t("media.issues"),
+                    health.join(" \u{2014} ")
+                ));
+            }
+            if subtitles.wanted.is_empty() {
+                return if notes.is_empty() {
+                    tx.note(title, Tone::Good, "media.subtitles_ok")
+                } else {
+                    Block::Notice {
+                        title,
+                        tone: Tone::Empty,
+                        text: tx.t("media.subtitles_ok"),
+                        detail: Some(notes.join(" \u{00b7} ")),
+                        code: None,
+                    }
+                };
+            }
+            Block::Table {
+                title,
+                note: (!notes.is_empty()).then(|| notes.join(" \u{00b7} ")),
+                columns: vec![
+                    Column::text(tx.t("media.title")),
+                    Column::text(tx.t("media.subtitle_episode")),
+                    Column::text(tx.t("media.subtitle_languages")),
+                ],
+                rows: subtitles
+                    .wanted
+                    .iter()
+                    .map(|item| {
+                        let languages = item.languages.join(", ");
+                        vec![
+                            Cell::text(item.title.as_str()),
+                            Cell::optional(item.detail.as_deref()),
+                            Cell::optional(Some(languages.as_str())),
                         ]
                     })
                     .collect(),
@@ -1923,6 +2068,8 @@ mod tests {
                         downloads: Vec::new(),
                         wanted: Vec::new(),
                         requests: Vec::new(),
+                        indexers: Vec::new(),
+                        subtitles: Vec::new(),
                     },
                 ),
                 code(tx, &Code { hosts: Vec::new() }),
@@ -2376,6 +2523,8 @@ mod tests {
                     pending: 1,
                 }),
             }],
+            indexers: Vec::new(),
+            subtitles: Vec::new(),
         };
         let screen = with(Lang::En, &[], |tx| media(tx, &data));
         let titles = table_titles(&screen);
@@ -2398,6 +2547,61 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn media_shows_indexers_and_missing_subtitles() {
+        use paapeos_core::model::{IndexerFailure, SubtitleIssue, WantedSubtitle};
+        let data = Media {
+            servers: Vec::new(),
+            downloads: Vec::new(),
+            wanted: Vec::new(),
+            requests: Vec::new(),
+            indexers: vec![MediaSource {
+                name: "Prowlarr".to_string(),
+                data: Section::Ready(Indexers {
+                    enabled: 3,
+                    total: 4,
+                    failing: vec![IndexerFailure {
+                        name: "Alpha Tracker".to_string(),
+                        disabled_until: Some("2026-01-02T03:04:05Z".to_string()),
+                        last_failure: Some("2026-01-02T02:00:00Z".to_string()),
+                    }],
+                    issues: vec!["Indexer 'Gamma' is disabled".to_string()],
+                }),
+            }],
+            subtitles: vec![MediaSource {
+                name: "Bazarr".to_string(),
+                data: Section::Ready(Subtitles {
+                    episodes: 4,
+                    movies: 1,
+                    provider_issues: 1,
+                    wanted: vec![WantedSubtitle {
+                        title: "Example Show".to_string(),
+                        detail: Some("1x2 \u{2014} The Second".to_string()),
+                        languages: vec!["Portuguese".to_string(), "English".to_string()],
+                    }],
+                    health: vec![SubtitleIssue {
+                        object: Some("/shows/Example Show".to_string()),
+                        issue: Some("Root folder is not accessible".to_string()),
+                    }],
+                }),
+            }],
+        };
+        let screen = with(Lang::En, &[], |tx| media(tx, &data));
+        let titles = table_titles(&screen);
+        assert_eq!(
+            titles,
+            vec!["Prowlarr \u{2014} Indexers", "Bazarr \u{2014} Subtitles"]
+        );
+        let json = serde_json::to_string(&screen).unwrap();
+        assert!(json.contains("Alpha Tracker"), "{json}");
+        assert!(json.contains("3 of 4 enabled"), "{json}");
+        assert!(json.contains("4 episodes missing subtitles"), "{json}");
+        assert!(json.contains("1 film missing subtitles"), "{json}");
+        assert!(json.contains("1 provider with problems"), "{json}");
+        assert!(json.contains("Portuguese, English"), "{json}");
+        assert!(json.contains("Root folder is not accessible"), "{json}");
     }
 
     #[test]
@@ -2427,6 +2631,8 @@ mod tests {
             downloads: Vec::new(),
             wanted: Vec::new(),
             requests: Vec::new(),
+            indexers: Vec::new(),
+            subtitles: Vec::new(),
         };
         let screen = with(Lang::Pt, &[], |tx| media(tx, &data));
         let json = serde_json::to_string(&screen).unwrap();

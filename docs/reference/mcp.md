@@ -57,7 +57,7 @@ every read tool, and another checks that this table lists each of them.
 | `network` | Network | Each DNS server and how it resolves every name that matters. |
 | `security` | Security | Who may reach each service against what is published, each finding, and the house's certificates (ADR 33). |
 | `monitoring` | Monitoring | Alerts firing now and every health check. |
-| `media` | Media | Media libraries with their size and what is playing. |
+| `media` | Media | Media libraries, playback, downloads, missing items, requests, indexers and subtitles. |
 | `code` | Code | Repositories on the code host. |
 | `machine_learning` | Machine learning | Models served and published, and what each hub is downloading. |
 | `vault` | Vault | Whether the password vault answers. Never returns secrets. |

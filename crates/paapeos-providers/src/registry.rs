@@ -7,6 +7,7 @@
 
 use crate::alertmanager::Alertmanager;
 use crate::arr::{Arr, Flavour};
+use crate::bazarr::Bazarr;
 use crate::comfyui::ComfyUi;
 use crate::dns::UdpDns;
 use crate::docker::Docker;
@@ -24,6 +25,7 @@ use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
+use crate::prowlarr::Prowlarr;
 use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
@@ -36,9 +38,10 @@ use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
     AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    DownloadProvider, FinanceProvider, FitnessProvider, MachineProvider, MediaProvider,
-    ModelProvider, NewsProvider, Providers, ReadingProvider, RequestProvider, Sourced,
-    VaultProvider, VolumeProvider, WantedProvider, WorkloadControl, WorkloadDiagnostics,
+    DownloadProvider, FinanceProvider, FitnessProvider, IndexerProvider, MachineProvider,
+    MediaProvider, ModelProvider, NewsProvider, Providers, ReadingProvider, RequestProvider,
+    Sourced, SubtitleProvider, VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
+    WorkloadDiagnostics,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -88,6 +91,10 @@ pub struct Plug {
     pub wanted: Option<Arc<dyn WantedProvider>>,
     /// Media requests waiting for approval.
     pub requests: Option<Arc<dyn RequestProvider>>,
+    /// Indexers of a media indexer manager.
+    pub indexers: Option<Arc<dyn IndexerProvider>>,
+    /// Missing subtitles of a subtitle manager.
+    pub subtitles: Option<Arc<dyn SubtitleProvider>>,
     /// Accounts and balances of a personal finance manager.
     pub finance: Option<Arc<dyn FinanceProvider>>,
     /// Body weight and workouts of a training log.
@@ -140,6 +147,8 @@ impl Plug {
             (Capability::Downloads, self.downloads.is_some()),
             (Capability::Wanted, self.wanted.is_some()),
             (Capability::Requests, self.requests.is_some()),
+            (Capability::Indexers, self.indexers.is_some()),
+            (Capability::Subtitles, self.subtitles.is_some()),
             (Capability::Finance, self.finance.is_some()),
             (Capability::Fitness, self.fitness.is_some()),
             (Capability::Reading, self.reading.is_some()),
@@ -328,6 +337,24 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: seerr,
+    },
+    Adapter {
+        name: "prowlarr",
+        summary: "Indexers, failing ones and health issues of a Prowlarr indexer manager (API v1)",
+        capabilities: &[Capability::Indexers],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: prowlarr,
+    },
+    Adapter {
+        name: "bazarr",
+        summary: "Missing subtitles, wanted items and health issues of a Bazarr subtitle manager",
+        capabilities: &[Capability::Subtitles],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: bazarr,
     },
     Adapter {
         name: "firefly-iii",
@@ -791,6 +818,30 @@ fn qbittorrent(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         requests: Some(Arc::new(Seerr::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn prowlarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        indexers: Some(Arc::new(Prowlarr::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn bazarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        subtitles: Some(Arc::new(Bazarr::new(
             cx.client.clone(),
             url(entry),
             entry.name.as_deref(),
@@ -1425,6 +1476,8 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     providers.downloads.extend(plug.downloads);
     providers.wanted.extend(plug.wanted);
     providers.requests.extend(plug.requests);
+    providers.indexers.extend(plug.indexers);
+    providers.subtitles.extend(plug.subtitles);
     providers.finance.extend(plug.finance);
     providers.fitness.extend(plug.fitness);
     providers.reading.extend(plug.reading);
@@ -1589,6 +1642,29 @@ mod tests {
         assert!(built(no_key).err().unwrap().contains("token_file"));
         let half_login = "[[services]]\nid = \"q\"\nadapter = \"qbittorrent\"\nurl = \"http://q\"\ntoken_file = \"/run/p\"\n";
         assert!(built(half_login).err().unwrap().contains("username"));
+    }
+
+    #[test]
+    fn indexers_and_subtitles_plug_into_the_media_module() {
+        let raw = "[[services]]\nid = \"indexers\"\nadapter = \"prowlarr\"\nurl = \"http://p:9696\"\ntoken_file = \"/run/k\"\n\
+                   [[services]]\nid = \"subtitles\"\nadapter = \"bazarr\"\nurl = \"http://b:6767\"\ntoken_file = \"/run/k\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.indexers.len(), 1);
+        assert_eq!(providers.subtitles.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Indexers]);
+        assert_eq!(services[1].capabilities, vec![Capability::Subtitles]);
+        assert_eq!(
+            services[0].modules,
+            vec![paapeos_core::model::Module::Media]
+        );
+        assert_eq!(
+            services[1].modules,
+            vec![paapeos_core::model::Module::Media]
+        );
+        let no_key = "[[services]]\nid = \"p\"\nadapter = \"prowlarr\"\nurl = \"http://p\"\n";
+        assert!(built(no_key).err().unwrap().contains("token_file"));
+        let no_key = "[[services]]\nid = \"b\"\nadapter = \"bazarr\"\nurl = \"http://b\"\n";
+        assert!(built(no_key).err().unwrap().contains("token_file"));
     }
 
     #[test]

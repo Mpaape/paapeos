@@ -3,6 +3,7 @@
 pub mod alertmanager;
 pub mod app_protocol;
 pub mod arr;
+pub mod bazarr;
 pub mod certificates;
 pub mod comfyui;
 pub mod comms;
@@ -32,6 +33,7 @@ pub mod plex;
 pub mod probe;
 pub mod projects;
 pub mod prometheus;
+pub mod prowlarr;
 pub mod qbittorrent;
 pub mod registry;
 pub mod romm;
