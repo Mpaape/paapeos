@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** an adapter follows a redirect only to the same scheme, host and port. Before, another port of the same host was followed, and a token in a custom header went along to whatever answers there. A service whose `url` is `http://...` and redirects to `https://...` now fails with an error that says so: give it its `https` address.
 - A service's `url` may use a scheme other than `http(s)` when its adapter speaks another protocol (`smb://` for `smb`); every HTTP adapter still refuses anything but `http://` and `https://`, now with the adapter's name in the message.
 - The terminal draws a cell that leads to another place (a conversation, a folder) with its text instead of a dash (#40).
 - A service whose address is not HTTP is not known to answer, never shown as down, and the Security module does not ask it for a page.

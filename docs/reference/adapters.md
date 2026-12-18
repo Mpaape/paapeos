@@ -49,7 +49,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - **Timeouts.** `[http] timeout_seconds` (5) limits each request; each screen section also has its own limit, so one slow service never holds a page.
 - **TLS.** Certificates are checked against the built-in web roots, plus `[http] extra_ca_files`. There is no switch to turn verification off.
-- **Redirects.** Followed only to the same host, and never from `https` to `http`, so a token in a header does not reach another host. A redirect that is not followed is an error that says so.
+- **Redirects.** Followed only to the same scheme, host and port, so a token in a header does not reach another host or another service of the same machine. A redirect that is not followed is an error that says so: a service that redirects `http` to `https` is given its `https` address.
 - **Errors.** HTTP 401 and 403 are `unauthorized`, 404 and 410 `not_found`, timeouts `timeout`. A body without the list an API must return (`data`, `items`, `records`, `MediaContainer`) is `invalid`, never an empty list.
 - **Paging.** Lists are read page by page up to a fixed number of pages (below), so a large installation is not cut at the first page and a wrong filter cannot make paapeOS read a whole public service.
 
