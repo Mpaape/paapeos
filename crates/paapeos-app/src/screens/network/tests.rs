@@ -169,10 +169,14 @@ fn mesh(online: usize, probe: Probe) -> paapeos_core::network::AccessView {
                     online: Some(n < online),
                     last_seen: None,
                     enabled: true,
+                    key_expiry: None,
+                    routes: None,
                 })
                 .collect(),
         ),
         probe: Section::Ready(probe),
+        keys: Section::NotConfigured,
+        read_only: false,
     }
 }
 
@@ -219,6 +223,65 @@ fn with_only_a_way_in_the_main_thing_is_how_many_devices_are_in() {
         assert!(serde_json::to_string(&open)
             .unwrap()
             .contains("enrol_device"));
+    });
+}
+
+#[test]
+fn a_read_only_tailnet_shows_when_keys_end_and_what_is_offered_and_offers_no_button() {
+    use paapeos_core::network::access::{AccessKey, KeyExpiry, KeyKind, PeerRoute};
+    let works = Probe {
+        works: true,
+        issues: Vec::new(),
+    };
+    let mut tailnet = mesh(1, works.clone());
+    tailnet.read_only = true;
+    if let Section::Ready(peers) = &mut tailnet.peers {
+        peers[0].key_expiry = Some(KeyExpiry::Never);
+        peers[0].routes = Some(vec![
+            PeerRoute {
+                prefix: "0.0.0.0/0".into(),
+                approved: true,
+            },
+            PeerRoute {
+                prefix: "::/0".into(),
+                approved: true,
+            },
+            PeerRoute {
+                prefix: "192.0.2.0/24".into(),
+                approved: false,
+            },
+        ]);
+        peers[1].key_expiry = Some(KeyExpiry::At { at: 1_000 });
+    }
+    tailnet.keys = Section::Ready(vec![AccessKey {
+        id: "kAuth1CNTRL".into(),
+        kind: KeyKind::Auth,
+        description: Some("router".into()),
+        created: None,
+        expires: Some(4_000_000_000),
+    }]);
+    with(Lang::En, |tx| {
+        let place = access::place(tx, &tailnet, true, true);
+        assert!(
+            commands(&place.blocks).is_empty(),
+            "neither revoke nor enrol"
+        );
+        let json = serde_json::to_string(&place).unwrap();
+        assert!(
+            json.contains("Key ends") && json.contains("never"),
+            "{json}"
+        );
+        assert!(json.contains("ended 1970-01-01T00:16:40Z"), "{json}");
+        assert!(
+            json.contains("exit node, 192.0.2.0/24 (waiting for approval)"),
+            "one exit node for both families: {json}"
+        );
+        assert!(json.contains("kAuth1CNTRL") && json.contains("joins devices"));
+        assert!(json.contains("only reads this way in"));
+        // A way in that tells none of it shows none of those columns.
+        let plain = access::place(tx, &mesh(1, works.clone()), true, true);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("Key ends") && !json.contains("Keys"));
     });
 }
 

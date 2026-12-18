@@ -2,7 +2,7 @@
 //! rows or within one row, even when the network contains loops.
 
 use crate::{percent_encode, views::Ctx};
-use maud::{html, Markup};
+use maud::{html, Html};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::topology::{Device, Layer, Link, Topology};
@@ -132,7 +132,7 @@ fn short(s: &str, max: usize) -> String {
     }
 }
 
-fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Markup {
+fn device(cx: &Ctx, d: &Device, p: Point, selected: bool) -> Html {
     let colour = match d.health {
         Health::Up => "#58e6b0",
         Health::Degraded => "#ffd484",
@@ -206,7 +206,7 @@ fn wire(
     mut a: Point,
     mut b: Point,
     lane: usize,
-) -> (Markup, Markup) {
+) -> (Html, Html) {
     let colours = ["#52d6c6", "#88b5ff", "#ffa980", "#c1a0ff", "#f6d365"];
     let colour = colours[index % colours.len()];
     let mut ports = [
@@ -273,7 +273,7 @@ pub(crate) fn draw(
     focus: Option<&str>,
     view: Option<Layer>,
     standalone: bool,
-) -> Markup {
+) -> Html {
     let Layout {
         points,
         width,

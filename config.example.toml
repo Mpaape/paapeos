@@ -270,6 +270,14 @@ url = "https://vault.example.internal"
 # [services.options]
 # username = "admin"
 # endpoint = "vpn.example.org:51820"
+#
+# [[services]]
+# id = "tailnet"
+# adapter = "tailscale"                       # read only; url defaults to api.tailscale.com
+# token_file = "/etc/paapeos/tailscale-api-token"   # tskey-api-..., or an OAuth client's secret
+# [services.options]
+# tailnet = "-"                               # the token's own tailnet
+# oauth_client_id = "k123456CNTRL"            # only with an OAuth client
 
 # A firewall, read only: what is open to the outside, in plain words, its
 # rules, port forwards, DHCP leases and certificates that end soon.
