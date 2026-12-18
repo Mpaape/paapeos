@@ -27,3 +27,24 @@ fn the_system_vault_keeps_and_forgets_a_credential() {
     assert_eq!(vault.load(&server).unwrap(), None);
     vault.forget(&server).unwrap();
 }
+
+/// On Windows the entry stays on this machine: `Local`, not `Enterprise`,
+/// which a roaming profile would carry to every machine the person signs
+/// in to. Not ignored there: the Credential Manager is always present.
+#[cfg(windows)]
+#[test]
+fn the_credential_manager_keeps_the_entry_on_this_machine_only() {
+    let server = format!(
+        "https://vault-persistence-{}.homelab.example/",
+        std::process::id()
+    );
+    let vault = SystemVault;
+    vault.store(&server, "paapeos_device_test_0123").unwrap();
+    let attributes = SystemVault::attributes(&server);
+    vault.forget(&server).unwrap();
+    assert_eq!(
+        attributes.unwrap().get("persistence").map(String::as_str),
+        Some("Local")
+    );
+    assert_eq!(vault.load(&server).unwrap(), None);
+}

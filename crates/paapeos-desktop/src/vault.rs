@@ -56,14 +56,48 @@ pub trait Vault: Send + Sync {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemVault;
 
+/// How the Credential Manager keeps the entry: on this machine only
+/// (`Local`), never `Enterprise`, which a roaming profile carries to every
+/// machine the person signs in to.
+#[cfg(windows)]
+pub const WINDOWS_PERSISTENCE: &str = "Local";
+
 impl SystemVault {
     fn entry(server: &str) -> Result<keyring::Entry, VaultError> {
-        keyring::Entry::new(SERVICE, server).map_err(|error| match error {
+        Self::new_entry(server).map_err(|error| match error {
             keyring::Error::NoDefaultStore
             | keyring::Error::NoStorageAccess(_)
             | keyring::Error::PlatformFailure(_) => VaultError::Unavailable(error.to_string()),
             other => VaultError::Failed(other.to_string()),
         })
+    }
+
+    #[cfg(not(windows))]
+    fn new_entry(server: &str) -> keyring::Result<keyring::Entry> {
+        keyring::Entry::new(SERVICE, server)
+    }
+
+    #[cfg(windows)]
+    fn new_entry(server: &str) -> keyring::Result<keyring::Entry> {
+        // The `keyring` crate sets up the system's store on first use;
+        // the entry is then made with the persistence it does not offer.
+        if keyring::Entry::store_status().is_err() {
+            return Err(keyring::Error::NoDefaultStore);
+        }
+        let modifiers = HashMap::from([("persistence", WINDOWS_PERSISTENCE)]);
+        let inner = keyring_core::Entry::new_with_modifiers(SERVICE, server, &modifiers)?;
+        Ok(keyring::Entry { inner })
+    }
+
+    /// How the system keeps the entry of `server`, as its store tells it
+    /// (on Windows, `persistence` is `Local`, `Session` or `Enterprise`).
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError`] when the vault cannot be read or holds nothing for
+    /// `server`.
+    pub fn attributes(server: &str) -> Result<HashMap<String, String>, VaultError> {
+        Self::entry(server)?.inner.get_attributes().map_err(failure)
     }
 }
 
