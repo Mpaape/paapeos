@@ -511,14 +511,27 @@ token_file = {updater}
         reader = toml_string(&reader.display().to_string()),
         updater = toml_string(&updater.display().to_string()),
     );
-    Lab::start_with(
+    let lab = Lab::start_with(
         tag,
         LabOptions {
             extra,
             ..LabOptions::default()
         },
     )
-    .await
+    .await;
+    // What these servers share is the real clock: a night or a window that
+    // holds now lets the server's own scheduler take the run lock before
+    // the test applies anything, and the test then reads a 409 (issue 66).
+    let overview = lab.viewer.updates().await.unwrap();
+    let now = paapeos_core::model::time::now_unix();
+    for (slot, held) in [("window", overview.window), ("night", overview.night)] {
+        let (from, to) = held.unwrap_or_else(|| panic!("no {slot} in {overview:#?}"));
+        assert!(
+            !(from..to).contains(&now),
+            "the {slot} holds now ({from}..{to}): the scheduler would take the run lock"
+        );
+    }
+    lab
 }
 
 fn arguments(value: Value) -> Map<String, Value> {

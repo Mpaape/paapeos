@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A source of files (`smb`, `folder`) is no longer an app that does not answer: a service with `category` is listed among the apps only when its `url` is a page to open (`http://` or `https://`), so a lab with file sources no longer says "Something needs you" for them. The state of a source of files in the service map is whether its root lists, instead of "unknown" ([#67](https://github.com/Mpaape/paapeos/issues/67)).
+- The machine agent no longer reports an attempt from a session the server already said was replaced: when an attempt's lease ran out while the refusal of its heartbeat was on its way, its "fenced" report still went out after the agent knew a later session had taken over. It is forgotten now, as every attempt of a replaced session is ([#62](https://github.com/Mpaape/paapeos/issues/62)).
+
 ### Added
 
 - **The Android client** ([ADR 41](docs/adr/0041-android-client-in-rust.md)): the first slice of the native Android application, a crate of its own, `paapeos-android`, built on `paapeos-client` and `paapeos-core`. It is a skeleton for now: a window drawn with egui/eframe and packaged as a debug APK with `cargo apk`; the Android CI job builds and uploads that APK. It does not do yet what the application is for: it does not show the visual shell, does not sign in (by short code, QR code or invitation), does not keep a credential in the Android key store and does not open a service; the window only shows a line of text. The toolkit is also under review: the application is meant to open the shell in the system's web view, as the desktop client does, rather than redraw it with egui.
@@ -17,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When a push or webhook whose connection is never opened reaches its time limit, the delivery is reported as unreachable (nothing went) rather than interrupted (it may have arrived).
 - On Windows, the machine agent reports the size and free space of the disk that holds its work directory, instead of zero.
+- **`paapeos`, `paaped` and `paapeos-agent` built without optimisation no longer overflow the stack on Windows** (#61). Windows gives a program's first thread, and the thread a service is started on, one mebibyte; parsing the command line of `paapeos` alone needed more. The three programs now do their work on a thread with eight mebibytes on every system (`paapeos_core::stack`). Pull requests build Windows unoptimised again, like Linux and macOS.
 
 ## [0.12.0] - 2026-12-18
 

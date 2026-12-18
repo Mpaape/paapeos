@@ -123,9 +123,15 @@ pub(crate) fn run(cli: Cli) -> i32 {
             let _ = tokio::task::spawn_blocking(move || stop.recv()).await;
             tracing::info!("the service is stopping");
         };
-        let result = tokio::runtime::Runtime::new()
-            .map_err(anyhow::Error::from)
-            .and_then(|runtime| runtime.block_on(crate::serve(cli, stopped)));
+        // The service control manager's thread has one mebibyte of stack:
+        // the server runs on one with the program's stack (issue 61).
+        let result = paapeos_core::stack::on_program_stack(|| {
+            tokio::runtime::Runtime::new()
+                .map_err(anyhow::Error::from)
+                .and_then(|runtime| runtime.block_on(crate::serve(cli, stopped)))
+        })
+        .map_err(anyhow::Error::from)
+        .and_then(|result| result);
         match result {
             Ok(()) => 0,
             Err(error) => {
