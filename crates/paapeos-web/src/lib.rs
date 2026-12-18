@@ -271,16 +271,18 @@ async fn announce_deprecation(
 /// errors. An answer that sets its own cache rule (the stylesheet, icons)
 /// keeps it; everything else is never stored.
 async fn secure_headers(request: Request, next: Next) -> Response {
+    let referrer = if request.uri().path() == "/device/enrol" {
+        "no-referrer"
+    } else {
+        "same-origin"
+    };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
     headers
         .entry(header::CONTENT_SECURITY_POLICY)
         .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));
@@ -859,6 +861,8 @@ mod tests {
             let expected = match (route.access, route.kind) {
                 // Single sign-on is not configured here, and says so.
                 _ if route.path == "/login/sso/callback" => StatusCode::NOT_FOUND,
+                // No ticket accompanies a catalog probe.
+                _ if route.path == "/device/enrol" => StatusCode::GONE,
                 // No internal authority is configured here: nothing to download.
                 _ if route.path.starts_with("/trust/") || route.path == "/api/v1/trust" => {
                     StatusCode::NOT_FOUND

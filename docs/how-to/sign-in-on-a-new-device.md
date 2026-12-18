@@ -1,5 +1,33 @@
 # How to sign in on a new device
 
+## First device
+
+On a trusted terminal configured with your personal operator token, run
+
+```sh
+paapeos devices invite --role viewer --name "Pocket"
+```
+
+Scan the QR code with the new device or open the printed link in its
+browser. It signs in immediately and stays signed in after a restart.
+Check the label under **Devices** or with `paapeos devices list`.
+Use `--role member` for household access. Use `--role operator` only
+when you intend to give the device control.
+
+The link and QR code contain the same secret. Anyone who opens it can
+take that session. Show it privately, avoid chat previews and keep
+terminal output out of logs. It expires after ten minutes, on first
+use or when the server restarts. If a preview opens it, revoke the
+unexpected session before issuing a new link.
+
+Set `[state] path` and use the HTTPS address the new device can reach.
+Set `[server] public_url` explicitly behind a proxy. Exclude
+`/device/enrol` from access logs or omit query strings on every proxy.
+The server records `device.invite` and `device.enrol` without the link.
+See [ADR 40](../adr/0040-device-enrolment.md).
+
+## Approve a short code
+
 A new browser, a television or a terminal can sign in to paapeOS without
 anyone typing or pasting a token: the new device shows a short code, and
 you approve it from a phone or computer where you are already signed in.
@@ -7,7 +35,12 @@ This is the device authorization grant of OAuth 2.0
 ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)); the reasons and the
 threats it answers are in [ADR 12](../adr/0012-remembered-devices.md).
 
-You need one device already signed in with a browser. With `[state]
+You can also approve from a terminal configured with your own API token.
+Check the code on the device you intend to sign in, then run
+`paapeos devices approve BCDF-GHJK --role viewer --remember` with its code.
+Only a personal operator token can grant `--role operator` from the terminal.
+
+With `[state]
 path` set, the new device also stays signed in across restarts of the
 server; see [stay signed in on your devices](stay-signed-in.md).
 
@@ -105,8 +138,8 @@ A restart of the server cancels the codes that are waiting: ask again.
 ## Signing the device out
 
 Every device signed in this way is listed under **Devices** and by
-`paapeos sessions list`, with the device that approved it. Revoke it there
-or with `paapeos sessions revoke <id>`. It also ends when it goes unused
+`paapeos devices list`, with the device that approved it. Revoke it there
+or with `paapeos devices revoke <id>`. It also ends when it goes unused
 for `remember_idle_days`, after `remember_max_days`, or when the token of
 the person who approved it leaves the configuration or changes role, and
 when the device that approved it is revoked or found copied. `paapeos

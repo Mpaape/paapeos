@@ -176,11 +176,27 @@ One service's health samples, newest first (30 by default). The service is its i
 
 Who the server thinks you are: the token's name and role, and the access mode. `--json`: `/api/v1/whoami`.
 
-### `paapeos sessions list`
+### `paapeos devices invite --role <role> --name <device>`
+
+Print a private one-time link and QR code for a remembered device.
+Requires the operator's personal API token and persistent sessions.
+Choose member, viewer or operator and a label of up to 40 characters.
+`--json` prints the secret `url` and `expires_in` (600 seconds).
+See [first device](../how-to/sign-in-on-a-new-device.md#first-device).
+
+### `paapeos devices approve <code> [--role <role>] [--remember] [--name <program>]`
+
+Approve the code shown on a device you recognise. Use your personal
+API token. The role defaults to viewer or your own role if lower.
+Use `--remember` to keep a browser signed in and `--name` to name a program.
+
+### `paapeos devices list`
+
+Running `paapeos devices` also lists devices. `sessions` remains an alias for `devices`.
 
 The browsers and devices signed in to the server that the token may see: every one for an operator token, the token's own otherwise. Each row has the session's id, the device (marked when it is this device, a program signed in with `paapeos login`, or remembered), who it signed in as, when it was last used and when it ends unless it is used again. A note says so when the server keeps sessions in memory, where they end with the server. Never a secret. `--json` prints `GET /api/v1/sessions`.
 
-### `paapeos sessions revoke <id>`
+### `paapeos devices revoke <id>`
 
 Signs one browser or device out at its next request; the others stay signed in. The server audits it (`session.revoke`). Exit code 4 for a session that does not exist or that the token may not see. See [stay signed in on your devices](../how-to/stay-signed-in.md).
 
@@ -338,7 +354,7 @@ Waiting for approval; the code expires in 10 min…
 ● Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
 ```
 
-A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos sessions`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
+A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
 
 **With a token.** A token from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or standard input, or typed at the prompt `--prompt` shows (it does not echo), is checked against the server (`/api/v1/whoami`) first; nothing is written for a token the server does not accept.
 
@@ -350,7 +366,7 @@ paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homel
 
 ### `paapeos logout`
 
-Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_…`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos sessions revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
+Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_…`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos devices revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
 
 ### `paapeos pool [machines|show|enroll|drain|resume|label|remove]`
 

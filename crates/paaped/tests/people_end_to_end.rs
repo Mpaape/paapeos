@@ -241,7 +241,7 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         let audit = lab.audit().await;
         assert!(audit
             .iter()
-            .any(|e| e.action == "device.invite" && e.target.contains("for ana as member")));
+            .any(|e| e.action == "device.admit" && e.target.contains("for ana as member")));
         assert!(audit
             .iter()
             .any(|e| e.action == "settings.change" && e.target.starts_with("people.ana:")));

@@ -84,6 +84,34 @@ Use the device grant ([sign in on a new device](sign-in-on-a-new-device.md)):
 revokes the session on the server (`DELETE /api/v1/sessions/{id}`, with
 `credential.session`) before forgetting the token.
 
+### Use an invitation on the first device
+
+A program with the operator's own configured bearer token calls
+`POST /api/v1/device/invite` with JSON `{"name":"Pocket","role":"viewer"}`.
+The response contains `url` and `expires_in` in seconds. Display the URL
+privately. Never log it or record it in analytics.
+
+For a browser, open the URL directly. For a native client, verify that
+the HTTPS origin and base path match the intended server. Extract
+`ticket` from the query of `/device/enrol` **without opening the URL**.
+Send `POST /api/v1/device/enrol` with JSON `{"ticket":"…"}` to that same
+server without a bearer. Store the returned `access_token` in the system
+credential store, as with `POST /api/v1/device/token`. The Rust client
+provides `invite_device` and `enrol_device`. Either exchange spends the
+ticket. On HTTP 410 ask for a new invitation.
+
+### Approve a waiting device
+
+A trusted program holding a personal API token may send
+`POST /api/v1/device/approve` with that bearer token and a JSON body
+such as `{"code":"BCDF-GHJK","role":"viewer","remember":true}`.
+Only `code` is required. The role defaults to viewer, capped at the
+holder's own role. Set `remember` for a browser or `name` for a program.
+A cookie or delegated bearer cannot grant operator access. On
+`{"approved":true}` the waiting client collects its credential as usual.
+List devices with `GET /api/v1/sessions` and revoke one with
+`DELETE /api/v1/sessions/{id}`.
+
 ## 4. Draw the navigation
 
 `client.sections()` lists every section in order: its `names` in the three

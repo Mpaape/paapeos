@@ -20,9 +20,10 @@ and manage the tokens of agents and other programs, all from Settings, with
 no file and no token pasted, and with the same guarantees: operators only, a
 dry run, an audit record, and a way back from Settings → History.
 
-A single-use invitation for a first device is being built apart (ADR 40,
-`feat/device-enrolment`). This record must not depend on it, but must leave
-the place where it fits.
+A single-use invitation for a first device was built apart (ADR 40) and
+landed while this record was written; it makes an invitation for the
+operator who asks, with their personal token. This record does not depend
+on it, but leaves the place where an invitation for another person fits.
 
 ## Decision
 
@@ -83,12 +84,14 @@ device":
   program, it acts as them by their name and reads their own things
   (ADR 31) as their token would, unlike a program approved from another
   device, which acts as `<approver>/<program>` and reads none.
-- *when ADR 40 lands*, the same place ("invite a device", `people_invite_device`)
-  makes a single-use invitation for the person instead of taking a code; the
-  person, the role and the origin stay as here, so the screens, the command
-  line and the roster need no change.
+- *next*, the same place ("invite a device", `people_invite_device`)
+  makes a single-use invitation (ADR 40) for the person instead of taking a
+  code; the person, the role and the origin stay as here, so the screens, the
+  command line and the roster need no change. It waits until the invitation
+  itself is hardened, and is not part of this record's first change.
 
-Letting a device in and ending one are recorded in the audit log, and are
+Letting a device in (`device.admit`, apart from the invitation's
+`device.invite`) and ending one are recorded in the audit log, and are
 not part of the settings' history: going back to an older version never
 lets a device in again, and a device ended stays ended.
 
@@ -158,8 +161,8 @@ the same blocks; `paapeos people ...` sends the same actions.
   refused, as for a token's name, so nobody reads another person's things
   by sharing a name (ADR 31).
 - A device let in by code for an operator still needs the operator's token
-  typed again; until ADR 40, the command line lets in devices of members
-  and viewers only.
+  typed again; until the invitation of ADR 40 is offered for a person, the
+  command line lets in devices of members and viewers only.
 
 ## Alternatives
 

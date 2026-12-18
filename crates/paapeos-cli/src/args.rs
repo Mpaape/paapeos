@@ -167,12 +167,12 @@ pub enum Command {
     },
     /// Who the server thinks you are.
     Whoami,
-    /// Browsers and devices signed in to the server: list them, or revoke
-    /// one.
+    /// List signed-in devices, approve a code or revoke a session.
+    #[command(name = "devices", visible_alias = "sessions")]
     Sessions {
         /// What to do with them.
         #[command(subcommand)]
-        action: SessionsAction,
+        action: Option<SessionsAction>,
     },
     /// Every route the server answers.
     Routes,
@@ -638,16 +638,39 @@ fn parse_person_role(text: &str) -> Result<CoreRole, String> {
     }
 }
 
-/// What `paapeos sessions` does.
+/// What `paapeos devices` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum SessionsAction {
+    /// Issue a single-use link and QR code with your operator token.
+    Invite {
+        /// Member, viewer or operator.
+        #[arg(long, value_parser = parse_person_role)]
+        role: CoreRole,
+        /// Device label shown under Devices.
+        #[arg(long)]
+        name: String,
+    },
+    /// Approve a waiting device using your personal API token.
+    Approve {
+        /// Short code shown on the waiting device.
+        code: String,
+        /// Member, viewer (default, capped at your role) or operator.
+        #[arg(long, value_parser = parse_person_role)]
+        role: Option<CoreRole>,
+        /// Keep the browser signed in after it closes.
+        #[arg(long)]
+        remember: bool,
+        /// Optional program name for the audit log.
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Every signed-in browser and device the token may see: all of them
     /// for an operator token, the token's own otherwise. Never a secret.
     List,
     /// Sign one browser or device out at its next request; the others stay
     /// signed in. Audited.
     Revoke {
-        /// The session's id, as `paapeos sessions list` shows it.
+        /// The session's id, as `paapeos devices list` shows it.
         id: String,
     },
 }
@@ -2198,16 +2221,61 @@ mod tests {
     }
 
     #[test]
+    fn device_invite_requires_a_human_role_and_a_name() {
+        for name in ["devices", "sessions"] {
+            assert!(Cli::try_parse_from([
+                "paapeos", name, "invite", "--name", "Pocket", "--role", "operator"
+            ])
+            .is_ok());
+            assert!(
+                Cli::try_parse_from(["paapeos", name, "invite", "--role", "operator"]).is_err()
+            );
+            assert!(Cli::try_parse_from([
+                "paapeos", name, "invite", "--name", "Pocket", "--role", "machine"
+            ])
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn device_api_approval_and_sessions_alias() {
+        for command in ["devices", "sessions"] {
+            assert!(Cli::try_parse_from(["paapeos", command, "approve", "BCDF-GHJK"]).is_ok());
+            assert!(Cli::try_parse_from([
+                "paapeos",
+                command,
+                "approve",
+                "BCDF-GHJK",
+                "--role",
+                "operator",
+                "--remember"
+            ])
+            .is_ok());
+            assert!(Cli::try_parse_from([
+                "paapeos",
+                command,
+                "approve",
+                "BCDF-GHJK",
+                "--role",
+                "machine"
+            ])
+            .is_err());
+            assert!(Cli::try_parse_from(["paapeos", command, "list"]).is_ok());
+            assert!(Cli::try_parse_from(["paapeos", command, "revoke", "abcd"]).is_ok());
+        }
+    }
+
+    #[test]
     fn sessions_list_and_revoke_one() {
         assert!(matches!(
             parse(&["sessions", "list"]).command,
             Command::Sessions {
-                action: SessionsAction::List
+                action: Some(SessionsAction::List)
             }
         ));
         match parse(&["sessions", "revoke", "0123abcd"]).command {
             Command::Sessions {
-                action: SessionsAction::Revoke { id },
+                action: Some(SessionsAction::Revoke { id }),
             } => assert_eq!(id, "0123abcd"),
             other => panic!("unexpected {other:?}"),
         }
