@@ -99,24 +99,28 @@ template{display:none}
 .dsep{width:1.5px;height:42px;margin:0 6px;border-radius:1px;background:var(--on-wall);opacity:.2;flex:none}
 #os.mobile #dock{left:12px;right:12px;bottom:14px;transform:none;justify-content:space-between;padding:10px 14px;border-radius:calc(32px*var(--r,1));max-width:none}
 #os.mobile .di{width:56px;height:56px}
-#os.mobile .rail,#os.mobile #dock .dsep{display:none}
 #os.desktop .di[data-sys="search"]{display:none}
 
-/* ---------- pages (phone) ---------- */
-#pages,#dots{display:none}
-#os.mobile #pages{display:flex;position:absolute;inset:48px 0 138px 0;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-behavior:smooth}
+/* ---------- pages of groups: a phone's screen, and the desktop above the dock ---------- */
+#pages{display:flex;position:absolute;inset:48px 0 138px 0;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-behavior:smooth}
+#os.desktop #pages{inset:64px 0 150px 0}
 #pages::-webkit-scrollbar{display:none}
 .pg{flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always;display:grid;grid-template-columns:repeat(3,1fr);align-content:end;gap:18px 0;padding:0 10px 4px}
 .hi{display:flex;flex-direction:column;align-items:center;gap:8px;padding:6px 0 2px;border-radius:calc(18px*var(--r,1));position:relative;min-height:44px}
 .hi .pile{--s:64px}
 .hi .bdg{right:calc(50% - 38px);top:2px}
 .nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
-#os.mobile #dots{display:flex;position:absolute;left:0;right:0;bottom:92px;height:44px;justify-content:center}
+#dots{display:flex;position:absolute;left:0;right:0;bottom:92px;height:44px;justify-content:center}
+#os.desktop #dots{bottom:102px}
+#os.desktop .pg{grid-template-columns:repeat(3,132px);justify-content:center;align-content:center;gap:30px 28px}
+#os.desktop .hi .nm{max-width:128px}
+#os.desktop .hi:hover .pile{transform:translateY(-3px) scale(1.06)}
+.hi .pile{transition:transform .28s var(--spring)}
 #dots button{width:44px;height:44px;display:flex;align-items:center;justify-content:center}
 #dots i{width:7px;height:7px;border-radius:4px;background:var(--on-wall);opacity:.36;transition:.25s var(--ease)}
 #dots [aria-current="true"] i{width:18px;opacity:.9}
-#hint{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);color:var(--on-wall);text-shadow:var(--wall-glow);font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center}
-#os.mobile #hint{bottom:136px;left:16px;right:16px;max-width:none;transform:none}
+#hint{position:absolute;left:50%;top:60px;transform:translateX(-50%);color:var(--on-wall);text-shadow:var(--wall-glow);font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center}
+#os.mobile #hint{top:auto;bottom:136px;left:16px;right:16px;max-width:none;transform:none}
 #os.mobile:has(#hint:not([hidden])) #pages{bottom:186px}
 
 /* ---------- layers ---------- */
