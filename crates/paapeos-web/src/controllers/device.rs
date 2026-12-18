@@ -160,6 +160,16 @@ fn refusal(status: StatusCode, error: DeviceRefusal, description: &str) -> Respo
 
 fn refusal_of(error: &DeviceLoginError) -> Response {
     match error {
+        DeviceLoginError::Refused(DeviceError::NotAllowed(_)) => refusal(
+            StatusCode::FORBIDDEN,
+            DeviceRefusal::AccessDenied,
+            &error.to_string(),
+        ),
+        DeviceLoginError::Refused(DeviceError::NotFound) => refusal(
+            StatusCode::NOT_FOUND,
+            DeviceRefusal::InvalidGrant,
+            "no matching device request",
+        ),
         DeviceLoginError::Refused(DeviceError::TooMany { retry_after }) => {
             let mut response = refusal(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -182,6 +192,40 @@ fn refusal_of(error: &DeviceLoginError) -> Response {
             DeviceRefusal::TemporarilyUnavailable,
             &error.to_string(),
         ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Approval {
+    code: String,
+    role: Option<Role>,
+    #[serde(default)]
+    remember: bool,
+    name: Option<String>,
+}
+
+pub(crate) async fn api_approve(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Json(form): Json<Approval>,
+) -> Response {
+    let Some(token) = crate::bearer_token(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    match state
+        .auth
+        .approve_with_token(
+            &token,
+            &form.code,
+            form.role,
+            form.remember,
+            form.name.as_deref(),
+        )
+        .await
+    {
+        Ok(()) => Json(serde_json::json!({"approved":true})).into_response(),
+        Err(error) => refusal_of(&error),
     }
 }
 

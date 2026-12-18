@@ -188,7 +188,23 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         } => agents(&client, command, &mut ctx).await,
         Command::History { service, limit } => history(&client, service, *limit, &mut ctx).await,
         Command::Whoami => whoami(&client, settings, &mut ctx).await,
-        Command::Sessions { action } => match action {
+        Command::Sessions { action } => match action.as_ref().unwrap_or(&SessionsAction::List) {
+            SessionsAction::Approve {
+                code,
+                role,
+                remember,
+                name,
+            } => {
+                let reply = client
+                    .approve_device(code, *role, *remember, name.as_deref())
+                    .await?;
+                if ctx.json {
+                    ctx.json_value(&reply)
+                } else {
+                    let text = ctx.t("cli.devices.approved");
+                    ctx.lines(&[Line::of(text, Role::Good)])
+                }
+            }
             SessionsAction::List => sessions(&client, &mut ctx).await,
             SessionsAction::Revoke { id } => revoke_session(&client, id, &mut ctx).await,
         },
@@ -1186,7 +1202,7 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     }
 }
 
-/// `paapeos sessions list`.
+/// `paapeos devices list`.
 async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     if ctx.json {
         let value = client.get_json("api/v1/sessions").await?;
@@ -1361,7 +1377,7 @@ async fn agents(
     }
 }
 
-/// `paapeos sessions revoke <id>`.
+/// `paapeos devices revoke <id>`.
 async fn revoke_session(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     let event = client.revoke_session(id).await?;
     if ctx.json {

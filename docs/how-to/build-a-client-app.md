@@ -84,6 +84,18 @@ Use the device grant ([sign in on a new device](sign-in-on-a-new-device.md)):
 revokes the session on the server (`DELETE /api/v1/sessions/{id}`, with
 `credential.session`) before forgetting the token.
 
+### Approve a waiting device
+
+A trusted program holding a personal API token may send
+`POST /api/v1/device/approve` with that bearer token and a JSON body
+such as `{"code":"BCDF-GHJK","role":"viewer","remember":true}`.
+Only `code` is required. The role defaults to viewer, capped at the
+holder's own role. Set `remember` for a browser or `name` for a program.
+A cookie or delegated bearer cannot grant operator access. On
+`{"approved":true}` the waiting client collects its credential as usual.
+List devices with `GET /api/v1/sessions` and revoke one with
+`DELETE /api/v1/sessions/{id}`.
+
 ## 4. Draw the navigation
 
 `client.sections()` lists every section in order: its `names` in the three

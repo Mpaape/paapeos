@@ -748,6 +748,7 @@
 "cli.anonymous" = "anonymous"
 "cli.sessions" = "Sessions"
 "cli.sessions.memory" = "The server keeps sessions in memory: they end when it restarts."
+"cli.devices.approved" = "Device approved."
 "cli.sessions.revoked" = "Revoked session {id}."
 "cli.col.id" = "Id"
 "cli.col.device" = "Device"

@@ -748,6 +748,7 @@
 "cli.anonymous" = "anônimo"
 "cli.sessions" = "Sessões"
 "cli.sessions.memory" = "O servidor guarda as sessões na memória: elas terminam quando ele reinicia."
+"cli.devices.approved" = "Dispositivo aprovado."
 "cli.sessions.revoked" = "Sessão {id} revogada."
 "cli.col.id" = "Id"
 "cli.col.device" = "Dispositivo"

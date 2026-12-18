@@ -181,12 +181,12 @@ pub struct Waiting {
     pub expires_at: u64,
 }
 
-/// Who approves or denies: a signed-in session.
+/// A person authorising a device through a session or their configured token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approver {
     /// The id of their session: what it approves ends with it when it is
     /// found copied or is revoked.
-    pub session: String,
+    pub session: Option<String>,
     /// Who, with the role their session acts with.
     pub principal: Principal,
     /// The credential their session was opened with.
@@ -229,7 +229,7 @@ pub struct Grant {
     /// The approver's device, by its rough name.
     pub approved_from: String,
     /// The approver's session.
-    pub approved_by: String,
+    pub approved_by: Option<String>,
     /// Whether the approver asked that a browser stay signed in.
     pub remember: bool,
 }
@@ -405,7 +405,7 @@ impl Pending {
 ///     place: "192.0.2.10".into(),
 /// }, 1_000).await.unwrap();
 /// let phone = Approver {
-///     session: "s1".into(),
+///     session: Some("s1".into()),
 ///     principal: Principal { name: "phone".into(), role: Role::Operator },
 ///     origin: "token:0011".into(),
 ///     origin_role: Role::Operator,
@@ -907,7 +907,7 @@ mod tests {
 
     fn approver(role: Role) -> Approver {
         Approver {
-            session: "s1".to_string(),
+            session: Some("s1".to_string()),
             principal: Principal {
                 name: "phone".to_string(),
                 role,
@@ -1030,7 +1030,7 @@ mod tests {
         assert_eq!(grant.origin, "token:0011");
         assert_eq!(grant.kind, SessionKind::Device);
         assert_eq!(grant.approved_from, "Firefox · Android");
-        assert_eq!(grant.approved_by, "s1");
+        assert_eq!(grant.approved_by.as_deref(), Some("s1"));
         lab.logins.collected("r").await;
         assert_eq!(
             lab.logins

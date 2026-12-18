@@ -7,7 +7,12 @@ This is the device authorization grant of OAuth 2.0
 ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)); the reasons and the
 threats it answers are in [ADR 12](../adr/0012-remembered-devices.md).
 
-You need one device already signed in with a browser. With `[state]
+You can also approve from a terminal configured with your own API token.
+Check the code on the device you intend to sign in, then run
+`paapeos devices approve BCDF-GHJK --role viewer --remember` with its code.
+Only a personal operator token can grant `--role operator` from the terminal.
+
+With `[state]
 path` set, the new device also stays signed in across restarts of the
 server; see [stay signed in on your devices](stay-signed-in.md).
 
@@ -105,8 +110,8 @@ A restart of the server cancels the codes that are waiting: ask again.
 ## Signing the device out
 
 Every device signed in this way is listed under **Devices** and by
-`paapeos sessions list`, with the device that approved it. Revoke it there
-or with `paapeos sessions revoke <id>`. It also ends when it goes unused
+`paapeos devices list`, with the device that approved it. Revoke it there
+or with `paapeos devices revoke <id>`. It also ends when it goes unused
 for `remember_idle_days`, after `remember_max_days`, or when the token of
 the person who approved it leaves the configuration or changes role, and
 when the device that approved it is revoked or found copied. `paapeos

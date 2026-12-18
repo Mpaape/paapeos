@@ -1012,6 +1012,15 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "POST",
+            "/api/v1/device/approve",
+            Api,
+            "Approve a short code with a personal API token",
+            || post(device::api_approve),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
             "/api/v1/device/code",
             Api,
             "Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code",

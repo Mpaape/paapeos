@@ -744,6 +744,23 @@ impl Client {
         self.get("api/v1/sessions").await
     }
 
+    /// Approve a pending device with the caller's personal token.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ClientError`] if the request fails or is refused.
+    pub async fn approve_device(
+        &self,
+        code: &str,
+        role: Option<paapeos_core::model::Role>,
+        remember: bool,
+        name: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let body = json!({"code":code, "role":role, "remember":remember, "name":name});
+        self.send_json(Method::POST, "api/v1/device/approve", Some(&body))
+            .await
+    }
+
     /// `DELETE /api/v1/sessions/{id}`: signs one browser out. Returns the
     /// audit event the server recorded.
     ///

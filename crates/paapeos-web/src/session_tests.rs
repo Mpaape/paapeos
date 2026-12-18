@@ -163,6 +163,86 @@ async fn whoami(router: &Router, credential: (&str, &str)) -> Answer {
     call(router, "GET", "/api/v1/whoami", &[credential], "").await
 }
 
+async fn device_post(router: &Router, path: &str, token: &str, body: Value) -> Answer {
+    let bearer = format!("Bearer {token}");
+    call(
+        router,
+        "POST",
+        path,
+        &[
+            ("content-type", "application/json"),
+            ("authorization", &bearer),
+        ],
+        &body.to_string(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn device_api_approval_requires_personal_proof_and_obeys_the_role_ceiling() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let code = ask_for_a_code(&router, "terminal").await;
+    let path = "/api/v1/device/approve";
+    let body = serde_json::json!({"code":code["user_code"], "role":"operator", "name":"reader"});
+    assert_eq!(
+        device_post(&router, path, VIEWER, body.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let (cookie, _) = sign_in(&router, OPERATOR, PHONE, true).await;
+    let cookie_only = call(
+        &router,
+        "POST",
+        path,
+        &[("content-type", "application/json"), ("cookie", &cookie)],
+        &body.to_string(),
+    )
+    .await;
+    assert!(!cookie_only.status.is_success());
+    let approved = device_post(&router, path, OPERATOR, body.clone()).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    assert_eq!(
+        device_post(&router, path, OPERATOR, body).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let result = poll(&router, code["device_code"].as_str().unwrap())
+        .await
+        .json();
+    assert_eq!(result["role"], "operator");
+    assert_eq!(result["name"], "phone/reader");
+    let another = ask_for_a_code(&router, "reader").await;
+    let request = serde_json::json!({"code":another["user_code"], "role":"operator"});
+    assert_eq!(
+        device_post(
+            &router,
+            path,
+            result["access_token"].as_str().unwrap(),
+            request
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let default_role = serde_json::json!({"code":another["user_code"]});
+    assert_eq!(
+        device_post(&router, path, VIEWER, default_role)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        poll(&router, another["device_code"].as_str().unwrap())
+            .await
+            .json()["role"],
+        "viewer"
+    );
+    assert!(!serde_json::to_string(&store.recent(50).await.unwrap())
+        .unwrap()
+        .contains(code["user_code"].as_str().unwrap()));
+}
+
 async fn actions(store: &dyn AuditLog) -> Vec<String> {
     store
         .recent(200)

@@ -791,6 +791,49 @@ impl Auth {
         self.token(token).map(|token| token.principal.clone())
     }
 
+    /// Only a configured personal token proves the holder's identity here.
+    /// A device bearer or issued key cannot stand in for that token.
+    fn token_approver(&self, bearer: &str) -> Result<Approver, DeviceLoginError> {
+        let token = self
+            .token(bearer)
+            .filter(|token| token.principal.role.for_people())
+            .ok_or_else(|| {
+                DeviceLoginError::Refused(DeviceError::NotAllowed(
+                    "a personal API token is required".to_string(),
+                ))
+            })?;
+        Ok(Approver {
+            session: None,
+            principal: token.principal.clone(),
+            origin: token.origin.clone(),
+            origin_role: token.principal.role,
+            device: "API".to_string(),
+        })
+    }
+
+    pub(crate) async fn approve_with_token(
+        &self,
+        bearer: &str,
+        code: &str,
+        role: Option<Role>,
+        remember: bool,
+        name: Option<&str>,
+    ) -> Result<(), DeviceLoginError> {
+        let by = self.token_approver(bearer)?;
+        let role = role.unwrap_or_else(|| by.principal.role.min(Role::Viewer));
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        devices
+            .decide_named(
+                &by,
+                code,
+                Decision::Approve { role, remember },
+                name,
+                time::now_unix(),
+            )
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
     fn token(&self, token: &str) -> Option<&Token> {
         let hash = digest(token.trim());
         let mut found = None;
@@ -1282,7 +1325,7 @@ impl Auth {
             }
         }
         let approver = Approver {
-            session: record.id.clone(),
+            session: Some(record.id.clone()),
             principal: principal.clone(),
             origin: record.origin,
             origin_role: record.origin_role,
@@ -1338,7 +1381,7 @@ impl Auth {
                     kind: grant.kind,
                     device: grant.device.clone(),
                     approved_from: Some(grant.approved_from.clone()),
-                    approved_by: Some(grant.approved_by.clone()),
+                    approved_by: grant.approved_by.clone(),
                     remember: grant.remember,
                 },
                 now,
