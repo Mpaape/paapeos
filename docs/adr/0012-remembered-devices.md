@@ -1,6 +1,6 @@
 # 12. Remembered devices, and signing in from another device
 
-Date: 2026-12-15. Status: proposed. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (sessions survive a restart).
+Date: 2026-12-15. Status: proposed. Amended by [ADR 40](0040-device-enrolment.md). Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (sessions survive a restart).
 
 Released with paapeOS 0.9.1 as ADR 9. That number was also taken by [ADR 9](0009-machine-pool-and-scheduler.md), the machine pool, on the main line, so this record became 12 when the two lines met (paapeOS 0.10.0). Its text is unchanged but for one paragraph added then, marked below, which says that the pool's machines hold no session.
 

@@ -40,7 +40,8 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
-    DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody, SessionList,
+    DeviceAuthorization, DeviceCredential, DeviceInvitation, DeviceRefusal, DeviceRefusalBody,
+    SessionList,
 };
 use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
@@ -742,6 +743,49 @@ impl Client {
     /// Any [`ClientError`]; [`ClientError::Unauthorized`] without a token.
     pub async fn sessions(&self) -> Result<SessionList, ClientError> {
         self.get("api/v1/sessions").await
+    }
+
+    /// Issue a single-use invitation. Treat the returned URL as a secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ClientError`] if the request fails or is refused.
+    pub async fn invite_device(
+        &self,
+        name: &str,
+        role: paapeos_core::model::Role,
+    ) -> Result<DeviceInvitation, ClientError> {
+        let body = json!({"name":name,"role":role});
+        self.send_json(Method::POST, "api/v1/device/invite", Some(&body))
+            .await
+    }
+
+    /// Exchange the ticket from an invitation for a native device bearer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ClientError`] if the ticket expired, was used or the request fails.
+    pub async fn enrol_device(&self, ticket: &str) -> Result<DeviceCredential, ClientError> {
+        let body = json!({"ticket":ticket});
+        self.send_json(Method::POST, "api/v1/device/enrol", Some(&body))
+            .await
+    }
+
+    /// Approve a pending device with the caller's personal token.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ClientError`] if the request fails or is refused.
+    pub async fn approve_device(
+        &self,
+        code: &str,
+        role: Option<paapeos_core::model::Role>,
+        remember: bool,
+        name: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let body = json!({"code":code, "role":role, "remember":remember, "name":name});
+        self.send_json(Method::POST, "api/v1/device/approve", Some(&body))
+            .await
     }
 
     /// `DELETE /api/v1/sessions/{id}`: signs one browser out. Returns the

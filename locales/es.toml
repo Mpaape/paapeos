@@ -748,6 +748,8 @@
 "cli.anonymous" = "anónimo"
 "cli.sessions" = "Sesiones"
 "cli.sessions.memory" = "El servidor guarda las sesiones en memoria: terminan cuando se reinicia."
+"cli.devices.invited" = "Abre una sola vez en {seconds} segundos. Mantén el enlace y el código QR en secreto."
+"cli.devices.approved" = "Dispositivo aprobado."
 "cli.sessions.revoked" = "Sesión {id} revocada."
 "cli.col.id" = "Id"
 "cli.col.device" = "Dispositivo"
