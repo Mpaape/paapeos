@@ -25,6 +25,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # A pull request builds the programs unoptimised: the optimised build cost
+  # five to twelve minutes on every push and proved nothing the tests had not.
+  # The main branch and a release still build exactly what is published.
+  BUILD_FLAG: ${{ github.event_name != 'pull_request' && '--release' || '' }}
+  BUILD_DIR: ${{ github.event_name != 'pull_request' && 'release' || 'debug' }}
 
 jobs:
   check:
@@ -105,6 +110,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check
         # `+toolchain` wins over rust-toolchain.toml.
         run: cargo "+$MSRV" check --workspace --all-targets --locked
@@ -125,17 +131,17 @@ jobs:
       - name: Install musl tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build static binary
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p paaped -p paapeos-cli -p paapeos-agent
+        run: cargo build $BUILD_FLAG --locked --target x86_64-unknown-linux-musl -p paaped -p paapeos-cli -p paapeos-agent
       - name: Pack for Debian and install on Debian and Ubuntu
         run: |
           version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
-          bin=target/x86_64-unknown-linux-musl/release
+          bin=target/x86_64-unknown-linux-musl/$BUILD_DIR
           packaging/debian/build.sh "$version" amd64 "$bin" "$bin" debs
           packaging/debian/test.sh debs amd64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paaped-x86_64-linux-musl
-          path: target/x86_64-unknown-linux-musl/release/paaped
+          path: target/x86_64-unknown-linux-musl/${{ env.BUILD_DIR }}/paaped
           if-no-files-found: error
 
   cli:
@@ -161,7 +167,8 @@ jobs:
       - name: Test
         run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent -p paapeos-service
       - name: Build
-        run: cargo build --release --locked -p paapeos-cli -p paapeos-agent -p paaped
+        shell: bash
+        run: cargo build $BUILD_FLAG --locked -p paapeos-cli -p paapeos-agent -p paaped
       - name: Install the server and the agent as services, check them, remove them
         # For real, with the runner's root or administrator: systemd on
         # Linux, launchd on macOS, the service control manager on Windows.
@@ -169,7 +176,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bin=target/release
+          bin=target/$BUILD_DIR
           url=http://127.0.0.1:8080
           case "$RUNNER_OS" in
             Linux) config=/etc/paapeos/config.toml data=/var/lib/paapeos-agent ;;
@@ -237,10 +244,10 @@ jobs:
         with:
           name: paapeos-${{ matrix.os }}
           path: |
-            target/release/paapeos
-            target/release/paapeos.exe
-            target/release/paapeos-agent
-            target/release/paapeos-agent.exe
+            target/${{ env.BUILD_DIR }}/paapeos
+            target/${{ env.BUILD_DIR }}/paapeos.exe
+            target/${{ env.BUILD_DIR }}/paapeos-agent
+            target/${{ env.BUILD_DIR }}/paapeos-agent.exe
           if-no-files-found: error
 
   samba:
