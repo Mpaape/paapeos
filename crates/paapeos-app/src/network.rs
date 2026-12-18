@@ -95,9 +95,10 @@ impl Service {
     pub(crate) async fn access_views(&self) -> Vec<AccessView> {
         join_all(self.providers.access.iter().map(|source| async move {
             let port = &source.port;
-            let (peers, endpoint) = tokio::join!(
+            let (peers, endpoint, keys) = tokio::join!(
                 section(Some(port.peers()), self.limit),
                 section(Some(port.endpoint()), self.limit),
+                section(Some(port.keys()), self.limit),
             );
             let probe = match endpoint {
                 Section::Ready(endpoint) => Section::Ready(probe(endpoint.as_ref())),
@@ -110,6 +111,8 @@ impl Service {
                 kind: port.kind(),
                 peers,
                 probe,
+                keys,
+                read_only: port.read_only(),
             }
         }))
         .await
@@ -424,9 +427,16 @@ impl Service {
                 .ok_or_else(|| format!("no DNS filter has the id \"{}\"", id.escape_default()))
         };
         let access = |id: &str| {
-            find(&self.providers.access, id).cloned().ok_or_else(|| {
+            let source = find(&self.providers.access, id).cloned().ok_or_else(|| {
                 format!("no way into the lab has the id \"{}\"", id.escape_default())
-            })
+            })?;
+            if source.port.read_only() {
+                return Err(format!(
+                    "paapeOS only reads \"{}\": devices are let in and taken out at the service itself",
+                    source.id.escape_default()
+                ));
+            }
+            Ok(source)
         };
         let name = |name: &str| {
             let name = normal_name(name);

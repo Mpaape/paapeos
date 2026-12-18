@@ -10,6 +10,7 @@ use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
 use paapeos_core::model::{time, AuditOutcome};
+use paapeos_core::network::access::{KeyExpiry, KeyKind, PeerRoute};
 use paapeos_core::network::{ActionRequest, ListKind, NetworkAction, Protection};
 use paapeos_core::presentation::ui::{Block, Cell};
 use paapeos_core::Section;
@@ -309,18 +310,30 @@ async fn access(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliE
         Section::NotConfigured => Line::of(ctx.t("cli.net.none"), Role::Muted),
         Section::Failed(failure) => Line::of(clean(&failure.message), Role::Bad),
     };
+    // The columns of what a service tells only when one of its devices
+    // has it: a service that does not say leaves them out.
+    let peers = view.peers.ready().map(Vec::as_slice).unwrap_or_default();
+    let expiry = peers.iter().any(|peer| peer.key_expiry.is_some());
+    let offers = peers.iter().any(|peer| peer.routes.is_some());
+    let mut headings = vec![
+        "cli.net.peer",
+        "cli.net.name",
+        "cli.net.address",
+        "cli.net.online",
+        "cli.net.last_seen",
+    ];
+    if expiry {
+        headings.push("cli.net.key_ends");
+    }
+    if offers {
+        headings.push("cli.net.offers");
+    }
     let block = table(
         ctx,
         "cli.net.devices",
-        &[
-            "cli.net.peer",
-            "cli.net.name",
-            "cli.net.address",
-            "cli.net.online",
-            "cli.net.last_seen",
-        ],
+        &headings,
         rows(ctx, &view.peers, |peer| {
-            vec![
+            let mut row = vec![
                 Cell::code(clean(&peer.id)),
                 Cell::text(clean(&peer.name)),
                 Cell::code(clean(&peer.addresses.join(" "))),
@@ -330,11 +343,91 @@ async fn access(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliE
                     _ => "○",
                 }),
                 Cell::text(peer.last_seen.map(time::rfc3339).unwrap_or_default()),
-            ]
+            ];
+            if expiry {
+                row.push(Cell::text(key_ends(ctx, peer.key_expiry)));
+            }
+            if offers {
+                row.push(Cell::code(clean(&peer_routes(ctx, peer.routes.as_deref()))));
+            }
+            row
         }),
     );
-    ctx.lines(&[Line::of(clean(&view.name), Role::Strong), probe])?;
-    draw(ctx, vec![block])
+    let mut blocks = vec![block];
+    if view.keys.is_configured() {
+        blocks.push(table(
+            ctx,
+            "cli.net.keys",
+            &[
+                "cli.net.key",
+                "cli.net.kind",
+                "cli.net.description",
+                "cli.net.key_ends",
+            ],
+            rows(ctx, &view.keys, |key| {
+                vec![
+                    Cell::code(clean(&key.id)),
+                    Cell::text(key_kind(ctx, key.kind)),
+                    Cell::text(clean(key.description.as_deref().unwrap_or_default())),
+                    Cell::text(key.expires.map(time::rfc3339).unwrap_or_default()),
+                ]
+            }),
+        ));
+    }
+    let mut lines = vec![Line::of(clean(&view.name), Role::Strong), probe];
+    if view.read_only {
+        lines.push(Line::of(ctx.t("network.read_only_access"), Role::Muted));
+    }
+    ctx.lines(&lines)?;
+    draw(ctx, blocks)
+}
+
+/// When a device's key ends, empty when the service does not say.
+fn key_ends(ctx: &Ctx<'_>, expiry: Option<KeyExpiry>) -> String {
+    match expiry {
+        Some(KeyExpiry::Never) => ctx.t("cli.net.key_never"),
+        Some(KeyExpiry::At { at }) => time::rfc3339(at),
+        _ => String::new(),
+    }
+}
+
+/// What a device offers, each route not approved yet marked so.
+fn peer_routes(ctx: &Ctx<'_>, routes: Option<&[PeerRoute]>) -> String {
+    let routes = routes.unwrap_or_default();
+    let said = |name: String, approved: bool| {
+        if approved {
+            name
+        } else {
+            format!("{name} ({})", ctx.t("cli.net.not_approved"))
+        }
+    };
+    // `0.0.0.0/0` and `::/0` together are one exit node.
+    let exit: Vec<&PeerRoute> = routes.iter().filter(|route| route.is_exit()).collect();
+    let mut all = Vec::new();
+    if !exit.is_empty() {
+        all.push(said(
+            ctx.t("cli.net.exit_node"),
+            exit.iter().all(|route| route.approved),
+        ));
+    }
+    all.extend(
+        routes
+            .iter()
+            .filter(|route| !route.is_exit())
+            .map(|route| said(route.prefix.clone(), route.approved)),
+    );
+    all.join(", ")
+}
+
+/// What a key is for, in words.
+fn key_kind(ctx: &Ctx<'_>, kind: KeyKind) -> String {
+    ctx.t(match kind {
+        KeyKind::Auth => "network.key_auth",
+        KeyKind::Api => "network.key_api",
+        KeyKind::Client => "network.key_client",
+        KeyKind::Federated => "network.key_federated",
+        _ => "cli.net.unknown",
+    })
 }
 
 /// `paapeos net filter ID`: state first, then the details.

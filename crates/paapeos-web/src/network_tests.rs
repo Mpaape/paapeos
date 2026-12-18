@@ -102,6 +102,8 @@ impl AccessPath for Mesh {
             online: Some(true),
             last_seen: Some(1_800_000_000),
             enabled: true,
+            key_expiry: None,
+            routes: None,
         }])
     }
     async fn endpoint(&self) -> ProviderResult<Option<Endpoint>> {
