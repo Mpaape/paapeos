@@ -102,6 +102,8 @@ pub struct Plug {
     pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
     /// A game library.
     pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
+    /// Projects on a code host (ADR 37).
+    pub projects: Option<Arc<dyn paapeos_core::projects::ProjectSource>>,
     /// One person's photo library (ADR 29).
     pub photos: Option<paapeos_core::studio::photos::PhotoAccount>,
     /// An image generator (ADR 29).
@@ -145,6 +147,7 @@ impl Plug {
             (Capability::Home, self.home.is_some()),
             (Capability::Messages, self.inbox.is_some()),
             (Capability::Games, self.games.is_some()),
+            (Capability::Projects, self.projects.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
             (Capability::Files, self.files.is_some()),
@@ -265,12 +268,21 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "forgejo",
-        summary: "Repositories of a Forgejo or Gitea server",
-        capabilities: &[Capability::Code],
+        summary: "Repositories of a Forgejo or Gitea server, and the projects of the ones options.repositories names",
+        capabilities: &[Capability::Code, Capability::Projects],
         needs_url: true,
-        options: &[],
+        options: &["repositories", "decision_label"],
         token: TokenUse::Optional,
         build: forgejo,
+    },
+    Adapter {
+        name: "github",
+        summary: "Projects on GitHub: milestones, issues, pull requests with their checks and releases of the repositories options.repositories names; a public one needs no token",
+        capabilities: &[Capability::Projects],
+        needs_url: false,
+        options: &["repositories", "decision_label"],
+        token: TokenUse::Optional,
+        build: github,
     },
     Adapter {
         name: "plex",
@@ -648,7 +660,28 @@ fn hub(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+/// The repositories a service reads as projects and the label that marks
+/// what waits for the owner (ADR 37); `None` when it names no repository.
+fn chosen_projects(entry: &ServiceEntry) -> Result<Option<crate::projects::Chosen>, String> {
+    let label = entry.string("decision_label").map_err(|e| e.to_string())?;
+    match entry.strings("repositories").map_err(|e| e.to_string())? {
+        Some(repositories) => crate::projects::Chosen::new(repositories, label).map(Some),
+        None if label.is_some() => Err("options.decision_label needs options.repositories".into()),
+        None => Ok(None),
+    }
+}
+
 fn forgejo(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    // The projects are read only for the repositories the owner names.
+    let projects = chosen_projects(entry)?.map(|chosen| {
+        crate::projects::forgejo::projects(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            chosen,
+            entry.token_file.clone(),
+        )
+    });
     Ok(Plug {
         code: Some(Arc::new(Forgejo::new(
             cx.client.clone(),
@@ -656,6 +689,23 @@ fn forgejo(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             entry.name.as_deref(),
             entry.token_file.clone(),
         ))),
+        projects,
+        ..Plug::default()
+    })
+}
+
+fn github(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let chosen = chosen_projects(entry)?.ok_or_else(|| {
+        "options.repositories must name at least one repository, as \"owner/name\"".to_string()
+    })?;
+    Ok(Plug {
+        projects: Some(crate::projects::github::projects(
+            cx.client.clone(),
+            entry.url.as_deref(),
+            entry.name.as_deref(),
+            chosen,
+            entry.token_file.clone(),
+        )),
         ..Plug::default()
     })
 }
@@ -1347,6 +1397,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     providers.news.extend(plug.news);
     providers.inboxes.extend(plug.inbox);
     providers.games.extend(plug.games);
+    sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
     providers.files.extend(plug.files);
@@ -1542,6 +1593,9 @@ mod tests {
             if adapter.name == "certificate-files" {
                 raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
             }
+            if adapter.name == "github" {
+                raw.push_str("[services.options]\nrepositories = [\"example/site\"]\n");
+            }
             let (_, services) = built(&raw).unwrap_or_else(|e| panic!("{}: {e}", adapter.name));
             for capability in &services[0].capabilities {
                 assert!(
@@ -1677,5 +1731,62 @@ mod tests {
         assert_eq!(providers.news.len(), 1);
         assert_eq!(services[0].capabilities, vec![Capability::News]);
         assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn projects_are_read_only_for_the_repositories_named() {
+        // A code host with no repository named lists repositories only.
+        let bare = "[[services]]\nid = \"git\"\nadapter = \"forgejo\"\nurl = \"http://g\"\n";
+        let (providers, services) = built(bare).unwrap();
+        assert!(providers.projects.is_empty());
+        assert_eq!(services[0].capabilities, vec![Capability::Code]);
+
+        let named = "[[services]]\nid = \"git\"\nadapter = \"forgejo\"\nurl = \"http://g\"\n[services.options]\nrepositories = [\"ana/site\"]\n\
+                     [[services]]\nid = \"hub\"\nadapter = \"github\"\n[services.options]\nrepositories = [\"example/site\", \"example/docs\"]\ndecision_label = \"for-me\"\n";
+        let (providers, services) = built(named).unwrap();
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Code, Capability::Projects]
+        );
+        assert_eq!(services[1].capabilities, vec![Capability::Projects]);
+        let sources: Vec<&str> = providers
+            .projects
+            .iter()
+            .map(|p| p.source.as_str())
+            .collect();
+        assert_eq!(sources, ["git", "hub"]);
+        assert_eq!(
+            providers.projects[0].provider.decision_label(),
+            "needs-decision"
+        );
+        assert_eq!(providers.projects[1].provider.decision_label(), "for-me");
+        assert_eq!(
+            providers.projects[1].provider.repositories(),
+            ["example/site", "example/docs"]
+        );
+
+        let github = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"hub\"\nadapter = \"github\"\n{options}"
+            ))
+            .err()
+            .unwrap()
+        };
+        assert!(github("").contains("options.repositories"));
+        assert!(github("[services.options]\nrepositories = []\n").contains("at least one"));
+        assert!(github("[services.options]\nrepositories = [\"site\"]\n").contains("owner/name"));
+        assert!(
+            github("[services.options]\nrepositories = [\"a/b\", \"A/B\"]\n").contains("twice")
+        );
+        assert!(github("[services.options]\nrepositories = [\"a/../b\"]\n").contains("owner/name"));
+        assert!(
+            github("[services.options]\nrepositories = [\"a/b\"]\ndecision_label = \" \"\n")
+                .contains("decision_label")
+        );
+        let lone = "[[services]]\nid = \"git\"\nadapter = \"forgejo\"\nurl = \"http://g\"\n[services.options]\ndecision_label = \"x\"\n";
+        assert!(built(lone)
+            .err()
+            .unwrap()
+            .contains("needs options.repositories"));
     }
 }

@@ -33,8 +33,8 @@ const MAX_REDIRECTS: usize = 10;
 
 /// Builds the HTTP client shared by the providers.
 ///
-/// It follows a redirect only to the same host, and never from `https` down
-/// to `http` (see [`redirect_allowed`]): adapters send tokens in custom
+/// It follows a redirect only to the same scheme, host and port (see
+/// [`redirect_allowed`]): adapters send tokens in custom
 /// headers (`X-Plex-Token`, `X-Api-Key`) that would otherwise go along to
 /// whatever host a redirect names. A redirect that is not followed comes back
 /// as the `3xx` response itself.
@@ -98,17 +98,19 @@ pub(crate) fn trust_extra_cas<'a>(
     Ok(builder)
 }
 
-/// Whether a redirect from `from` to `to` may be followed: same host, and
-/// not from `https` to `http`. A port change is allowed (`http` on 80 to
-/// `https` on 443 is the usual one).
+/// Whether a redirect from `from` to `to` may be followed: the same
+/// scheme, host and port, a port left out being the scheme's own. Another
+/// port of a machine is another service, and `http` and `https` are
+/// different ports: a token in a header follows to neither.
 #[must_use]
 pub fn redirect_allowed(from: &Url, to: &Url) -> bool {
     let same_host = match (from.host_str(), to.host_str()) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         _ => false,
     };
-    let downgrade = from.scheme() == "https" && to.scheme() != "https";
-    same_host && !downgrade
+    same_host
+        && from.scheme() == to.scheme()
+        && from.port_or_known_default() == to.port_or_known_default()
 }
 
 /// Sends a request and reads a JSON body, naming the provider in any error.
@@ -269,7 +271,7 @@ pub(crate) fn status_error(provider: &str, status: u16) -> ProviderError {
         405 | 501 => ProviderError::Unsupported(message),
         408 | 504 => ProviderError::Timeout(message),
         300..=399 => ProviderError::Invalid(format!(
-            "{message}: a redirect to another host or to plain http was not followed"
+            "{message}: a redirect to another host, port or scheme was not followed; give the service the address it redirects to"
         )),
         _ => ProviderError::Unreachable(message),
     }
@@ -401,24 +403,35 @@ mod tests {
     }
 
     #[test]
-    fn redirects_stay_on_the_same_host_and_never_downgrade() {
+    fn redirects_stay_on_the_same_scheme_host_and_port() {
         let url = |text: &str| Url::parse(text).unwrap();
         let from = url("http://media.homelab.example:32400/library");
         assert!(redirect_allowed(
             &from,
-            &url("https://media.homelab.example/library")
-        ));
-        assert!(redirect_allowed(
-            &from,
             &url("http://MEDIA.homelab.example:32400/web")
+        ));
+        // Another port of the same machine is another service: a token in
+        // a header must not follow there.
+        assert!(!redirect_allowed(
+            &from,
+            &url("http://media.homelab.example:8080/library")
         ));
         assert!(!redirect_allowed(
             &from,
-            &url("http://elsewhere.example.com/")
+            &url("https://media.homelab.example/library")
+        ));
+        assert!(!redirect_allowed(
+            &from,
+            &url("http://elsewhere.example.com:32400/")
         ));
         assert!(!redirect_allowed(
             &url("https://media.homelab.example/"),
             &url("http://media.homelab.example/")
+        ));
+        // A port written out is the same as the scheme's own.
+        assert!(redirect_allowed(
+            &url("https://git.example.org/a"),
+            &url("https://git.example.org:443/b")
         ));
     }
 

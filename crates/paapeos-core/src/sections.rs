@@ -276,7 +276,7 @@ pub struct SectionDeclaration {
     pub shows: Option<Capability>,
     /// Who among its audience may read what it shows, when it shows
     /// something (ADR 25) or is one of the household's shared sections,
-    /// `home` and `games` (ADR 31); the default depends on what it shows (see
+    /// `home`, `games` and `projects` (ADR 31, 37); the default depends on what it shows (see
     /// [`SectionDeclaration::readers`]). Never served: the names stay in
     /// the configuration.
     #[serde(default, skip_serializing)]
@@ -284,9 +284,10 @@ pub struct SectionDeclaration {
     pub readers: Option<Readers>,
 }
 
-/// The household's shared sections (ADR 31): the smart home and the game
-/// libraries. Their readers say who among the household sees them.
-pub const SHARED: [&str; 2] = ["home", "games"];
+/// The household's shared sections (ADR 31): the smart home, the game
+/// libraries and the projects (ADR 37). Their readers say who among the
+/// household sees them.
+pub const SHARED: [&str; 3] = ["home", "games", "projects"];
 
 impl SectionDeclaration {
     /// Whether `caller` sees it; anyone anonymous in open mode reads as a

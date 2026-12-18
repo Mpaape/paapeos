@@ -1597,6 +1597,8 @@ pub struct Providers {
     pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
     /// Every game library, in configuration order.
     pub games: Vec<Arc<dyn crate::games::GameLibrary>>,
+    /// Every code host that reads projects (ADR 37), by its service id.
+    pub projects: Vec<Sourced<dyn crate::projects::ProjectSource>>,
     /// Every person's photo library, in configuration order (ADR 29). The
     /// use case shows each only to its own person.
     pub photos: Vec<crate::studio::photos::PhotoAccount>,

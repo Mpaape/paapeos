@@ -235,6 +235,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
         Command::Games => crate::games::run(&client, &mut ctx).await,
+        Command::Projects { command } => {
+            crate::projects::run(&client, command.as_ref(), &mut ctx).await
+        }
         Command::Study { command } => crate::study::run(&client, command.as_ref(), &mut ctx).await,
         Command::Files { command } => crate::files::run(&client, command.as_ref(), &mut ctx).await,
         Command::Updates { command } => {

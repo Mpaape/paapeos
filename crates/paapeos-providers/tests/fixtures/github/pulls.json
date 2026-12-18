@@ -1,0 +1,31 @@
+[
+  {
+    "html_url": "https://github.com/example/site/pull/30",
+    "number": 30,
+    "state": "open",
+    "title": "Dark mode, first pass",
+    "draft": false,
+    "body": "The colours and the switch.\r\n\r\nCloses #18.",
+    "head": {
+      "label": "example:dark-mode",
+      "ref": "dark-mode",
+      "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+    },
+    "base": { "ref": "main", "sha": "c5b97d5ae6c19d5c5df71a34c7fbeeda2479ccbc" },
+    "updated_at": "2026-12-16T18:00:00Z"
+  },
+  {
+    "html_url": "https://github.com/example/site/pull/29",
+    "number": 29,
+    "state": "open",
+    "title": "Bump the toolchain",
+    "draft": true,
+    "body": null,
+    "head": {
+      "ref": "chore/toolchain",
+      "sha": "aa218f56b14c9653891f9e74264a383fa43fefbd"
+    },
+    "base": { "ref": "main" },
+    "updated_at": "2026-12-15T08:00:00Z"
+  }
+]

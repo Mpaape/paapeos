@@ -60,6 +60,9 @@ pub enum Capability {
     Messages,
     /// A game library: platforms and games.
     Games,
+    /// Projects on a code host (ADR 37): milestones, issues, pull requests
+    /// with their checks, and releases of the repositories the owner named.
+    Projects,
     /// A person's own photo library (ADR 29): shown only to that person,
     /// never read by an app.
     Photos,
@@ -88,7 +91,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 23] = [
+    pub const ALL: [Capability; 24] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -104,6 +107,7 @@ impl Capability {
         Capability::Home,
         Capability::Messages,
         Capability::Games,
+        Capability::Projects,
         Capability::Photos,
         Capability::Images,
         Capability::Files,
@@ -146,6 +150,7 @@ impl Capability {
             Capability::Home => "home",
             Capability::Messages => "messages",
             Capability::Games => "games",
+            Capability::Projects => "projects",
             Capability::Photos => "photos",
             Capability::Images => "images",
             Capability::Files => "files",
@@ -190,6 +195,8 @@ impl Capability {
             // A declared section shows it (ADR 26); its screen, as every
             // declared section's, is under the apps.
             Capability::Home | Capability::Messages | Capability::Games => &[Module::Apps],
+            // A declared section shows it too (ADR 37).
+            Capability::Projects => &[Module::Apps],
             // The Studio's section shows it (ADR 29); its screen, as every
             // declared section's, is under the apps.
             Capability::Photos | Capability::Images => &[Module::Apps],

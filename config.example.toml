@@ -564,6 +564,23 @@ machine_labels = { trust = "builds" }
 # order = 17
 # names = { en = "Games", es = "Juegos", pt = "Jogos" }
 
+# Projects (ADR 37): how the work on your repositories is going, read from
+# the code host and never stored. A public GitHub repository needs no token;
+# a token is read-only. An open issue with the label needs-decision shows as
+# waiting for you. A declared section whose id is projects shows them.
+# [[services]]
+# id = "hub"
+# adapter = "github"                               # or "forgejo", with its url
+# token_file = "/run/secrets/paapeos/github"       # only for private repositories
+# [services.options]
+# repositories = ["example/site"]
+# decision_label = "needs-decision"
+# [[sections]]
+# id = "projects"
+# icon = "code"
+# order = 18
+# names = { en = "Projects", es = "Proyectos", pt = "Projetos" }
+
 # Study (ADR 26): each person's decks and cards, kept in [state], reviewed
 # with SM-2. Nothing to configure but the section that shows them.
 # [[sections]]

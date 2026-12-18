@@ -1,0 +1,9 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    { "id": 4, "name": "test (ubuntu-latest)", "status": "completed", "conclusion": "success",
+      "head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e" },
+    { "id": 5, "name": "lint", "status": "completed", "conclusion": "success" },
+    { "id": 6, "name": "docs", "status": "completed", "conclusion": "skipped" }
+  ]
+}

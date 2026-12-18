@@ -62,6 +62,10 @@ Not promises; the order the work makes sense in. What has shipped is in
 - **Updates**: what is installed, newer and vulnerable, fixed at night or
   once a month by policy, checked after and put back when worse
   ([ADR 34](adr/0034-updates.md)), off by default (unreleased).
+- **Projects**: roadmaps, tasks, pull requests with their checks and
+  releases read from GitHub, Forgejo or Gitea, with what waits for the
+  owner on top; read only, nothing stored
+  ([ADR 37](adr/0037-projects.md)) (unreleased).
 
 ## Next
 

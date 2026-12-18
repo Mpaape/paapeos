@@ -4,8 +4,8 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, mcp,
-    messages, network, pages, personal, pool, security, session, settings_pages, sso, study,
-    system, topology, updates, workloads,
+    messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
+    study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -260,6 +260,10 @@ pub fn target_path(target: &Target) -> Option<String> {
             service_id(service).then(|| format!("/security/services/{service}"))
         }
         Target::Trust => Some("/trust".to_string()),
+        Target::Project { project } => project
+            .parse::<paapeos_core::projects::ProjectRef>()
+            .ok()
+            .map(|project| format!("/projects/{project}")),
         Target::Conversation {
             inbox,
             conversation,
@@ -595,6 +599,22 @@ fn core_catalog() -> Vec<Route> {
             "One item of updates: what changes, the vulnerabilities it fixes, its history and the actions",
             || get(pages::updates_item),
         ),
+        route(
+            "GET",
+            "/projects",
+            Page,
+            "Projects: one sentence, what waits for the owner, one line per project (ADR 37)",
+            || get(pages::projects),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/projects/{service}/{owner}/{name}",
+            Page,
+            "One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases",
+            || get(pages::project),
+        )
+        .for_members(),
         route(
             "GET",
             "/security",
@@ -1566,6 +1586,30 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The game libraries as a screen of generic blocks, translated",
             || get(games::games_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/projects",
+            Api,
+            "The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37)",
+            || get(projects::projects),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/projects/ui",
+            Api,
+            "The projects as a screen of generic blocks, translated: one sentence, what waits, one line per project",
+            || get(projects::projects_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/projects/{service}/{owner}/{name}",
+            Api,
+            "One project, read alone",
+            || get(projects::project),
         )
         .for_members(),
         route(
