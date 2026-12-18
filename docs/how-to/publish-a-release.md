@@ -69,9 +69,12 @@ the CI checks, then:
   `-arm64.tar` for offline installs;
 - writes the winget manifest of the MSI (`paapeOS.Agent*.yaml`) and the
   Homebrew formulas (`paapeos.rb`, `paapeos-agent.rb`) with `paapeos-release`,
-  from the sums of the files they name;
-- writes `SHA256SUMS` over every file and signs it
-  (`SHA256SUMS.sigstore.json`);
+  from the sums of the files they name, in a job of its own with read
+  access only, no signing token and no cache;
+- writes `SHA256SUMS` over every file and signs it in Rekor v1
+  (`SHA256SUMS.sigstore.json`), in a job that only downloads, sums, signs
+  and uploads: no cargo and no cache where the signing token can be asked
+  for (`crates/paapeos-release/tests/workflow.rs` holds that rule);
 - publishes the GitHub release with those files and `config.example.toml`,
   and the notes from the version's `CHANGELOG.md` section with the image
   digest.

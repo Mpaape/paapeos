@@ -1,0 +1,97 @@
+//! The release workflow keeps building apart from signing (ADR 43): a job
+//! that may ask for an OpenID Connect token, and so for a Fulcio
+//! certificate in the release workflow's name, runs no cargo and restores
+//! no cache, so no build script, procedural macro or poisoned cache ever
+//! sees that token.
+
+const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
+
+/// Each job of the workflow: its id and its lines.
+fn jobs(workflow: &str) -> Vec<(String, String)> {
+    let mut jobs: Vec<(String, String)> = Vec::new();
+    let mut inside = false;
+    for line in workflow.lines() {
+        if line == "jobs:" {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        if !line.starts_with(' ') && !line.trim().is_empty() {
+            break;
+        }
+        let job = line
+            .strip_prefix("  ")
+            .filter(|rest| !rest.starts_with(' ') && !rest.starts_with('#'))
+            .and_then(|rest| rest.strip_suffix(':'));
+        match job {
+            Some(id) => jobs.push((id.to_string(), String::new())),
+            None => {
+                if let Some((_, body)) = jobs.last_mut() {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+            }
+        }
+    }
+    jobs
+}
+
+/// The lines that are not comments.
+fn code(body: &str) -> String {
+    body.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_jobs_are_found() {
+    let ids: Vec<String> = jobs(WORKFLOW).into_iter().map(|(id, _)| id).collect();
+    for id in ["meta", "manifests", "publish"] {
+        assert!(ids.iter().any(|found| found == id), "{id} in {ids:?}");
+    }
+}
+
+#[test]
+fn a_job_that_can_sign_builds_nothing() {
+    let mut signing = 0;
+    for (id, body) in jobs(WORKFLOW) {
+        let body = code(&body);
+        if !body.contains("id-token: write") {
+            continue;
+        }
+        signing += 1;
+        for forbidden in ["cargo ", "setup-rust", "rust-cache", "actions/cache", "rustup "] {
+            assert!(
+                !body.contains(forbidden),
+                "the job {id} may get a signing token and runs {forbidden:?}"
+            );
+        }
+    }
+    assert!(signing >= 1, "no job signs: the test reads the workflow wrong");
+}
+
+#[test]
+fn the_manifests_are_written_without_a_token() {
+    let (_, body) = jobs(WORKFLOW)
+        .into_iter()
+        .find(|(_, body)| code(body).contains("-p paapeos-release"))
+        .expect("a job runs paapeos-release");
+    let body = code(&body);
+    assert!(!body.contains("id-token"));
+    assert!(!body.contains("contents: write"));
+    assert!(!body.contains("rust-cache") && !body.contains("setup-rust"));
+}
+
+#[test]
+fn the_checksums_are_signed_in_rekor_v1() {
+    // The server checks Rekor v1's signed entry timestamp offline; a log
+    // chosen by the signing configuration could be one it cannot read.
+    let sign = WORKFLOW
+        .lines()
+        .find(|line| line.contains("cosign sign-blob"))
+        .expect("the checksums are signed");
+    assert!(sign.contains("--use-signing-config=false"), "{sign}");
+}

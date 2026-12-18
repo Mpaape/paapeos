@@ -368,9 +368,55 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  publish:
-    name: GitHub release
+  manifests:
+    # The winget manifest and the Homebrew formulas, written by a Rust tool
+    # of this repository from the sums of the files they install. Building
+    # it runs third-party code (build scripts, procedural macros), so it
+    # runs here, with read access only, no OpenID Connect token and no
+    # cache, and hands over plain files; the job that signs runs no cargo.
+    name: winget and Homebrew files
     needs: [meta, server, cli, debian, rpm, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Install the pinned toolchain (no cache)
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel" || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$channel" --profile minimal
+      - name: Write the manifests from the sums of the files they install
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum paaped-* paapeos-* *.deb *.rpm *.msi > ../files.sums)
+          mkdir manifests
+          cargo run --locked -q -p paapeos-release -- --release "$VERSION" --repository "$REPOSITORY" \
+            --sums files.sums --out manifests
+          ls manifests/*.yaml manifests/*.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-manifests
+          path: |
+            manifests/*.yaml
+            manifests/*.rb
+          if-no-files-found: error
+
+  publish:
+    # Signs and publishes: downloads, checksums, cosign and the upload, and
+    # nothing that builds or restores a cache while it holds the token.
+    name: GitHub release
+    needs: [meta, server, cli, debian, rpm, image, manifests]
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the release
@@ -386,24 +432,16 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: release-files
-      - name: Checksums, with the winget manifest and the Homebrew formulas
-        # The manifests carry the sums of the files they install; then the
-        # sums of everything, manifests included, are what is signed.
-        env:
-          REPOSITORY: ${{ github.repository }}
+      - name: Checksums of everything, the manifests included
         run: |
           cp config.example.toml dist/
-          (cd dist && sha256sum paaped-* paapeos-* *.deb *.rpm *.msi config.example.toml > SHA256SUMS)
-          cargo run --locked -q -p paapeos-release -- --release "$VERSION" --repository "$REPOSITORY" \
-            --sums dist/SHA256SUMS --out dist
           cd dist && sha256sum paaped-* paapeos-* *.deb *.rpm *.msi *.yaml *.rb config.example.toml > SHA256SUMS
           cat SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the checksums (keyless)
-        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+        # Rekor v1, whose signed entry timestamp the server checks offline
+        # (ADR 43); not the signing configuration's choice of log.
+        run: cosign sign-blob --yes --use-signing-config=false --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
       - name: Release notes from CHANGELOG.md
         run: |
           # The section `## [X.Y.Z] - date`, up to the next section or the
