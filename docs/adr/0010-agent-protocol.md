@@ -94,7 +94,9 @@ below treats that network as trusted.
 
 - Every start of the agent opens a **session** and gets a new incarnation.
   Every later call names it; a call from an older incarnation is refused,
-  and that agent must open a new session. What the previous start held is
+  and that agent must open a new session. Once told so, it kills what that
+  session held and sends nothing more for it, not even the report of an
+  attempt that had just ended. What the previous start held is
   settled then: a reservation follows the new incarnation, a dispatch that
   was never started is abandoned, a running attempt becomes uncertain.
 - A heartbeat carries a load sample with an increasing number (older ones

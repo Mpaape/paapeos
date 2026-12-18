@@ -365,6 +365,12 @@ impl Session {
         *self.end.borrow()
     }
 
+    /// Whether the session ended for good: a later one replaced it, or the
+    /// credential was refused. Nothing more is sent for it.
+    fn replaced(&self) -> bool {
+        matches!(self.ended(), Some(End::OldIncarnation | End::Revoked))
+    }
+
     fn end_with(&self, why: End) {
         self.end.send_if_modified(|end| {
             if end.is_none() {
@@ -488,7 +494,7 @@ impl Session {
         tokio::time::sleep(Duration::from_millis(300)).await;
         loop {
             self.heartbeat().await;
-            if matches!(self.ended(), Some(End::OldIncarnation | End::Revoked)) {
+            if self.replaced() {
                 return;
             }
             let every = Duration::from_secs(self.timing().heartbeat_seconds.max(1));
@@ -1048,8 +1054,19 @@ impl Session {
             outcome,
         };
         loop {
+            // A later session cannot report for this one: an attempt that
+            // ended as the server said so (its lease ran out while the
+            // refusal was on its way) is forgotten, not reported.
+            if self.replaced() {
+                tracing::info!(attempt = %reference, "the session was replaced: not reported");
+                return;
+            }
             if let Some(log) = log {
                 self.ship_all(reference, log).await;
+            }
+            if self.replaced() {
+                tracing::info!(attempt = %reference, "the session was replaced: not reported");
+                return;
             }
             match self.agent.client.pool_report(&request).await {
                 Ok(answer) => {
@@ -1066,11 +1083,10 @@ impl Session {
                     tracing::debug!(attempt = %reference, %error, "report not delivered yet");
                 }
             }
-            match self.ended() {
-                // A later session cannot report for this one.
-                Some(End::OldIncarnation | End::Revoked) => return,
-                _ => tokio::time::sleep(backoff.wait()).await,
+            if self.replaced() {
+                return;
             }
+            tokio::time::sleep(backoff.wait()).await;
         }
     }
 }
