@@ -86,6 +86,15 @@ the release files (`<releases>/v<version>/...`).
 
 ## Not yet
 
-An APT or DNF repository, an agent that upgrades itself, a signed macOS
-package, and packages for Android and televisions are planned separately
-(ADR 43).
+Planned separately (ADR 43), and not done by this release:
+
+- an APT or DNF repository, so upgrades come with the system's own;
+- an agent that upgrades itself when the server is upgraded;
+- a signed macOS package (`.pkg`);
+- an MSI of the desktop application (there is none yet; only the agent has
+  one);
+- the install scripts as files of a release: only a paapeOS server serves
+  them, filled in from a release it checked;
+- a published Homebrew tap and a winget entry: the release carries the
+  files, and submitting them is the maintainers' choice;
+- packages for Android and televisions.

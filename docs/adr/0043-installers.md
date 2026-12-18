@@ -104,6 +104,10 @@ the same trust the operator already gives it.
 - The agent upgrading itself when the server is upgraded.
 - Packages for Android and televisions.
 - A signed macOS package (it needs a paid Apple developer account).
+- An MSI of the desktop application, once there is one.
+- The install scripts as files of each release. A copy that carries no
+  checked sums refuses to run, and the release workflow would have to fill
+  one in from its own `SHA256SUMS`; until then only the server serves them.
 - Sigstore bundles that carry only a Rekor v2 entry (no signed entry
   timestamp): the server refuses them today and says so.
 
